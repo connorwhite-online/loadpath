@@ -59,7 +59,8 @@ catch a phantom ridge or a lump before anyone looks:
   Checked packed sweep phases against direct shading around every
   byte boundary and on the six reopened Carrera windows. Checked
   indexing by groups of eight against direct offsets on those panels,
-  partial groups and both sides of the index width changes. Compared
+  partial groups and both sides of the index width changes. Checked
+  compiled unpacking against direct phases and the NumPy path. Compared
   the compact sweep guard with the union of shifted shading tables
   through 360 frames and checked longer periods and six STEP windows.
   Compared compiled scan sweeps with direct shading on a rational
@@ -1427,8 +1428,8 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     Set compact=True to trade extra lookup work for a smaller cache.
     On large scans, eligible strips retain exact phases only for samples
     near a grayscale threshold at one or more requested offsets.
-    Long sweeps can compile the same lookup as RGB views on first use.
-    Short sweeps reuse it only when warm.
+    Long sweeps can compile the same lookup as RGB views and a separate
+    compact phase gather on first use. Short sweeps reuse warm kernels.
     Camera, crop and ray interpolation match zebra_scan. Interpolation
     reduces spline evaluations without changing the sampling grid.
     """
@@ -1599,8 +1600,7 @@ class ZebraScan:
         _check_scan_stripes(stripes)
         indexed = self._index(stripes, repeat=False)
         if indexed is not None:
-            _, size, _ = indexed
-            return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(size), stripes)
+            return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(indexed), stripes)
 
         samples = ((cols, _scan_shades(angles, stripes, phase)) for cols, angles in self._angles)
         return _scan_accumulate(samples, self._shape, self._area)
@@ -1708,13 +1708,48 @@ def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
     return patterns, size, samples
 
 
-def _scan_scratch(size, samples=0):
+@lru_cache(maxsize=4)
+def _scan_unpack_kernel(dtype):
+    # A separate dispatcher per record type keeps a warm narrow index
+    # from triggering compilation for a wider one on a short sweep.
+    from .raster import njit
+
+    @njit(cache=True)
+    def gather(index, exact, uncertain, ranks, phase, values):
+        for i, j in enumerate(uncertain):
+            group = index[j >> 3]
+            offset = group["start"] + ranks[group["mask"], j & 7]
+            values[i] = exact[offset] + phase
+
+    return gather if hasattr(gather, "py_func") else None
+
+
+def _scan_unpackers(patterns, frames):
+    # Count only the packed strips that can share each compilation.
+    # On the Carrera windshield this saved about 0.16 ns per indexed
+    # sample and compiled in 80–125 ms with the lookup already warm.
+    counts = {}
+    for _, source, bins in patterns:
+        if isinstance(source, tuple):
+            dtype = source[0].dtype
+            counts[dtype] = counts.get(dtype, 0) + bins.size
+    kernels = {}
+    for dtype, count in counts.items():
+        gather = _scan_unpack_kernel(dtype)
+        if gather is not None and (gather.signatures or count * frames >= 800_000_000):
+            kernels[dtype] = gather
+    return kernels
+
+
+def _scan_scratch(indexed, frames=0):
     # On the Carrera scans a cold lookup cost about 0.4 s and saved
     # 1–2 ns per indexed sample. Only a long sweep starts compilation.
+    patterns, size, samples = indexed
     lookup = _sweep_kernels()[0] if size else None
-    if lookup is None or (not lookup.signatures and samples < 400_000_000):
+    if lookup is None or (not lookup.signatures and samples * frames < 400_000_000):
         return None
-    return lookup, np.empty(size, np.uint8), np.empty(size, np.intp)
+    unpack = _scan_unpackers(patterns, frames) if frames else None
+    return lookup, np.empty(size, np.uint8), np.empty(size, np.intp), unpack
 
 
 def _scan_frame(indexed, shape, area, phase, scratch, stripes=None):
@@ -1744,17 +1779,16 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
         elif scratch is None:
             gray = _scan_lookup(source, bins + shift if shift else bins, phase, stripes, table=table)
         else:
-            lookup, values, indices = scratch
+            lookup, values, indices, unpack = scratch
             gray = values[:bins.size]
             count = lookup(bins, shift, table, gray, indices)
-            gray = _scan_transitions(source, gray, indices[:count], phase, stripes)
+            gray = _scan_transitions(source, gray, indices[:count], phase, stripes, unpack)
         yield cols, gray
         del gray
 
 
 def _scan_period(indexed, shape, area, frames, stripes=None):
-    _, size, samples = indexed
-    scratch = _scan_scratch(size, samples * int(frames))
+    scratch = _scan_scratch(indexed, int(frames))
     shade = partial(_scan_frame, indexed, shape, area, scratch=scratch, stripes=stripes)
     return _stripe_period(shade, frames)
 
@@ -2328,7 +2362,7 @@ def _scan_lookup(pattern, bins, phase, stripes=None, *, table=None):
     return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase, stripes)
 
 
-def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
+def _scan_transitions(pattern, gray, uncertain, phase, stripes=None, unpack=None):
     # The RGB renderer rounds differently. Recompute ambiguous scan bytes
     # at their original phases before accumulating subpixel samples.
     if not uncertain.size:
@@ -2336,12 +2370,19 @@ def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
     full = uncertain.size == gray.size
     if isinstance(pattern, tuple):
         index, exact = pattern
-        group, bit = uncertain >> 3, uncertain & 7
-        offsets = index["start"][group] + _scan_ranks()[index["mask"][group], bit]
-        source = exact[offsets]
+        gather = unpack.get(index.dtype) if unpack and stripes is None else None
+        if gather is not None:
+            # Only gather and add here. Keep the same NumPy sin and tanh
+            # calls even when the result is one ulp from a byte change.
+            values = np.empty(uncertain.size)
+            gather(index, exact, uncertain, _scan_ranks(), phase, values)
+        else:
+            group, bit = uncertain >> 3, uncertain & 7
+            offsets = index["start"][group] + _scan_ranks()[index["mask"][group], bit]
+            values = _scan_values(exact[offsets], stripes, phase)
     else:
         source = pattern if full else pattern[uncertain]
-    values = _scan_values(source, stripes, phase)
+        values = _scan_values(source, stripes, phase)
     if full:
         return _scan_direct(values)
     gray[uncertain] = _scan_direct(values)

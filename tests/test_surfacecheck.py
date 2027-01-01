@@ -1366,6 +1366,14 @@ def test_zebra_scan_sweep_packs_only_possible_transitions():
     for phase, image in zip(phases, images, strict=True):
         np.testing.assert_array_equal(image[0], Q._scan_direct(source + phase))
 
+    # Exercise the long-sweep kernels at the same seven exact phases.
+    scratch = Q._scan_scratch(indexed, 1 << 20)
+    if Q._sweep_kernels()[0] is not None:
+        assert offsets.dtype in scratch[-1]
+        for phase in phases:
+            (_, gray), = Q._scan_frame_samples(indexed, phase, scratch, None)
+            np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
+
     # Every phase is needed at the first frame. Packing would cost more.
     dense = np.resize(np.r_[up, np.pi-up], source.size)
     indexed = Q._scan_patterns([(cols, dense)], frames=frames)
@@ -1387,6 +1395,35 @@ def test_zebra_scan_packed_offsets_cover_partial_groups_and_wide_indices():
         gray = np.full(source.size, 40, np.uint8)
         actual = Q._scan_transitions(packed, gray, positions, .13)
         np.testing.assert_array_equal(actual[positions], Q._scan_direct(source[positions] + .13))
+        gather = Q._scan_unpack_kernel(index.dtype)
+        if gather is not None:
+            values = np.empty(count)
+            gather(index, exact, positions, Q._scan_ranks(), .13, values)
+            np.testing.assert_array_equal(values, source[positions] + .13)
+
+
+def test_zebra_scan_compiles_only_for_sufficient_work_at_each_packed_width():
+    from unittest.mock import Mock, patch
+
+    # A small tail with narrow offsets should not pay for a second
+    # compilation. Dense strips do not contribute to either workload.
+    def strip(size):
+        bins = np.zeros(size, np.uint16)
+        bins[::32] = 1
+        packed = Q._scan_pack(np.arange(size, dtype=float), bins, np.array([False, True]))
+        return slice(None), packed, bins
+
+    tail, body = strip(4096), strip(65536)
+    narrow, wide = (s[1][0].dtype for s in (tail, body))
+    kernels = {dtype: Mock(signatures=[]) for dtype in (narrow, wide)}
+    dense = (slice(None), np.empty(65536), np.empty(65536, np.uint16))
+    patterns = [body] * 32 + [tail]
+    with patch.object(Q, "_scan_unpack_kernel", side_effect=kernels.get):
+        assert not Q._scan_unpackers([dense] * 32 + [tail], 512)
+        assert not Q._scan_unpackers(patterns, 7)
+        assert Q._scan_unpackers(patterns, 512) == {wide: kernels[wide]}
+        kernels[wide].signatures = [object()]
+        assert Q._scan_unpackers(patterns, 7) == {wide: kernels[wide]}
 
 
 def test_zebra_scan_compacts_earlier_offsets_only_with_frame_tables():

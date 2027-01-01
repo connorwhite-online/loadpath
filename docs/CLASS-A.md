@@ -9658,6 +9658,21 @@ alternating warm pairs on one CPU with the compiled lookup. All 240
 frames matched the earlier sweep byte for byte. Across six reopened
 STEP windows, 6,006 smaller frames per mode matched direct shading.
 
+On long compact sweeps, a separate compiled loop now finds the saved
+phases just for samples near a gray transition and adds the frame
+offset. NumPy still does the final shading. Each index width has its
+own compilation cost, so only strips of the same width count toward
+starting that loop. A short sweep can reuse an already compiled loop.
+
+On the same 240-frame windshield case, the median time including
+setup fell from 3.27 seconds at `be72489f` to 2.96 seconds in six
+alternating warm pairs on one CPU. Both kept 54.70 MB of phases and
+indices. Compiling the new loop delayed the first image (median
+0.32 → 0.44 seconds across eight pairs with the main lookup warm).
+The complete sweep finished sooner in five of those eight pairs.
+Every frame matched. The compiled and NumPy paths also matched direct
+shading on 6,006 frames per mode across the six STEP windows.
+
 On the reopened Carrera windshield, a 24-frame sweep at 1920 × 1080
 with a 35° light, 90.5 stripes and four rotated samples per pixel
 retained 23.3 MiB of phase and index arrays, down from 36.2 MiB with
