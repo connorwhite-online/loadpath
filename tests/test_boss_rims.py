@@ -130,8 +130,8 @@ def _back_and_forth(mesh, z, side):
 
 def test_a_cast_boss_has_no_saw_teeth_round_its_end_face(monkeypatch):
     """The drafted design space ended on the end face's own plane, so the mesh wandered over it there; now the body runs on past the
-    plane and the exact trim ends it."""
-    st, d, x = _elbow(process=None, casting={"draw": "+z", "sides": 2, "draft": 1.5})
+    plane and the exact trim ends it. Read on a 1 mm grid: at 1.2 mm the flat-face snap now cleans the rim by itself."""
+    st, d, x = _elbow(process=None, casting={"draw": "+z", "sides": 2, "draft": 1.5}, resolution={"pitch": 1.0})
 
     def worst():
         mesh = rc.reconstruct(st, d, x)[0]
