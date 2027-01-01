@@ -9067,13 +9067,21 @@ keep it exactly (`repairStatus="skipped"`). Otherwise spend one step on
 curvature variation alone. Require a regular comb, the projected RMS
 ceiling, all point limits and any requested triangle bound. Failure keeps
 the original net and reports `"fallback"`. On success (`"accepted"`),
-spend remaining steps reducing the original combined loss while keeping
-the comb regular and curvature variation below its pre-repair value.
+check for a visible bump if another step is available. If one remains,
+look for excess curvature turns on the original projection at 143
+stations. Spend one step retrying from that projection if there are
+turns to penalize. The penalty guides the proposal only. Require the
+same curvature and distance checks, a clean default comb and no new
+or larger visible bump at 143 stations. Otherwise keep the first repair
+and its triangle certificate. Spend any remaining steps reducing the
+original combined loss while keeping the comb regular and curvature
+variation below its pre-repair value.
 Check the grade on the delivered surface separately.
 
-On the pinned Carrera only the windshield changed. For each screen fit,
-the repair removes the extra turns, but the bump stays and the windshield
-still grades none (five of six windows A+ before and after). The turn count is the worst significant count at 257.
+Before the retry, only the windshield changed on the pinned Carrera.
+For each screen fit, the repair removed the extra turns, but the bump
+remained and the windshield still graded none (five of six windows A+
+before and after). The turn count is the worst significant count at 257.
 Shallow undulations remain. Peak variation is the largest angular stripe
 Hessian norm over 32 lights on 512 × 512 midpoints on the windshield,
 in µrad/mm². CPU sums six per-window medians over 14 alternating warm
@@ -9103,9 +9111,9 @@ at that density. Each step reduced the combined loss, so the first
 passing one gives the lowest loss among those polishes. Restore its
 triangle certificate with it. If all fail, keep the initial repair.
 
-Against `a1a0187f`, the two-axis windshield now matches the two-step
-fit after STEP readback. The worst turn count fell from two to one at
-the default density and at 65, 129, 143 and 257 stations. The default
+With polish rollback alone, the two-axis windshield matched the two-step
+fit after STEP readback. Against `a1a0187f`, the worst turn count fell
+from two to one at default density and at 65, 129, 143 and 257 stations. The default
 bump fell from 2.009° to 1.674° and the 143-station bump from 1.968°
 to 1.950°. At 65 it rose from 1.801° to 1.859°. The 1° limit still
 fails. The combined loss fell 2.7% on 16-point Gauss quadrature per
@@ -9114,6 +9122,19 @@ on 512 × 512 midpoints rose from 20.67 to 21.99 µrad/mm². The other
 five two-axis nets were identical. Extra dense checks took the six
 fits from 457 to 488 ms (median wall time over 12 alternating warm
 pairs on one CPU, excluding STEP and grading).
+
+With the retry and `--refine 4`, only the two-axis windshield changed
+across the three screen fits and six windows. After STEP readback the
+default bump fell from 1.674° to 0.322° and the turn count rose from
+one to two, within the allowance. All six two-axis windows graded A+
+at default density. The windshield still exceeded 1° at 129, 143, 193
+and 257 stations (1.950° → 1.777° at 143 and 1.846° → 1.028° at 257).
+Its maximum error at the 1,024 withheld centres fell from 0.479 to
+0.462 mm. The triangle upper bound rose from 0.499913 to 0.499926 mm
+(rounded up). Peak angular stripe variation in the same 32-light check
+rose from 21.99 to 23.69 µrad/mm². Median wall time for six two-axis
+fits rose from 444 to 661 ms in 16 alternating warm pairs on one CPU
+with one BLAS thread, excluding STEP and grading.
 
 ## Refining the guarded angular fit
 

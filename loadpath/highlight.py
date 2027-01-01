@@ -121,6 +121,8 @@ Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
+The retry for a visible bump targets excess reversals of the original
+projection. Checked against ordinary curvature repair on the windshield.
 Polish rollback is checked against shorter fits of the reopened Carrera
 windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
@@ -435,17 +437,21 @@ def _linearise(residual, jet, basis):
     return J.reshape(-1, basis.shape[-1])
 
 
+def _penalize_turns(H, g, penalty, energy, delta):
+    # Linearize the offending angular excursions only for the proposal.
+    # The original nonlinear acceptance energies stay unchanged.
+    rows, angles = penalty
+    weighted = energy * rows.T
+    H += weighted @ rows
+    g += weighted @ (rows @ delta - angles)
+
+
 def _normal_equations(basis, residual, jet, delta, r):
     if isinstance(basis, _TensorBasis):
         if isinstance(residual, _GridLoss):
             H, g = basis.normal_equations(residual.linearize(basis, jet, r), delta, r)
             if residual.penalty is not None:
-                # Linearize the offending angular excursions only for
-                # the proposal. Keep all three acceptance energies intact.
-                rows, angles = residual.penalty
-                weighted = residual.reference[0] * rows.T
-                H += weighted @ rows
-                g += weighted @ (rows @ delta - angles)
+                _penalize_turns(H, g, residual.penalty, residual.reference[0], delta)
             return H, g
         return basis.normal_equations(_partials(residual, jet), delta, r)
     J = _linearise(residual, jet, basis)
@@ -884,7 +890,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     and point limits. The point limits alone leave gaps between probes.
     With refine_loss='repair', leave a regular projected net unchanged.
     Otherwise spend one step reducing curvature variation alone to remove
-    extra comb turns. Use remaining steps on the original combined loss,
+    extra comb turns. If a visible bump remains, spend one available
+    step retrying from the projection with a penalty on excess turns.
+    The retry must pass the default bump and turn checks and introduce
+    no new or larger visible bump on the finest nested comb.
+    Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
     of curvature variation below its starting value. Shorten polishing
     steps that fail the default turn check or grow a bump to or beyond
@@ -1285,6 +1295,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                       accept_loss=loss.decreases_on_face_and_rim if balance_rim else None)
                 accepted = heights is not projected
             elif refine_loss == "repair":
+                from . import classa
+
                 repair_status = "skipped"
                 if not regular(heights):
                     # A relative stripe loss can favour extra curvature
@@ -1301,7 +1313,34 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return np.sum(curvature(basis @ c)**2)
 
                         ceiling = variation(start)
-                        inspect = _repair_screen(trial_face(heights))
+                        repaired = trial_face(heights)
+                        inspect = _repair_screen(repaired)
+                        remaining = refine - 1
+                        metrics, = classa.face_metrics(repaired)
+                        penalty = None
+                        if metrics["bump"]["deg"] >= classa.KINK_DEG:
+                            # Retry from the same RMS ball. The turn gradients
+                            # use a local graph with height in coordinate 2.
+                            graph = net[:, :, [x, y, axis]]
+                            graph[:, :, 2] = start
+                            walks = (np.linspace(0, 1, _MIDPOINT_GRID),)*2
+                            penalty = _bracket_penalty(S.Surface(graph, 5, 5), lengths, walks,
+                                                       transform, excess=True)
+                        if penalty is not None:
+                            remaining -= 1
+                            bound = check
+                            retry = _refine(start, project, basis, curvature, origin, Ts, transform,
+                                            1, None, certify, screen=regular, turn_penalty=penalty)
+                            if retry is not start:
+                                face = trial_face(retry)
+                                after, = classa.face_metrics(face)
+                                if (not after["wiggle"] and not after["singular"]
+                                        and inspect(face, _MIDPOINT_GRID)):
+                                    heights = retry
+                                    inspect = _repair_screen(face)
+                                else:
+                                    # certify() already installed the retry's bound.
+                                    check = bound
                         polished = []
 
                         def preserve(h):
@@ -1314,8 +1353,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return True
 
                         bound = check
-                        _refine(heights, project, basis, residual, origin, Ts, transform,
-                                refine - 1, None, certify_polish, screen=preserve)
+                        if remaining:
+                            _refine(heights, project, basis, residual, origin, Ts, transform,
+                                    remaining, None, certify_polish, screen=preserve)
                         # Accepted steps decrease the combined loss. Check
                         # the best first, outside line search and retries.
                         check = bound
@@ -1765,8 +1805,8 @@ def _walk_lengths(speed_rows, t, step):
     return speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
 
 
-def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False):
-    """Penalize extra curvature turns revealed by bracketing a reversal.
+def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False):
+    """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
     """
@@ -1795,17 +1835,17 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
             seg = _walk_lengths(speed_rows, axes[axis], step)
             K, ds, active = classa._open_rows(K, seg, eps)
-            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, True)
+            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, not excess)
             for r, bracket in revisit:
-                if not bracket:
+                if not excess and not bracket:
                     continue
                 k, d = K[r], ds[r]
                 # Bracketing can start the next leg one sample before
                 # confirmation. A fresh sum from that extreme can reuse
                 # an already consumed sample or round across the threshold.
-                turns, _ = classa._turn_walk(k, d, eps, True, confirmed)
+                turns, _ = classa._turn_walk(k, d, eps, bracket, confirmed)
                 turns = classa._turns_between_rests(k, d, turns, eps)
-                if len(turns) <= limit or len(classa._open_turns(k, d, eps)) > limit:
+                if len(turns) <= limit or (bracket and len(classa._open_turns(k, d, eps)) > limit):
                     continue
                 if tables is None:
                     # Reuse the cached uniform quintic rows only for an
@@ -1816,10 +1856,11 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                     tables = _axes(z.shape, span, axes, None, knots=knots)
                 along = [a[::step] for a in tables[axis][:3]]
                 across = [a[r] for a in tables[1-axis][:2]]
-                # Exclude the leg running to the boundary. For a second
-                # pass on a repaired ripple, constrain just the last
-                # interior reversal, leaving the earlier turns free.
-                for i in (turns[-2:-1] if last_leg else turns[:-1]):
+                # Bracket corrections exclude the leg to the boundary.
+                # On an ordinary walk, leave the allowed turns free and
+                # penalize each extra reversal from either direction.
+                legs = turns[-2:-1] if last_leg else turns[:-1]
+                for i in (turns[limit:] if excess else legs):
                     if len(rows) >= z.size:
                         return
                     value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, confirmed[i])
@@ -2467,7 +2508,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
-            screen=None, hold_corners=False, evaluate=None, balance_rim=False, accept_loss=None):
+            screen=None, hold_corners=False, evaluate=None, balance_rim=False, accept_loss=None,
+            turn_penalty=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -2634,6 +2676,8 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     equations = _balanced_rim_equations if balance_rim else _normal_equations
     for _ in range(count):
         H, g = equations(basis, residual, jet, c - centre, r)
+        if turn_penalty is not None:
+            _penalize_turns(H, g, turn_penalty, r @ r, c - centre)
         if hold_corners:
             w, V = np.linalg.eigh(space.T @ H @ space)
             V = space @ V

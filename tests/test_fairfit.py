@@ -5979,10 +5979,7 @@ def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
     assert highlight._repair_screen(larger)(visible, 143)
 
 
-def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
-    from unittest.mock import patch
-    from loadpath import highlight, panelerror
-
+def _comb_repair_scan():
     x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
     points = np.stack((x, .4*np.sin(x/6)*np.cos(y/9), y), -1)
     samples = np.array([[0., 0., 0., 0., 0.], [0., 1., 0., 0., 80.],
@@ -5990,6 +5987,54 @@ def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
                         [.375, .45, 22.5, .65 + .4*np.sin(3.75)*np.cos(4.), 36.]])
     triangles = [[0, 1, 2], [1, 2, 3]]
     opts = dict(axis=1, poles=(7, 8), peak_samples=samples, peak_triangles=triangles, triangle_precision=.0001)
+    return points, samples, triangles, opts
+
+
+def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelerror
+
+    # Exercise a non-Z height axis. Force just the first bump reading
+    # to the limit, keeping the actual turn walks, solve and certificate.
+    points, samples, triangles, opts = _comb_repair_scan()
+    first = highlight.fit(points, refine_loss="repair", refine=1, **opts)
+    metrics = classa.face_metrics
+
+    def trial(reject=()):
+        calls = []
+
+        def read(face, grid=None):
+            m, = metrics(face, grid=grid)
+            if not calls:
+                m["bump"]["deg"] = classa.KINK_DEG
+            elif grid in reject:
+                m["wiggle"] = True
+                m["extrema"] = m["extremaLimit"] + 1
+            calls.append(grid)
+            return [m]
+
+        with patch.object(classa, "face_metrics", read), \
+                patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
+            s = highlight.fit(points, refine_loss="repair", refine=2, **opts)
+        assert solve.call_count == 2 and solve.call_args.kwargs["turn_penalty"] is not None
+        return s
+
+    retried = trial()
+    assert not np.array_equal(retried.poles, first.poles)
+    assert not metrics(retried.face())[0]["wiggle"]
+    peak = panelerror.triangle_peak(retried.face(), samples[:4, 2:], triangles, samples[:4, :2], .00005)
+    assert retried.fit["trianglePeak"] == peak and peak["upper"] <= .5
+    for grid in (None, 143):
+        kept = trial([grid])
+        np.testing.assert_array_equal(kept.poles, first.poles)
+        assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+
+def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    points, samples, triangles, opts = _comb_repair_scan()
     original = highlight.fit(points, **opts)
     opts.update(refine_loss="repair", refine=2)
     result = highlight.fit(points, **opts)
@@ -7838,6 +7883,7 @@ if __name__ == "__main__":
               test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
               test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations,
               test_comb_repair_polish_checks_visible_bumps_even_with_one_turn,
+              test_comb_repair_retries_a_visible_bump_within_the_step_budget,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit,

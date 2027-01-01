@@ -4039,6 +4039,30 @@ def test_bracket_penalty_keeps_the_walks_confirmations_and_actual_intervals():
         assert legs(k, np.ones(13)) == expected
 
 
+def test_ordinary_repair_penalizes_only_turns_beyond_the_allowance():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x*y], axis=-1), 5, 5)
+    # One section has two legal turns, another has four. Each reversal
+    # is confirmed one station later, including at the far boundary.
+    k = np.zeros_like(x)
+    k[:, 1] = [2., 5., 2., 5., 5., 5.]
+    k[:, 2] = [2., 5., 2., 5., 2., 5.]
+    k *= np.radians(classa.KINK_DEG)
+    speed = np.full(x.size, 5.)
+    combs = ((speed, k.ravel()), (speed, np.zeros_like(speed)))
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)), \
+            patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
+        args = surface, (1., 1.), (t, t), np.eye(x.size)
+        assert highlight._bracket_penalty(*args) is None
+        rows, angles = highlight._bracket_penalty(*args, excess=True)
+    assert rows.shape == (len(angles), x.size)
+    assert [call.args[-2:] for call in leg.call_args_list] == [(3, 4), (4, 5)] * 2
+
+
 def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
     from loadpath import classa, highlight
 
