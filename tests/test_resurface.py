@@ -3402,6 +3402,29 @@ def test_panel_band_step_follows_rays_across_both_limits():
     assert _band_step(np.zeros(2), s, 5., 1., 2.) == 0.
 
 
+def test_panel_band_step_skips_only_rays_inside_at_both_ends():
+    from loadpath.panelfit import _band_step
+
+    # Include exact ties crossing the entire band, rays entering it
+    # from either side, and rays leaving it from the middle.
+    error = np.array([0., 2., 1., 0., -1., -2., 0., np.nextafter(1., np.inf)])
+    slope = np.array([.25, 2., 2., 2., -2., -2., -2., 0.])
+    e, s = error.copy(), slope.copy()
+    error.flags.writeable = slope.flags.writeable = False
+    expected = _band_step(error, slope, 1., 8., 1.)
+    assert _band_step(error, slope, 1., 8., 1., overwrite=False) == expected
+    np.testing.assert_array_equal(e, error)
+    np.testing.assert_array_equal(s, slope)
+    assert _band_step(e, s, 1., 8., 1., overwrite=True) == expected == 5/16
+    keep = [1, 3, 5, 6, 7]
+    np.testing.assert_array_equal(e[:len(keep)], error[keep])
+    np.testing.assert_array_equal(s[:len(keep)], slope[keep])
+
+    # A derivative can still have an interior zero with no active rays.
+    assert _band_step(np.ones(3), np.full(3, 2.), 1., 4., 1., overwrite=True) == .25
+    assert _band_step(np.zeros(3), np.array([0., np.nan, 2.]), 1., 4., 1., overwrite=True) == 0.
+
+
 def test_panel_band_rechecks_the_proposed_step_and_keeps_halving():
     from unittest.mock import patch
     from scipy import sparse

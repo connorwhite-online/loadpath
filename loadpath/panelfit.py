@@ -17,7 +17,8 @@ against full accumulation on the joined Carrera fits and irregular
 tensor supports. Compared in-place band excesses with NumPy
 at adjacent floats on both limits and throughout the Carrera line searches.
 Checked the band line search against scalar minima and the reopened
-joined Carrera panels. Checked
+joined Carrera panels. Compared skipping inactive rays with complete
+derivative scans on the same Newton steps. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -451,8 +452,15 @@ def _band_excess(heights, targets, band):
         heights[i] = error - min(max(error, -band), band)
 
 
+def _band_step(error, slope, band, curvature, linear, *, overwrite=False):
+    """Only compact in place when the caller supplies two separate scratch arrays."""
+    if not overwrite:
+        error, slope = error.copy(), slope.copy()
+    return _band_step_inplace(error, slope, band, curvature, linear)
+
+
 @njit(cache=True)
-def _band_step(error, slope, band, curvature, linear):
+def _band_step_inplace(error, slope, band, curvature, linear):
     """Seek a minimum along a rejected Newton step, or return zero to backtrack.
 
     At h - t * delta, each ray has error e - t * s. Outside the band
@@ -465,15 +473,27 @@ def _band_step(error, slope, band, curvature, linear):
         return 0.
     lo, hi = 0., 1.
     t = hi
-    for _ in range(52):  # Cap derivative scans at the ordinary halving budget.
+    n = len(error)
+    for iteration in range(52):  # Cap derivative scans at the ordinary halving budget.
         derivative = t * curvature - linear
         second = curvature
-        for i in range(len(error)):
+        kept = 0
+        for i in range(n):
             e = error[i] - t * slope[i]
+            if iteration == 0:
+                # At t=1 we know both endpoints. An affine error inside
+                # the band at both stays inside throughout the step.
+                # Preserve ray order for the two floating-point sums.
+                if abs(e) <= band and -band <= error[i] <= band:
+                    continue
+                error[kept], slope[kept] = error[i], slope[i]
+                kept += 1
             if abs(e) <= band:
                 continue
             derivative -= (e - np.copysign(band, e)) * slope[i]
             second += slope[i] * slope[i]
+        if iteration == 0:
+            n = kept
         # The Newton test established descent at zero. A rejected
         # full step should bracket the minimum for this convex loss.
         if not np.isfinite(derivative) or not np.isfinite(second) or (t == 1. and derivative <= 0.):
@@ -553,7 +573,7 @@ def _within_band(A, B, z, h, E, band):
             error = (A @ h.reshape(shape) @ B.T).ravel()
             error -= targets
             np.matmul(A @ delta.reshape(shape), B.T, out=work)
-            t = _band_step(error, work.ravel(), band, delta @ (E @ delta), delta @ Eh)
+            t = _band_step(error, work.ravel(), band, delta @ (E @ delta), delta @ Eh, overwrite=True)
             if eps < t < 1. and t != .5:
                 yield t
         # Always verify with the full objective. Retain ordinary halving

@@ -1447,6 +1447,40 @@ other checks running on other cores (paired change −10.6%, 95% interval
 benchmark, 24 pairs gave 1.197 → 1.213 s (+0.5%, interval −11.3% to
 +8.2%). The full batch speed change remains uncertain.
 
+### Skipping rays inside the band throughout a step
+
+The first derivative scan already evaluates `e − s`. If both `e` and
+`e − s` lie in the closed band, so does every intermediate error.
+These rays contribute zero throughout the search. Pack the remaining
+errors and slopes in their original order into the same scratch arrays.
+Keep rays outside at either end, even those entering the band on the
+first scan. Every candidate still faces the full objective check.
+
+Against `b6dc361b` on the joined polish command, the 181 searches
+visited 13,550,155 → 3,594,505 rays across all derivative scans.
+All eight band fits returned identical control nets with the same
+239 Newton solves and 422 full objective evaluations. All five STEP
+data sections and nine PNGs matched byte for byte. Reopened positions
+and normals matched on the 768² grid and 200,000 fresh sites per
+window (PCG64 seed 23701 in benchmark order). The four intended
+windows kept A+ and the wiper control still failed distance.
+
+On one logical CPU with one BLAS thread, replaying the 181 searches
+took 13.98 → 6.99 ms median CPU time over 100 alternating warm pairs.
+The eight complete band fits used 8.9% less CPU time within 80 pairs
+(95% interval 6.6–11.0% less, resampling adjacent pairs of opposite
+order). Filtering costs time if few rays can be skipped. When every
+ray crossed both limits, 40 pairs of 48 synthetic searches took 6.9%
+more CPU time within pairs. With caching disabled, the first call
+after library warmup took 384 → 503 ms over eight compilations.
+
+The full five-window batch with one decode, STEP export and routine
+checks showed no clear speed change. Sharing compiled dependencies
+over 24 warm pairs gave 1.492 → 1.381 s (paired change −1.5%, 95%
+interval −10.2% to +4.6%). Separate packages with other checks on
+other cores gave 1.383 → 1.428 s over 20 pairs (+4.2%, interval
+−4.5% to +7.0%).
+
 ### Factoring the damping term on a rectangular scan
 
 The band solver stabilizes each Newton step using all training rays.
