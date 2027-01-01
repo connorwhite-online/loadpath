@@ -5977,6 +5977,12 @@ def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
     assert screen(visible) and not screen(visible, 143)
     assert not highlight._repair_screen(visible)(larger, 143)
     assert highlight._repair_screen(larger)(visible, 143)
+    # After a successful retry, polishing may keep or reduce the
+    # nested peak. Both bumps here are below the visibility limit.
+    protected = highlight._repair_screen(small, protect_retry=True)
+    assert protected(sublimit) and not protected(sublimit, 143)
+    assert protected(small, 143)
+    assert highlight._repair_screen(sublimit, protect_retry=True)(small, 143)
 
 
 def test_comb_repair_stops_on_a_repeated_visible_bump_only():
@@ -6060,7 +6066,7 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
     first = highlight.fit(points, refine_loss="repair", refine=1, **opts)
     metrics = classa.face_metrics
 
-    def trial(reject=()):
+    def trial(reject=(), budget=2):
         calls = []
 
         def read(face, grid=None):
@@ -6076,8 +6082,8 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
         with patch.object(classa, "face_metrics", read), \
                 patch.object(highlight, "_smooth_sections", wraps=highlight._smooth_sections) as smooth, \
                 patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
-            s = highlight.fit(points, refine_loss="repair", refine=2, **opts)
-        assert solve.call_count == 2 and solve.call_args.kwargs["turn_penalty"] is not None
+            s = highlight.fit(points, refine_loss="repair", refine=budget, **opts)
+        assert solve.call_count == budget and solve.call_args.kwargs["turn_penalty"] is not None
         # Recover the actual area per unit of XZ projection from the
         # two tangents of the starting graph, before the retry moves it.
         start = solve.call_args.args[0]
@@ -6086,8 +6092,9 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
         ones, zeros = np.ones_like(dx), np.zeros_like(dx)
         normal = np.cross(np.c_[ones, dx, zeros], np.c_[zeros, dz, ones])
         area = np.linalg.norm(normal, axis=1, keepdims=True)
-        smooth.assert_called_once()
-        np.testing.assert_allclose(smooth.call_args.args[3]**2, weights**2 * area, rtol=1e-13, atol=0)
+        assert smooth.call_count == budget - 1
+        for call in smooth.call_args_list:
+            np.testing.assert_allclose(call.args[3]**2, weights**2 * area, rtol=1e-13, atol=0)
         return s
 
     retried = trial()
@@ -6099,6 +6106,22 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
         kept = trial([grid])
         np.testing.assert_array_equal(kept.poles, first.poles)
         assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+    # Supply a second set of legs to exercise the third solve. On this
+    # scan it raises the nested peak while still staying below one degree.
+    # Roll back to the ordinary retry, including its triangle certificate.
+    penalty = highlight._bracket_penalty
+
+    def repeated(*args, augment=False, **kwargs):
+        rows, angles = penalty(*args, **kwargs)
+        if augment:
+            return np.vstack((rows, rows)), np.tile(angles, 2)
+        return rows, angles
+
+    with patch.object(highlight, "_bracket_penalty", repeated):
+        kept = trial(budget=3)
+    np.testing.assert_array_equal(kept.poles, retried.poles)
+    assert kept.fit["trianglePeak"] == peak
 
 
 def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():

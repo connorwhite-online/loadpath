@@ -4066,6 +4066,40 @@ def test_ordinary_repair_penalizes_only_turns_beyond_the_allowance():
     assert [call.args[-2:] for call in leg.call_args_list] == [(3, 4), (4, 5)] * 2
 
 
+def test_repair_brackets_hidden_reversals_without_inflating_span_coverage():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x**4 + x*y], axis=-1), 5, 5)
+    # After the flat rest only the bracketed walk sees turns 3, 4, 6.
+    # The ordinary reverse walk sees 2, 4, 5. Each has one excess leg.
+    k = np.radians(classa.KINK_DEG)*np.array([0., 3., 0., 3., 2.1, 2.6, 2.61, 1., 1.])
+    speed = 8*np.array([1., 1., 1., 1., 3., 1., 1., 1., 1.])
+    for n in (2, 19):
+        axes = np.linspace(0., 1., 9), np.linspace(0., 1., n)
+        combs = ((speed.repeat(n), k.repeat(n)), (np.ones(9*n), np.zeros(9*n)))
+        args = surface, (1., 1.), axes, np.eye(x.size)
+        coverage = np.zeros(2)
+        with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
+            ordinary, angles = highlight._bracket_penalty(*args, excess=True)
+            with patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
+                augmented = highlight._bracket_penalty(*args, excess=True, coverage=coverage, augment=True)
+        assert len(ordinary) == len(angles) == n
+        if n == 19:
+            # 38 rows exceed the 36-pole budget. The ordinary proposal
+            # is still available, without a traversal-dependent subset.
+            assert augmented is None
+            continue
+        rows, values = augmented
+        np.testing.assert_array_equal(coverage, [1., 0.])
+        np.testing.assert_allclose(rows[:n], ordinary)
+        np.testing.assert_array_equal(values[:n], angles)
+        assert len(rows) == len(values) == 2*n
+        assert [call.args[-2:] for call in leg.call_args_list] == [(6, 7)]*n + [(5, 6)]*n
+
+
 def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
     from loadpath import classa, highlight
 

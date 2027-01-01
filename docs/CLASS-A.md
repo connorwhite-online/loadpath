@@ -9073,9 +9073,15 @@ stations. Spend one step retrying from that projection if there are
 turns to penalize. The penalty guides the proposal only. Require the
 same curvature and distance checks, a clean default comb and no new
 or larger visible bump at 143 stations. Otherwise keep the first repair
-and its triangle certificate. Spend any remaining steps reducing the
-original combined loss while keeping the comb regular and curvature
-variation below its pre-repair value.
+and its triangle certificate. After a successful retry, if another
+step is available, bracket turns that reverse again before confirmation.
+Retry from the projection with these extra penalties only if they
+expose excess turns on additional walks and all rows fit the pole
+budget. The ordinary walks still set the directional smoothing weights.
+Spend any remaining steps reducing the original combined loss while
+keeping the comb regular and curvature variation below its pre-repair
+value. After a successful retry, reject a further correction or polish
+that increases its 143-station peak, even below the visibility limit.
 Check the grade on the delivered surface separately.
 
 Before the retry, only the windshield changed on the pinned Carrera.
@@ -9193,6 +9199,26 @@ RMS rose from 3.6926 to 3.6951. The triangle upper bound fell from
 0.499929 to 0.499925 mm (rounded up). Median wall time for six fits
 rose from 1,167 to 1,242 ms over 16 alternating warm pairs on one CPU
 with one BLAS thread, excluding STEP and grading.
+
+### Bracketing after a successful retry
+
+Against `f72bae27`, on the pinned Carrera with four steps and triangle
+guards, only the two-axis windshield changed across six windows and
+three energies. All six two-axis STEP faces still graded A+ at default.
+On the reopened windshield, 4 of 308 distinct square grids from 33 to
+2,049 stations per axis exceeded 1° before and none after. The worst
+peak fell from 1.366° to 0.978°. The default rose from 0.348° to 0.351°
+and the 99-station peak rose from 0.608° to 0.978°. On 65 evenly spaced
+crosswise sections at 65,537 stations, three still exceeded 1° in each
+fit, with the worst down from 1.856° to 1.246°. These samples cannot
+certify the entire face or joins.
+
+The triangle upper bound fell from 0.499925 to 0.499923 mm (rounded
+up). Peak variation over 32 lights rose from 17.86 to 17.91 µrad/mm².
+In two runs of 16 alternating warm pairs on one CPU with one BLAS
+thread, median paired wall time increased by 7.7% and 10.8% for the
+two-axis windshield, and 0.3% and 1.9% for all six two-axis fits
+together. Timings exclude STEP and grading.
 
 ## Refining the guarded angular fit
 

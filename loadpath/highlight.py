@@ -125,6 +125,8 @@ The retry for a visible bump targets excess reversals of the original
 projection. The retry weights directional smoothing by the surface
 area of that projection. Checked against tangent cross products on
 a rippled scan and the six reopened Carrera windows.
+Bracketed reversals were checked on mixed turn walks and a dense
+comb sweep on the reopened Carrera windshield.
 Polish rollback is checked against shorter fits of the reopened Carrera
 windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
@@ -849,7 +851,7 @@ def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
     return loss, evaluate
 
 
-def _repair_screen(repaired):
+def _repair_screen(repaired, *, protect_retry=False):
     """Compare polishing trials with the first repair at each comb density."""
     from . import classa
 
@@ -869,7 +871,10 @@ def _repair_screen(repaired):
         if after["singular"] or after["extrema"] > after["extremaLimit"]:
             return False
         bump = after["bump"]["deg"]
-        if bump < classa.KINK_DEG:
+        # After a successful bump correction, even a sublimit rise
+        # on the nested grid can reintroduce a visible lobe between
+        # stations. Keep the retry's measured peak there as a ceiling.
+        if bump < classa.KINK_DEG and not (protect_retry and grid is not None):
             return True
         if grid not in baseline:
             before, = classa.face_metrics(repaired, grid=grid)
@@ -917,16 +922,21 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     step retrying from the projection with a penalty on excess turns.
     Integrate directional smoothing over the surface, in proportion
     to the share of sections with excess reversals summed over the
-    forward and reverse walks. The retry must pass the default bump and turn
-    checks and introduce no new or larger visible bump on the
-    finest nested comb.
+    forward and reverse walks. The retry must pass the default bump
+    and turn checks and introduce no new or larger visible bump on
+    the finest nested comb. If it succeeds and another step remains,
+    try adding reversals revealed by bracketing a confirmation.
+    Keep the same smoothing weights and retain the first retry if
+    the second increases the peak angle on the finest nested comb.
     Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
     of curvature variation below its starting value. Shorten polishing
     steps that fail the default turn check or grow a bump to or beyond
     KINK_DEG. Keep the last polish that also passes on the finest
-    nested grid, or the first repair if none pass. Repair can leave a visible
-    bump. Stripe energy can increase relative to the irregular fit.
+    nested grid, retaining the retry's peak angle or better there
+    after a successful retry. If none pass, keep the unpolished
+    repair. Repair can leave a visible bump. Stripe energy can
+    increase relative to the irregular fit.
     repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
     returns the original projected net, which may still have extra turns.
     With 'angular' or 'fairfit', refine_loss='quartic' targets local
@@ -1345,31 +1355,38 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                         inspect = _repair_screen(repaired)
                         remaining = refine - 1
                         metrics, = classa.face_metrics(repaired)
-                        penalty = None
                         if metrics["bump"]["deg"] >= classa.KINK_DEG:
                             # Retry from the same RMS ball. The turn gradients
                             # use a local graph with height in coordinate 2.
                             graph = net[:, :, [x, y, axis]]
                             graph[:, :, 2] = start
                             walks = (np.linspace(0, 1, _MIDPOINT_GRID),)*2
-                            coverage = np.zeros(2)
-                            penalty = _bracket_penalty(S.Surface(graph, 5, 5), lengths, walks,
-                                                       transform, excess=True, coverage=coverage)
-                        if penalty is not None:
-                            remaining -= 1
-                            bound = check
-                            retry = _refine(start, project, basis, curvature, origin, Ts, transform,
-                                            1, None, certify, screen=regular, turn_penalty=(penalty, coverage))
-                            if retry is not start:
+                            projection = S.Surface(graph, 5, 5)
+                            # Preserve the ordinary retry as a fallback. A
+                            # bracket can reveal an extra reversal but its
+                            # correction may worsen the fine-grid bump.
+                            for augment in (False, True):
+                                if not remaining:
+                                    break
+                                coverage = np.zeros(2)
+                                penalty = _bracket_penalty(projection, lengths, walks, transform,
+                                                           excess=True, coverage=coverage, augment=augment)
+                                if penalty is None:
+                                    break
+                                remaining -= 1
+                                bound = check
+                                retry = _refine(start, project, basis, curvature, origin, Ts, transform,
+                                                1, None, certify, screen=regular, turn_penalty=(penalty, coverage))
+                                if retry is start:
+                                    break
                                 face = trial_face(retry)
                                 after, = classa.face_metrics(face)
-                                if (not after["wiggle"] and not after["singular"]
-                                        and inspect(face, _MIDPOINT_GRID)):
-                                    heights = retry
-                                    inspect = _repair_screen(face)
-                                else:
+                                if after["wiggle"] or after["singular"] or not inspect(face, _MIDPOINT_GRID):
                                     # certify() already installed the retry's bound.
                                     check = bound
+                                    break
+                                heights = retry
+                                inspect = _repair_screen(face, protect_retry=True)
                         polished = []
 
                         def preserve(h):
@@ -1835,12 +1852,14 @@ def _walk_lengths(speed_rows, t, step):
 
 
 def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False,
-                     coverage=None):
+                     coverage=None, augment=False):
     """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
-    If supplied, coverage receives the two axes' affected fractions,
-    summed over the forward and reverse walks.
+    In excess mode the ordinary walks determine coverage and whether
+    to retry. With augment=True, require additional local corrections
+    on sections where only the bracketed walk exceeded the allowance.
+    Leave the smoothing weight unchanged.
     """
     from . import classa
 
@@ -1856,7 +1875,7 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
     limit = classa.EXTREMA_OPEN
     tables = None
     confirmed = np.empty(max(shape), dtype=np.intp)
-    rows, angles = [], []
+    primary, extra = [], []
     for axis, (speed, curvature) in enumerate(combs):
         # The leg derivative assumes equal intervals along the walk.
         # A crossed grid may be nonuniform in the transverse direction.
@@ -1867,7 +1886,7 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
             seg = _walk_lengths(speed_rows, axes[axis], step)
             K, ds, active = classa._open_rows(K, seg, eps)
-            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, not excess)
+            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, not excess or augment)
             for r, bracket in revisit:
                 if not excess and not bracket:
                     continue
@@ -1891,22 +1910,26 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                 # Each direction of travel measures the share of the
                 # span with excess turns. Count a section once per walk,
                 # even when several legs need corrections.
-                if coverage is not None:
+                supplemental = excess and bracket
+                if coverage is not None and not supplemental:
                     coverage[axis] += 1
-                # Bracket corrections exclude the leg to the boundary.
-                # On an ordinary walk, leave the allowed turns free and
-                # penalize each extra reversal from either direction.
+                # The network correction excludes the leg to the boundary.
+                # A panel retry targets only reversals above the allowance.
                 legs = turns[-2:-1] if last_leg else turns[:-1]
-                for i in (turns[limit:] if excess else legs):
-                    if len(rows) >= z.size:
-                        return
+                if excess:
+                    legs = turns[limit:]
+                if len(primary) + len(extra) + len(legs) > z.size:
+                    return
+                terms = extra if supplemental else primary
+                for i in legs:
                     value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, confirmed[i])
                     # One threshold-sized excursion carries the mean
                     # curvature energy of one transverse section.
                     unit = eps*np.sqrt(shape[1-axis])
-                    angles.append(value/unit)
-                    rows.append((row.T if axis else row).ravel()/unit)
-    if rows:
+                    terms.append(((row.T if axis else row).ravel()/unit, value/unit))
+    if primary and (not augment or extra):
+        primary.extend(extra)
+        rows, angles = zip(*primary)
         if coverage is not None:
             coverage /= shape[::-1]
         return np.vstack(rows) @ transform, np.asarray(angles)
