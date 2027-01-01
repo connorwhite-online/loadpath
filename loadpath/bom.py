@@ -81,6 +81,7 @@ class Line:
     optional: bool = False
     choice: str | None = None       # the heading, where the list gives it as one of several ways to build
     fitted: bool = True             # False: the list marks it "do not populate"
+    plug: str | None = None         # the thing off the board that this connector is named for: "battery" of J5, "LIPO 3.7V"
     within: int | None = None       # row of the holder these cells sit in
     apart: str | None = None        # why no room is kept for it and nothing is asked: what it was taken to be, and by what
 
@@ -278,7 +279,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     # takes room of its own
     ("battery", "place", r"batter(?:y|ies)|(?:battery )?cells?|li-?po|li-?ion|lipoly|lithium(?: polymer| ion)?|18650|21700|14500|10440|cr\d{4}|lr44|aaa?|ni-?mh"),
     ("battery-holder", "place", r"(?:batter(?:y|ies)|cell|18650|21700|aaa?|cr\d{4})(?: \w+)? (?:holders?|clips?|box(?:es)?|springs?|sleds?|cases?|trays?)"),
-    ("display", "place", r"displays?|tablets?|(?:smart)?phones?|oleds?|lcds?|tfts?|e-?paper|e-?ink|(?:touch ?)?screens?|touch ?panels?|(?:lcd|oled|display|tft)(?: \w+)? panels?|led matri(?:x|ces)"),
+    ("display", "place", r"displays?|tablets?|(?:smart)?phones?|oleds?|lcds?|tfts?|e-?paper|e-?ink|(?:touch ?)?screens?|touch ?panels?|(?:lcd|oled|display|tft|e-?ink|e-?paper|epd)(?: \w+)? panels?|led matri(?:x|ces)"),
     ("speaker", "place", r"speakers?|loud ?speakers?|buzzers?|exciters?|transducers?|earpiece"),
     ("microphone", "place", r"microphones?|mics?"),
     ("motor", "place", r"motors?|servos?|steppers?|solenoids?|actuators?|fans?|blowers?|pumps?|tactors?|haptics?|lra|erm|gear ?motors?"),
@@ -301,13 +302,13 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("optic", "place", r"light[- ]?(?:pipes?|guides?)"),
     ("filter", "place", r"filters?|mesh(?:es)?|gaskets?|o-?rings?|seals?|grilles?|membranes?"),
     ("foot", "place", r"(?:rubber |foot ?)?feet|foot(?: ?pads?)?|bumpers?|bumpons?"),
-    ("mechanism", "place", r"springs?|bearings?|hinges?|latch(?:es)?|wheels?|gears?|pulleys?|belts?|heat ?sinks?|bins?"),
+    ("mechanism", "place", r"springs?|bearings?|hinges?|latch(?:es)?|wheels?|gears?|pulleys?|belts?|heat ?(?:sinks?|pipes?|spreaders?)|solar (?:panels?|cells?)|bins?"),
     ("pogo", "place", r"pogo ?pins?|charging contacts?|contacts?"),
     ("tag", "place", r"(?:nfc|rfid) tags?"),
     # comes with a board
-    ("passive", "on-board", r"resistors?(?: \w+)?|capacitors?|(?:ceramic|electrolytic|tantalum|decoupling|bypass|smd) caps?|cap ceramic|res|inductors?|ferrites?(?: beads?)?|chokes?|"
+    ("passive", "on-board", r"resistors?(?: \w+)?|capacitors?|caps? (?:cer|alum|tant|film|elect)\w*|xtals?|fixed ind|(?:ceramic|electrolytic|tantalum|decoupling|bypass|smd) caps?|cap ceramic|res|inductors?|ferrites?(?: beads?)?|chokes?|"
                             r"thermistors?|varistors?|crystals?|oscillators?|fuses?|diplexers?|baluns?"),
-    ("semiconductor", "on-board", r"diodes?|schottky|zeners?|tvs|transistors?|mos ?-?fets?|ics?|chips?|regulators?|ldos?|op-?amps?|eeproms?|(?:nand |nor |spi )?flash|s?rams?|"
+    ("semiconductor", "on-board", r"diodes?|trans (?:npn|pnp)|mosfet [np]-?ch\w*|[np]-?mos|schottky|zeners?|tvs|transistors?|mos ?-?fets?|ics?|chips?|regulators?|ldos?|op-?amps?|eeproms?|(?:nand |nor |spi )?flash|s?rams?|"
                                   r"shift registers?|mcus?|pmics?|socs?|logic|load switch(?:es)?|power management|(?:\w+-)*(?:wroom|wrover|mini-1)(?:-\w+)*|optocouplers?"),
     ("led", "on-board", r"leds?|neopixels?|ws2812\w?"),
     ("connector", "on-board", r"connectors?|headers?|(?:pin|female|male)(?: \w+)? headers?|(?:screw )?terminals?(?: blocks?)?|jst(?:[- ]\w+)?|sockets?|receptacles?|conn|test points?"),
@@ -320,11 +321,40 @@ _LOOSE = {"battery", "display", "speaker", "motor", "camera", "key", "magnet", "
 # the usual first letters of a reference, for a row that says nothing else (IEEE 315 and KiCad's own symbols)
 _BY_REF = {"R": "passive", "C": "passive", "L": "passive", "FB": "passive", "Y": "passive", "X": "passive", "F": "passive", "U": "semiconductor", "IC": "semiconductor",
            "Q": "semiconductor", "D": "semiconductor", "LED": "led", "SW": "switch", "S": "switch", "BTN": "button", "J": "connector", "P": "connector", "CN": "connector", "MK": "microphone"}
+# a reference that names a thing with a body of its own, beside the board or on a plug: DISPLAY301, BT1, LS2, MOTOR401
+_BODY_REF = {"BT": "battery", "BAT": "battery", "BATT": "battery", "BATTERY": "battery", "DISP": "display", "DISPLAY": "display", "LCD": "display", "OLED": "display", "TFT": "display", "EPD": "display",
+             "MOTOR": "motor", "MOT": "motor", "LS": "speaker", "SPK": "speaker", "SPEAKER": "speaker", "CAM": "camera", "CAMERA": "camera"}
+_CHIP_REF = re.compile(r"(?:[RCLDQFY]|FB|RN|TP|RT|RV|ZD|TVS|XTAL)\d+[A-Z]?$")       # never a thing with a body of its own, whatever else its row mentions
+_ON_PLUG = re.compile(r"connector|\bconn|jst|terminal|header|socket|pin_?header|wire|\bpads?\b|_pads|fpc|ffc", re.I)
+_ON_BOARD_HOLDER = re.compile(r"holder|retainer|clip|coin|smd|smt|keystone|buzzer", re.I)
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
 _ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
 _CUT = re.compile(r"\s*(?:[,;:(\[+|]|\s-\s|\s/\s|\bwith\b|\bw/|\bfor\b|\bto\b(?!-)|\bfrom\b|\bthat\b|\bwhich\b|\bon\b(?!/)|\bin\b|\binto\b|\bincl\w*\b|\bper\b|\bor\b)\s*", re.I)
 _COST = re.compile(r"^\W*(?:(?:estimated|est\.?|approx\.?|approximate) )?(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
 _CHARGE_BOARD = re.compile(r"\b(modules?|boards?|breakouts?|TP40\d\d|TP5\d{3}|MCP738\d\d|BQ2\d{3}\w*|IP5\d{3})\b", re.I)
+
+
+# a chip part by its value and package, whatever program wrote the name: 10k, 4.7uF/25V, 4k7 0603, C-USC0603, R-EU_0204/7, RESC3216X65N, C_0402_1005Metric, CAP0402, R0805
+_VALUE = re.compile(r"(?<![\w.])(?:\d+(?:[.,]\d+)?\s*(?:(?:[mkKM]\s*)?(?:Ω|\u2126|[oO]hms?|OHMS?)|[kKM]|[pnuµmPNU][FfHh]|[kKM]?[Hh][Zz])|\d+[RkKM]\d*|\d+[pnu]\d*)(?![\w.])")
+_CHIP_SIZE = r"(?:01005|0201|0402|0603|0805|1008|1206|1210|1806|1808|1812|2010|2512)"
+_CHIP_NAME = re.compile(rf"(?<![A-Za-z0-9])(?:(?:[RCL]|CPOL)-(?:EU|USA?)(?![A-Za-z]*[a-z])[\w,./()-]*|(?:[RCL]|FB|RES|CAP|IND|LED|RESC|CAPC|INDC|LEDC|FUSE|FERRITE|DIODE)[-_ ]?{_CHIP_SIZE}(?!\d)[\w(),.-]*"
+                        rf"|(?:RES|CAP|IND|LED|DIO)[A-Z]{{1,3}}\d{{4}}X\d+\w*|(?:RES|CAP|IND)_?\d+(?:[.,]\d+)?[a-zA-Z]+_{_CHIP_SIZE})")
+_VALUE_WORD = re.compile(rf"(?:±|\+/-)?\d+(?:[.,]\d+)?\s*(?:%|V(?:DC)?|m?W|m?A|ppm|pF)|\d+/\d+\s*W|[XY][57][RSUV]|NP0|NPO|C0G|(?:smd|smt|tht|thick film|thin film|metal film|chip|metric|r|c|l)(?![A-Za-z])|{_CHIP_SIZE}(?:_\d{{4}}Metric)?", re.I)
+# a package only a chip comes in; SMA and SIP are left out, they name other things too
+_IC_PACKAGE = re.compile(r"(?<![A-Za-z0-9])(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|HVSSOP|[LTV]?QFP|[VUWT]?QFN|[VUWX]{0,2}[DS]FN|USON|WSON|XSON|LGA|VLGA|[VTU]?F?BGA|WLCSP|CSP|DPAK|SC|TO|DO|DIP|PDIP|DIL|ESOP|HSOP)[-_ ]?\d[\w.-]*(?![A-Za-z0-9])")
+# families that are only ever a bare chip in the form they are ordered in; an MPU6050 or a TP4056 may as well be a little board, so they are not here
+_BARE_CHIP = re.compile(r"(?<![A-Za-z0-9])(?:AT(?:mega|tiny|MEGA|TINY)\d+[A-Z]*-[A-Z]{1,4}\d?|(?:SN)?74(?:HCT?|LVC?|AHCT?|AC|LS|LVC\dG)\d+\w*|CD4\d{3}\w*|1N\d{4}\w*|2N\d{4}\w*|BC\d{3}\w?|IRF\w?\d+\w*|AO34\d\d\w?|"
+                        r"SS[1-5]4|BAT54\w?|L78\w+|LM78\w+|AMS1117\S*|AP2112\S*|ULN200\d\w*|NE555\w?|LM358\w?|USBLC6\S*|SK6812\S*|WS2812\S*)(?![A-Za-z0-9])")
+
+
+def _chip(text):
+    """What makes the words a chip part and nothing else, or None: a value with nothing beside it but its rating and package, or the name a drawing program gives one."""
+    m = _CHIP_NAME.search(text)
+    if m:
+        return m.group(0)
+    v = _VALUE.search(text)
+    rest = _VALUE_WORD.sub(" ", _VALUE.sub(" ", text)) if v else text
+    return v.group(0) if v and not re.search(r"[A-Za-z0-9]", rest) else None
 
 
 def _head(phrase):
@@ -677,17 +707,32 @@ def _sort(line, by=None):
         prefix = re.match(r"[A-Z]+", line.refs[0]).group(0) if line.refs and re.match(r"[A-Z]", line.refs[0]) else ""
         if kind in (None, "connector") and re.search(r"usb|type-c-\d", line.text, re.I) and prefix in ("J", "P", "CN", "X", "USB", ""):
             kind, role = "usb", "on-board"
+        elif (noun is None or where != "its name") and prefix in _BODY_REF and kind != _BODY_REF[prefix]:
+            kind, role, said = _BODY_REF[prefix], "place", f"its reference, {line.refs[0]}"
         elif noun is None and prefix in _BY_REF:
             kind, role = _BY_REF[prefix], "on-board"
         chip = bool(line.refs) and bool(re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0]) or where != "its name" and re.match(r"(?:U|IC|Q|D|R|C|L)\d", line.refs[0]))
-        if kind in _LOOSE and not chip and not re.search(r"connector|socket|holder|jack|header|smd|smt", first("footprint"), re.I):
+        chip = chip or bool(line.refs and _CHIP_REF.match(line.refs[0])) or kind in ("mechanism", "magnet", "key") and where != "its name"     # a contact "spring loaded" is no spring
+        foot = first("footprint")
+        fixed = _ON_PLUG.search(foot) and prefix not in _BODY_REF or _ON_BOARD_HOLDER.search(foot) and not (_ON_PLUG.search(foot) and prefix in _BODY_REF) or re.search(r"jack", foot, re.I)
+        if kind in _LOOSE and not chip and not fixed:
             return _set(line, "place", kind, f"{said}; it plugs into the board that lists it" + (f" as {line.refs[0]}" if line.refs else ""))
         kept = kind if role in ("place", "on-board") else None
+        if kind in ("battery", "display", "speaker", "motor", "camera") and re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0] if line.refs else "") and _ON_PLUG.search(foot):
+            line.plug = kind
         return _set(line, "on-board", kept, f"soldered: the list gives it " + (f"reference {line.refs[0]}" if line.refs else "a footprint"))
     if re.search(r"\b3-?d[- ]?print(ed|s)?\b|\blaser[- ]?cut\b", name, re.I) and role not in ("consumable", "tool", "fastener"):
         return _set(line, "printed", "printed", "its name says it is made for this product")
     if role in ("place", "on-board") and re.match(r"\s*smd\b", body, re.I) or kind in _EITHER and _SOLDERED.search(line.text):
         return _set(line, "on-board", kind, f"{said}, and {_SOLDERED.search(line.text).group(0)!r} says it is soldered")
+    package = _IC_PACKAGE.search(line.text)
+    if package and (role is None or kind in _EITHER or kind == "board" and re.search(r"driver|converter|amplifier|transceiver|controller|receiver|charger", word, re.I)) \
+            and not re.search(r"\b(?:modules?|boards?|break-?outs?|adapters?)\b", line.text, re.I):
+        return _set(line, "on-board", kind if kind in _EITHER else "semiconductor", f"its package, {package.group(0)!r}, is a chip's: it is soldered to a board")
+    if role is None and (chip := next((c for c in (_chip(_plain(w)) for w in [name, *by.get("description", []), *by.get("other", [])]) if c), None)):
+        return _set(line, "on-board", "passive", f"{chip!r} is the value or the package of a chip part")
+    if role is None and _BARE_CHIP.search(line.text):
+        return _set(line, "on-board", "semiconductor", f"{_BARE_CHIP.search(line.text).group(0)!r} is a bare chip")
     if kind in ("connector", None) and re.search(r"\bAWG\b", line.text):
         return _set(line, "cable", "cable", "a wire gauge (AWG)")
     if _ACCESSORY.search(name) and role is None:
