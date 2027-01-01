@@ -6094,6 +6094,57 @@ def test_comb_repair_smooths_only_the_affected_directions():
             np.testing.assert_allclose(g, rhs, rtol=0, atol=1e-13 * abs(rhs).max())
 
 
+def test_comb_repair_integrates_bending_across_quintic_sections():
+    from loadpath import highlight
+
+    # The last Bernstein pole gives u^5 v^5. Its third u derivative
+    # is 60 u^2 v^5. Integrate its square on the unit square.
+    c = np.zeros(36)
+    c[-1] = 1.
+    nodes, weights = highlight._quadrature((6, 6), 6)
+    basis = highlight._TensorBasis((6, 6), (1., 1.), nodes, None)
+    H, _ = highlight._smooth_sections(basis, basis @ c, c, weights, [1., 0.])
+    np.testing.assert_allclose(c @ H @ c / np.sum(weights**2), 60**2 / (5*11), rtol=1e-13)
+
+
+def test_comb_repair_resolves_new_sections_and_keeps_original_descent_check():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, paneltrim
+
+    points, _, _, opts = _comb_repair_scan()
+    metrics, penalty = classa.face_metrics, highlight._bracket_penalty
+    grids = []
+
+    def visible(face, grid=None):
+        m, = metrics(face, grid=grid)
+        if not grids:
+            m["bump"]["deg"] = classa.KINK_DEG
+        grids.append(grid)
+        return [m]
+
+    def additional(*args, augment=False, **kwargs):
+        rows, angles = penalty(*args, **kwargs)
+        if augment:
+            # Simulate agreement on one extra transverse section.
+            kwargs["coverage"][0] += 2 / len(args[2][1])
+            return np.vstack((rows, rows)), np.tile(angles, 2)
+        return rows, angles
+
+    with patch.object(classa, "face_metrics", visible), \
+            patch.object(highlight, "_bracket_penalty", additional), \
+            patch.object(paneltrim, "_regular_trim", wraps=paneltrim._regular_trim) as regular, \
+            patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
+        highlight.fit(points, refine_loss="repair", refine=3, **opts)
+        first, ordinary, extra = solve.call_args_list
+        spans = np.prod(np.subtract(opts["poles"], 5))
+        assert [len(call.args[3].weights) for call in (first, ordinary, extra)] == [9*spans, 9*spans, 36*spans]
+        # Even a passing comb cannot admit a rise on the original rule.
+        regular.return_value = True
+        start = extra.args[0]
+        assert extra.kwargs["screen"](np.zeros_like(start))
+        assert not extra.kwargs["screen"](2*start)
+
+
 def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
     from unittest.mock import patch
     from loadpath import classa, highlight, panelerror

@@ -129,6 +129,8 @@ area of that projection. Checked against tangent cross products on
 a rippled scan and the six reopened Carrera windows.
 Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
+Higher-order quadrature for newly affected sections is checked against
+quintic bending integrals, rippled scans and dense STEP sections.
 Strip widths at excess turns were checked against tangent cross products
 on a tilted graph and on rippled scans and the reopened Carrera windows.
 Shared turn gradients were compared with independent assemblies on
@@ -997,7 +999,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     the finest nested comb. If it succeeds and another step remains,
     try adding reversals revealed by bracketing a confirmation.
     Count these extra walks toward smoothing only where both directions
-    reveal excess turns by bracketing alone. Retain the first retry if
+    reveal excess turns by bracketing alone. If this increases the
+    smoothing share, integrate the retry with six Gauss points per
+    span and require descent on the original rule too.
+    Retain the first retry if
     the second increases the peak angle on the finest nested comb.
     Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
@@ -1424,6 +1429,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             projection = S.Surface(graph, 5, 5)
                             # Both retries start on this same projection.
                             ordinary = {} if remaining > 1 else None
+                            retry_basis, retry_loss, retry_screen = basis, curvature, regular
                             # Preserve the ordinary retry as a fallback. A
                             # bracket can reveal an extra reversal but its
                             # correction may worsen the fine-grid bump.
@@ -1436,10 +1442,29 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                                            ordinary=ordinary)
                                 if penalty is None:
                                     break
+                                if not augment:
+                                    ordinary_coverage = coverage
+                                elif np.any(coverage > ordinary_coverage):
+                                    # Both walks found a missed reversal. Resolve
+                                    # bending across sections too. The pure third
+                                    # derivative is quadratic along the walk but
+                                    # still quintic across it, so its square needs
+                                    # six Gauss points before area weighting.
+                                    sites, weights = _quadrature(poles, 6)
+                                    retry_basis = _TensorBasis(poles, lengths, sites, inv)
+                                    retry_loss = _GraphLoss(None, weights)
+                                    # Keep the original three-point descent test
+                                    # as well as the finer solve's own test.
+                                    initial = curvature(basis @ (Ts[0] @ start @ Ts[1].T).ravel()).ravel()
+                                    initial_energy = initial @ initial
+
+                                    def retry_screen(h):
+                                        return variation(h) < initial_energy and regular(h)
+
                                 remaining -= 1
                                 bound = check
-                                retry = _refine(start, project, basis, curvature, origin, Ts, transform,
-                                                1, None, certify, screen=regular, turn_penalty=(penalty, coverage))
+                                retry = _refine(start, project, retry_basis, retry_loss, origin, Ts, transform,
+                                                1, None, certify, screen=retry_screen, turn_penalty=(penalty, coverage))
                                 if retry is start:
                                     break
                                 face = trial_face(retry)

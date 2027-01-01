@@ -9082,6 +9082,14 @@ correction. If both walks on the same section exceed the allowance
 only with bracketing, count both toward directional smoothing as
 well. Count each walk once regardless of the number of excess legs.
 
+When bracketing increases that share, use six Gauss points per span
+on each axis for this retry. On a biquintic span the third height
+derivative along a walk is quadratic along it but quintic across it.
+Its square has transverse degree ten, which the six-point rule
+integrates exactly before area weighting. The full nonlinear loss
+still needs numerical integration. Require curvature variation to
+decrease under both the original three-point rule and the finer one.
+
 Weight each excess turn by the width of its surface strip at the
 extremum. The angular excursion already includes arc length. Divide
 the area element by the section speed to get the width perpendicular
@@ -9299,6 +9307,28 @@ before and five after in both directions.
 Six fits took 1,171 to 1,169 ms (median of 32 alternating warm pairs
 on one CPU with one BLAS thread, excluding STEP and grading). Only 15
 pairs ran faster, so there was no clear speed gain.
+
+Against `d33ab762`, the finer retry changed only the four-step two-axis
+windshield among 18 Carrera fits. On 257 full-width sections between
+v = 0.5 and 0.75 at 131,073 stations the counts above 1° fell from
+14 forward and 15 reverse to zero in both directions. The peak over
+both directions fell from 1.053° to 0.876°. On 129 cuts at the centres
+of 129 equal intervals in that band at 524,289 stations, the peak fell
+from 1.095° to 0.902°. Independent OpenCascade D2 evaluation at 65,537
+stations on 65 cuts spread over the whole face gave 1.028° to 0.856°.
+Checking the three peak locations from the 129 cuts with OpenCascade
+D2 at 1,048,577 stations gave 1.098° to 0.915° over both directions.
+These are section samples on the reopened face, with no joins.
+
+The largest bump on the 534 square grids fell from 0.761° to 0.733°,
+though the default reading rose from 0.357° to 0.372°. Peak stripe
+variation over 32 lights fell from 17.70 to 17.62 µrad/mm² while RMS
+rose from 3.6974 to 3.6978. Withheld RMS rose from 0.202937 to
+0.202941 mm and the triangle upper bound from 0.499923 to 0.499950 mm.
+Six fits took 792 to 759 ms (median of 40 alternating warm pairs on
+one CPU with one BLAS thread, excluding STEP and grading). The finer
+retry used 1,764 integration sites instead of 441 but needed only one
+triangle check instead of four. Timing varied, with 26 faster pairs.
 
 ## Refining the guarded angular fit
 
@@ -12261,8 +12291,11 @@ fixed-UV zebra scan, measure U from the left and V from the bottom.
 The walk covers the entire underlying surface interval, ignoring trims.
 This diagnostic leaves the grade unchanged and can miss peaks between cuts.
 
-Five forward cuts exceeded 1°, peaking at 1.080° near (0.50009, 0.58984).
-At 65,537 stations only three did. Across six windows, all 2,080 angles
+Before the finer repair, five forward cuts exceeded 1°, peaking at
+1.080° near (0.50009, 0.58984). At 65,537 stations only three did.
+With the finer repair, the same 65 forward cuts at 262,145 stations
+peaked at 0.904° and the reverse cuts at 0.902°.
+Across six windows, all 2,080 angles
 and locations matched the batched grid and bump calculation on `ed0404ca`.
 Streaming the derivatives for 65 full-span windshield U cuts at 262,145
 stations took 3.75 s including scoring, down from 6.05 s with 22 batches
