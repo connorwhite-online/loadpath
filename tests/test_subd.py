@@ -64,11 +64,12 @@ def test_bending_goes_where_there_is_tolerance_to_spare():
         return float(np.sqrt((((L @ L @ V)[cage.V[:, 0] < 0]) ** 2).sum(1).mean()))
     plain, _ = subd.fit_cage(subd.Cage(cage.V.copy(), cage.Q), mesh, level=2, data=data, H=H)
     clean = wave(cage.V)
-    tol = subd.deviation(H, plain.V, mesh, data=check)[0]["p99"] * 1.02
+    left = subd.deviation(H, plain.V, mesh, data=check)[0]["p99"]
+    tol = left * 1.02
     V, weight, dev, rounds = subd._place_bending(plain, H, mesh, 0.0, data, check, tol, 2, lambda V, dx: True)
-    assert dev["p99"] <= tol
+    assert dev["p99"] <= left + 0.01 * tol                                    # no looser than it was given
     even, _ = subd.fit_cage(subd.Cage(plain.V.copy(), cage.Q), mesh, level=2, data=data, H=H, fair=float(np.median(weight)))
-    assert subd.deviation(H, even.V, mesh, data=check)[0]["p99"] > tol       # the same weight everywhere does not hold
+    assert subd.deviation(H, even.V, mesh, data=check)[0]["p99"] > left + 0.01 * tol     # the same weight everywhere is
     print(wave(plain.V), wave(V), clean)
     assert wave(V) - clean < 0.5 * (wave(plain.V) - clean)
 

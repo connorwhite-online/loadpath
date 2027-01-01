@@ -193,7 +193,7 @@ def bending_energy(LL, fair, points):
     return LL.T @ _sp().diags(np.broadcast_to(fair, n) * (points / n)) @ LL
 
 
-def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress=None):
+def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress=None, read=None):
     """The bending weight raised where the surface has tolerance to spare.
 
     One weight for the whole part stops at the tightest rim: the first
@@ -203,34 +203,44 @@ def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress
     `facewiggle` reads and the bicubic's own ripple (`span_ripple`) does not
     explain. So each control point's weight goes by the square of what the
     faces round it have left, a factor of 8 a round at most (the ladder's
-    step), aiming a little under the 99th percentile the ladder left, and
-    lower after a round that came out over it: stiffer places are not paid
-    for by a looser fit. No weight falls below `fair`, the ladder's: what
+    step), aiming a little under the tolerance, as the cage's own density is.
+    Stiffer places are not paid for by a looser fit: a round counts only with
+    the 99th percentile where the ladder left it (to a hundredth of the
+    tolerance) and the worst point no more than a tenth of the tolerance
+    further out, and the aim drops after one that is over. No weight falls below `fair`, the ladder's: what
     misses there is a rim or a gap narrower than the faces, which a softer
     cage does not reach but rings beside (the strip under a speaker's port,
-    its weights down to 4e-5 from 0.032). The last round that held, and
-    that `holds` (no printable hole closed), is kept. Returns (positions,
-    weights, deviation, rounds), or None when no round held."""
+    its weights down to 4e-5 from 0.032).
+
+    A round is one closest-point iteration, so the weights, the closest points
+    and the surface settle together. Six a round, each settled before the
+    weights move again, took six times as long and came out no smoother.
+
+    `read`: the deviation of the cage as it comes, where the caller has it.
+    The last round that held, and that `holds` (no printable hole closed), is
+    kept. Returns (positions, weights, deviation, rounds), or None when no
+    round held."""
     from scipy.spatial import cKDTree
     weight = np.full(cage.n, float(fair) or 4e-3)
-    V, kept, rounds = cage.V.copy(), None, []
+    V, kept, rounds, aim = cage.V.copy(), None, [], 0.9 * tol
     for r in range(PLACED + 1):
         if r:                           # round 0 only reads what the ladder left
-            c2, _ = fit_cage(Cage(V.copy(), cage.Q, sharp=cage.sharp), mesh, level=level, data=data, fair=weight, iterations=6,
-                             H=H, settle=tol / 50)
+            c2, _ = fit_cage(Cage(V.copy(), cage.Q, sharp=cage.sharp), mesh, level=level, data=data, fair=weight, iterations=1,
+                             H=H)
             V = c2.V
-        dx = deviation(H, V, mesh, data=check)
+        dx = read if read and not r else deviation(H, V, mesh, data=check)
         dev, (d1, d2, _) = dx
         if r:
             rounds.append({"bending": [float(f"{w:.3g}") for w in np.percentile(weight, [5, 50, 95])], "p99": dev["p99"],
                            "max": dev["max"]})
             if progress:
                 progress(f"bending by place, round {r}: median {np.median(weight):.2g}, p99 {dev['p99']:.4f} mm")
-            if dev["p99"] <= limit and holds(V, dx):
+            if dev["p99"] <= limit and dev["max"] <= far and holds(V, dx):
                 kept = V.copy(), weight.copy(), dev
+            elif kept:
+                break                   # the next round is stiffer still
         else:
-            limit = min(dev["p99"], tol)
-            aim = 0.9 * limit           # as the cage's own density is aimed under the tolerance
+            limit, far = min(dev["p99"] + 0.01 * tol, tol), dev["max"] + 0.1 * tol
         if dev["p99"] > limit:
             aim *= limit / dev["p99"]
         # the worst miss on each cage face, both ways, then round each control point
@@ -240,7 +250,10 @@ def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress
         np.maximum.at(worst, H.root, np.maximum(d1, near)[H.fine.Q].max(axis=1))
         miss = np.zeros(cage.n)
         np.maximum.at(miss, cage.Q.ravel(), np.repeat(worst, 4))
-        weight = np.clip(weight * np.clip((aim / np.maximum(miss, 1e-12)) ** 2, 1 / 8, 8.0), float(fair), STIFFEST)
+        was = weight
+        weight = np.clip(was * np.clip((aim / np.maximum(miss, 1e-12)) ** 2, 1 / 8, 8.0), float(fair), STIFFEST)
+        if np.mean(np.abs(np.log2(weight / was)) > 1) < 0.01:
+            break                       # the weights are placed: another fit would be this one again
     return None if kept is None else (*kept, rounds)
 
 
@@ -1844,7 +1857,8 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             if dd["max"] <= bound:
                 return 0
             return sum(p.get("printable", False) for p in misses(H, C, mesh, e1, e2, Xf, bound, min_hole)[0])
-        holes0 = open_holes(cage.V, deviation(H, cage.V, mesh, data=check))
+        left = deviation(H, cage.V, mesh, data=check)
+        holes0 = open_holes(cage.V, left)
         while f < STIFFEST:
             c2 = Cage(V0.copy(), cage.Q, sharp=cage.sharp)
             c2, _ = fit_cage(c2, mesh, level=level, data=data, fair=f, iterations=6, H=H, settle=tol / 50)
@@ -1860,11 +1874,11 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             # shrank 1.7 mm at the bending its 99th percentile allowed)
             if open_holes(c2.V, dx) > holes0:
                 break
-            fair, V0, dev = f, c2.V.copy(), d2
+            fair, V0, dev, left = f, c2.V.copy(), d2, dx
             f *= 8
         cage.V = V0
         placed = _place_bending(cage, H, mesh, fair, data, check, tol, level,
-                                lambda C, dx: open_holes(C, dx) <= holes0, progress)
+                                lambda C, dx: open_holes(C, dx) <= holes0, progress, left)
         if placed:
             from scipy.spatial import cKDTree
             cage.V, weight, dev, more = placed
