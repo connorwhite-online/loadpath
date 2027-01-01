@@ -253,7 +253,8 @@ own board (`tests/test_boardadvice.py`): a socket 6.0 mm along its edge
 comes back 6.0; one on another edge is turned to its opening; one set 3 mm
 in comes out the 1.7 its plug lacks; an 8.5 mm header under a low roof
 goes to free board; a lead's socket goes to the cell's side (51 mm of way
-to 23); a screw hole moves 0.5 mm clear of a part in its sleeve.
+to 23); an 11 mm header that alone sets the roof goes to the other face and
+the form comes in 3.2 mm of the 3.3 read; a screw hole moves 0.5 mm clear of a part in its sleeve.
 
 What it cannot know is why a part is where it is: a regulator by its coil,
 an antenna's clear edge no keep-out draws, a sensor away from heat. Say so

@@ -239,7 +239,8 @@ class _Shorter:
             return sh if not by.any() else MeshShape(m.apply_translation(by))
         man = manifold_from_trimesh(m)
         near = man.trim_by_plane((-n).tolist(), -self.at)
-        far = man.trim_by_plane(n.tolist(), self.at + self.length).translate((-self.length * n).tolist())
+        # (a hair of overlap: two faces that only touch leave a film between them, and the inside of the form would read as a wall)
+        far = man.trim_by_plane(n.tolist(), self.at + self.length).translate((-(self.length + 2e-3) * n).tolist())
         return MeshShape(trimesh_from_manifold(near + far))
 
     def openings(self, ops):
@@ -1139,6 +1140,8 @@ def _smaller(sc, base, room, need, out):
     for way, rows in lim.items():
         k = _DIRS[way][0]
         other = pairs[k][1 - pairs[k].index(way)]
+        # (a socket in its opening meets the opening, which goes with the board: the wall beyond it is what the rest meets)
+        rows = [r for r in rows if r[1] is None or not sc.items[r[1]]["opening"]]
         spare = rows[0][0] + lim[other][0][0]
         first = rows[0][1]
         if first is None or not sc.items[first]["movable"]:

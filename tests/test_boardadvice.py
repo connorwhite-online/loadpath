@@ -37,14 +37,15 @@ def _changed(path, ref, by=(0.0, 0.0), turn=0.0, lock=False):
     return str(path)
 
 
-def _brief(tmp, board=BOARD, size=(44.0, 36.0, 16.0), low=None, port=0.0, extra=(), wires=()):
-    """A box round the board, 1.2 mm of skin, its USB-C opening in the -y wall. low: (x0, x1, mm) the roof comes down over that stretch."""
+def _brief(tmp, board=BOARD, size=(44.0, 36.0, 16.0), low=None, port=0.0, lift=0.0, extra=(), wires=()):
+    """A box round the board, 1.2 mm of skin, its USB-C opening in the -y wall. low: (x0, x1, mm) the roof comes down over that stretch.
+    lift: mm the opening stands higher."""
     W, L, H = size
     box = m3d.Manifold.cube(size).translate((-W / 2, -L / 2, -H / 2))
     if low:
         x0, x1, mm = low
         box = box - m3d.Manifold.cube((x1 - x0, L + 2, mm + 1)).translate((x0, -L / 2 - 1, H / 2 - mm))
-    usb = m3d.Manifold.cube((10.4, 2.2, 4.6)).translate((port - 5.2, -L / 2 - 1.0, -3.3))
+    usb = m3d.Manifold.cube((10.4, 2.2, 4.6)).translate((port - 5.2, -L / 2 - 1.0, lift - 3.3))
     return {"name": "box", "exterior": _stl(tmp / "ext.stl", box - usb), "skin": 1.2,
             "openings": [{"id": "usb", "shape": _stl(tmp / "port.stl", usb), "inward": "+y"}],
             "components": [{"id": "board", "kicad": {"file": board, "connectors": {"J1": {"opening": "usb"}}}, "rotate": "none", "margin": 0.3}, *extra],
@@ -93,6 +94,18 @@ def test_a_part_under_a_low_roof_comes_first_with_what_the_form_would_need(tmp_p
     # one that is locked stays, and the case is what is left to change
     r = A.advise(_brief(tmp_path, _changed(tmp_path / "l.kicad_pcb", "J3", lock=True), low=(4.0, 30.0, 3.5)))
     assert not r["suggestions"] and r["notMoved"][0]["fixed"] == "locked in KiCad" and r["case"]
+
+
+def test_one_tall_part_that_sets_the_size_of_the_form(tmp_path):
+    # the header 11 mm tall: it alone is at the roof, the next part 3.3 mm under it, and there is room for it below the board
+    b = _brief(tmp_path, size=(44.0, 36.0, 30.0), lift=4.3)
+    b["components"][0]["kicad"]["heights"] = {"J3": 11.0}
+    r = A.advise(b)
+    f, = r["suggestions"]
+    g = f["gain"]["form"]
+    assert r["fits"] and f["ref"] == "J3" and g["along"] == "+z" and not f["board"]["parts"]
+    assert g["predicted"] == pytest.approx(3.3, abs=0.3) and 0.75 * g["predicted"] < g["measured"] <= g["predicted"] + 0.05
+    assert "bottom face" in f["move"]["over"]
 
 
 def test_a_part_of_a_size_nobody_gave_is_asked_about(tmp_path):
