@@ -259,12 +259,37 @@ def test_a_face_past_the_port_ends_where_it_carries_the_push():
     study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
     port = Box([-4.5, -1, -0.5], [4.5, 3, 3.5])
     face = trimesh.creation.box(bounds=[[4, -8, 0], [5, 0, 3]])
-    o = [{"inward": "-y"}]
-    end = _free_end(face, np.array([1.0, 0, 0]), o, [port], 60.0, 1.0, study)
-    L = end.end - 1.0                                    # past the port's inner edge, y -1 = 1 along -y
+    o = [({"inward": "-y"}, port)]
+    [(way, end)] = _free_end(face, np.array([1.0, 0, 0]), o, 60.0, 1.0, study)
+    assert np.allclose(way, [0, -1, 0])
+    L = end - 1.0                                    # past the port's inner edge, y -1 = 1 along -y
     s = _strengths(_material("PA12"), "SLS")
     assert abs(3 * 60.0 * L / (3.0 * 1.0) - min(s["inPlane"], s["across"]) / 1.5) < 1e-6 and 0 < L < 7
-    assert _free_end(face, np.array([0, -1.0, 0]), o, [port], 60.0, 1.0, study) is None
+    assert _free_end(face, np.array([0, -1.0, 0]), o, 60.0, 1.0, study) == []
+
+
+def test_two_strips_of_a_face_are_not_one_as_high_as_both():
+    """The face over a socket whose middle is its way in: a strip each side, 0.5 mm high and 0.4 through. Its root is the two,
+    not the 9 mm between them (a watch's stood 7.5 mm out of its ring, 0.13 mm thick)."""
+    import trimesh
+
+    from loadpath.shells import _face_strength, _free_end, _short_of
+    study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
+    strips = trimesh.util.concatenate([trimesh.creation.box(bounds=[[x, -8, 0], [x + 0.5, 0, 0.4]]) for x in (-4.5, 4.0)])
+    [(way, end)] = _free_end(strips, np.array([0, 0, 1.0]), [({"inward": "-y"}, Box([-4.5, -1, -0.5], [4.5, 3, 3.5]))], 8.0, 1.0, study)
+    assert abs(end - 1.0 - 2 * (2 * 0.5 * 0.4 ** 2 / 6) * _face_strength(study) / 8.0) < 1e-6
+    left = _short_of(strips, way, end)
+    assert left.is_watertight and left.body_count == 2 and abs(left.bounds[0][1] + end) < 1e-6
+    assert _short_of(strips, way, -1.0) is None
+
+
+def test_what_is_fixed_to_a_part_goes_its_way():
+    from loadpath.shells import _ways_in
+    comps = [{"id": "board"}, {"id": "usb", "installedOn": "board"}, {"id": "cell"}]
+    paths = {"board": {"insertFrom": [{"toward": "+x", "length": 0.3}, "+z"]}, "cell": {"insertFrom": "+z"}}
+    every = _ways_in(paths, comps, {"board": "cover", "usb": "cover", "cell": "base"})
+    assert every["usb"] == every["board"] == paths["board"]["insertFrom"] and every["cell"] == "+z"
+    assert _ways_in(paths, comps, {"board": "cover", "usb": "base", "cell": "base"})["usb"] is None      # held by the other half
 
 
 def test_the_wall_opens_where_the_hole_closes_over_the_socket():

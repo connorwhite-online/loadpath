@@ -746,6 +746,18 @@ def _split_joints(split) -> tuple[str, float]:
     return "none", c
 
 
+def _ways_in(paths, comps, where) -> dict:
+    """{part: its way in}, of what is soldered or screwed to another part that part's: a watch's board goes into the front
+    from the display's side, and its socket, swept the other way, took the front's faces under it."""
+    byid, out = {c["id"]: c for c in comps}, {}
+    for c in comps:
+        root = c
+        while c["id"] not in paths and root.get("installedOn") in byid and where.get(root["installedOn"]) == where.get(c["id"]):
+            root = byid[root["installedOn"]]
+        out[c["id"]] = (paths.get(root["id"]) or {}).get("insertFrom")
+    return out
+
+
 def _capture_for_cut(prep, cut, where, paths, split, joints=None) -> dict:
     """capture.plan for each connector's socket with this cut: the half it
     goes into holds it as its way in allows, the other half closes over it
@@ -3188,6 +3200,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     pad_cases = {"base": [], "cover": []}
     pad_limits = {"base": [], "cover": []}
     cap_report = {}
+    ways = _ways_in(cut.get("paths") or {}, comps, where)
     cap_v = split.get("capture") if isinstance(split.get("capture"), dict) else {}
     for cid, pl in (cut.get("capture") or {}).items():
         from .capture import bearing_pad
@@ -3206,8 +3219,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             """The room of every part swept along its way into this half: what stands there is met on the way in."""
             out = []
             for c_ in comps:
-                way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
-                       ) or C.name(1 if sd == "base" else -1)
+                way = (ways.get(c_["id"]) if where.get(c_["id"]) == sd else None) or C.name(1 if sd == "base" else -1)
                 room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
                 if c_["id"] == cid and gap:
                     # the socket's own faces bear on it: its room only across the way it goes
@@ -3226,6 +3238,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
             if a @ np.asarray(P["out"], float) < -0.5 and _meets(sock, q, a):
                 own_port.append((o, q))
+        # (only that one is kept clear deeper than it is cut: the watch's window, a pad deeper, left its socket's faces
+        # 0.13 mm high)
+        cuts = [q if any(q is q_ for _o, q_ in own_port) else q0 for q, q0 in zip(ports, skin_openings(
+            [q for q in skin.get("openings") or [] if isinstance(q, dict) and q.get("depth") is not None], ext, base_dir))]
         # the hole itself: a seam past its middle leaves it closing in over the socket's widest part on its way
         # (0.18 mm a side on the sensor puck), so the wall gives way there as the faces do
         mine = [(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float), q) for o, q in own_port]
@@ -3235,7 +3251,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             if left is not None:
                 _write_closed(left, os.path.join(cad, f"gate-{cid}-{sd}.stl"), f"{cid}'s way through the wall")
                 gates[sd].append({"shape": {"type": "mesh", "path": f"cad/gate-{cid}-{sd}.stl"}})
-        made, across = [], []
+        made, across, drawn = [], [], []
         for r in pl["loads"]:
             if not r["ok"] or r.get("abuse") or r.get("by") not in ("base", "cover"):
                 continue
@@ -3249,13 +3265,19 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                       if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
                 o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t, others)
-            def face(within):
-                return bearing_pad(sock, d, 0.0, pad_t + past, within=within, avoid=[P["plug"]] + others + ports + clear[sd],  # noqa: B023
-                                   corners=beside)  # noqa: B023
-            m = face(_Within(ext, halves[sd]))
-            end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]), pad_t, study)
-            if end is not None:
-                m = face(_Within(_Within(ext, halves[sd]), end))
+            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]),
+                            avoid=[P["plug"]] + others + cuts + clear[sd], corners=beside)
+            drawn.append((r, sd, d, m))
+        # what stands past the ring ends where its foot carries it, and all of one half's faces with the shortest: one
+        # collar, no strip left standing past the rest
+        ends = {}
+        for r, sd, d, m in drawn:
+            for a, at in _free_end(m, d, own_port, float(r["force"]), pad_t, study):
+                ends.setdefault(sd, {}).setdefault(tuple(a), []).append(at)
+        for r, sd, d, m in drawn:
+            for a, at in ends.get(sd, {}).items():
+                if m is not None and abs(d @ a) < 0.5:
+                    m = _short_of(m, a, min(at))
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")
@@ -3336,7 +3358,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 cid = cid[5:]              # a part's fit room goes the way the part does
             if cid in comp_ids:
                 mine = where.get(cid) == side
-                path = (cut.get("paths") or {}).get(cid, {}).get("insertFrom") if mine else None
+                path = ways.get(cid) if mine else None
                 # the other half's component: this half comes down over it,
                 # so it sweeps out through the cut too
                 k2["insertFrom"] = path if path is not None else through
@@ -3345,7 +3367,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         for c in comps:
             if c["id"] not in ids:
                 mine = where.get(c["id"]) == side
-                path = (cut.get("paths") or {}).get(c["id"], {}).get("insertFrom") if mine else None
+                path = ways.get(c["id"]) if mine else None
                 keep.append({"id": c["id"], "shape": c["spec"], "bore": False, "body": True,
                              "insertFrom": path or C.name(1 if side == "base" else -1)})
         pres += copy.deepcopy(pads[side])
@@ -3875,42 +3897,68 @@ def _through_wall(way, half, ext, ports, thick: float):
     return trimesh_from_manifold(m) if (ext.sdf(P) > -thick + 0.05).any() else None
 
 
-class _Before:
-    """What lies short of `end` along `a`."""
-
-    def __init__(self, a, end):
-        self.a, self.end = a, end
-
-    def sdf(self, X):
-        return X @ self.a - self.end
+def _short_of(mesh, a, end: float):
+    """`mesh` as far as `end` along `a`, cut square; None for nothing left."""
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    m = manifold_from_trimesh(mesh).trim_by_plane(tuple(-np.asarray(a, float)), -float(end))
+    return trimesh_from_manifold(m) if m.volume() > 1e-3 else None
 
 
-def _free_end(face, d, openings, ports, force: float, thick: float, study) -> _Before | None:
-    """Where a socket's face that takes a push `d` across its port has to
-    end: past the ring round the port nothing need stand behind it, so it is a
-    cantilever, `h` high and `thick` thick, with the force spread along it. Its
-    root carries s = 3 F L / (h t^2), so L = h t^2 s / (3 F) at the strength
-    over the goal. On a watch front (20 N, 1.4 x 1 mm, PA12) faces 5 mm long
-    read 0.61 of a goal of 1.5; this gives them 0.7. None for a push along
-    the port, or a face that ends sooner."""
+def _face_strength(study) -> float:
+    """MPa a socket's face may bend at: the lesser of along the layers and across them, over the goal's safety factor."""
     from .joints import _material, _strengths
-    from .spec import _leg_direction
-    if face is None:
-        return None
     mat, pr = study.get("material"), study.get("process")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pr.get("type") if isinstance(pr, dict) else pr)
-    s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
-    for o, q in zip(openings, ports):
+    return min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
+
+
+def _free_end(face, d, openings, force: float, thick: float, study) -> list:
+    """[(way in, where along it)] a socket's face that takes a push `d` across its
+    port has to end, for each of its port's `openings` (opening, cut): past the
+    ring round the port nothing need stand behind it, so it is a cantilever with
+    the force spread along it. Its root carries s = F L / (2 Z), so L = 2 Z s / F
+    at the strength over the goal, Z the bending modulus of what is drawn there
+    (`_modulus`), and no more than of a face `thick` through as high as it
+    reaches. On a watch front (20 N, 1.4 x 1 mm, PA12) faces 5 mm long read 0.61
+    of a goal of 1.5; this gives them 0.7. The face over that socket is two
+    strips 11.7 mm apart: read as one that high, they stood 7.5 mm out, 0.13 mm
+    thick (#203). Empty for a push along the port, or a face that ends sooner."""
+    from .spec import _leg_direction
+    if face is None:
+        return []
+    out, s, V = [], _face_strength(study), np.asarray(face.vertices)
+    for o, q in openings:
         a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
-        if abs(d @ a) > 0.5:
-            continue
-        up = np.cross(a, d)
         root = float(np.max(np.asarray(q.bounds(), float) @ a))
-        h = float(np.ptp(np.asarray(face.vertices) @ up))
-        L = h * thick ** 2 * s / (3.0 * force)
-        if float((np.asarray(face.vertices) @ a).max()) > root + L:
-            return _Before(a, root + L)
-    return None
+        if abs(d @ a) > 0.5 or float((V @ a).max()) <= root:
+            continue
+        Z = min(_modulus(face, a, root + 0.05, d), float(np.ptp(V @ np.cross(a, d))) * thick ** 2 / 6.0)
+        L = 2.0 * Z * s / force
+        if float((V @ a).max()) > root + L:
+            out.append((a, root + L))
+    return out
+
+
+def _modulus(mesh, a, at: float, d) -> float:
+    """The bending modulus (mm^3) of `mesh`'s section across `a` at `at`, pushed along `d`: each piece of it on its own."""
+    cut = mesh.section(plane_origin=at * np.asarray(a, float), plane_normal=a)
+    if cut is None:
+        return 0.0
+    turn = np.eye(4)
+    turn[:3, :3] = np.stack([d, np.cross(a, d), a])
+    turn[2, 3] = -at
+    Z = 0.0
+    for piece in cut.to_2D(to_2D=turn)[0].polygons_full:
+        x0, inertia = piece.centroid.x, 0.0
+        for k, ring in enumerate([piece.exterior, *piece.interiors]):
+            x, y = np.asarray(ring.coords).T
+            x = x - x0
+            # the integral of x^2 over what the outline holds (Green)
+            part = abs(float(((x[:-1] ** 2 + x[:-1] * x[1:] + x[1:] ** 2) * (x[:-1] * y[1:] - x[1:] * y[:-1])).sum())) / 12.0
+            inertia += -part if k else part
+        lo, _, hi, _ = piece.bounds
+        Z += inertia / max(hi - x0, x0 - lo)
+    return Z
 
 
 def _overhang(sock, d, ports, most: float, over=()) -> float:
