@@ -1656,6 +1656,51 @@ def _pieces(shapes):
     return out
 
 
+SEAT_CLEAR = os.environ.get("LOADPATH_SEAT_CLEAR", "1") != "0"
+
+
+def _seat_clearances(study):
+    """Clearances (they cut the designed material, nothing drawn) over the seats a keep-out stands on: a boss's end face under a screw's
+    driver, a hub's face on a servo's horn. Where the keep-out leaves only a ring of the face narrower than a member can be, whatever grows
+    onto that ring is a film with a knife edge on one side and a wandering line on the other; the keep-out is taken out to the boss's own
+    rim instead, as a spot face is, as far as it reaches."""
+    import copy
+
+    from .shapes import Cylinder
+
+    kos = [r for r in study.keep_out]
+    out = []
+    ring = float(study.min_member or 3.0)
+    for reg in study.preserve:
+        if reg.id == "skin":
+            continue
+        for sh in _pieces([reg.shape]):
+            if not isinstance(sh, Cylinder):
+                continue
+            for at, n in ((sh.p0, -sh.axis), (sh.p1, sh.axis)):
+                u = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+                u /= np.linalg.norm(u)
+                t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+                around = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(n, u)
+                rho = sh.r * np.sqrt((np.arange(8) + 0.5) / 8)
+                disk = (rho[:, None, None] * around).reshape(-1, 3)
+                for r in kos:
+                    def over(s, at=at, n=n, sh=sh, r=r, disk=disk, around=around):
+                        rim = r.shape.sdf(at + s * n + sh.r * around)
+                        return (r.shape.sdf(at + s * n + disk) < 0).mean() > 0.5 and rim.max() < ring and rim.max() > 1e-3
+                    if over(-0.25) or not over(0.25):          # (through the face: a bore in a ring, not what stands on a seat)
+                        continue
+                    far = 0.25
+                    while far < 200.0 and over(far + 0.25):
+                        far += 0.25
+                    c = copy.copy(r)
+                    c.id, c.shape, c.bore = f"{r.id}-seat", Cylinder(at, at + (far + 0.25) * n, sh.r), False
+                    c.cuts, c.cuts_declared, c.body, c.wall = False, False, None, None
+                    out.append(c)
+                    break
+    return out
+
+
 def _flat_faces(shape):
     """The flat faces of a preserved shape, as (point, outward normal,
     lateral) with lateral(p) the distance from p's projection to the face
@@ -3008,6 +3053,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     import manifold3d as m3d
 
     o = opts or ReconstructOptions()
+    if SEAT_CLEAR:
+        import copy
+        study = copy.copy(study)
+        study.keep_out = list(study.keep_out) + _seat_clearances(study)
     mesh_block = (getattr(study, "raw", None) or {}).get("mesh") or {}
     if mesh_block:
         # a study's own say over the delivered surface: bigger blends read as grown, not assembled
