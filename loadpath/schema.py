@@ -3713,8 +3713,9 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
                                 "board (connectors and parts with power always are)"},
     "defaultHeight": {**_POS, "description": "mm for a part with no model, field or known package (default 3; "
                                              "each one is listed)"},
-    "leadProtrusion": {"type": "number", "minimum": 0, "description": "mm through-hole leads stand out of the far "
-                                                                      "face (default 1.5)"},
+    "leadProtrusion": {"anyOf": [{"type": "number", "minimum": 0}, {**_REF_MAP}],
+                       "description": "mm through-hole leads stand out of the far face, for all or by reference (default: a header's or "
+                                      "switch's own pins less the board, else 2.5, the most IPC-A-610 lets a trimmed lead stand)"},
     "edgeReach": {"type": "number", "minimum": 0, "description": "mm from the board edge a connector faces out "
                                                                  "over it (default 2)"},
     "copperFill": {"type": "number", "minimum": 0, "maximum": 1,

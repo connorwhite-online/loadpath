@@ -330,6 +330,17 @@ def test_a_height_it_cannot_know_is_asked_for():
     assert not b["heightsWanted"] and p["height"] == 20.2 and np.allclose(np.ptp(p["plan"], axis=0), [22, 20]) and np.allclose(np.mean(p["plan"], axis=0), [5, -2])
 
 
+def test_leads_stand_as_far_as_their_part_leaves_them():
+    pins = lambda d: f'(pad "1" thru_hole circle (at -1 0) (size 1.5 1.5) (drill {d})) (pad "2" thru_hole circle (at 1 0) (size 1.5 1.5) (drill {d}))'
+    parts = [_fp("Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal", "J5", pads=pins(0.75)), _fp("x:TGS5141", "U16", at="8 0", pads=pins(0.8)),
+             _fp("x:MODULE", "U6", at="-8 0", pads=pins(0.3))]                # vias under a module's hot pad are no leads
+    P = _parts(_mini(*parts))
+    z = lambda P, r: P[r]["leads"]["z"][0]
+    assert abs(z(P, "J5") + 1.8) < 1e-6 and z(P, "U16") == -2.5 and "leads" not in P["U6"] and not P["U6"]["throughHole"]
+    P = _parts(kicad.read_board(os.path.join(_DIR, "mini.kicad_pcb"), lead_protrusion={"U16": 4.0}))
+    assert z(P, "U16") == -4.0 and abs(z(P, "J5") + 1.8) < 1e-6 and P["U16"]["leads"]["from"] == "brief"
+
+
 def _smd(num, x, y, w=0.6, h=1.2):
     return f'(pad "{num}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu"))'
 

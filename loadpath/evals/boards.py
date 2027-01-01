@@ -12,6 +12,8 @@ What is measured, per board, in millimetres:
 - **heights**: each STEP body is matched to one footprint by place, side and model name (a KiCad export names a body by its model), and the height the reading gives
   is compared with how far the body stands off its face. SHORT is counted apart from tall: a case closed on a part that stands higher than it was told cannot close.
   `guessed` are those at `defaultHeight`, which the reading asks to be given; a short one it did not ask about is `silent`. A short reading under `TOL` (0.1 mm, half of what the box fits here leave) is not counted.
+- **leads**: how far each body comes out of the far face, against the leads the reading stands there; `uncut` are those the maker's model leaves longer than
+  IPC-A-610 lets a soldered lead stand (2.5 mm), which the builder trims, so they are listed and not counted as short.
 - **plan**: how far the STEP body stands outside the outline the reading stands up for it; an IC's leads reach up to 1 mm past the body its footprint draws,
   so what is counted is over 1 mm.
 - **connectors**: the kind, the way out and the mouth. The kind and the way out are read by hand from the maker's own documents and model (`connectors` below, each with
@@ -261,6 +263,9 @@ def measure(board_id: str) -> dict:
             out = max(0.0, *(q.min(0) - lo[:2]), *(hi[:2] - q.max(0)))
             row.update(read=p["height"], frm=p["heightFrom"], outside=round(float(out), 2))
         row["err"] = round(row["read"] - row["true"], 3)
+        through = float(max((zb - i["lo"][2]) if side == "top" else (i["hi"][2] - zt) for i in own))
+        ld, plated = (p or {}).get("leads"), any("thru" in q["type"] for q in (p or {}).get("pads", []))     # a display's tail through a slot is no lead
+        row["leads"] = {"true": round(max(0.0, through), 2) if plated else 0.0, "read": round(ld["z"][1] - ld["z"][0], 2) if ld else 0.0}
         rows.append(row)
         if p is not None:
             p["_true"] = (lo, hi)
@@ -275,6 +280,11 @@ def measure(board_id: str) -> dict:
                     "silentShort": sum(x["err"] < -TOL and x["frm"] != "assumed" for x in rows), "outside": sum(x.get("outside", 0) > 1.0 for x in rows),
                     "worstOutside": max(x.get("outside", 0) for x in rows), "guessed": len(guess), "guessedShort": sum(x["err"] < -TOL for x in guess),
                     "readButNotFitted": sum(not fit.get(p["ref"], True) for p in b["parts"])}
+
+    ld = [(x["ref"], x["leads"]["true"], x["leads"]["read"]) for x in rows if x["leads"]["true"] > TOL or x["leads"]["read"] > 0]
+    err = [q - min(v, 2.5) for _, v, q in ld]
+    r["leads"] = {"parts": len(ld), "short": [k[0] for k, d in zip(ld, err) if d < -TOL], "worstShort": round(min(0.0, *err, 0.0), 2), "none there": [k for k, v, _ in ld if v <= 0],
+                  "worstTall": round(max(0.0, *err, 0.0), 2), "uncut": {k: v for k, v, _ in ld if v > 2.5}}
 
     # connectors
     from .. import kicad as K
@@ -349,13 +359,13 @@ def picture(r: dict, path: str) -> str:
 
 
 def table(rs: list) -> str:
-    out = ["board        outline  cuts(not read)  holes  thickness(laminate)  heights: n  median  SHORT(worst; silent)  tall>0.5(worst)  guessed(short)  outside plan>1(worst)  dnp read  "
+    out = ["board        outline  cuts(not read)  holes  thickness(laminate)  heights: n  median  SHORT(worst; silent)  tall>0.5(worst)  guessed(short)  outside plan>1(worst)  dnp read  leads: n  SHORT(worst)  tallest over  "
            "| connectors: n  type wrong  out wrong  worst mouth | heat: maker's  named  watts"]
     for r in rs:
         h, c, q = r["heights"], r["connectorSummary"], r["heat"]
         out.append(f"{r['id']:12s} {r['outline']:7.3f}  {len(r['cutouts'])}({len(r['cutsNotRead'])})            {r['holes']['read']}/{r['holes']['maker']}    "
                    f"{r['thickness']['read']:.2f}({r['thickness']['laminate']:.2f})           {h['matched']:4d}  {h['median']:6.2f}  {h['short']:3d}({h['worstShort']:.2f}; {h['silentShort']})      "
-                   f"{h['tall']:3d}({h['worstTall']:.2f})        {h['guessed']:3d}({h['guessedShort']})        {h['outside']:3d}({h['worstOutside']:.2f})        {h['readButNotFitted']:3d}       |            {c['asked']:2d}  "
+                   f"{h['tall']:3d}({h['worstTall']:.2f})        {h['guessed']:3d}({h['guessedShort']})        {h['outside']:3d}({h['worstOutside']:.2f})        {h['readButNotFitted']:3d}         {r['leads']['parts']:3d}     {len(r['leads']['short'])}({r['leads']['worstShort']:.2f})     {r['leads']['worstTall']:.2f}      |            {c['asked']:2d}  "
                    f"{c['typeWrong']:9d}  {c['outWrong']:9d}  {c['worstMouth']!s:>11} |        {len(q['maker']):2d}     {len(q['named']):2d}    {len(q['withWatts']):2d}")
     return "\n".join(out)
 
@@ -381,6 +391,7 @@ def main(argv=None) -> int:
             if x["err"] < -TOL or x["err"] > 0.5 or x.get("carries"):
                 print(f"  {x['ref']:6s} {str(x['footprint']).split(':')[-1][:46]:46s} reads {x['read']:5.2f}, is {x['true']:5.2f} ({x['err']:+.2f}) {x['frm'][:40]}"
                       + (f"; carries {', '.join(x['carries']['what'])} to {x['carries']['to']}" + ("" if x["carriesRead"] else ", not said") if x.get("carries") else ""))
+        print(f"  leads: {r['leads']}")
         for x in r["connectors"]:
             print(f"  {x['ref']:6s} type {x['type'][0]} ({x['type'][1]}), out {x['out'][0]} ({x['out'][1]}) by {x['how']}, mouth off by {x['mouth']}")
         print(f"  heat: asked of the maker's {sorted(r['heat']['maker'])}: missed {r['heat']['missed']}, also named {r['heat']['also']}")

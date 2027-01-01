@@ -44,8 +44,10 @@ What is read, and where each number comes from (every part says, in
   height read off its library name (JEDEC outlines, chip sizes, headers,
   common connectors; `_HEIGHTS` lists them with their sources), else
   `defaultHeight` (3 mm), flagged as assumed. Through-hole leads stand
-  `leadProtrusion` (1.5 mm; IPC-A-610 allows up to 2.5) out of the other
-  face.
+  `leadProtrusion` out of the other face, else what the part's pins leave
+  of their own length (`_PINS`, at least 1.5 mm), else 2.5 mm, the most
+  IPC-A-610 lets a trimmed lead stand. A plated hole under 0.5 mm is a
+  via, not a lead's.
 - **mass**: a footprint's `Mass` field (g), else its body's volume at its
   family's effective density (moulded ICs 2.0 g/cm3, ceramic capacitors
   5.5, resistors 3.5, ...: estimates, flagged so).
@@ -419,6 +421,21 @@ _DENSITY = [("ic", 2.0), ("mlcc", 5.5), ("resistor", 3.5), ("inductor", 4.5), ("
 _DENS = dict(_DENSITY)
 
 
+# how far a part's own pins reach below its seat, mm, for parts whose pins are soldered at the length they come: 2.54 mm header 3.0 (3.08 measured on
+# evals/boards.py's), JST PH and XH 3.4 (3.31 measured), 6 x 3.5 mm tact switch 3.5 (3.42 measured); a USB or HDMI socket's tabs end inside
+# the board (all four measured). Anything else is a lead someone trims: LEAD_MAX.
+_PINS = [(r"(PinHeader|PinSocket)_\d+x\d+_P2\.54mm", 3.0), (r"JST_(PH|XH)_", 3.4), (r"SW_PUSH_1P1T_6x3\.5mm", 3.5), (r"(?i)USB|HDMI|microSD", 0.0)]
+LEAD_MIN, LEAD_MAX, VIA = 1.5, 2.5, 0.5
+
+
+def _lead_length(name: str, t: float) -> tuple:
+    """(mm a through-hole part's leads stand out of the far face of a board t thick, where from)."""
+    for pat, pin in _PINS:
+        if re.search(pat, name.split(":")[-1]):
+            return max(LEAD_MIN, round(pin - t, 2)), "its pins' own length, less the board" if pin else "a socket's tabs"
+    return LEAD_MAX, "the most IPC-A-610 lets a trimmed lead stand"
+
+
 def _family(fp: str, ref: str) -> str:
     n = fp.split(":")[-1]
     lib = fp.split(":")[0] if ":" in fp else ""
@@ -714,14 +731,15 @@ def _model_transform(node):
 # --- the board ---------------------------------------------------------------------
 
 def read_board(path, *, models=None, heights=None, power=None, max_temp=None, masses=None,
-               default_height: float = 3.0, lead_protrusion: float = 1.5, edge_reach: float = 2.0,
+               default_height: float = 3.0, lead_protrusion=None, edge_reach: float = 2.0,
                copper_fill: float = 0.5, connectors=None, use_models: bool = True) -> dict:
     """Read a .kicad_pcb. See the module docstring. heights, power, max_temp,
     masses: {reference: value} (mm, W, C, g) over what the file says, a height
     also as the whole body [x, y, height] on the board, centred on its pads;
     connectors: {reference: {out, type}} to say which way one faces, or that
     a part is a socket of that kind (`_SOCKETS`) where its name does not; models:
-    folders to look for 3D models in.
+    folders to look for 3D models in. lead_protrusion: mm every through-hole
+    lead stands out of the far face, or {reference: mm}; left out, `_lead_length`.
 
     Returns {file, thickness, size [x, y, t], outline [[x, y]], cutouts,
     origin (the KiCad point at the frame's origin), copper, mass (kg, the
@@ -960,7 +978,8 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
             drill = max(nums) if nums else None
         pads.append({"num": str(pd[1]), "type": str(pd[2]), "at": np.array([_f(pat[1]), _f(pat[2])]),
                      "size": np.array([_f(sz[1]), _f(sz[2])]) if sz else np.zeros(2), "drill": drill})
-    tht = any(p["type"] == "thru_hole" for p in pads)
+    lead = [p["type"] == "thru_hole" and (p["drill"] is None or p["drill"] >= VIA) for p in pads]      # a smaller one is a via under a hot pad
+    tht = any(lead)
 
     # a mounting hole: a MountingHole footprint, or a lone big drill on an H ref
     drills = [p for p in pads if p["drill"] and p["type"] in ("thru_hole", "np_thru_hole")]
@@ -1154,11 +1173,13 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
         rec["watts"], rec["wattsFrom"] = round(float(watts), 5), w_from
     if tmax is not None:
         rec["maxTemp"] = tmax
-    if tht and lead_protrusion > 0:
-        P = np.array([p["at"] for p in pads_b if p["type"] == "thru_hole"])
+    told_lead = lead_protrusion.get(ref) if isinstance(lead_protrusion, dict) else lead_protrusion
+    stand, l_from = (float(told_lead), "brief") if told_lead is not None else _lead_length(name, t)
+    if tht and stand > 0:
+        P = np.array([p["at"] for p, k in zip(pads_b, lead) if k])
         rec["leads"] = {"plan": np.round(_hull2(np.vstack([P + d for d in ([-.6, -.6], [.6, -.6], [.6, .6],
                                                                               [-.6, .6])])), 4).tolist(),
-                        "z": [-lead_protrusion, 0.0] if side == "top" else [t, t + lead_protrusion]}
+                        "z": [-stand, 0.0] if side == "top" else [t, t + stand], "from": l_from}
     if fam == "connector":
         rec["connector"] = {"type": told or _connector_type(name, pr.get("Value"))}
     return "part", rec
@@ -1371,7 +1392,7 @@ def load_board(spec, base_dir=None):
     return read_board(f, models=mdirs, heights=o.get("heights"), power=o.get("power"),
                       max_temp=o.get("maxTemp"), masses=o.get("masses"),
                       default_height=float(o.get("defaultHeight", 3.0)),
-                      lead_protrusion=float(o.get("leadProtrusion", 1.5)),
+                      lead_protrusion=o.get("leadProtrusion"),
                       edge_reach=float(o.get("edgeReach", 2.0)), copper_fill=float(o.get("copperFill", 0.5)),
                       connectors=conns, use_models=bool(o.get("useModels", True)))
 
