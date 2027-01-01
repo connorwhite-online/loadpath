@@ -11,7 +11,7 @@ import trimesh
 
 from loadpath.domain import boundary_conditions, build_domain
 from loadpath.fem import HexMesh
-from loadpath.mate import Mated, body_springs, contact_report, contacts, pushes_only
+from loadpath.mate import Mated, body_springs, contact_report, contacts, joint_holds, pushes_only
 from loadpath.onepiece import split_supports
 from loadpath.reconstruct import reconstruct
 from loadpath.simp import SimpOptions, optimize
@@ -247,6 +247,45 @@ def test_an_optimizer_that_holds_loads_still_refuses_a_body():
         study_from_dict(_dict(material=["tpu", "pla"], multiMaterial={"materials": ["tpu", "pla"]}))
 
 
+@pytest.mark.parametrize("load", [{}, {"mateStrength": 0.48}, {"force": [0, 0, 60], "moment": [900, -300, 0]},
+                                  {"force": [0, -20, -60], "moment": [2500, 0, 0]}])
+def test_the_limit_on_a_joint_is_read_as_the_check_reads_it_and_steers_the_right_way(load):
+    st = _study(**load)
+    joint, = build_domain(st).mate_joints
+    # the last layer of cells under the face, solid over a strip of it: what `contacts` reads on that strip
+    assert len(joint.cells) == 20 * 12 and joint.area == pytest.approx(9.0)
+    strip = joint.pts[:, 0] < 12
+    uses = joint.use(np.where(strip, 1.0, 0.0))[0].reshape(2, -1)[:, strip]
+    foot = trimesh.creation.box(bounds=[[-30, -18, 0], [12, 18, 10]])
+    row, = contacts(st, foot, st.material.strength)
+    assert uses.max() * row["safetyFactor"] == pytest.approx(1.0, rel=0.12)       # (cell middles against the edge)
+    # and the slope, on a grey design
+    rng = np.random.default_rng(0)
+    rho, way = rng.uniform(0.3, 1.0, len(joint.cells)), rng.normal(size=len(joint.cells))
+
+    def g(r):
+        return float(np.sum(joint.use(r)[0] ** 3))
+
+    slope = joint.use(rho, lambda u: 3 * u ** 2)[1] @ way
+    assert (g(rho + 1e-5 * way) - g(rho - 1e-5 * way)) / 2e-5 == pytest.approx(slope, rel=1e-4)
+
+
+def test_the_least_mass_part_keeps_the_contact_its_joint_needs():
+    """Minimum mass under a stress limit alone meets the body on fingertips: no stress is read at a contact."""
+    from loadpath.constrained import Limits, optimize_constrained
+
+    st = _study(mateStrength=0.48)
+    d = build_domain(st)
+    met = []
+    for joint in (None, 0.5):
+        o = SimpOptions(volume_fraction=0.3, filter_radius=6.0, max_iterations=45)
+        x = optimize_constrained(d, 0.39, o, Limits(st.material.strength / 3, None, st.material.E, joint=joint)).xphys
+        met.append((x[d.mate_joints[0].cells] > 0.5).sum())
+        used = d.mate_joints[0].use(x[d.mate_joints[0].cells])[0].max()
+        assert (used < 0.6) == (joint is not None)
+    assert met[1] > 3 * met[0]
+
+
 def test_a_strut_beside_the_body_is_not_cut_with_the_contacts_edge():
     """A plate over the body and a post beside it, 8 mm off, that runs on down past the face: the contact's rounded
     edge is not the post's (a robot arm lost the struts that pass its motor)."""
@@ -261,6 +300,16 @@ def test_a_strut_beside_the_body_is_not_cut_with_the_contacts_edge():
     for z in (-9.0, -21.0, -33.0):
         got = mesh.section([0, 0, 1], [0, 0, z])
         assert got is not None and got.to_2D()[0].area > 0.7 * 144, z
+
+
+def test_a_resting_body_fails_on_a_contact_it_would_tip_off():
+    """Pressed down beside all the contact there is, a body that only rests tips; taped there, the tape takes the pull."""
+    for strength, holds in ((None, False), (5.0, True)):
+        st = _study(force=[0, 0, 60], **({} if strength is None else {"mateStrength": strength}))
+        assert joint_holds(st) == (strength is not None)
+        (row,), warn = contact_report(st, _foot(4, 20), 48.0, 2.0)
+        assert (row["safetyFactor"] > 2) == holds and bool(warn) != holds
+        assert contact_report(st, _foot(-15, 15), 48.0, 2.0)[0][0]["safetyFactor"] > 2
 
 
 def test_smoothing_leaves_the_mated_face_flat():

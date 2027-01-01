@@ -34,7 +34,7 @@ import numpy as np
 from .integrity import COUNTED   # outcomes in pieces are counted (report["bodies"]) and failed here
 from .domain import Domain, build_domain, cell_cap
 from .manufacture import report as manufacturing_report
-from .mate import mated_loads
+from .mate import joint_holds, mated_loads
 from .reconstruct import ReconstructOptions, reconstruct
 from .simp import SimpOptions, filter_radius, optimize
 from .spec import Study
@@ -2168,8 +2168,8 @@ _CONSTRAINED_ON_FAIL = os.environ.get("LOADPATH_CONSTRAINED_ON_FAIL", "0") == "1
 
 
 def _constrained_applies(study: Study) -> bool:
-    # Not with a load through a body (mate.py): no limit reads the stress at a contact, so to this method contact is
-    # free, and it held a bike light on two fingertips. The search prices it by stiffness: a small foot tips.
+    # A load through a body (mate.py) needs a safety factor: it is what limits the joint's stress (Limits.joint), and
+    # without that limit contact is free to this method, and it held a bike light on two fingertips.
     goal = study.goal
     return (goal.safety_factor is not None or goal.max_deflection is not None) \
         and study.gravity is None and not _durability_drives(study) and not goal.clearances \
@@ -2177,7 +2177,7 @@ def _constrained_applies(study: Study) -> bool:
         and not any(getattr(c, "impact", None) is not None for c in study.load_cases) \
         and not any(ld.direction for c in study.load_cases for ld in c.loads) \
         and not any(getattr(c, "safety_factor", None) for c in study.load_cases) \
-        and not mated_loads(study)
+        and (goal.safety_factor is not None or not mated_loads(study))
 
 
 def _run_auto(study: Study, on_progress=None, should_stop=None, search=None) -> StudyResult:
@@ -2232,6 +2232,10 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
             else "no passing search part to compare"
         r.choice = choice
         return r
+    if joint_holds(study):
+        choice["reason"] = "a joint holds the body a load comes through: the search's part is kept (mate.py)"
+        r.choice = choice
+        return r
     rep = pick.report
     bound, idle = _deflection_bound(study, rep)
     if idle is not None:
@@ -2245,7 +2249,10 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
     probe = u >= limit
     outer = u >= _AUTO_PROBE_UTILIZATION
     spare = _margin(study, rep)
-    if not failed and u >= _AUTO_PROBE_OUTER and not _strength_to_spare(spare):
+    # A joint to a body a load comes through (mate.py) is no limit of the search's: it pays for contact by stiffness, so
+    # what holds its part back can be the joint while its members look worked evenly. A shelf bracket whose shelf only
+    # rests on it: 32 g from the search, 19.6 g from the method that holds the joint.
+    if not failed and u >= _AUTO_PROBE_OUTER and not _strength_to_spare(spare) and not mated_loads(study):
         choice["reason"] = (f"stress utilization {u:.2f} >= {_AUTO_PROBE_OUTER}: "
                             "the search part is worked evenly")
         r.choice = choice
@@ -2946,7 +2953,8 @@ class _Speculative:
     @staticmethod
     def wanted(study: Study, st: Study) -> bool:
         from . import quick
-        if os.environ.get("LOADPATH_SPECULATE", "1") == "0" or not _constrained_applies(study) or quick.on():
+        if os.environ.get("LOADPATH_SPECULATE", "1") == "0" or not _constrained_applies(study) or joint_holds(study) \
+                or quick.on():
             return False
         cores = os.cpu_count() or 1
         env = os.environ.get("LOADPATH_THREADS")
@@ -3888,7 +3896,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             st_ = [v for kk, v in rec.items() if kk.startswith("stress.")]
             df_ = [v for kk, v in rec.items() if kk.startswith("deflection.")]
             bk_ = [v for kk, v in rec.items() if kk.startswith("buckling.") and np.isfinite(v) and v > 0]
-            return (max(st_) if st_ else None), (max(df_) if df_ else None), (min(bk_) if bk_ else None)
+            jt_ = [v for kk, v in rec.items() if kk.startswith("joint.")]
+            return (max(st_) if st_ else None), (max(df_) if df_ else None), (min(bk_) if bk_ else None), \
+                (max(jt_) if jt_ else None)
 
         def worst_deflection(q):
             return max((c["deflection"] for c in q.report.get("cases") or []), default=None)
@@ -3906,7 +3916,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         try:
             read = readings(optimize_constrained(domain, study.elastic(), opts(src, 1), Limits(
                 1.0, 1.0 if want_defl else None, study.material.E, buckling=1.0 if want_buck else None,
-                bond=bond, contact_band=band, radius=polish_radius)))
+                bond=bond, contact_band=band, radius=polish_radius, joint=1.0 if domain.mate_joints else None)))
         except (RuntimeError, ValueError):
             return
         if not read[0]:
@@ -3932,7 +3942,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             more = repair or (spent < _POLISH_ITERATIONS and stride >= _POLISH_MIN_STRIDE
                               and cur.report["margin"] >= _POLISH_DONE)
             if more:
-                s_read, d_read, b_read = reads[id(cur)]
+                s_read, d_read, b_read, j_read = reads[id(cur)]
                 # (a repair adds material: a drift that let the trim go further is not its own)
                 # A trim aims at half its margin (geometrically) and is checked there: one stride
                 # straight onto the target took the hook's pick from 40.3 to 35.5 g and stopped,
@@ -3943,8 +3953,11 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 bf_cur = cur.report.get("bucklingFactor")
                 # (the optimizer's reading over the check's, times what the check asks)
                 b_lim = b_read * goal.safety_factor / bf_cur if want_buck and b_read and bf_cur else None
+                # (likewise the joints': the optimizer's reading, times the margin the check found)
+                joint_sf = [c["safetyFactor"] for c in cur.report.get("contacts") or []]
+                j_lim = j_read * min(joint_sf) / goal.safety_factor if j_read and joint_sf else None
                 emit({"stage": "optimize", "volumeFraction": cur.volume_fraction, "start": "strength polish",
-                      "limits": {"stress": s_lim, "deflection": d_lim, "buckling": b_lim}})
+                      "limits": {"stress": s_lim, "deflection": d_lim, "buckling": b_lim, "joint": j_lim}})
 
                 def on_iter(rec, xp, vf=cur.volume_fraction):
                     emit({"stage": "optimize", "volumeFraction": vf, **rec}, xp)
@@ -3952,7 +3965,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 try:
                     res = optimize_constrained(domain, study.elastic(), opts(cur, stride), Limits(
                         s_lim, d_lim, study.material.E, buckling=b_lim, bond=bond, contact_band=band,
-                        radius=polish_radius),
+                        radius=polish_radius, joint=j_lim),
                         on_iter=on_iter, should_stop=should_stop)
                     q = attempt(res.volume_fraction, None, None, made=(res.x, res.xphys, {
                         "iterations": res.iterations, "converged": res.converged, "seconds": res.seconds,
@@ -4142,6 +4155,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         bks = [v for kk, v in last.items() if kk.startswith("buckling.")]
         if bks:
             opt["bucklingFactor"] = float(min(bks))   # the optimizer's own reading, eroded grey design
+        js = [v for kk, v in last.items() if kk.startswith("joint.")]
+        if js:
+            opt["jointUse"] = float(max(js))
         o = Outcome(res.volume_fraction, mesh, report, opt, rinfo)
         o.grid = grid
         o.xphys = res.xphys
@@ -4211,6 +4227,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         # design to the next.
         sf_b = goal.safety_factor if (goal.buckling and goal.safety_factor and _BUCKLING_IN_OPTIMIZER) else None
         kb = _BUCKLING_START
+        # the same for the joints to the bodies loads come through (Limits.joint), read on the design's own cells
+        sf_j, kj = (goal.safety_factor if domain.mate_joints else None), 1.0
         fails = []
         t, t_pass, t_fail, x_pass = 1.0, None, None, None
         x_near = None   # a near miss's design (_NEAR_MISS), the next run's start while none has passed
@@ -4240,7 +4258,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                             if optimizer_radius(study, domain) and os.environ.get("LOADPATH_BOND_CONSTRAINED") != "0"
                             else None,
                             contact_band=contact_band(study, domain) if optimizer_radius(study, domain) else None,
-                            radius=optimizer_radius(study, domain))
+                            radius=optimizer_radius(study, domain),
+                            joint=t * kj / sf_j if sf_j else None)
             try:
                 # (the carried part was made at this limit scale: passing, it steers t like any run)
                 o = carried_part(method="constrained") if at is not None else None
@@ -4288,7 +4307,13 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 lo = o.optimizer.get("bucklingFactor")
                 if lo is not None and np.isfinite(lo) and lo > 0:
                     kb = float(np.clip(lo / r["bucklingFactor"], 0.5 * kb, 2.0 * kb))
-            ratio = min(v for v in (rs, rd, rb) if v is not None)
+            rj = None
+            if sf_j and r.get("contacts"):
+                rj = min(c["safetyFactor"] for c in r["contacts"]) / sf_j
+                used = o.optimizer.get("jointUse")
+                if used and rj > 0:
+                    kj = float(np.clip(used * rj * sf_j, 0.5 * kj, 2.0 * kj))
+            ratio = min(v for v in (rs, rd, rb, rj) if v is not None)
             if o.optimizer.get("carried") and (not o.passes or heavier(o)):
                 continue    # weak where the edit cut it, or with idle material: no word on the limit scale
             # (what goal.method auto weighs against the search's part: _out_of_reach)

@@ -115,6 +115,8 @@ class Domain:
     wall_void: np.ndarray | None = None
     # the part of `springs` that is the stiff bodies loads come through (mate.body_springs), or None
     mate_springs: object = None
+    # what those bodies' joints take, for the optimizer that holds limits (mate.Joint)
+    mate_joints: list = field(default_factory=list)
     # the pins' own springs, the part of `springs` that holds the part (the
     # rest is a thin wall's or a bought member's stiffness), or None
     pin_springs: object = None
@@ -2193,6 +2195,10 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         dom.wall_void = wall_void & ~dom.preserve
     if bc.mated:
         import scipy.sparse as sp
+
+        from .mate import joints
+
+        dom.mate_joints = joints(study, mesh.elem_centers(), pitch)
 
         k = body_springs(mesh, bc.mated)
         if k is not None:
