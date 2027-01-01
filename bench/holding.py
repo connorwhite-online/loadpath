@@ -18,8 +18,8 @@ same code from the same CAD (`loadpath.interior`'s columns and limits), per comp
   an engineer keeps off: glass, a pouch cell's sealed edge, a board's chips, a cone, a shaft.
 
 A zone is read off the shape: a board's plate is its two largest parallel faces under 2.1 mm apart, its bare rim 1.5 mm of
-them (`mounts.BEAR`). A merged board mesh does not say which body is a chip and which a connector, so everything off the plate
-is `parts`. Which zones are to be kept off is a choice, with its reason in KEEP_OFF.
+them (`mounts.BEAR`). A merged board mesh does not say which body is a chip and which a connector: what faces away from the plate
+on any of them is `tops`, the rest of them `parts` (a stop beside a header strip is what makers do too). Which zones are to be kept off is a choice, with its reason in KEEP_OFF.
 """
 import argparse
 import json
@@ -37,7 +37,7 @@ from loadpath import interior, mounts  # noqa: E402
 REACH = 6.0            # mm round a part within which plastic inside the wall is put down to it
 FACES = ("-x", "+x", "-y", "+y", "-z", "+z")
 KEEP_OFF = {           # {kind: {zone: why}}
-    "board": {"parts": "solder joints carry what is pressed on a chip"},
+    "board": {"tops": "solder joints carry what is pressed on a chip"},
     "battery": {"edge": "a pouch's sealed edge and tabs; a hard corner there starts a short", "face": "it swells against a hard face"},
     "display": {"glass": "glass takes no point load", "back": "the panel behind the glass"},
     "motor": {"shaft": "it turns"},
@@ -97,13 +97,10 @@ def read_plan(enc: str):
     """(reading, {component: plan record}, feature rows, {component: mm^3 drawn for it})."""
     import trimesh
     bodies = plan_bodies(enc)
-    with tempfile.TemporaryDirectory() as d:
-        paths = {}
-        for k, m in bodies.items():
-            paths[k] = os.path.join(d, k + ".stl")
-            m.export(paths[k])
-        p = interior.product_from_enclosure(enc, parts=paths)
-        r = interior._Reading(p, enc)
+    p = interior.product_from_enclosure(enc, parts={k: k for k in bodies})
+    for x in p["parts"]:                              # (as made: one that goes through an STL comes back with edges that no longer close)
+        x["shape"] = bodies[x["id"]]
+    r = interior._Reading(p, enc)
     with open(os.path.join(enc, "enclosure.json")) as fh:
         e = json.load(fh)
     h = e.get("holding") or (e.get("split") or {}).get("holding") or {}
@@ -154,7 +151,7 @@ def zones(kind: str, cid: str, mesh, P, N) -> np.ndarray:
         deep = shapely.contains_xy(shapely.Polygon(whole.exterior).buffer(-mounts.BEAR), P[:, i], P[:, j])
         on = (P[:, k] > a - 0.02) & (P[:, k] < b + 0.02)
         flat = on & (np.abs(N[:, k]) > 0.9)
-        out[:] = "parts"
+        out[:] = np.where(np.abs(N[:, k]) > 0.7, "tops", "parts")
         out[on] = "edge"
         out[flat] = np.where(deep[flat], "middle", "rim")
     elif kind == "battery":
