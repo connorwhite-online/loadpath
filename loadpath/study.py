@@ -1264,7 +1264,8 @@ def _meminfo_available() -> float | None:
 
 # what a tet confirm holds beside a search's own grids: fTetWild in its child
 # process and the P2 solve, on parts small enough for pitch starts (the hook:
-# 80k tets, under 0.6 GB each)
+# 80k tets, under 0.6 GB each). A larger one (the finer elements of
+# crosscheck.settle) takes turns with the others: crosscheck.SMALL_BYTES.
 _SEARCH_TET_BYTES = 1.0e9
 
 
@@ -1431,6 +1432,9 @@ def _share_cores(workers: int):
         yield
         return
     saved = {k: os.environ.get(k) for k in ("LOADPATH_THREADS", "LOADPATH_TET_PREFETCH")}
+    from .crosscheck import share_turns
+
+    share_turns()
     have = int(saved["LOADPATH_THREADS"] or (os.cpu_count() or 1))
     os.environ["LOADPATH_THREADS"] = str(max(1, have // workers))
     os.environ["LOADPATH_TET_PREFETCH"] = "0"
@@ -1455,6 +1459,9 @@ def _parallel(studies: list, on_progress, should_stop) -> list:
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
 
+    from .reconstruct import _release_memory
+
+    _release_memory()       # (the block's check left 1.1 GB in this process's allocator, idle while the searches ran)
     results = [None] * len(studies)
     with _share_cores(workers), ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
         futs = {ex.submit(_solve_alone, s, _deadline(should_stop)): i for i, s in enumerate(studies)}
@@ -3091,7 +3098,9 @@ class _TetPrefetch:
         self.on = os.environ.get("LOADPATH_TET_PREFETCH", "1") != "0" and cores >= 2
         if self.on:
             from . import direct
+            from .crosscheck import share_turns
 
+            share_turns()
             direct._SPECULATIVE.append(self.give_way)
 
     def give_way(self) -> bool:

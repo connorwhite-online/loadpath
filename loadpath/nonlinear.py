@@ -500,7 +500,12 @@ def on_mkl_thread(fn, *args):
         fut = m[0].submit(fn, *args)
     except RuntimeError:     # the interpreter is shutting down: its pools are closed
         return fn(*args)
-    return fut.result()
+    try:
+        return fut.result()
+    finally:
+        # an exception's traceback holds this frame, and this frame the future that holds the exception: the matrix of
+        # a factor that did not fit stayed until the next full collection (1.5 GB through a shelf bracket's tet check)
+        del fut, args
 
 
 _NO_PERM = np.zeros(0, np.int32)     # (pypardiso's own: PARDISO orders)
@@ -608,12 +613,16 @@ class _Pardiso:
     # in the analysis of a factor allowed 1.5 GB, and the run was killed).
     FILL_FLOOR = 5.0
 
+    @classmethod
+    def least_bytes(cls, k, single=False) -> float:
+        """The least a factor of `k` holds (FILL_FLOOR times its upper triangle)."""
+        return cls.FILL_FLOOR * 0.5 * (k.nnz + k.shape[0]) * (4.0 if single else 8.0)
+
     def _factor(self, k, symmetric, budget=None):
         import pypardiso
 
         if budget is not None:
-            upper = 0.5 * (k.nnz + k.shape[0])
-            floor = self.FILL_FLOOR * upper * (4.0 if self._single else 8.0)
+            floor = self.least_bytes(k, self._single)
             if floor > budget:
                 raise MemoryError(f"a factorization of these {k.shape[0]} dofs would hold over "
                                   f"{floor / 1e9:.1f} GB ({budget / 1e9:.1f} GB allowed)")
