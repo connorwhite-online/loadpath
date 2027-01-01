@@ -265,13 +265,16 @@ def write(name: str, out: str, as_built: bool = False, build=None) -> str:
         json.dump(product, fh, indent=1)
     if as_built:
         at = {c["id"]: c["shape"] for c in product["components"]}
+        ways = {o["id"]: o["inward"] for o in brief["openings"]}
+        lined = {c["id"]: c["alignTo"]["opening"] for c in brief["components"] if c.get("alignTo")}
         for c in brief["components"]:
             for k in ("rotate", "alignTo", "against", "near", "size", "recess"):
                 c.pop(k, None)
             c.update(place="given", shape=os.path.normpath(os.path.join("original", at[c["id"]])) if c["id"] in at else c["shape"])
         plug = brief["loads"].get("connector")
-        if plug:
-            plug["out"] = {"+": "-", "-": "+"}[brief["openings"][0]["inward"][0]] + brief["openings"][0]["inward"][1]
+        if plug:                                             # out of the opening its socket is lined up with
+            way = ways[lined[plug["component"]]]
+            plug["out"] = {"+": "-", "-": "+"}[way[0]] + way[1]
     path = os.path.join(out, name + ".brief.json")
     with open(path, "w") as fh:
         json.dump(brief, fh, indent=1)

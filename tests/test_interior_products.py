@@ -57,3 +57,14 @@ def test_a_hole_boxed_in_the_brief_but_rounded_by_the_maker_is_told(tmp_path):
         return I.outside_kept(out)["slot"]
     assert off(boxed)["opened"] > I.HOLE_OFF                    # four corners, 0.86 mm^2 each, on both faces
     assert max(off(traced).values()) < 0.2
+
+
+def test_an_as_built_plug_comes_out_of_the_opening_its_socket_is_lined_up_with(tmp_path):
+    import json
+    cube = I.box([0, 0, 0], [20, 20, 10])
+    brief = {"exterior": "exterior.stl", "loads": {"connector": {"component": "usbc"}},
+             "openings": [{"id": "window", "shape": "window.stl", "inward": "-z"}, {"id": "port", "shape": "port.stl", "inward": "+x"}],
+             "components": [{"id": "usbc", "shape": "usbc.stl", "alignTo": {"opening": "port", "face": "-x"}}]}
+    meshes = {"exterior": cube, "window": I.box([5, 5, 8], [9, 9, 11]), "port": I.box([-1, 5, 4], [2, 9, 6]), "usbc": I.box([2, 5, 4], [6, 9, 6])}
+    got = json.load(open(I.write("cube", str(tmp_path), as_built=True, build=lambda: (brief, meshes, {"cube": cube}, {"components": [], "parts": []}))))
+    assert got["loads"]["connector"]["out"] == "-x" and "alignTo" not in got["components"][0]
