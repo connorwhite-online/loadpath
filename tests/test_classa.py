@@ -7369,6 +7369,25 @@ def test_bump_form_blocks_keep_boundary_peaks_and_both_slope_signs():
                 assert not C._form_dominates(peak, s, C._curvature_blocks(peak), *args)
 
 
+def test_bump_form_uses_interior_stations_when_endpoint_curvatures_match():
+    # At both ends the trend is zero. Its value at the middle station
+    # proves a range of one, even when the flanking samples are uneven.
+    n = 2 * C._FORM_MIN_SPAN
+    s = np.linspace(0., 1., n + 1)
+    lobes = n//8, n//2, 3*n//4
+    for sign in (1., -1.):
+        k = sign * 4*s*(1-s)
+        args = 0, n, 1., sign*4, -sign*4
+        blocks = C._curvature_blocks(k)
+        assert not C._form_dominates(k, s, blocks, *args)
+        assert C._form_dominates(k, s, blocks, *args, lobes)
+        assert C._bump_is_form(k, s, *args)
+        # The added range now ties the form. Keep the window.
+        k[n//2] += sign
+        assert not C._form_dominates(k, s, C._curvature_blocks(k), *args, lobes)
+        assert not C._bump_is_form(k, s, *args)
+
+
 def test_long_bump_beats_cutoff_by_one_float_on_a_sloping_form():
     # The outer window spans 4096 unit intervals. After removing the
     # linear form the three impulses cancel in both turn and offset,

@@ -12383,6 +12383,32 @@ and confirmed each rejection. The peak stayed at 1.028° near
 U = 0.50009, V = 0.59375. All 132 grading reports across the six
 windows and three fit energies matched apart from elapsed time.
 
+#### Catching a turn in the form
+
+The cubic can start and end at the same curvature and still turn
+sharply between them. Include its values at the centre and both
+flanking extrema of the measured bump in the lower bound. All three
+are stations the final comparison visits. Use its exact evaluation
+order so their range cannot exceed the full sampled range, even on
+uneven sections. The block bound on added curvature stays the same.
+
+On the reopened two-axis Carrera windshield, walk 17 U sections at
+equally spaced V values from 0.5 to 0.75 in both directions. At
+65,537, 131,073 and 262,145 stations per section, 2,929 windows
+reached this comparison. On those same windows the endpoints alone
+ruled out 1,025 and the five samples ruled out 2,656. A separate
+station walk confirmed every rejection. The exhaustive search gave
+the same score and first winning station on all 102 walks.
+
+Against `4f44d420`, the complete 65,537-station check of those 17
+sections took 444 → 227 ms including derivatives. Loading both modules
+separately and reversing the starting order gave 650 → 323 ms. Each
+time is a median over 16 warm pairs on one logical CPU. Over the full
+windshield, 65 U sections took 2.52 → 0.88 s and 2.87 → 1.10 s in
+12 pairs per run. The corresponding V sections were slightly slower
+at 629 → 644 ms and 716 → 731 ms. Short windows below the
+2,048-interval cutoff skip this comparison.
+
 #### Choosing when to compare curvature ranges
 
 Overlapping windows often fail the same test. When the cubic form's

@@ -171,8 +171,9 @@ search on uneven and closed sections, near ties and dense sections
 of the reopened Carrera windshield.
 Paired residual extrema are checked against a serial scan on uneven
 windows and against the original bump search on six reopened Carrera faces.
-Block bounds for the form comparison are checked against station values
-on uneven sections and the dense reopened Carrera windshield.
+Block bounds for the form comparison, including the cubic sampled at
+the three lobe stations, are checked against full station walks on
+uneven sections and the dense reopened Carrera windshield.
 Early bump rejection during polish is checked against full adaptive
 reports on near-edge lobes and the guarded Carrera windshield trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6969,10 +6970,26 @@ def _curvature_blocks(k):
     return out
 
 
+@njit(cache=True, inline="always")
+def _form_at(k, s, a, b, w, da, db, i):
+    """Evaluate the Hermite trend in the station test's operation order."""
+    t = (s[i] - s[a]) / w
+    t2, t3 = t*t, t*t*t
+    return k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+
+
 @njit(cache=True)
-def _form_dominates(k, s, blocks, a, b, w, da, db):
-    """Prove the form's endpoint change exceeds the entire added curvature range."""
-    change = abs(k[b] - k[a])
+def _form_dominates(k, s, blocks, a, b, w, da, db, lobes=None):
+    """Prove a sampled form range exceeds the entire added curvature range."""
+    # A cubic can turn back to the same curvature at both ends. The
+    # centre and its flanking extrema are actual stations of the final
+    # comparison, so including them still gives a lower bound.
+    lower, upper = min(k[a], k[b]), max(k[a], k[b])
+    if lobes is not None:
+        for i in lobes:
+            form = _form_at(k, s, a, b, w, da, db, i)
+            lower, upper = min(lower, form), max(upper, form)
+    change = upper - lower
     if change == 0.:
         return False
     low = high = 0.
@@ -7006,9 +7023,7 @@ def _bump_is_form(k, s, a, b, w, da, db):
     form_low = form_high = k[a]
     add_low = add_high = 0.0
     for i in range(a + 1, b + 1):
-        t = (s[i] - s[a]) / w
-        t2, t3 = t*t, t*t*t
-        form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+        form = _form_at(k, s, a, b, w, da, db, i)
         form_low, form_high = min(form_low, form), max(form_high, form)
         add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
     return form_high - form_low > add_high - add_low
@@ -7205,7 +7220,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     if b - a >= _FORM_MIN_SPAN and np.isfinite(turn[-1]):
                         if blocks is None:
                             blocks = _curvature_blocks(k)
-                        if _form_dominates(k, s, blocks, a, b, w, da, db):
+                        if _form_dominates(k, s, blocks, a, b, w, da, db, (left, mid, right)):
                             continue
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
