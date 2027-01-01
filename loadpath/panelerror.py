@@ -90,6 +90,8 @@ a quartic in both orientations, a quintic at a dyadic crossing and a
 reopened Carrera panel.
 Refining normal bounds during large area searches was checked on
 trimmed quintic strips and the reopened Carrera contours.
+Area bounds at rounded angular limits were checked on affine normals,
+shallow cubic slopes and reversed quintic facets through their crossings.
 """
 import numpy as np
 from numba import config, njit
@@ -1412,12 +1414,24 @@ def _area_edges(cells, rows, q):
     return (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
 
 
-def _area_candidates(entries, vertices, faces, curvature, limit_deg):
-    """Resolve constant fields directly and return the entries needing clipping."""
+def _area_candidates(entries, vertices, faces, curvature, source, limit_deg):
+    """Resolve constant angles directly and return the entries needing clipping."""
+    from .stripefield import _integers
+
     if not entries:
         return entries
     idx = [entry["triangle"] for entry in entries]
-    fixed = _constant_normals(vertices[faces[idx], 2:], curvature[idx])
+    n = vertices[faces[idx], 2:]
+    fixed = _constant_normals(n, curvature[idx])
+    # An affine normal may turn in the plane perpendicular to the
+    # source or change length along a single ray. Check the stored
+    # vectors exactly: a rounded cross product can hide a small turn.
+    for i in np.flatnonzero(~fixed & ~curvature[idx].any(axis=1)):
+        corners = _integers(n[i].ravel()).reshape(3, 3)
+        axis = abs(corners[0]).argmax()
+        scale = corners[:, axis]
+        same_ray = (scale*scale[0] > 0).all() and (corners*scale[0] == scale[:, None]*corners[0]).all()
+        fixed[i] = same_ray or not (corners @ _integers(source[idx[i]])).any()
     if not fixed.any():
         return entries
     # Reuse the strict degree comparison. On a constant field a rounding
@@ -1531,8 +1545,15 @@ def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, ro
         lo[r[keep]], hi[r[keep]] = lower[keep], upper[keep]
 
 
+def _area_margin(dot, transverse, ids, angle_error):
+    """Sine is 1-Lipschitz. Scale angular error by the normal length."""
+    if angle_error is None:
+        return None
+    return angle_error[ids, None] * np.hypot(transverse, dot)
+
+
 def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, lo, hi, capacity, ratio, *,
-                          angle_error=0.):
+                          angle_error=None):
     """Stream one split and a final cut without queuing an oversized generation.
 
     Use actual spline normals at the three edge midpoints. If the four
@@ -1555,9 +1576,7 @@ def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, l
         child_ids = np.repeat(owners, 4)
         dot, t, projection, q = _normal_terms(children, source, curvature, transverse=True, ids=child_ids)
         hull = _area_field(dot, t, limit)
-        # The signed field scales the sine of the angle difference by
-        # the normal length. Sine is 1-Lipschitz in radians.
-        error = angle_error*np.hypot(t, dot) if angle_error else None
+        error = _area_margin(dot, t, child_ids, angle_error)
         a, b = _area_fractions(hull, t, projection, q, cosine, (children, child_ids, curvature), error)
         count = len(samples)
 
@@ -1612,9 +1631,9 @@ def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, l
     return samples
 
 
-def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=None):
+def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=None, angle_error=None):
     """Enclose the fraction above the angular limit on each source triangle."""
-    args = cells, source, curvature, normals, limit, precision, panel
+    args = cells, source, curvature, normals, limit, precision, panel, angle_error
     lo, hi, samples = _area_pass(*args, refine=panel is not None)
     if lo is None:
         # Tighter bounds can change the split order and the allocation of
@@ -1624,7 +1643,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
     return lo, hi, samples
 
 
-def _area_pass(cells, source, curvature, normals, limit, precision, panel, *, refine):
+def _area_pass(cells, source, curvature, normals, limit, precision, panel, angle_error, *, refine):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     roots = cells
@@ -1636,11 +1655,6 @@ def _area_pass(cells, source, curvature, normals, limit, precision, panel, *, re
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
-
-    # Localized bounds can shrink a cut through sampled corners to
-    # roundoff. Allow an ulp for the converted limit and one for atan2
-    # over [0, pi] in all cuts using a tighter curvature bound.
-    angle_error = np.spacing(limit) + np.spacing(np.pi)
 
     def sample_oversized(cells, ids, oversized, weight, lo, hi):
         gap = weight * np.bincount(ids, hi-lo, minlength=count)
@@ -1657,7 +1671,7 @@ def _area_pass(cells, source, curvature, normals, limit, precision, panel, *, re
         initial = lo[active], hi[active]
         probes = _sample_area_quarters(
             cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio,
-            angle_error=angle_error if curvature is not original else 0.)
+            angle_error=angle_error)
         if panel is None or weight * np.bincount(ids, hi-lo, minlength=count)[retry].max() <= precision:
             return probes
 
@@ -1694,7 +1708,7 @@ def _area_pass(cells, source, curvature, normals, limit, precision, panel, *, re
             # projection axis and error bounds depend on the new cell.
             n = len(cells)//2
             hull[:n, 1] = hull[n:, 0] = _area_field(dot[:n, 1], transverse[:n, 1], limit)
-        margin = angle_error*np.hypot(transverse, dot) if curvature is not original else None
+        margin = _area_margin(dot, transverse, ids, angle_error)
         lo, hi = _area_fractions(hull, transverse, projection, q, cosine, (cells, ids, curvature), margin)
 
         # Every bisection halves source area. Refine only cells that
@@ -1861,6 +1875,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     precision = np.radians(precision_deg)
     for depth in range(np.finfo(float).nmant):
         angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids], best, limit)
+        if depth == 0 and area_precision is not None:
+            facet_upper = upper
         i, j = np.unravel_index(angles.argmax(), angles.shape)
         if angles[i, j] > best:
             best, owner, witness = angles[i, j], ids[i], cells[i, j, :2].copy()
@@ -1877,16 +1893,22 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
                               unresolved=[unresolved[k] for k in sorted(unresolved)])
             if area_precision is not None:
                 entries = _area_candidates(result["overLimit"] + result["unresolved"],
-                                           vertices, faces, curvature, limit_deg)
+                                           vertices, faces, curvature, source, limit_deg)
                 result["areaSamples"] = 0
                 if entries:
                     idx = [entry["triangle"] for entry in entries]
                     # Localize off-trim curvature on quarter spans. Area
                     # refinement follows the entire threshold contour.
                     local = _normal_second_bounds(ev, uv, faces[idx], finer=True)
+                    # Even the first cut can pass through a sampled corner.
+                    # Allow one ulp each for the limit conversion and atan2.
+                    # Keep the tighter of the facet and panel bounds so a
+                    # reversed neighbor cannot swamp a shallow crossing.
+                    peak = np.minimum(facet_upper[idx], max(best, retired))
+                    error = np.spacing(limit) + np.spacing(np.nextafter(peak, np.inf))
                     lo, hi, result["areaSamples"] = _normal_area(
                         vertices[faces[idx]], source[idx], np.minimum(local, curvature[idx]),
-                        normals, limit, area_precision, panel=ev)
+                        normals, limit, area_precision, panel=ev, angle_error=error)
                     for entry, a, b in zip(entries, lo, hi):
                         entry.update(lowerFraction=float(a), upperFraction=float(b))
             return result

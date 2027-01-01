@@ -1957,6 +1957,73 @@ def test_triangle_normal_area_refines_the_grid_as_a_quintic_contour_grows():
             assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + precision
 
 
+def test_triangle_normal_area_encloses_the_degree_limit_even_before_refinement():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # For z = u^p the normal crosses the supplied obtuse limit at
+    # p u^(p-1) = tan(180 - limit). The quadratic needs no bisection.
+    for p, w, d in [(2, 1/256, 2), (5, 1/8, 4)]:
+        u, v = np.meshgrid(np.linspace(0., 1., p+1), [0., 1.], indexing="ij")
+        panel = S.Surface(np.stack((u, v, (u == 1.).astype(float)), axis=-1), p, 1)
+        uv = np.array([[0., 0.], [w, 0.], [0., w]])
+        xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+        limit = 180 - np.degrees(np.arctan(p*(w/d)**(p-1)))
+        crossing = (np.tan(np.radians(180-limit))/p)**(1/(p-1))
+        exact = 1 - (1-crossing/w)**2
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 64 * panel.poles.nbytes):
+            result = triangle_normal_peak(panel.face(), xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+
+
+def test_triangle_normal_area_keeps_a_shallow_crossing_beside_a_reversed_facet():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = a u³ cuts the first triangle at u = 1/2. An allowance based
+    # on the other facet's 180 degree peak would exhaust the work budget.
+    a = 3.e-11
+    u, v = np.meshgrid(np.linspace(0., 1., 4), [0., 1.], indexing="ij")
+    panel = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 3, 1)
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16 * panel.poles.nbytes):
+        result = triangle_normal_peak(panel.face(), xyz, [[0, 1, 2], [0, 2, 1]], uv, .001,
+                                      limit_deg=np.degrees(np.arctan(3*a/4)), area_precision=1.e-6)
+    near, far = result["overLimit"]
+    assert near["lowerFraction"] <= .25 <= near["upperFraction"] <= near["lowerFraction"] + 1.e-6
+    assert far["lowerFraction"] == far["upperFraction"] == 1.
+
+
+def test_triangle_normal_area_resolves_an_affine_normal_of_varying_length():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # x = (u + u²)/2 changes the normal length on a tilted plane.
+    u, v = np.meshgrid([0., .25, 1.], [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    # With z=u² the normal turns but stays perpendicular to the y axis.
+    for z, source, angle in [(u, xyz, 45.), ((u == 1.).astype(float), xyz[:, [0, 2, 1]], 90.)]:
+        face = S.Surface(np.stack((u, v, z), axis=-1), 2, 1).face()
+        result = triangle_normal_peak(face, source, [[0, 1, 2]], uv, .001,
+                                      limit_deg=np.nextafter(angle, 0.), area_precision=1.e-6)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] == row["upperFraction"] == 1. and result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_does_not_retire_an_almost_constant_direction():
+    from loadpath.panelerror import _area_candidates
+
+    # (1+e)(1+2e) rounds to 1+3e, hiding the 2e² turn in a cross product.
+    e = np.spacing(1.)
+    vertices = np.array([[0., 0., -1-e, 0., 1.], [1., 0., -1-3*e, 0., 1+2*e], [0., 1., -1-e, 0., 1.]])
+    entries = [dict(triangle=0, angleDeg=np.nextafter(45., 90.))]
+    assert _area_candidates(entries, vertices, np.array([[0, 1, 2]]), np.zeros((1, 2)),
+                            np.array([[0., 0., 1.]]), 45.) == entries
+
+
 def test_triangle_normal_area_keeps_roundoff_at_a_refined_dyadic_crossing():
     from unittest.mock import patch
     from loadpath.panelerror import triangle_normal_peak
