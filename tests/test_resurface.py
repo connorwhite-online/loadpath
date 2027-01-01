@@ -3465,6 +3465,38 @@ def test_panel_band_rechecks_the_proposed_step_and_keeps_halving():
         np.testing.assert_allclose(fit, .7, atol=1e-8, rtol=0)
 
 
+def test_panel_band_reuses_shortened_trial_errors_until_a_full_step():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    if not panelfit._band_fits(1):
+        return  # Only the compiled path uses the derivative search.
+    # The first ray compacts away on every search. Reject the .95
+    # proposal as well, so halving must refill both errors at h=.625.
+    a = np.array([[.25], [2.]])
+    z = np.array([[.125], [2.]])
+    h = np.ones((1, 1))
+    deltas = iter([.75, -.5, .03125, .25, 0.])
+    probes = iter([(1., .75, .95), (.625, -.5, .25), (.71875, .25, .125)])
+    grids = []
+    search = panelfit._band_step
+
+    def propose(error, slope, *args, **kwargs):
+        height, delta, step = next(probes)
+        np.testing.assert_array_equal(error, (a * height - z).ravel())
+        np.testing.assert_array_equal(slope, (a * delta).ravel())
+        grids.append(error)
+        search(error, slope, *args, **kwargs)
+        return step
+
+    with patch.object(panelfit, "_band_solver", return_value=lambda *args: np.array([next(deltas)])), \
+            patch.object(panelfit, "_band_step", propose):
+        fit = panelfit._within_band(a, h, z, h, sparse.eye(1, format="csr"), .25)
+    assert fit.item() == .6875
+    assert len(grids) == 3 and grids[0] is grids[1]
+
+
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
     from unittest.mock import patch
     from scipy import sparse

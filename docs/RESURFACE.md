@@ -1646,6 +1646,46 @@ interval −10.2% to +4.6%). Separate packages with other checks on
 other cores gave 1.383 → 1.428 s over 20 pairs (+4.2%, interval
 −4.5% to +7.0%).
 
+### Reusing signed errors after a shortened step
+
+The derivative search needs the signed height error at every ray,
+including rays inside the band where the excess is zero. Preserve
+these errors while testing a full Newton step. Accepting the full
+step discards them. On rejection, use the saved grid if available
+or project the current net again. The search compacts that grid in
+place, so each shorter trial refills it while computing the excesses.
+Only an accepted trial supplies errors for the next iteration. This
+uses the existing scratch grid and its 2 MiB limit.
+
+Against `79270cbc` on the joined polish command, the 177 derivative
+searches needed 31 fresh projections of the current net, down from
+177. That saved 1,188,626 repeated height evaluations. All 413 trial
+scores and excess vectors, 234 Newton directions, 177 search inputs
+and proposals and eight control nets matched exactly. On 64 synthetic
+scans both versions took 1,609 Newton steps and returned the same nets.
+
+All five STEP data sections and nine PNGs matched byte for byte. The
+reopened positions and normals matched on 768² independent cell centres
+and 200,000 fresh sites per window (PCG64 seed 24301 in benchmark order).
+All 270,336 windshield curvature walks passed. The four intended windows
+retained A+ and the wiper control still failed distance.
+
+Replay the recorded Newton updates to time scoring and line search
+without assembling and solving the systems. On one logical CPU with
+one BLAS thread, 120 alternating warm pairs took 44.40 → 41.32 ms
+median CPU time (paired change −8.2%, 95% interval −11.8% to −5.8%).
+The eight band fits including live solves took 123.58 → 112.54 ms
+over 80 pairs (−7.6%, interval −11.4% to −2.4%). The full batch with
+one decode, five exports and routine checks took 1.083 → 1.150 s
+wall time over 24 pairs (+11.0%, interval −2.4% to +15.7%).
+The full batch result is inconclusive.
+
+Saving errors adds a write on shortened trials and saves work only
+if the next full step fails. With caching disabled and the libraries
+warm, compiling the excess routine for both a full and a shorter
+trial took 133 → 275 ms median CPU time over eight pairs. The shorter
+trial now needs a second compiled specialization.
+
 ### Factoring the damping term on a rectangular scan
 
 The band solver stabilizes each Newton step using all training rays.

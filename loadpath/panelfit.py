@@ -19,7 +19,9 @@ tensor supports. Compared in-place band excesses with NumPy
 at adjacent floats on both limits and throughout the Carrera line searches.
 Checked the band line search against scalar minima and the reopened
 joined Carrera panels. Compared skipping inactive rays with complete
-derivative scans on the same Newton steps. Checked
+derivative scans on the same Newton steps. Checked reusing signed
+errors after shortened steps against fresh projections on the Carrera
+fits and smooth synthetic scans. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -445,12 +447,16 @@ def _band_solver(shape):
 
 
 @njit(cache=True)
-def _band_excess(heights, targets, band):
-    """Replace trial heights by their signed distance outside the band."""
+def _band_excess(heights, targets, band, errors=None):
+    """Replace heights by signed excesses, optionally saving the uncut errors."""
     if len(heights) != len(targets):
         raise ValueError("expected one target per training ray")
+    if errors is not None and len(errors) != len(heights):
+        raise ValueError("expected one error per training ray")
     for i in range(len(heights)):
         error = heights[i] - targets[i]
+        if errors is not None:
+            errors[i] = error
         heights[i] = error - min(max(error, -band), band)
 
 
@@ -554,11 +560,11 @@ def _within_band(A, B, z, h, E, band):
         # Each trial can overwrite the same grid, even on rejection.
         work = np.empty((len(A), len(B)))
 
-    def objective(p):
+    def objective(p, errors=None):
         if work is not None:
             np.matmul(A @ p.reshape(shape), B.T, out=work)
             excess = work.ravel()
-            _band_excess(excess, targets, band)
+            _band_excess(excess, targets, band, errors)
         else:
             heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
             error = heights - targets
@@ -567,24 +573,29 @@ def _within_band(A, B, z, h, E, band):
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
 
-    def steps(h, Eh, delta):
-        yield 1.
+    def steps(h, Eh, delta, error):
+        # Keep the accepted errors intact until the full trial is judged.
+        # Accepting it invalidates the previous grid.
+        yield 1., None
         if work is not None and work.nbytes <= sf._BASIS_CACHE_MAX_ENTRY:
             # The rejected excess can hold the projected direction.
-            # Keep one additional grid for the signed uncut errors.
-            error = (A @ h.reshape(shape) @ B.T).ravel()
-            error -= targets
+            if error is None:
+                error = (A @ h.reshape(shape) @ B.T).ravel()
+                error -= targets
             np.matmul(A @ delta.reshape(shape), B.T, out=work)
             t = _band_step(error, work.ravel(), band, delta @ (E @ delta), delta @ Eh, overwrite=True)
+            # The search consumed both grids. Scoring each shorter trial
+            # can refill them with its own uncut errors and excesses.
             if eps < t < 1. and t != .5:
-                yield t
+                yield t, error
         # Always verify with the full objective. Retain ordinary halving
         # if rounding or a poor bracket defeats the proposed step.
         step = .5
         while step > eps:
-            yield step
+            yield step, error
             step *= .5
 
+    error = None
     value, excess, Eh = objective(h)
     for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
         matrix, residual = system(excess)
@@ -595,11 +606,11 @@ def _within_band(A, B, z, h, E, band):
         if delta @ gradient <= np.sqrt(eps) * value:
             break
         # The local quadratic changes when a sample enters or leaves the band.
-        for step in steps(h, Eh, delta):
+        for step, scratch in steps(h, Eh, delta, error):
             trial = h - step * delta
-            score, excess, Eh = objective(trial)
+            score, excess, Eh = objective(trial, scratch)
             if score < value:
-                h, value = trial, score
+                h, value, error = trial, score, scratch
                 break
         else:
             break
