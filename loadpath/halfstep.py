@@ -130,14 +130,14 @@ def _of_mesh(mesh):
     return _of(MeshShape(mesh))
 
 
-def surfaces(study, report: dict) -> list:
+def surfaces(study, report: dict, base_dir=None) -> list:
     """[(Surf, what)]: every plane and cylinder the half is bounded by, by construction, the surest first."""
     from .brep import Surf
 
     wall, b = float(report.get("wall") or 0.0), float(report.get("ribWidth") or 0.0)
-    given = study.design_space if isinstance(study.design_space, (list, tuple)) else [study.design_space]
+    space = study.design_space if isinstance(study.design_space, (list, tuple)) else [study.design_space]
     out = []
-    for q in (q for s in given for q in _of(s)):
+    for q in (q for s in space for q in _of(s)):
         out.append((q, "outside"))
         if q.kind == "plane":
             for s in (1.0, -1.0):                            # (a drawn box's planes do not say which side is out)
@@ -146,8 +146,9 @@ def surfaces(study, report: dict) -> list:
             out.append((Surf("cylinder", p0=q.p0, axis=q.axis, r=r, length=q.length), "wall"))
     from .shapes import MeshShape
 
-    for q in (q for s in given for q in _leaves(s) if isinstance(q, MeshShape)):
-        out += turned(q.mesh, wall)
+    for q in (q for s in space for q in _leaves(s) if isinstance(q, MeshShape)):
+        own = os.path.splitext(os.path.join(base_dir or "", str(q.path)))[0] + ".step" if getattr(q, "path", None) else ""
+        out += given(own, q.mesh, wall) if os.path.isfile(own) else turned(q.mesh, wall)
     ribs = report.get("ribPlanes") or []
     for high in sorted({round(h, 6) for _, _, h in ribs if h >= 0.05}):       # (skinribs.solid draws no rib lower than this)
         for q, what in list(out):
@@ -354,6 +355,96 @@ class Ball(Carried):
         from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt
 
         return Geom_SphericalSurface(gp_Ax3(gp_Pnt(*map(float, self.c)), gp_Dir(*map(float, self.axis)), gp_Dir(*map(float, self.t))), self.r)
+
+
+class Given:
+    """A curved face of the designer's own STEP, or that face moved in by the wall: its surface as it is in the file. `near`: a
+    k-d tree of points on the face, and `reach` mm round them where a point may be one of its own."""
+    kind, lean = "turned", 0.9
+
+    def __init__(self, surf, near, reach, bow, number, by=0.0, role=None):
+        from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+
+        self.surf, self.near, self.reach, self.bow, self.number, self.by, self.role = surf, near, reach, bow, number, by, role
+        self.within = max(TOL, min(bow, 2 * TOL) + 2e-3)
+        self.turns, self.rings = bool(surf.IsUPeriodic()), bool(surf.IsVPeriodic())
+        self._read, self._known = ShapeAnalysis_Surface(surf), {}
+
+    def key(self):
+        return ("given", self.number, round(self.by, 6))
+
+    def _on(self, P):
+        """(u, v, the surface's point, its normal) at each point of `P`."""
+        from OCP.gp import gp_Pnt, gp_Vec
+
+        out = np.empty((len(P), 8))
+        for i, p in enumerate(map(tuple, np.asarray(P, float).tolist())):
+            got = self._known.get(p)
+            if got is None:
+                q = self._read.ValueOfUV(gp_Pnt(*p), 1e-6)
+                o, a, b = gp_Pnt(), gp_Vec(), gp_Vec()
+                self.surf.D1(q.X(), q.Y(), o, a, b)
+                n = np.cross(a.Coord(), b.Coord())
+                got = self._known[p] = (q.X(), q.Y(), *o.Coord(), *(n / max(np.linalg.norm(n), 1e-12)))
+            out[i] = got
+        return out
+
+    def uv(self, P):
+        return self._on(P)[:, :2]
+
+    def dist(self, P):
+        d = np.full(len(P), np.inf)
+        k = np.flatnonzero(np.isfinite(self.near.query(P, distance_upper_bound=self.reach)[0]))
+        d[k] = np.linalg.norm(self._on(P[k])[:, 2:5] - P[k], axis=1)
+        return d
+
+    def inside(self, P, tol=1e-3):
+        return np.ones(len(P), bool)
+
+    def normal(self, P):
+        return self._on(P)[:, 5:]
+
+    def onto(self, P):
+        return self._on(P)[:, 2:5]
+
+    def geom(self):
+        return self.surf
+
+
+def given(path, mesh, wall=0.0):
+    """[(Given, what)]: each curved face of the STEP file the exterior `mesh` came as, and that face moved in by the `wall`."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom import Geom_OffsetSurface
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from scipy.spatial import cKDTree
+
+    from .sharp import mesh_distance
+    from .step import read_step, shape_to_trimesh
+
+    shape, out, k = read_step(path), [], 0
+    ex = TopExp_Explorer(shape, TopAbs_FACE)
+    while ex.More():
+        f, k = TopoDS.Face(ex.Current()), k + 1
+        ex.Next()
+        surf = BRep_Tool.Surface_s(f)
+        if surf.DynamicType().Name() in ("Geom_Plane", "Geom_CylindricalSurface"):
+            continue                                         # (read off the facets like any other: one surface for all faces on it)
+        m = shape_to_trimesh(f, deflection=0.02)
+        if not len(m.faces):
+            continue
+        if (bow := float(np.abs(mesh_distance(mesh, m.vertices, cap=1.0)).max())) > COARSE:
+            continue                                         # (not where the exterior is: another scale, or changed since)
+        P = np.r_[m.vertices, m.sample(int(min(20000, max(200, 30 * m.area))), seed=0)]
+        for by, what in ((0.0, "outside"), *(((float(wall), "wall"),) if wall else ())):
+            side = -by if f.Orientation() != TopAbs_REVERSED else by
+            try:
+                s = surf if not by else Geom_OffsetSurface(surf, side)
+                out.append((Given(s, cKDTree(P), by + 0.6, bow, k, by, what), what))
+            except Exception:                                # noqa: BLE001 - (a face with a corner in it has no offset)
+                continue
+    return out
 
 
 def _curve(Q, w, off, flat=0.45):
@@ -665,7 +756,7 @@ def kinds(shape, surfs):
     return out
 
 
-def write(study, mesh, report: dict, path: str, name=None) -> dict:
+def write(study, mesh, report: dict, path: str, name=None, base_dir=None) -> dict:
     """The half `mesh` (as delivered) of `study` as a STEP file at `path`, or why not. `report`: its loadpath.structure report.
     {"ok", "path", "faces": {plane, cylinder, free, facet}, "area", "volume", "meshVolume", "farthest": mm between the two
     surfaces, "seconds", "why": where not ok}. A file is written only when it is right."""
@@ -677,7 +768,7 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
     out = {"ok": False, "path": None, "meshVolume": round(float(mesh.volume), 3)}
     mesh = mesh.copy()
     mesh.merge_vertices()
-    surfs = [s for s, _ in surfaces(study, report)]
+    surfs = [s for s, _ in surfaces(study, report, base_dir)]
     try:
         shape, _, moved, rise = solid(mesh, surfs, notes := [])
         if not shape_valid(shape) or count(shape, "solid") != 1:
@@ -727,7 +818,7 @@ def deliver(study_path: str, design_dir: str) -> dict:
         skin = raw.get("skin")
         report = {"wall": skin.get("thickness") if isinstance(skin, dict) else skin}
     return write(study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path))), trimesh.load(stl, force="mesh"), report,
-                 os.path.splitext(stl)[0] + ".step", name=raw["name"])
+                 os.path.splitext(stl)[0] + ".step", name=raw["name"], base_dir=os.path.dirname(os.path.abspath(study_path)))
 
 
 def main(argv=None) -> int:

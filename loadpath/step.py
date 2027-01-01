@@ -1330,6 +1330,8 @@ def _cylinder_region(s, tris, Vx, F, faces, ends):
             P.append((p.X(), p.Y(), p.Z()))
         P = np.array(P + [P[0]])
         UV = _uv(s, P)
+        if getattr(s, "rings", False):
+            UV[:, 1] = np.unwrap(UV[:, 1])
         if getattr(s, "turns", True):
             UV[:, 0] = np.unwrap(UV[:, 0])
             if abs(UV[-1, 0] - UV[0, 0]) > np.pi:
