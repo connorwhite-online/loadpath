@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+Batched screen derivatives were checked against nine separate complex
+steps for all three stripe losses and STEP readback on the six windows.
 Checked backtracking after a new triangle constraint on a scalar
 projection and the reopened Carrera windshield under 32 lights.
 Checked angular compression on a nearly unconstrained graph, a guarded
@@ -398,7 +400,58 @@ class _TensorBasis:
         return gram
 
 
+class _ScreenLoss:
+    """Curvature and orthographic stripes at the same quadrature sites."""
+
+    def __init__(self, jet, energy, diagonal, quadrature):
+        self.energy = energy
+        self.diagonal = diagonal
+        self.quadrature = quadrature
+        # Balance both terms at the least-squares start on the training grid.
+        stripe = np.linalg.norm(self._stripes(jet) * quadrature)
+        self.weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
+
+    def _stripes(self, jet):
+        if self.energy == "isotropic":
+            return _isotropic(jet, self.diagonal)
+        return _residual(jet, self.diagonal, crossed=self.energy == "highlight4")
+
+    def __call__(self, jet):
+        return np.column_stack((fairfit.graph_variation(jet), self.weight * self._stripes(jet))) * self.quadrature
+
+    def partials(self, jet):
+        # Batch independent complex steps, keeping sites contiguous.
+        # Curvature mixes all four third derivatives in the tangent frame.
+        n = len(jet)
+        steps = np.empty((9, 9, n), complex)
+        steps[:] = jet.T[:, None, :]
+        np.einsum("iin->in", steps)[:] += 1e-30j
+        curvature = fairfit.graph_variation(steps.reshape(9, -1).T).reshape(9, n, 4)
+
+        # For any stripe phase F(p,q), the third derivatives only enter
+        # Hessian slot ij as F_p z_xij + F_q z_yij. Frequency and the
+        # isotropic transform depend only on lower derivatives. Perturb
+        # xxx and yyy together to read both coefficients from xx and yy.
+        steps[8, 5] += 1e-30j
+        stripes = self.weight * self._stripes(steps[:, :6].reshape(9, -1).T).reshape(6, n, -1)
+        out = np.zeros((n, 4 + stripes.shape[2], 9))
+        out[:, :4] = ((curvature * self.quadrature).imag * 1e30).transpose(1, 2, 0)
+        values = (stripes * self.quadrature).imag * 1e30
+        out[:, 4:, :5] = values[:5].transpose(1, 2, 0)
+        pair = values[5].reshape(n, -1, 4)[:, :, ::3]
+        # Per light, rows xx, xy, yx, yy against columns xxx, xxy, xyy, yyy.
+        third = out[:, 4:, 5:].reshape(n, -1, 4, 4)
+        third[:, :, 0, :2] = pair
+        third[:, :, 1, 1:3] = pair
+        third[:, :, 2, 1:3] = pair
+        third[:, :, 3, 2:] = pair
+        return out
+
+
 def _partials(residual, jet, *, face_slopes=None):
+    # Bound the complex step matrix. Larger screens use one column at a time.
+    if isinstance(residual, _ScreenLoss) and 9 * jet.size * np.dtype(complex).itemsize <= S._BASIS_CACHE_MAX_ENTRY:
+        return residual.partials(jet)
     if isinstance(residual, _GridLoss):
         return residual.partials(jet)
     # Each perturbation and the graph formulas read one column at a time.
@@ -1145,13 +1198,6 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     else:
         basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
-    # Give the two terms equal importance at the shared least-squares
-    # start. Only the training grid enters this normalization.
-    def stripe_loss(jet):
-        if energy == "isotropic":
-            return _isotropic(jet, diagonal)
-        return _residual(jet, diagonal, crossed=energy == "highlight4")
-
     full_field = highlights
     if compress_lights and type(highlights) is Field:
         highlights = highlights._compressed()
@@ -1159,11 +1205,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if energy in ("fairfit", "angular"):
         residual = _GraphLoss(highlights, quadrature)
     else:
-        stripe = np.linalg.norm(stripe_loss(jet) * quadrature)
-        weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
-
-        def residual(jet):
-            return np.column_stack((fairfit.graph_variation(jet), weight * stripe_loss(jet))) * quadrature
+        residual = _ScreenLoss(jet, energy, diagonal, quadrature)
 
     multiplier = None
     r = residual(jet).ravel()

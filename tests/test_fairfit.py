@@ -4192,6 +4192,32 @@ def test_extra_light_banks_use_their_own_frequencies():
         np.testing.assert_allclose(bank, expected, atol=1e-7)
 
 
+def test_screen_partials_match_independent_steps_and_bound_the_batch():
+    from unittest.mock import patch
+    from loadpath import highlight as h
+
+    rng = np.random.default_rng(27)
+    jet = rng.normal(size=(45, 9))
+    jet[0] = 0.
+    jet[1, :5] = 0.  # Stationary phase with nonzero third derivatives.
+    jet[2, [1, 3, 4]] = 0.  # One nonzero principal curvature.
+    jet.flags.writeable = False
+    _, weights = h._quadrature((6, 10), 3)
+    for energy in ("highlight", "highlight4", "isotropic"):
+        loss = h._ScreenLoss(jet, energy, 53., weights)
+        expected = []
+        for i in range(9):
+            moved = jet.astype(complex)
+            moved[:, i] += 1e-30j
+            expected.append(loss(moved).imag * 1e30)
+        with patch.object(loss, "_stripes", wraps=loss._stripes) as stripes:
+            actual = h._partials(loss, jet)
+            assert [len(call.args[0]) for call in stripes.call_args_list] == [6 * len(jet)]
+        np.testing.assert_array_equal(actual, np.stack(expected, axis=-1))
+        with patch.object(h.S, "_BASIS_CACHE_MAX_ENTRY", 1), patch.object(loss, "partials", side_effect=AssertionError):
+            np.testing.assert_array_equal(h._partials(loss, jet), actual)
+
+
 def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     from loadpath import highlight
     x, y = np.mgrid[0:100:17j, 0:60:15j]
@@ -7831,6 +7857,7 @@ if __name__ == "__main__":
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
+              test_screen_partials_match_independent_steps_and_bound_the_batch,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_scan_projection_avoids_a_dense_sample_by_pole_matrix,
               test_curvature_frame_on_packed_grids_and_active_sites,

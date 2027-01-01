@@ -10582,9 +10582,8 @@ For the angular term, evaluate the existing phase derivatives on the
 unit sphere of normals. The derivative of the normal along the surface
 is minus the shape operator. Applying the chain rule gives the seven
 remaining columns without dividing by a vanishing phase denominator.
-Screen-space losses and custom `Field` subclasses retain all nine
-complex steps. The quadrature, objectives and acceptance checks are
-unchanged.
+Custom `Field` subclasses retain all nine complex steps. The
+quadrature, objectives and acceptance checks are unchanged.
 
 Against `0f041e5`, sum the six per-window median CPU times of eight
 alternating warm pairs, with a second eight pairs for adaptive rim.
@@ -10612,6 +10611,30 @@ For adaptive rim, all six reopened windows stayed A+ at 65, 129 and
 The 32-light peak remained 51.734 µrad/mm². The 80° zebra sheet matched
 byte for byte. On the 35° sheet, two pixels out of 7,533,760 changed
 by one intensity level.
+
+### Batching the screen derivatives
+
+For a screen phase F(p, q) of the two slopes, third derivatives of
+height enter Hessian entry ij only through `F_p z_xij + F_q z_yij`.
+The local frequency and the isotropic weighting depend on lower
+derivatives alone. Perturb xxx and yyy together to read the two
+coefficients from xx and yy, then place each pair in the corresponding
+columns of xx, xy, yx and yy. This takes six stripe evaluations per
+site. Curvature still uses nine independent steps. When the complex
+step matrix exceeds the basis memory budget, take the original nine
+steps one at a time for both terms.
+
+Against `75a438c4`, time the six two-axis Carrera fits from
+`bench/porsche_reflection.py` with `--guard --repair --refine 4`
+and `--triangle-precision .0001`. On one CPU and one BLAS thread, the
+median sum across 32 alternating warm pairs fell from 1.138 to
+1.009 s, excluding preparation, STEP and grading. Peak traced
+allocation on the initial windshield fit rose from 1.79 to 3.79 MiB.
+The highest per-window median across the complete guarded fits stayed
+at 5.93 MiB. All three screen losses gave identical poles and reopened
+STEP grades on all six windows. The two-axis zebra pixels matched at
+35° and 80°. The windshield still reads 1.028° on the full-width
+section at V = 0.59375 with 65,537 stations.
 
 ### Focusing a final step on the largest rim variations
 
