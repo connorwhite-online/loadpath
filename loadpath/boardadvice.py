@@ -1034,6 +1034,14 @@ def _to_opening(sc, ref, at, room, need, lay, others, out):
     dz = float((oc - (R @ m + T)) @ N)
     z = slide(N, dz) if not held else 0.0
     T = T + z * N
+    for _ in range(0 if held else 3):
+        if abs(dz - z) <= 0.05:
+            break
+        # it catches on something beside it on the way: into the middle of its play across, and on
+        for v in (u, a):
+            T = T + 0.5 * (_travel(room, rest + T, v, need, 8.0)[0] - _travel(room, rest + T, -v, need, 8.0)[0]) * v
+        more = slide(N, dz - z)
+        z, T = z + more, T + more * N
     if abs(dz - z) > 0.05:
         f["off"] = {"up": round(dz - z, 2)}
         f["none"] = (f"the board can come only {abs(z):.1f} of the {abs(dz):.1f} mm {'up' if dz > 0 else 'down'} its opening is from it: "
@@ -1098,7 +1106,10 @@ def _shift_opening(sc, ref, by, out, f):
     c["say"] = f"leave {ref} where it is and move opening {oid} {d:.1f} mm {_ax(side)}"
     ext, hole = manifold_from_trimesh(_mesh(sc.exterior)), manifold_from_trimesh(_mesh(o["whole"]))
     w = float(np.ptp(np.asarray(o["whole"].bounds(), float), axis=0) @ np.abs(side)) + 0.5
-    filled = ext + (hole ^ ext.translate((side * w).tolist())) + (hole ^ ext.translate((-side * w).tolist()))
+    # (the plug a hair larger than its hole, or a film of the old hole's wall is left between them)
+    mid = np.array(hole.bounding_box()).reshape(2, 3).mean(axis=0)
+    plug = hole.translate((-mid).tolist()).scale([1.01] * 3).translate(mid.tolist())
+    filled = ext + (plug ^ ext.translate((side * w).tolist())) + (plug ^ ext.translate((-side * w).tolist()))
     new = trimesh_from_manifold(filled - hole.translate(np.asarray(by, float).tolist()))
     if abs(abs(new.volume) - abs(_mesh(sc.exterior).volume)) > 0.02 * abs(hole.volume()) + 1.0:
         c["unmeasured"] = "the wall there is not the same as where the opening is now"
@@ -1559,6 +1570,15 @@ def _why_not(sc, need, out, log):
                     f["gain"]["fits"]["after"] = whole
         return core
     for r in ports:
+        log(f"the board held at its opening, {r} slid along its edge")
+        held = _along_edge(sc, r, core, need)
+        if held is not None:
+            room = sc.room(held["layout"])
+            _to_opening(sc, r, held, room, need, held["layout"], [], out)
+            if out["findings"][-1].get("gain") or out["findings"][-1].get("fixed"):
+                return held
+            out["findings"].pop()
+            out["case"].clear()
         log(f"the board without {r}")
         t = sc.fits(cables=False, skip=[r])
         others = []
@@ -1571,6 +1591,44 @@ def _why_not(sc, need, out, log):
             return t
     _form_too_small(sc, out, "the bare board has no place either")
     return core
+
+
+def _along_edge(sc, ref, core, need):
+    """A socket in the height and depth its opening asks, and the board slid past it: the pose nearest the one it was drawn for at which
+    all the rest of the board has its room ({R, T, layout}), or None."""
+    from .placement import _face_point, rotations
+    it = sc.items[ref]
+    lay = core.get("layout") or {"components": {}, "meshes": {c["id"]: sc.meshes[c["id"]] for c in sc.comps if c.get("place") == "given"}}
+    room = sc.room(lay)
+    o = sc.mouths[it["opening"]]
+    al = sc.byid[it["comp"]]["alignTo"]
+    a, face = np.asarray(o["axis"], float), _vec(al.get("face", "+x"))
+    if o.get("plane") is None:
+        return None
+    oc = 0.5 * np.sum(np.asarray(o["shape"].bounds(), float), axis=0)
+    m = _face_point(np.asarray(it["mesh"].vertices), face)
+    rest = np.vstack([sc.barePoints, *(x["points"] for r, x in sc.items.items() if r != ref)])
+    few = rest[np.linspace(0, len(rest) - 1, min(len(rest), 500)).astype(int)]
+    steps = np.array(sorted(np.arange(-20.0, 20.01, 0.25), key=abs))
+    best = None
+    for R in rotations(sc.byid[sc.id].get("rotate", "any")):
+        R = np.asarray(R, float)
+        if float((R @ face) @ a) < 0.999:
+            continue
+        u = np.cross(R[:, 2], a)
+        T0 = oc - R @ m
+        T0 = T0 + (float(o["plane"]) - float(al.get("recess", 0.3)) - float((T0 + R @ m) @ a)) * a
+        p, across = few @ R.T + T0, (sc.barePoints @ R.T + T0) @ u
+        ends = np.sort(np.asarray(sc.exterior.bounds(), float) @ u)
+        for s in steps:
+            if best is not None and abs(s) >= best[0]:
+                break
+            if across.min() + s < ends[0] or across.max() + s > ends[1]:
+                continue                                        # out past the form: no need to read it
+            if float(room(p + s * u).min()) >= need - _SLACK and float(room(rest @ R.T + T0 + s * u).min()) >= need - _SLACK:
+                best = (abs(s), R, T0 + s * u)
+                break
+    return None if best is None else {"ok": True, "why": None, "R": best[1], "T": best[2], "layout": lay, "blocked": {}}
 
 
 def _least_short(sc, at, room, need, loose):

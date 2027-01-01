@@ -84,13 +84,12 @@ def multisensor(flaw=None):
 
 
 def _port(brief, meshes, by):
-    """The opening `port` moved, with the old hole filled."""
-    old = meshes["port"]
-    k = int(np.argmax(np.abs(by)))
-    wide = float(np.ptp(old.bounds[:, k])) + 0.5
-    n = np.eye(3)[k]
+    """The opening `port` moved, with the old hole filled (both forms are their own convex hull, less their holes)."""
     import trimesh
-    near = trimesh.boolean.intersection([old, meshes["exterior"].copy().apply_translation(wide * n)], engine="manifold")
+    old = meshes["port"]
+    mid = old.bounds.mean(axis=0)
+    plug = old.copy().apply_translation(-mid).apply_scale(1.01).apply_translation(mid)                  # a hair larger: no film of the old hole's wall left
+    near = trimesh.boolean.intersection([plug, meshes["exterior"].convex_hull], engine="manifold")
     meshes["port"] = old.copy().apply_translation(by)
     meshes["exterior"] = minus(union([meshes["exterior"], near]), meshes["port"])
 
