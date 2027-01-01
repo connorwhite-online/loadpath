@@ -17,7 +17,8 @@ from loadpath.bom import ROLES, read_bom, resolve
 from loadpath.partrecord import Figure, Part
 
 DATA = Path(__file__).parent / "data" / "bom"
-LISTS = {"omi-bom": "omi-bom.csv", "marpy-bom": "marpy-bom.md", "open-book-a1": "open-book-a1.md", "starkpad-bom": "starkpad-bom.md"}
+LISTS = {"omi-bom": "omi-bom.csv", "marpy-bom": "marpy-bom.md", "open-book-a1": "open-book-a1.md", "starkpad-bom": "starkpad-bom.md",
+         **{k: f"{k}.csv" for k in ("singularitron", "task-light-board", "task-light", "gbpp", "rowing-light", "mp3-player", "sesame-board", "flappyino")}, "bike-speedometer": "bike-speedometer.md", "arcdice": "arcdice.md"}
 
 
 def _squeeze(s):
@@ -32,17 +33,18 @@ def _found(line):
 
 
 def score(name):
-    """{"rows", "right", "asked", "wrong": [...], "dropped": [...], "fields": {field: [right, of]}, "misread": [...]} of a list against its key."""
+    """{"rows", "right", "asked", "wrong": [...], "lost": [...], "dropped": [...], "fields": {field: [right, of]}, "misread": [...]} of a list against its key.
+    `lost` is the worst kind of wrong: a part of the case taken as soldered to a board, which goes without a word."""
     left = read_bom(DATA / LISTS[name])
     skipped, left = list(left.skipped), list(left)
-    out = {"rows": 0, "right": 0, "asked": 0, "wrong": [], "dropped": [], "fields": {"quantity": [0, 0], "part number": [0, 0], "size": [0, 0]}, "misread": []}
+    out = {"rows": 0, "right": 0, "asked": 0, "wrong": [], "lost": [], "dropped": [], "fields": {"quantity": [0, 0], "part number": [0, 0], "size": [0, 0]}, "misread": []}
     for row in (DATA / f"{name}.key.tsv").read_text(encoding="utf-8").splitlines()[1:]:
         words, role, quantity, mpn, size = row.split("\t")
         out["rows"] += 1
-        words = _squeeze(words)
-        line = next((k for k in left if words in _squeeze(" ".join(map(str, k.raw.values())) + " " + k.text)), None)
+        words, at = _squeeze(words), re.fullmatch(r"row (\d+)", words)
+        line = next((k for k in left if (k.n == int(at.group(1)) if at else words in _squeeze(" ".join(map(str, k.raw.values())) + " " + k.text))), None)
         if line is None:
-            gone = next((s for s in skipped if words in _squeeze(s[1])), None)
+            gone = next((s for s in skipped if (s[0] == int(at.group(1)) if at else words in _squeeze(s[1]))), None)
             if gone and "skip" in role.split("|"):
                 out["right"] += 1
             else:
@@ -55,6 +57,8 @@ def score(name):
             out["asked"] += 1
         else:
             out["wrong"].append((words, line.role, line.why))
+            if line.role == "on-board":
+                out["lost"].append((words, line.name))
         for field, want, have in (("quantity", quantity, str(line.quantity)), ("part number", mpn, line.mpn or "-"), ("size", size, _found(line))):
             if want != "?":
                 out["fields"][field][1] += 1
@@ -76,10 +80,14 @@ def test_published_list_is_sorted_as_by_hand(name):
 
 @pytest.mark.parametrize("name", LISTS)
 def test_every_row_of_the_source_is_a_line_or_skipped_with_a_reason(name):
-    text = (DATA / LISTS[name]).read_text(encoding="utf-8")
-    bom = read_bom(text)
+    raw = (DATA / LISTS[name]).read_bytes()
+    text = raw.decode("utf-16" if raw[:2] == b"\xff\xfe" else "utf-8-sig")
+    bom = read_bom(DATA / LISTS[name])
     seen = {k.n for k in bom} | {n for n, _, _ in bom.skipped}
-    goes_on = {i + 1 for i, s in enumerate(text.splitlines(), 1) if s.count('"') % 2}      # a cell that runs over the line
+    goes_on, inside = set(), False                          # rows that go on from a cell of the row above
+    for i, s in enumerate(text.splitlines() if LISTS[name].endswith(".csv") else [], 1):
+        goes_on |= {i} if inside else set()
+        inside ^= s.count('"') % 2 == 1
     assert not [i for i, s in enumerate(text.splitlines(), 1) if s.strip(" ,") and i not in seen | goes_on]
     assert all(why for _, _, why in bom.skipped)
     assert all(k.role in ROLES and k.why for k in bom)
@@ -146,6 +154,80 @@ def test_kicad_exports():
     assert bom[1].kind == "usb" and len([s for s in bom.skipped if "above" in s[2]]) == 3
     old = read_bom('"Id";"Designator";"Footprint";"Quantity";"Designation";"Supplier and ref";\n1;"R1,R2";"R_0402_1005Metric";2;"5.1k";;;\n')
     assert [(k.role, k.quantity, k.refs, k.name) for k in old] == [("on-board", 2, ["R1", "R2"], "5.1k")]
+
+
+@pytest.mark.parametrize("name", ["10k", "4.7uF/25V", "100nF 50V X7R 0603", "4k7 1% 0402", "R-EU_R0603", "C-USC0805", "R-US_CHIP-1206(3216-METRIC)", "RESC3216X65N", "C_0402_1005Metric", "CAP0402", "2.2uH", "16MHz",
+                                  "C-EU025-025X050", "R-EU_0204/7", "CAP CER 10UF 25V X5R 0805", "RES 10K OHM 1% 1/10W 0603", "AO3400A SOT-23", "ATMEGA328P-AU", "1N4148W", "TVS diode array SOT-23-6"])
+def test_chip_parts_by_value_and_package_in_any_programs_words(name):
+    line = _one(f"Item,Qty\n{name},3\n")
+    assert line.role == "on-board" and line.quantity == 3, line.why
+
+
+@pytest.mark.parametrize("name", ["DRV8833 motor driver module SOT-23", "MPU6050", "TCA9548A", "DISPLAY 2.4 inch", "M3", "B10k", "3.7V 500mAh", "4x6", "RP2040", "12V 2A"])
+def test_what_may_be_a_little_board_is_no_chip(name):
+    assert _one(f"Item,Qty\n{name},1\n").role != "on-board"
+
+
+def test_eagles_own_parts_list():
+    text = ("Partlist\n\nExported from lamp.sch at 1/1/2026\n\nPart     Value          Device             Package      Library  Sheet\n\n"
+            "C1       100n           C-EUC0603          C0603        rcl      1\nDISP1    SSD1306        OLED-096           OLED-096     disp     1\n"
+            "R1       10k            R-EU_R0603         R0603        rcl      1\nU1                      ATTINY85-20SU      SOIC8        atmel    1\n")
+    bom = read_bom(text)
+    assert [(k.refs, k.role, k.mpn) for k in bom] == [(["C1"], "on-board", None), (["DISP1"], "place", "SSD1306"), (["R1"], "on-board", None), (["U1"], "on-board", "ATTINY85-20SU")]
+    bom = read_bom("Part,Value,Device,Package\nC1,100n,C-EUC0603,C0603\nR1,10k,R-EU_R0603,R0603\n")
+    assert [(k.refs, k.role, k.name) for k in bom] == [(["C1"], "on-board", "100n"), (["R1"], "on-board", "10k")]
+
+
+@pytest.mark.parametrize("words, mpn", [
+    ("charger MCP73831T-2ACI/OT", "MCP73831T-2ACI/OT"), ("USB-C receptacle 12401548E4#2A", "12401548E4#2A"), ("connector S2B-PH-SM4-TB(LF)(SN)", "S2B-PH-SM4-TB(LF)(SN)"), ("fuel gauge sensor MAX17048G+", "MAX17048G+"),
+    ("capacitor C0805X7R160-104KNP", "C0805X7R160-104KNP"), ("MCU ATtiny13A-P", "ATtiny13A-P"), ("resistor R-EU_R0603", None), ("capacitor C_0402_1005Metric", None), ("thermistor 10k B3950", None), ("magnet D22.4*1.5mm", None),
+])
+def test_part_numbers_are_kept_whole(words, mpn):
+    assert _one(words).mpn == mpn
+
+
+def test_a_reference_that_names_a_body_keeps_it_a_part():
+    bom = read_bom('"Refs","Value","Footprint","Qty"\n"BT1","LiPo 500mAh","Connector_JST:JST_PH_S2B","1"\n"BT2","CR2032","Battery:BatteryHolder_Keystone_3034","1"\n"LS1","Speaker","Resistor_SMD:R_1206","1"\n'
+                   '"DISPLAY1","DS2045","DS2045","1"\n"R2","33 ohm, 0.14 W on a full cell","R_Axial","1"\n"J5","LIPO 3.7V","TerminalBlock:TB_1x02","1"\n"J6","Conn_01x04","PinHeader_1x04","1"\n')
+    assert [k.role for k in bom] == ["place", "on-board", "place", "place", "on-board", "on-board", "on-board"] and bom[5].plug == "battery"
+    only = read_bom('"Refs","Value","Footprint","Qty"\n"J5","LIPO 3.7V","TerminalBlock:TB_1x02","1"\n"J6","Conn_01x04","PinHeader_1x04","1"\n')
+    assert any(m["what"] == "battery" and "J5" in m["ask"] for m in resolve(only, providers=[])["missing"]) and not any(m["what"] == "battery" for m in resolve(bom, providers=[])["missing"])
+
+
+def test_a_package_column_that_holds_no_footprint():
+    bom = read_bom("name,designators,package,qty\nThermal camera module,,Module,1\nEnclosure,,Enclosure,1\nM2.5 standoffs,,Kit-4,1\nLiPo battery,J4,Pouch-503562,1\n2.4 inch TFT display,J1,Module,1\nMain PCB,PCB1,PCB-2L,1\n"
+                   "Battery charger IC,U3,VQFN-16,1\nPin header 2x10,,HDR-2x10,1\n")
+    assert [k.role for k in bom] == ["place", "printed", "fastener", "place", "place", "place", "on-board", "on-board"]
+
+
+def test_switches_stay_on_the_bare_board_the_list_has_and_resolve_says_so():
+    bom = read_bom("Item,Qty\nPCB,1\n10k 0402 resistor,4\nPush button,6\nSlide switch,1\nPanel mount toggle switch,1\nRotary encoder,1\nKnob,1\nLiPo battery,1\nSpeaker,1\n")
+    assert [k.role for k in bom] == ["place", "on-board", "on-board", "on-board", "place", "on-board", "place", "place", "place"]
+    assert {a["line"] for a in resolve(bom, providers=[])["assumed"] if a["what"] == "soldered"} == {4, 5, 7}
+    assert read_bom("Item,Qty\nArduino Nano,1\n10k resistor,4\nPush button,6\n")[2].role == "place", "no board of its own to solder it to"
+    assert read_bom("Item,Qty\nButton PCB,1\nTactile buttons,5\n")[1].role == "on-board"
+    assert [k.role for k in read_bom("Item,Qty\nMain PCB,1\n100nF,1\n10k,1\n1N4148,2\nSTM32F072CBT6,1\nER-TFT028,1\n")][4:] == ["on-board", "unknown"]
+
+
+def test_a_row_that_names_several_things():
+    bom = read_bom("Item,Qty\nOLED display + 4 tactile switches,2\nLED + resistor,1\nBattery and display connector,1\nM2 screws + nuts,6\nCamera + transmitter module,1\nPCB + stencil + shipping,1\n")
+    assert [(k.n, k.kind, k.quantity) for k in bom] == [(2, "display", 2), (2, "switch", 8), (3, "led", 1), (4, "connector", 1), (5, "screw", 6), (6, "camera", 1), (6, "board", 1), (7, "board", 1)]
+
+
+def test_measures_are_no_counts_and_a_pitch_is_no_length():
+    bom = read_bom("Item,Quantity,Unit,Description\nTiming belt,390,mm,5 mm wide\nSteel shot,1650,gram,weight\nSet screw,3,each,M5 x 0.8 mm thread\nScrew,4,each,M3 x 0.5 x 10\n")
+    assert [k.quantity for k in bom] == [1, 1, 3, 4] and [k.thread for k in bom[2:]] == [[5.0, None], [3.0, 10.0]] and "measure" in bom[0].notes[0]["from"]
+
+
+def test_what_a_document_says_about_the_list_is_no_part():
+    text = ("# Parts list\n\nIt is made from the drawing\nand the board's own file, which both stand in the folder hardware of this place\n\n## Components\n\n| Ref | Part | Qty |\n| :-: | --- | --- |\n| BT1 | LiPo cell 400 mAh | 1 |\n| SW1 | Push button | 1 |\n\n"
+            "## Component count summary\n\n- Batteries: one cell\n\n## What is NOT on this BOM\n\n- **Programmer**\n- **Enclosure**\n\n## Sourcing shortcuts\n\n| Supplier | Region | Best for |\n|---|---|---|\n| Shop | EU | LEDs, modules |\n")
+    assert [(k.refs, k.role) for k in read_bom(text)] == [(["BT1"], "place"), (["SW1"], "on-board")]
+
+
+def test_bought_is_not_made_for_this_product_and_a_lamp_is_no_chip():
+    bom = read_bom("Item,Qty,Manufacturer,Description\nCorner bracket,2,Bulkman3D,for the rail\nLamp bracket,1,,for the rail\nLED,1,Cree,COB lamp 20 W\nLED strip,1,,1 m\nStatus LED,1,,0603\n")
+    assert [k.role for k in bom] == ["unknown", "printed", "unknown", "place", "on-board"]
 
 
 def test_json_tsv_and_lists_without_a_header(tmp_path):
