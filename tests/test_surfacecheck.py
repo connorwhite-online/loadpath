@@ -1286,6 +1286,34 @@ def test_zebra_scan_guard_matches_shading_tables_without_building_them():
     assert Q._scan_guard(165) is None
 
 
+def test_zebra_scan_aligned_table_matches_every_shifted_bin_and_guard():
+    # Include a half-bin tie, negative guard positions, and a phase
+    # that rounds up to a full turn even after phase normalization.
+    bins = np.arange(Q._STRIPE_BINS, dtype=np.uint16)
+    for phase in (0., 1.5/Q._PHASE_SCALE, -.5/Q._PHASE_SCALE, -.31,
+                  np.nextafter(2*np.pi, 0.), 17.):
+        shift, table = Q._stripe_frame_table(phase)
+        offset, aligned = Q._stripe_frame_table(phase, align=True)
+        assert offset == 0
+        np.testing.assert_array_equal(aligned, table[bins + shift])
+
+
+def test_zebra_scan_numpy_sweep_reuses_compact_indices_without_shifting():
+    from unittest.mock import patch
+
+    source = np.arange(Q._STRIPE_BINS) / Q._PHASE_SCALE
+    cols = slice(0, source.size)
+    indexed = Q._scan_patterns([(cols, source)], frames=7)
+    (_, packed, bins), = indexed[0]
+    assert isinstance(packed, tuple)
+    bins.flags.writeable = False
+    with patch.object(Q, "_scan_lookup", wraps=Q._scan_lookup) as lookup:
+        for phase in Q._stripe_period(float, 7):
+            (_, gray), = Q._scan_frame_samples(indexed, phase, None, None)
+            assert lookup.call_args.args[1] is bins
+            np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.

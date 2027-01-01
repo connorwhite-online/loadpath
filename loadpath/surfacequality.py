@@ -54,6 +54,8 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
+  Compared phase-aligned tables with shifted indices over a full turn
+  and on compact and regular sweeps of the six reopened windows.
   Checked packed sweep phases against direct shading around every
   byte boundary and on the six reopened Carrera windows. Checked
   indexing by groups of eight against direct offsets on those panels,
@@ -1712,7 +1714,10 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
     # On the Carrera scans a fresh table paid off by 64k indexed
     # samples, counting all strips and subpixel offsets together.
     if samples >= _STRIPE_BINS:
-        shift, table = _stripe_frame_table(float(phase))
+        # NumPy would allocate a shifted index for every sample. Move
+        # the table instead. The compiled loop already adds the shift
+        # during lookup without allocating another array.
+        shift, table = _stripe_frame_table(float(phase), align=scratch is None)
     else:
         shift = _stripe_shift(float(phase))
         table = _stripe_table() if samples else None
@@ -1720,7 +1725,7 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
         if bins is None:
             gray = _scan_shades(source, stripes, phase)
         elif scratch is None:
-            gray = _scan_lookup(source, bins + shift, phase, stripes, table=table)
+            gray = _scan_lookup(source, bins + shift if shift else bins, phase, stripes, table=table)
         else:
             lookup, values, indices = scratch
             gray = values[:bins.size]
@@ -2298,10 +2303,11 @@ def _scan_gray(values, kernel=None):
 
 
 def _scan_lookup(pattern, bins, phase, stripes=None, *, table=None):
-    # uint16 addition already wrapped the indices into the table.
     if table is None:
         table = _stripe_table()
-    gray = table.take(bins, mode="clip")
+    # Every uint16 index is in range for a full turn. The wrap loop
+    # can skip clipping both ends of the range on each lookup.
+    gray = table.take(bins, mode="wrap")
     return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase, stripes)
 
 
@@ -3222,13 +3228,21 @@ def _stripe_guard_bins(crossings, residual):
     return np.rint(edges - error).astype(np.intp), np.rint(edges + error).astype(np.intp)
 
 
-def _stripe_frame_table(phase):
+def _stripe_frame_table(phase, *, align=False):
     """Guard just the source bins that can straddle a byte change at this phase."""
     scaled = float(_stripe_phase(phase)) * _PHASE_SCALE
     shift = round(scaled)
     levels, _, crossings = _stripe_intervals()
-    table = levels.copy()
     low, high = _stripe_guard_bins(crossings, scaled - shift)
+    if align and shift:
+        # The entry at b must equal the guarded level at b + shift.
+        # Rotate the levels while copying, and move both guards back
+        # by the same integer offset as in _scan_guard.
+        table = np.concatenate((levels[shift:], levels[:shift]))
+        table[(low - shift).astype(np.uint16)] = 0
+        table[(high - shift).astype(np.uint16)] = 0
+        return np.uint16(0), table
+    table = levels.copy()
     table[low] = 0
     table[high] = 0
     return np.uint16(shift % _STRIPE_BINS), table

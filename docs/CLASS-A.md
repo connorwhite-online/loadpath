@@ -9734,6 +9734,22 @@ looking up shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space
 serves all offsets and frames. Without Numba, the lookup uses NumPy.
 
+For a NumPy sweep or cached still with at least 65,536 indexed
+samples, the renderer shifts the gray table once per frame. It moves
+the bins that need exact shading by the same offset. Each strip can
+then read its original indices directly. Shorter scans still share
+the fixed table and shift the indices when needed.
+
+Against `33e594e2`, replaying a 24-frame sweep on a cached Carrera
+windshield scan took 417 → 334 ms at 1280 × 720 (10 pairs) and
+83.1 → 69.9 ms at 640 × 320 (16 pairs). With setup included, the
+640 × 320 sweep took 129 → 120 ms, with little change in compact
+mode (12 pairs each). These are alternating wall-time medians on one
+logical CPU with NumPy lookup, nine rotated samples per pixel, a 35°
+light and 145 stripes. Across six reopened STEP windows, regular,
+compact and cached sweeps matched direct shading in all 336 frames
+per mode.
+
 For a warm comparison with `6649bb29`, run an indexed RGB sweep first,
 then consume all 36 frames at 35° with 90 stripes at 160 × 96 pixels
 per face on each set of 24 reopened Carrera C3 patches. The timings
