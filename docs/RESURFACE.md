@@ -459,9 +459,14 @@ to trade error up to that grid's peak. Use the tighter bound at shared
 stations. This step takes no new samples.
 
 Start with the equal-cost projection below. If its direction cannot
-reduce jerk, search successive powers of two for the first jerk weight
-giving a smoother target, with the same bounds and solve budget as
-turn repair. Stop at minimum jerk along the segment and back off on
+reduce jerk, bisect the five remaining powers of two for the first
+weight giving a smoother target. The same ray bounds apply at every
+weight, so optimal jerk cannot rise as the weight increases. Include
+the possibility that no weight works. These six outcomes take at most
+three more solves. A refit has no follow-up turn correction to save
+solves for, so it skips the speculative first doubling used by turn
+repair. When that doubling would have worked, this costs one extra
+solve. Stop at minimum jerk along the segment and back off on
 failure. Require lower integrated squared third derivatives and lower
 RMS, p99 and peak on **both** grids. Repeat the 12–36 and 143 station
 walks in both directions and the whole-face A+ checks. On success
@@ -493,6 +498,29 @@ batch from 1.093 to 1.336 s. With separate packages and other local
 checks running, the batch took 1.199 → 1.495 s. In 20 alternating warm
 pairs each on one logical CPU, median paired batch increases were 21.8%
 and 28.3% (95% intervals 10.0–33.4% and 18.9–45.4%, resampling as above).
+
+Compared with `d8741782`, bisection from the start projected the joined
+windshield at 1×, 8× and 16× the initial weight instead of 1×, 2×, 16×
+and 8×. Both chose 16×. Skipping 2× saved 73 scans of the 145² grid
+and seven full QR factorizations. In 64 alternating warm pairs on one
+logical CPU with one BLAS thread, replaying the initial projection and
+search took 116.9 → 101.3 ms (median paired reduction 19.5%, 95%
+interval 13.9–23.4%, resampling as above). Reordering the weights can
+change which solve encounters a numerical failure. The graded refit
+remains the fallback.
+
+The change in total time was inconclusive. With shared compiled code
+in 40 warm pairs, median windshield fit time was 607 → 560 ms and
+the five-window batch took 1.378 → 1.340 s. The paired batch change
+was −2.0% (95% interval −6.4% to +4.1%). In 20 pairs with separate
+packages and concurrent checks on other cores, the batch took
+1.425 → 1.470 s (+3.9%, interval −11.9% to +16.4%).
+
+All five STEP data sections and nine renders matched byte for byte.
+Across 200,000 fresh rays per window (PCG64 seed 23501 in benchmark
+order), positions and normals matched exactly. Windshield p99 was
+0.4610 mm with 155 rays over 0.5 mm. The adaptive and four fixed
+inspections stayed A+ and all 270,336 walks passed.
 
 ### Constraining the polish on individual rays
 

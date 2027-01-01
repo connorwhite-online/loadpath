@@ -8,7 +8,8 @@ Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the quarter-cell projection against both training grids on a rippled
-crown and the joined windshield. Checked
+crown and the joined windshield. Compared both jerk weight searches
+with successive doublings on a quadratic fit. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
 exact cancellations. Checked factored damping and selective ray sums
@@ -639,19 +640,25 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
     return point
 
 
-def _repair_target(project, weight, E, jerk):
+def _repair_target(project, weight, E, jerk, *, refit=False):
     """Find the first doubling with lower jerk, keeping unused solves.
 
     For two weights, adding the two optimality inequalities cancels
     the common fit and turn cost. With the same ray bounds, increasing
-    the weight therefore cannot increase optimal jerk. Try the smallest
-    change first, then bisect the remaining powers of two.
+    the weight therefore cannot increase optimal jerk. Turn repairs try
+    the first doubling up front to save solves for later corrections.
+    Refits need only the target, so bisect from the start to minimize
+    worst-case solves. Break ties toward the smaller weight.
     """
     low, high = 1, _POLISH_TRIALS
-    power = low
+    power = None
     best = None
     remaining = _POLISH_TRIALS - 1  # Already projected the ordinary step.
     while low < high:
+        if refit:
+            power = (low + high - 1) // 2  # high is excluded from the probes.
+        else:
+            power = low if power is None else (low + high) // 2
         w = weight * 2**power
         p, _ = project(w)
         remaining -= 1
@@ -663,7 +670,6 @@ def _repair_target(project, weight, E, jerk):
             high = power
         else:
             low = power + 1
-        power = (low + high) // 2
     if best is None:
         raise ValueError("cannot reduce jerk within the repair budget")
     return *best, remaining
@@ -875,7 +881,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         blocked_descent = (target - c) @ Ec >= 0
         if blocked_descent and refit_axes is not None:
             # Increase the jerk weight under the same ray constraints.
-            target, _, _ = _repair_target(project, weight, E, jerk)
+            target, _, _ = _repair_target(project, weight, E, jerk, refit=True)
         elif blocked_descent:
             # No positive step can reduce jerk. If bracketing exposes an
             # extra turn on the blend, penalize its linearized leg angles

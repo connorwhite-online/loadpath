@@ -4155,6 +4155,30 @@ def test_panel_polish_bisects_the_repair_weights_without_skipping_the_first_impr
         _repair_target(project, 1., np.eye(1), 0.)
 
 
+def test_panel_refit_bisects_from_the_start_including_the_no_solution_case():
+    from loadpath.panelfit import _POLISH_TRIALS, _repair_target
+
+    def project(w):
+        weights.append(w)
+        return np.array([1 / (1 + w)]), None
+
+    # A bound equal to the preceding optimum requires a strict improvement.
+    # The final bound cannot be beaten by any allowed weight.
+    for power in range(1, _POLISH_TRIALS + 1):
+        weights = []
+        bound = np.array([1 / (1 + 2**(power - 1))])
+        args = project, 1., np.eye(1), bound @ bound
+        if power == _POLISH_TRIALS:
+            with np.testing.assert_raises_regex(ValueError, "cannot reduce jerk"):
+                _repair_target(*args, refit=True)
+        else:
+            p, w, left = _repair_target(*args, refit=True)
+            assert w == 2**power and p[0] == 1 / (1 + w)
+            assert left == _POLISH_TRIALS - 1 - len(weights)
+        assert len(set(weights)) == len(weights) <= (_POLISH_TRIALS - 1).bit_length()
+        assert all(1 < w < 2**_POLISH_TRIALS for w in weights)
+
+
 def test_panel_polish_brackets_the_repair_budget_inside_the_same_bounds():
     from loadpath.panelfit import _repair_projection
 
