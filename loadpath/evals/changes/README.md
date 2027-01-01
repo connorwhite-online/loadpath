@@ -71,6 +71,15 @@ The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to
 - `amazinghand-proximal-stall` has no answer for four of its six studies: the designer's solid part reads 1.80 as drawn. No
   loadpath run delivered a part, including on the two studies the solid part passes.
 - Rebuild from nothing (`loadpath-cold`, ed4524b5, base mount): 4 of 5 pass, 12 to 31 g, 16 to 28 min a change.
-- Full resolution: the only finished run (6cd6835c, base mount) picked its parts with a strength check fixed since
-  (6f587c21): three near misses at 1.81 to 1.90, no part for `move-hole`. To be run again.
+- Full resolution (bdcb856c, one run, 7 to 33 min a change, up to 11.9 GB): 5 of 10 changes pass, 3 are near misses. Lighter than
+  quick, with less to spare: the run confirms on tetrahedra, which read the base mount 11 to 19% higher than the validator.
+
+  | change | base mount | forearm |
+  |---|---|---|
+  | baseline | near miss: 9.0, 1.90, 31.1 min | 12.5, 2.74, 10.1 min |
+  | move-hole | no part, 33.4 min | 12.6, 2.77, 6.6 min |
+  | stretch-10 | near miss: 10.2, 1.85, 18.4 min | 15.3, 2.38, 18.9 min |
+  | material-abs | 6.8, 2.14, 13.5 min | 9.3, 2.65, 16.6 min |
+  | load-side | near miss: 9.7, 1.84, 22.5 min | near miss: 24.7, 1.86, 18.9 min, not settled |
+  | load-x2 | no part, and none fits | 18.0, 2.04, 30.8 min |
 - The agent arms have not been run on these parts.
