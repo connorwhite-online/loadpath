@@ -804,13 +804,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                   **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
         if opening is not None and len(g.members) > 1:
             # what it carries is short of room up at the opening, where it belongs, not at the depth where it all but fits: a
-            # pendant's magnets were read 4.5 mm down, under the lid they sit in
+            # pendant's magnets were read 4.5 mm down, under the lid they sit in. No further out than it was asked to sit: past that
+            # the room it finds in the hole is not its place (a room sensor's socket went 0.8 mm on, and its board, 0.02 mm
+            # short, was said to be 0.84 mm into the corner beside the port)
             own = (_dense(g.meshes[lr["member"]], 0.6) - g.pivot) @ R.T
             fits = lambda tt: float(_exact_room(own + tt, exterior, skin, op_shapes, [], {}, [], opening, lr["recess"] - g.margin,
                                                 sl, g.through, g.rim, g.fine).min()) >= g.margin - 1e-6
+            mouth = op_shapes[opening].get("plane")
+            out = np.inf if mouth is None else float(mouth) - lr["recess"] - float((own @ lr["axis"]).max())
             step = 4 * G.h if fits(t) else 0.0
             while step > 0.02:
-                if fits(t + step * lr["axis"]) and (t + lr["fp"] - lr["p0"]) @ lr["axis"] < 30 * G.h:
+                if (t + step * lr["axis"]) @ lr["axis"] <= out + 1e-6 and fits(t + step * lr["axis"]) and (t + lr["fp"] - lr["p0"]) @ lr["axis"] < 30 * G.h:
                     t = t + step * lr["axis"]
                 else:
                     step *= 0.5

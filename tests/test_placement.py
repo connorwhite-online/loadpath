@@ -171,6 +171,17 @@ def test_a_light_pipe_goes_all_the_way_into_a_hole_that_just_takes_it():
     assert not r["blocked"] and r["best"]["components"]["light"]["bounds"][0][2] == pytest.approx(-6.0, abs=0.01)
 
 
+def test_a_board_short_beside_its_port_is_said_to_be_short_by_what_it_is():
+    """0.1 mm too wide for its room, with the corners a step would hit 1 mm on. The socket was read further out than it is asked to sit, and its board into the wall there."""
+    port = _box((4, 9, 4), (15, 0, 5))
+    notch = _box((3, 3, 20), (15, 15, 5)) + _box((3, 3, 20), (15, -15, 5))
+    ext = _solid(_box((30, 30, 10), (0, 0, 5)) - port - notch)
+    comps = [{"id": "board", "size": [20, 27.5, 1.5], "mass": 0.01, "rotate": "none"},
+             {"id": "usbc", "size": [7, 8, 3], "center": [8.0, 0, 2.3], "installedOn": "board", "alignTo": {"opening": "port", "face": "+x", "recess": 2.0}}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[{"id": "port", "shape": _solid(port), "inward": "-x", "depth": 1.2}])
+    assert max(s["short"] for s in r["blocked"]["board"]["short"]) < 0.12, r["blocked"]
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
