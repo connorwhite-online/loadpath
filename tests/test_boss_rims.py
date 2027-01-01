@@ -98,15 +98,46 @@ def test_a_seat_under_a_screw_head_keeps_a_whole_wall_round_it():
     assert info["watertight"] and seat["raggedShare"] < RAGGED and seat["tornPatch"] < 3, seat
 
 
+def _back_and_forth(mesh, z, side):
+    """Degrees the outline of the flat face on z = `z` turns beyond one full turn, the worst of its rims, read every 0.25 mm: teeth too
+    fine for `transitions` (an elbow's cast boss reads 4% ragged with and without them)."""
+    import trimesh
+
+    on = (np.abs(mesh.triangles[:, :, 2] - z).max(axis=1) < 1e-6) & (mesh.face_normals[:, 2] * side > 0.99)
+    edge, n = np.unique(np.sort(trimesh.Trimesh(mesh.vertices, mesh.faces[on], process=False).edges, axis=1), axis=0, return_counts=True)
+    to = {}
+    for a, b in edge[n == 1]:
+        to.setdefault(a, []).append(b)
+        to.setdefault(b, []).append(a)
+    worst, left = 0.0, set(to)
+    while left:
+        loop, at = [], min(left)
+        while at in left:
+            left.remove(at)
+            loop.append(at)
+            at = next((q for q in to[at] if q in left), at)
+        p = mesh.vertices[loop + loop[:1]][:, :2]
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+        if s[-1] < 1.0:
+            continue
+        q = np.column_stack([np.interp(np.arange(0.0, s[-1], 0.25), s, p[:, k]) for k in (0, 1)])
+        d = np.roll(q, -1, axis=0) - q
+        way = np.arctan2(d[:, 1], d[:, 0])
+        turn = np.diff(np.r_[way, way[0]])
+        worst = max(worst, np.degrees(np.abs((turn + np.pi) % (2 * np.pi) - np.pi).sum()) - 360.0)
+    return worst
+
+
 def test_a_cast_boss_has_no_saw_teeth_round_its_end_face(monkeypatch):
     """The drafted design space ended on the end face's own plane, so the mesh wandered over it there; now the body runs on past the
     plane and the exact trim ends it."""
     st, d, x = _elbow(process=None, casting={"draw": "+z", "sides": 2, "draft": 1.5})
 
     def worst():
-        return max(r["raggedShare"] for r in transitions(st, rc.reconstruct(st, d, x)[0])["regions"])
+        mesh = rc.reconstruct(st, d, x)[0]
+        return max(r["raggedShare"] for r in transitions(st, mesh)["regions"]), max(_back_and_forth(mesh, 5.0 * k, k) for k in (1, -1))
 
     now, rims = worst(), rc._past_rims
     monkeypatch.setattr(rc, "_past_rims", lambda *a, back=0.5, **k: rims(*a, back=back, **k) if back != 2.0 else [])      # as it was: only the cover runs on
     was = worst()
-    assert now < 0.5 * RAGGED and was > now, (now, was)
+    assert now[0] < 0.5 * RAGGED and now[1] < 360.0 and was[1] > 2.0 * now[1], (now, was)
