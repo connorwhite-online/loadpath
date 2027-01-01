@@ -339,6 +339,24 @@
           "from": {
             "type": "object",
             "properties": {
+              "component": {
+                "type": "string",
+                "description": "the part the port is on"
+              },
+              "joint": {
+                "enum": [
+                  "plug",
+                  "solder",
+                  "crimp",
+                  "spring",
+                  "hinge"
+                ],
+                "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+              },
+              "plug": {
+                "type": "string",
+                "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+              },
               "at": {
                 "type": "array",
                 "items": {
@@ -418,6 +436,24 @@
           "to": {
             "type": "object",
             "properties": {
+              "component": {
+                "type": "string",
+                "description": "the part the port is on"
+              },
+              "joint": {
+                "enum": [
+                  "plug",
+                  "solder",
+                  "crimp",
+                  "spring",
+                  "hinge"
+                ],
+                "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+              },
+              "plug": {
+                "type": "string",
+                "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+              },
               "at": {
                 "type": "array",
                 "items": {
@@ -507,6 +543,36 @@
           "minLength": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "minBendRadius": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "static": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "dynamic": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "description": "mm, for the wiring report; give it in `cable` too, which is what the lead is laid by"
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "where each figure is from, by field ('length', 'cable', ...); one that starts with 'assumed' is reported as that"
           },
           "current": {
             "type": "number",
