@@ -73,7 +73,7 @@ the parts a joint carries, `ask` for the questions the file can answer, and `pro
 | `clearance` | one made part inside another: it reads components only |
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
-| `seams`, closing ([closing.py](../loadpath/closing.py)) | friction and the push it takes to close; parts turned as they close; a snap that catches over 5 mm wide or 5 mm away; creep of a hook left bent; whether a soft part squeezes in. A soft part drawn into another, and a hook it cannot tell, are `unmeasured` |
+| `seams`, closing ([closing.py](../loadpath/closing.py)) | parts turned or tilted as they close, so a square-edged hook too stiff to bend aside is undecided; a snap that catches over 5 mm wide or 5 mm away; the push on a hook that turns as it bends, or strained far on a card with no strain at yield (it reads high); a hook held bent by what touches it away from its tooth; friction measured on a printed face; whether a soft part squeezes in. A soft part drawn into another, and a hook it cannot tell, are `unmeasured` |
 | `wiring` | two leads in each other's way, where a lead's spare length goes, the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
 | `mechfit` (shafts, bearings, screws and joints with no enclosure round them) | threads as threads (a screw is a cylinder); ways in that turn or tilt; two joints moving at once; whether anything stops a turn; a catch narrower than its 0.1 mm grid; a printed press, until a test hole says what the printer does |
@@ -166,3 +166,20 @@ Closing on products people build. The snaps of the multisensor, Near-DAP, Omi an
 0.83 mm deep, and none fails. Two parts fail along one way across and stand, at the +-0.3 mm we have to assume for desktop FDM: the Pi 3 case's
 plate has 0.48 mm of room in its hood, and 17% of pairs jam (3% on a printer that holds +-0.15); TinyWATCH's back has 0.20 mm between the case's walls,
 about what a printed gap closes by, so half need easing on either printer. Ubo's light ring has no catch at all; its maker does not say how it is held, so it is no longer declared a snap.
+
+**The push to close, and a hook left bent** ([#256](https://github.com/connorwhite-online/loadpath/issues/256), tests/test_closingforce.py, 2027-01-01). Nothing read either before. The push is the
+makers' W = P (mu + tan a) / (1 - mu tan a) up the slope the two solids have, with Bayer's friction table and the arm's spring off its own mesh; it is held to EN 1005-3: 44 N for one arm at home,
+and 200 N, standing, which about one adult in seven cannot give, as the most. Bayer's two worked examples (58.5 and 1346 N) come out within 1%, and the first drawn whole within 15%. A hook held bent may keep
+20% of its strain at yield (Ticona, 3.5.4, a first-design limit), on a material whose creep was measured; no creep data is `unmeasured`. Twice the undercut, or twice the bend held, fails; 1.1 times does not.
+
+| product | push on the stiffest hook, N, as drawn to worst | all at once | push | left bent |
+|---|---|---|---|---|
+| room multisensor (PETG, FDM) | 4 up; locks at friction 0.78 | 357 up | undecided | held 0.42 mm out at worst, 152% of what may be held: warn |
+| Near-DAP (PETG, FDM) | 4 to 101 | 11 to 271 | warn | free |
+| Omi (tough resin on aluminium) | 5 to bend it aside: its hooks have no slope to ride up | not read | warn | free |
+| loadpath's shell with hooks (PA12, SLS) | 9 to 21 | 31 to 74 | pass | free |
+| loadpath's shell with a lip (PA12, SLS) | 4 to 9 | 7 to 16 | pass | free |
+
+None fails. "The stiffest hook" is one hook passed while the others are off theirs, the least it can take where the whole parts are solved (the multisensor's frame racks, so 4 N against 357 for all four): a pass there with a
+warning on all at once means one end has to go on first. The wide spans are friction: the table has none for PLA, PETG or resin, so they get what any rigid plastic may have (0.20 to 0.78) and a worst case that only warns. `friction` in the
+material narrows it. All of this is simulated; no push was measured on a printed hook.

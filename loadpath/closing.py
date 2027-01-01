@@ -32,8 +32,21 @@ past its undercut grown by both parts' accuracies (root sum square) within what
 snapfit.py allows, which for a plastic is 60% of what it yields at (OF_YIELD);
 it fails when the undercut as drawn takes it past yield, and warns between.
 
-Not read: friction, how hard it closes, creep of a hook left bent, a part turned as it
-closes, a catch over 5 mm away or wide, soft (rubber) parts. Two bodies' own share of the
+- push: the hook rides up the slope the two solids have on the way in, and the
+  arm that pushes has to beat its spring and the friction (`push`, `RUBS`).
+  It passes where one arm at home does it with the most friction the material may
+  have and the card's own stiffness (HOME), and fails where two arms and a lean do
+  not with the least and the stiffness left at that strain (`secant`, LEAN);
+  between, it warns. Past LEAN at the most only, on a plastic with no friction of
+  its own, it is undecided. A case of several hooks may go on one end
+  first, so all at once only warns. With no slope a straight push jams: a
+  warning where a hand can bend the hook aside, else undecided (it may go on tilted).
+- left bent: a hook that has not room to come all the way back is held strained
+  for good (`held_limit`), and needs a material whose creep was measured.
+
+Not read: a part turned as it closes, how the hook's own turn steepens its slope
+(snapfit.ride has it), a modulus that falls with strain where the card gives no strain at yield
+(the push then reads high), a catch over 5 mm away or wide, soft (rubber) parts. Two bodies' own share of the
 bending is only solved whole; the quick look asks one of them to do it all.
 Checked in tests/test_closing.py on boxes with closed-form gaps, and the strain
 against snapfit.solve_cantilever's; no printed closure was measured.
@@ -45,7 +58,7 @@ import math
 
 import numpy as np
 
-__all__ = ["catches", "closing_rows"]
+__all__ = ["catches", "closing_rows", "held_limit", "push", "ramp", "rubbing", "secant"]
 
 SAG = 0.03
 REACH = 5.0                # mm a part is moved to look for what stops it: a choice, past any snap here (0.3 to 1)
@@ -165,7 +178,7 @@ def catches(X, O, d, first=None) -> list[dict]:
                 elif w > old["wide"] * 1.02:                 # it deepens as a sloping hook comes up under its ledge
                     old.update(poly=p, wide=w, s=s, solid=q)
     out = []
-    for c in seen:
+    for n, c in enumerate(seen):
         for poly in _stretches(c["poly"], c["wide"]):
             piece = _over(c["solid"], poly, k) if poly is not c["poly"] else c["solid"]
             r = poly.minimum_rotated_rectangle
@@ -184,7 +197,7 @@ def catches(X, O, d, first=None) -> list[dict]:
             u = u if left[0] <= left[1] else -u
             out.append({"at": at - c["s"] * v, "undercut": c["wide"], "gap": c["gap"], "u": u, "length": L, "way": d,
                         "tall": float(hi[k] - lo[k]), "solid": piece.translate(tuple(-c["s"] * v)),
-                        "ledge": at, "ledgeSolid": piece})
+                        "ledge": at, "ledgeSolid": piece, "of": n})
     return out
 
 
@@ -377,11 +390,28 @@ class _Side:
             lo, hi = (lo, m) if hits(m) else (m, hi)
         return lo
 
+    def returns(self, by) -> tuple:
+        """(mm the head is drawn into what stands before it, mm it has to come back by before it meets that, up to `by`)."""
+        p = self.head()[0]
+        if p is None or self.rest is None:
+            return 0.0, by
+
+        def into(s):
+            return any(_deep(z) > SAG for z in _bits(p.translate(tuple(s * self.m)) ^ self.rest))
+        if into(0.0):
+            lo, hi = 0.0, by
+            for _ in range(6):
+                m = 0.5 * (lo + hi)
+                lo, hi = (m, hi) if into(m) else (lo, m)
+            return hi + SAG, 0.0
+        back = object.__new__(_Side)
+        back.solid, back.rest, back.m = self.solid, self.rest, -self.m
+        return 0.0, back.room(p, [], by)
+
     def allow(self):
         from .snapfit import allowable_strain
         pr, mat = self.d.d.get("process"), self.d.d.get("material")
         pr = pr.get("type") if isinstance(pr, dict) else pr
-        mat = mat.get("name") if isinstance(mat, dict) else mat
         one, two = (allowable_strain(mat, pr, across_layers=q)["strain"] for q in (False, True))
         return one, two if self.d.d.get("build") is not None or pr == "fdm" else one
 
@@ -394,6 +424,11 @@ class _Side:
     def strain(self, thick, by, reach) -> tuple | None:
         """(strain, across the layers) `by` mm at the catch gives, what is
         `reach` mm away held still; None where no mesh of it can be made."""
+        got = self.bent(thick, by, reach)
+        return None if got is None else got[:2]
+
+    def bent(self, thick, by, reach) -> tuple | None:
+        """`strain`, and the N per mm and MPa of modulus the catch pushes back with."""
         from . import crosscheck as cc
         from .shapes import trimesh_from_manifold
         c = self.c
@@ -447,7 +482,7 @@ class _Side:
         far = np.linalg.norm(pts - c["at"], axis=1) > 0.5 * thick + c["undercut"]
         n = self.layers()
         return (float(np.linalg.eigvalsh(T[far])[:, 2].max(initial=0.0)),
-                float(np.einsum("i,kij,j->k", n, T[far], n).max(initial=0.0)))
+                float(np.einsum("i,kij,j->k", n, T[far], n).max(initial=0.0)), 1.0 / go)
 
 
 def _face(rad, thick) -> float:
@@ -502,7 +537,14 @@ def _whole(sides, teeth, by) -> dict | None:
         out.append((g, n))
         A.append(a)
     f = np.linalg.solve(sum(A), np.asarray(by, float))
+    for g in _hooks(teeth):                                         # N per mm of one hook passed with the others off theirs
+        i = [next(n for n, c in enumerate(teeth) if c is z) for z in g[1:] or g]
+        one = np.linalg.solve(sum(A)[np.ix_(i, i)], np.asarray(by, float)[i])
+        for n in i:
+            teeth[n]["first"] = max(float(one.sum()), 0.0) / max(by[j] for j in i)
     res = {}
+    for c, q, y in zip(teeth, f, by):
+        c["whole"] = max(float(q), 0.0) / y                         # N per mm, every catch passed at once and both parts giving
     for (S, _), (g, _) in zip(sides, out):
         q = _ridden(g, f)
         res[S.id] = q
@@ -565,6 +607,8 @@ def _snap(r, x, solids, comps) -> list[dict]:
                          fix=f"move the hook or its undercut {g:.2f} mm", case="worst", **more))
     if all(q["verdict"] != "fail" for q in rows):                   # a hook that reaches nothing has nothing to pass
         rows.append(_bends(r, x, cs, solids, comps, acc, more))
+        if rows[-1]["verdict"] in ("pass", "warn"):                 # one that cannot be passed has no push to ask about
+            rows += _push_rows(r, x, cs, solids, acc, more) + [_left_bent(r, x, cs, solids, acc, more)]
     return rows, cs
 
 
@@ -604,10 +648,11 @@ def _bends(r, x, cs, solids, comps, acc, more) -> dict:
                     break                                           # too far off for a wider look to save the whole one
                 key = (bid, *(round(z, 1) for z in (c["undercut"], c["tall"], thick)), round(c["length"]), reach)
                 if key not in seen:
-                    seen[key] = S.strain(thick, c["undercut"], reach)
+                    seen[key] = S.bent(thick, c["undercut"], reach)
                 if seen[key] is None:
                     continue
-                q["strain"], q["use"] = seen[key], max(z / a for z, a in zip(seen[key], q["allow"])) * c["most"] / c["undercut"]
+                q["strain"], q["spring"] = seen[key][:2], seen[key][2]
+                q["use"] = max(z / a for z, a in zip(q["strain"], q["allow"])) * c["most"] / c["undercut"]
                 if q["use"] <= 1:
                     break
             if q["use"] <= 1:
@@ -647,10 +692,280 @@ def _bends(r, x, cs, solids, comps, acc, more) -> dict:
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"])) * c["most"] / c["undercut"]
         q, both = max(free, key=lambda z: z["use"]), ", both parts giving"
+        for z in (z for e in cs for z in e["tried"] if z["strain"] is None):       # the worst of the whole solve, for a hook not asked alone
+            z["strain"] = got[z["side"].id]
+            z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"]))
     drawn = q["use"] * c["undercut"] / c["most"]
     v = "pass" if q["use"] <= 1 else "warn" if drawn <= 1 / OF_YIELD else "fail" if got is not None else "unmeasured"
     return _row(name, 100 * max(q["strain"]), v, said(q, c, q["strain"], both), unit="%", limit={"max": round(100 * q["allow"][0], 2)},
                 at=at, fix="a longer or thinner hook, or less undercut", case=case, gives=c["most"] / q["use"], needs=c["most"], **more)
+
+
+# --- the push, and what stays bent ------------------------------------------
+
+# Bayer, Snap-Fit Joints for Plastics, table 3: a plastic on steel, and the factor on itself (1 where it gives none). "Friction
+# between two different plastic materials gives values equal to or slightly below those shown."
+RUBS = {"pp": (0.25, 0.30, 1.5), "pa12": (0.30, 0.40, 1.5), "pa11": (0.30, 0.40, 1.5), "pc": (0.45, 0.55, 1.2), "abs": (0.50, 0.65, 1.2)}
+ANY = (0.20, 0.78)         # a rigid plastic the table does not have (PLA, PETG): its least, POM or rigid PE, to its most, ABS on itself
+# What one arm presses down with, N, seated (EN 1005-3:2002+A1:2008, table 1): all but 1 in 100 at home, and all but 15 in 100
+# at work. Standing, the whole body pushing: 119 at home.
+HOME, WORK, BOTH = 44.0, 75.0, 119.0
+LEAN = 200.0               # the same at work (table 1, pushing, standing): past it about one in seven cannot close it at all
+HELD = 0.2                 # of the strain at yield, held for good: a first-design limit (Ticona, Designing with Plastics, 3.5.4)
+CREPT = ("pla", "petg", "abs", "pa12")    # durability.py's creep laws that stand beside a published test (docs/VALIDATION.md)
+RISE = 0.05                # mm between two looks at a hook riding up
+TOGETHER = 25.0            # mm: a hook no wider than a finger (ISO 13854, the gap one fits in) is pushed as one, a longer one end first
+
+
+def _name(d) -> str:
+    from .thermal import _material_key
+    m = d.get("material")
+    return _material_key((m.get("name") or m.get("base") or "") if isinstance(m, dict) else m or "")
+
+
+def rubbing(a, b) -> tuple | None:
+    """(least, most, known) friction of two parts as the product file gives them. known: not for a plastic with no figure of
+    its own, which gets what any rigid one may have. None: a soft part or a metal."""
+    from .interiorstandard import SOFT
+    from .materials import material_from_spec
+    own = [d["material"]["friction"] for d in (a, b) if isinstance(d.get("material"), dict) and d["material"].get("friction")]
+    if own:
+        return float(min(own)), float(max(own)), True
+    try:
+        ms = [material_from_spec(d.get("material")) for d in (a, b)]
+    except Exception:  # noqa: BLE001  (a name with no card)
+        return None
+    if any(m.E < SOFT for m in ms) or all(m.density > 2.0 for m in ms):
+        return None
+    p, q = (RUBS.get(_name(d)) for d in (a, b))
+    for m, z in zip(ms, (q, p)):
+        if m.density > 2.0:                                         # the table's own counterface is steel; another metal is taken alike
+            return (*z[:2], True) if z else (*ANY, False)
+    if p is None or q is None:
+        return (*ANY, False)
+    if _name(a) == _name(b):
+        return p[0] * p[2], p[1] * p[2], True
+    return min(p[0], q[0]), max(p[1], q[1]), True
+
+
+def ramp(X, O, c) -> tuple:
+    """(s, h): how far the two stand into each other across the catch, `s` mm before X is home. Read on the middle third."""
+    k, v = _way(c["way"])
+    both = np.array([_box(X), _box(O)])
+    long = 2.0 * float(np.ptp(both[:, :, k])) + 2.0
+    slab = _block(c["ledge"], c["u"], max(c["length"] / 3.0, 0.1), 2.0 * long, 3.0 * c["undercut"], v)
+    A, B = X ^ slab, O ^ slab
+    if A.is_empty() or B.is_empty():
+        return np.zeros(1), np.zeros(1)
+    sg = float(v[k])
+    top, low = max(z[k] * sg for z in _box(B)), min(z[k] * sg for z in _box(A))
+    s = np.arange(0.0, max(top - low, 0.0) + 2 * RISE, RISE)
+    h = [max([_way_width(q, c["u"]) for q in _bits(A.translate(tuple(z * v)) ^ B, 1e-6)], default=0.0) for z in s]
+    return s, np.array(h)
+
+
+def push(k: float, s, h, mu: float, more: float = 0.0) -> float:
+    """The most it takes along the way in, N, of a spring of `k` N/mm that rides over (s, h); inf where friction locks it. Each step
+    is the makers' W = P (mu + tan a) / (1 - mu tan a), with the slope the two solids have there. `more`: mm deeper as made."""
+    worst = 0.0
+    for a, b, ds in zip(h[1:], h[:-1], np.diff(s)):                  # s falls as it goes in
+        y, slope = float(max(a, b)), float(b - a) / float(ds)
+        if y <= SAG or slope < 0:
+            continue
+        if mu * slope >= 1.0:
+            return math.inf
+        worst = max(worst, k * (y + more) * (mu + slope) / (1.0 - mu * slope))
+    return worst
+
+
+def secant(E, strength, at, strain) -> float:
+    """Stress over strain, MPa, of a plastic that starts at `E` and yields at `strength` and the strain `at`: on the parabola through
+    the three. The makers' guides take it at the hook's largest strain. Polycarbonate at 2% reads 1970 where Bayer's curve has 1815."""
+    return E * (1.0 - max(1.0 - strength / (E * at), 0.0) * min(strain / at, 1.0))
+
+
+def _softens(S, strain) -> float:
+    """The share of its first stiffness a body has left at `strain`; 1 where its card does not say at what strain it yields."""
+    from .material_library import LIBRARY
+    from .materials import material_from_spec
+    m = material_from_spec(S.d.d.get("material"))
+    el = ((LIBRARY.get(_name(S.d.d)) or {}).get("values") or {}).get("elongation")
+    if el is None or "yield" not in str(el[2]):
+        return 1.0
+    return secant(float(m.E), float(m.strength), 0.01 * float(el[0]), strain) / float(m.E)
+
+
+def _hooks(cs) -> list:
+    """The catches as they are pushed: the stretches of one straight hook as one."""
+    out = []
+    for n in dict.fromkeys(c["of"] for c in cs):
+        g = [c for c in cs if c["of"] == n]
+        t = np.cross(_way(g[0]["way"])[1], g[0]["u"])
+        ends = [float(c["at"] @ t) + z * 0.5 * c["length"] for c in g for z in (-1, 1)]
+        if len(g) == 1 or np.ptp(ends) > TOGETHER or any(c["u"] @ g[0]["u"] < 0.99 for c in g):
+            out += [[c] for c in g]
+            continue
+        c = max(g, key=lambda c: c["undercut"])
+        go = 0.5 * (min(ends) + max(ends)) - float(c["at"] @ t)
+        out.append([{**c, "alone": False, "at": c["at"] + go * t, "ledge": c["ledge"] + go * t, "length": float(np.ptp(ends))}] + g)
+    return out
+
+
+def _spring(r, c, solids) -> float | None:
+    """N per mm at one hook, by the part that bends there alone and held still near it: more than the true one."""
+    q = c["by"]
+    if "alone" not in c:                                            # solved already, for its strain
+        return q["spring"] * (_stiff(q["side"].d) or math.nan)
+    S = _Side(r, q["side"].id, q["side"].solid, q["side"].rest, c, 1.0 if q["side"].m @ c["u"] > 0 else -1.0)
+    got = [S.bent(q["thick"], c["undercut"], z + max(0.5 * c["length"] - 4.0, 0.0)) for z in (8.0, 16.0)]
+    got = [z[2] * (_stiff(S.d) or math.nan) for z in got if z is not None]
+    return min(got) if got else None
+
+
+def _push_rows(r, x, cs, solids, acc, more) -> list[dict]:
+    """The push the worst single hook takes, and all of them at once. A case may go on one end first, so only the first can fail."""
+    from .interior import _row
+    one, every, by = f"{x.id}: push", f"{x.id}: push, all at once", {b.id: b for b in r.parts}
+    hooks, got = _hooks(cs), []
+    for g in hooks:
+        c = g[0]
+        mu = rubbing(x.d, by[c["on"]].d)
+        if mu is None:
+            return [_row(one, None, "unmeasured", f"no friction is known for {x.id} on {c['on']}; give `friction` in its material", unit="N",
+                         case="drawn", **more)]
+        s, h = ramp(solids[x.id], solids[c["on"]], c)
+        extra = math.hypot(acc[x.id], acc[c["on"]]) if acc[x.id] is not None and acc[c["on"]] is not None else 0.0
+        k = _spring(r, c, solids) if c.get("by") else None
+        if "whole" in cs[0]:
+            k = (g[1:] or g)[0]["first"]
+        if h.max() < 0.5 * c["undercut"] or k is None:
+            return [_row(one, None, "unmeasured", "the way in over the hook could not be read" if k is not None else
+                         "the hook could not be meshed to read how hard it pushes back", unit="N", at=c["at"].round(2).tolist(), case="drawn", **more)]
+        bent = [z for e in (g[1:] or g) for z in ([e["by"]] if e.get("by") else e["tried"]) if z["strain"]]
+        soft = min((_softens(z["side"], max(z["strain"])) for z in bent), default=1.0)
+        got.append({"c": c, "g": g[1:] or g, "mu": mu, "s": s, "h": h, "k": k, "extra": extra, "soft": soft})
+
+    def most(q):
+        return push(q["k"], q["s"], q["h"], q["mu"][1], q["extra"])
+
+    def least(q):
+        return push(q["k"] * q["soft"], q["s"], q["h"], q["mu"][0])
+
+    def beyond(q):
+        """Too hard for two arms and a lean, by the slope or, where that locks, by bending the hook aside."""
+        return (least(q) if math.isfinite(least(q)) else aside(q)) > LEAN
+
+    def aside(q):
+        return q["k"] * q["soft"] * q["c"]["undercut"]
+
+    def over(q):
+        a = most(q)
+        return beyond(q) or HOME < a < math.inf
+    # a hook held still near by reads stiff: what fails that is solved on both whole bodies
+    if any(map(over, got)) and len({q["c"]["on"] for q in got}) == 1 and not any("whole" in c for c in cs):
+        sides = _sides(r, x, cs[0], solids)
+        if sides and _whole(sides, cs, [c["undercut"] for c in cs]) is not None:
+            for q, g in zip(got, hooks):
+                q["k"] = (g[1:] or g)[0]["first"]
+    q = max(got, key=lambda q: (beyond(q), most(q), least(q)))
+    a, b, known, locks = least(q), most(q), all(z["mu"][2] for z in got), not math.isfinite(least(q))
+    # square edged, and too hard to bend aside with one hand: whether it goes on tilted is not read
+    v = "fail" if beyond(q) else ("warn" if aside(q) <= WORK else "unmeasured") if locks else "pass" if b <= HOME else "warn" if known or b <= LEAN else "unmeasured"
+    case = "worst" if all(z["extra"] for z in got) else "drawn"
+    rub = f"friction {q['mu'][0]:.2f} to {q['mu'][1]:.2f}" + ("" if known else ", what any rigid plastic may have: none is published for these")
+    said = (f"no slope to ride up, so a push alone jams ({rub}); bent aside by hand it takes {aside(q):.0f} N"
+            f"{'' if aside(q) <= WORK else ', and whether it goes on tilted is not read'}" if locks else
+            f"{_newton(a)} as drawn to {_newton(b)} at worst for the stiffest of {len(got)} hooks ({rub})")
+    rows = [_row(one, aside(q) if locks else b if math.isfinite(b) else a, v, said, unit="N", limit={"max": HOME}, at=q["c"]["at"].round(2).tolist(),
+                 fix="a slope of 30 degrees or so to ride up on" if locks else "a longer or thinner hook, or a flatter slope to ride up on",
+                 case=case, least=_finite(a), **more)]
+    if len(got) > 1 and not any(math.isinf(least(z)) for z in got):
+        for z in got:
+            z["k"] = sum(c["whole"] for c in z["g"]) if "whole" in cs[0] else z["k"]
+        a, b = sum(map(least, got)), sum(map(most, got))
+        rows.append(_row(every, b if math.isfinite(b) else a, "pass" if b <= BOTH else "warn", f"{_newton(a)} as drawn to {_newton(b)} at worst pushed "
+                         "straight down; one end first takes less", unit="N", limit={"max": BOTH}, fix="fewer or softer hooks", case=case, least=_finite(a), **more))
+    return rows
+
+
+def _finite(a):
+    return round(a, 1) if math.isfinite(a) else None
+
+
+def _newton(a) -> str:
+    return f"{a:.0f} N" if math.isfinite(a) else "no push (the slope locks)"
+
+
+def _sides(r, x, c, solids) -> list | None:
+    """Both bodies of a catch, as `_whole` takes them."""
+    out = []
+    for bid, sign in ((x.id, 1.0), (c["on"], -1.0)):
+        S = _Side(r, bid, solids[bid], None, c, sign)
+        p, thick, _own = S.head()
+        if p is None:
+            return None
+        out.append((S, thick))
+    return out
+
+
+def held_limit(d, across: float) -> float:
+    """The strain a part may be left at for good: HELD of its strain at yield, or of strength over modulus where its card only
+    says how far it goes before it breaks."""
+    from .material_library import LIBRARY
+    from .materials import material_from_spec
+    m = material_from_spec(d.get("material"))
+    el = ((LIBRARY.get(_name(d)) or {}).get("values") or {}).get("elongation")
+    at = float(el[0]) / 100.0 if el is not None and "yield" in str(el[2]) else float(m.strength) / float(m.E)
+    return HELD * at * across
+
+
+def _share(e, lim) -> float:
+    return max(a / b for a, b in zip(e, lim))
+
+
+def _left_bent(r, x, cs, solids, acc, more) -> dict:
+    """Does a hook stand free once it is home, or is it held bent, and for how long can it be?"""
+    from .durability import clamp_retention
+    from .interior import _row
+    name, worst, whole = f"{x.id}: left bent", None, None
+    for c in cs:
+        q = c.get("by") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
+        if q is None:
+            return _row(name, None, "unmeasured", "which part bends could not be read", unit="%", case="drawn", **more)
+        S = q["side"]
+        extra = math.hypot(acc[x.id], acc[c["on"]]) if acc[x.id] is not None and acc[c["on"]] is not None else None
+        drawn, back = S.returns(c["undercut"] + (extra or 0.0))
+        held = drawn if extra is None else max(drawn + extra - back, 0.0) if drawn <= SAG else drawn + extra
+        one, two = q["allow"]
+        lim = held_limit(S.d.d, 1.0), held_limit(S.d.d, two / one)
+        e, solved = q["strain"], "whole" in c
+        if not solved and held > SAG and _share(e, lim) * held > c["undercut"]:         # a hook held still near by reads strained more than it is
+            got = S.bent(q["thick"], c["undercut"], 16.0)
+            e = min(e, got[:2], key=lambda z: _share(z, lim)) if got else e
+            if _share(e, lim) * held > c["undercut"] and len({z["on"] for z in cs}) == 1:
+                if whole is None:
+                    sides = _sides(r, x, cs[0], solids)
+                    whole = sides and _whole(sides, cs, [z["undercut"] for z in cs]) or {}
+                e, solved = whole.get(S.id, e), S.id in whole
+        per = _share(e, lim) / c["undercut"]
+        row = {"use": per * held, "drawn": per * drawn if drawn > SAG else 0.0, "held": held, "S": S, "c": c, "lim": lim,
+               "strain": max(e) / c["undercut"] * held, "known": extra is not None, "gap": back, "solved": solved}
+        if worst is None or row["use"] > worst["use"]:
+            worst = row
+    w, d = worst, worst["S"].d.d
+    case, at, lim = "worst" if w["known"] else "drawn", w["c"]["at"].round(2).tolist(), {"max": round(100 * w["lim"][0], 2)}
+    if w["held"] <= SAG:                                            # no more than the meshes' own chord
+        return _row(name, 0.0, "pass" if w["known"] else "unmeasured", "every hook stands free once it is home" if w["known"] else
+                    "free as drawn; give `accuracy` (+- mm) to read it as made", unit="%", limit=lim, case=case, **more)
+    said = f"{w['S'].id}'s hook is held {w['held']:.2f} mm out at worst ({w['gap']:.2f} drawn behind it): {100 * w['strain']:.2f}% strain for good"
+    if _name(d) not in CREPT:
+        return _row(name, 100 * w["strain"], "fail" if w["solved"] and w["drawn"] > 1 / HELD else "unmeasured", f"{said}, and no creep test of "
+                    f"{_name(d) or 'its material'} is at hand", unit="%", limit=lim, at=at, fix="room for the hook to come back", case=case, **more)
+    keep = clamp_retention(d.get("material"))
+    v = "pass" if w["use"] <= 1 else "warn" if w["drawn"] <= 1 else "fail" if w["solved"] else "unmeasured"
+    return _row(name, 100 * w["strain"], v, f"{said}, {100 * w['use']:.0f}% of what may be held; after a year it presses with {100 * keep:.0f}% "
+                f"and, opened, comes back {w['held'] * (1 - keep):.2f} mm short", unit="%", limit=lim, at=at, fix="room for the hook to come back",
+                case=case, keeps=round(keep, 2), **more)
 
 
 def closing_rows(r) -> list[dict]:

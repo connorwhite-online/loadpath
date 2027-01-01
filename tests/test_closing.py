@@ -16,6 +16,9 @@ def hooked(undercut=0.6, thick=1.5, off=0.0, behind=8.0, hook=True, made=("sls",
     lid = box((30, 20, 12), (0, 0, 0)) + box((thick, 6, 15), (x - thick, 7, -15))
     if hook:
         lid += box((undercut + 0.4, 6, 1.5), (x, 7, -15))
+        nose = undercut + 0.4                                                     # it rides up a 30 degree slope
+        lid += (box((nose, 6, 0.01), (x, 7, -15)) + box((0.01, 6, 0.01), (x, 7, -15 - 1.73 * nose))).hull()
+        lid += box((thick, 6, 1.73 * nose + 0.01), (x - thick, 7, -15 - 1.73 * nose))
     base = box((40, 30, 24), (-5, -5, -24)) - box((behind + thick + 0.4, 12, 22), (x - thick - behind, 4, -21.9))
     base -= box((3, 12, 7.5 + off), (x + 0.4, 4, -21))                             # the window; its top edge is the ledge
     lid += box((6, 6, 3), (21, 2, -3))                                             # a peg in a socket, so it cannot slide off
