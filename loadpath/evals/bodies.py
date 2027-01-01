@@ -306,12 +306,22 @@ def draw(todo, parts, out, size=(900, 700)) -> str:
 
 # ------------------------------------------------------------------ one product
 
+def _regions(study, part, h) -> list[dict]:
+    """What `drawncheck` reads of every kept region; one that cannot be read at all is one unread line, and the row goes on."""
+    from shapely.errors import GEOSException
+
+    from ..drawncheck import drawn_check
+    try:
+        return drawn_check(study, part)["regions"]
+    except (ValueError, GEOSException) as exc:
+        return [{"id": "drawn regions", "error": str(exc).splitlines()[0]}]
+
+
 def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     """The row of one enclosure folder (module docstring), written to <d>/bodies/body.json too."""
     import trimesh
 
     from .. import interior
-    from ..drawncheck import drawn_check
     from ..enclosure import delivered_surface
     from ..spec import study_from_dict
     from ..surfaceread import _step, facets
@@ -380,7 +390,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
             rows.append((ex["untouched"], f"{h}: exterior changed, {ex['maxProud']} mm proud, {100 * (1 - ex['coverage']):.2f}% missing"))
         else:
             unread.append(f"the {h}'s exterior")
-        for r in drawn_check(study[h], parts[h])["regions"]:
+        for r in _regions(study[h], parts[h], h):
             if "error" in r:
                 unread.append(f"{h} {r['id']}: {r['error']}")
             else:
@@ -506,7 +516,7 @@ def table(rows) -> str:
     lines += _fits(rows)
     for r in rows:
         if not r["finished"]:
-            lines += ["", f"{r['product']}:" + (f" nothing delivered: {r['why']}" if not r["gates"] else "")]
+            lines += ["", f"{r['product']}:" + (f" {r['first']}: {r['why']}" if not r["gates"] else "")]
             for i, k in enumerate(GATES, 1):
                 x = r["gates"].get(k) or {"fails": [], "unmeasured": []}
                 lines += [f"- {i}. {k}: {w}" for w in x["fails"][:8]] + ([f"- {i}. {k}: and {len(x['fails']) - 8} more"] if len(x["fails"]) > 8 else [])

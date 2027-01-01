@@ -106,3 +106,11 @@ def test_a_product_with_nothing_delivered_is_a_row_that_says_so(tmp_path, capsys
     assert "0 of 1 products finished" in said and "| lamp | no: nothing delivered |" in said and "| 426 | 3.0 |" in said
     assert json.loads((d / "bodies" / "body.json").read_text())["finished"] is False
     assert bodies.main([str(tmp_path / "enc" / "bodies")]) == 2
+
+
+def test_a_drawn_region_that_cannot_be_read_is_unread_and_the_row_goes_on(monkeypatch):
+    from shapely.errors import GEOSException
+
+    from loadpath import drawncheck
+    monkeypatch.setattr(drawncheck, "drawn_check", lambda *_: (_ for _ in ()).throw(GEOSException("TopologyException: free hole")))
+    assert bodies._regions(None, None, "base") == [{"id": "drawn regions", "error": "TopologyException: free hole"}]
