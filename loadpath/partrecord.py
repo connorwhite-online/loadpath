@@ -51,7 +51,7 @@ class Mouth:
     centre: list                    # on the mating face
     outline: list
     connector: str | None = None    # connectors.CONNECTORS key: its plug loads
-    use: str = "plug"               # plug | press | look | sound | reach (pins, a knob)
+    use: str = "plug"               # plug | press | look | sound | reach (pins, a knob) | air
     source: Figure | None = None
 
 

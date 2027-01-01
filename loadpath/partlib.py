@@ -246,6 +246,26 @@ def _speaker(d):
     return s, cone
 
 
+MICRO_B = [[2.7, -0.925], [3.45, -0.175], [3.45, 0.925], [-3.45, 0.925], [-3.45, -0.175], [-2.7, -0.925]]    # data/ports.json's shell, inside
+
+
+def _sockets(d) -> list:
+    """Every socket on a board's front edge, -y: [{"kind", "x", "out", "depth", "section", "up"}]; up is its middle over the board."""
+    got = d.get("usb", [])
+    out = []
+    for q in [got] if isinstance(got, dict) else got:
+        q = {"kind": "usb-c", "x": 0.0, **q}
+        if q["kind"] == "usb-micro-b":
+            grow = lambda v: math.copysign(abs(v) + 0.25, v)
+            q.update(section=[[grow(u), grow(v) if abs(v) > 0.5 else v] for u, v in MICRO_B], up=1.175)
+        elif q["kind"] == "audio-3.5":
+            q.update(section=circle(q["d"]), up=q["d"] / 2)
+        else:
+            q.update(section=_usb_c(8.94, 3.16, q["depth"])[1], up=1.58)
+        out.append(q)
+    return out
+
+
 def _pane(g) -> list:
     """A display's glass as a loop about its middle: a rectangle, or round with the tongue its flat cable leaves by, at -y."""
     if "round" not in g:
@@ -274,6 +294,8 @@ def _board(d):
         s = _up(circle(w), 0, t, (0.0, (h - w) / 2)) + _up(rounded(d["disc"]["tab"], h / 2, r), 0, t, (0.0, -h / 4))
     else:
         s = _up(rounded(w, h, r), 0, t)
+    for a, b, c, e, q in d.get("tabs", []):       # ears with its holes in, past its edges
+        s += _up(rounded(b - a, e - c, q), 0, t, ((a + b) / 2, (c + e) / 2))
     for a, b, c, e in d.get("notches", []):       # cut from its edge
         s -= _box(a, b, c, e, -1, t + 1)
     if "ears" in d:                               # the lower holes stand on two ears past the board
@@ -300,9 +322,12 @@ def _board(d):
     parts += [_box(a, b, c, e, -down, 0.05) for a, b, c, e, down in d.get("back", [])]
     if "lens" in d:
         parts.append(_up(circle(d["lens"]["d"]), t, t + d["lens"]["to"], d["lens"]["at"]))
-    if "usb" in d:
-        shell, _ = _usb_c(8.94, 3.16, d["usb"]["depth"])
-        parts.append(shell.translate((0, -h / 2 - d["usb"]["out"], t)) + _box(-4.0, 4.0, -h / 2 + 0.5, -h / 2 + 3, t - 0.05, t + 0.1))
+    for q in _sockets(d):
+        if q["kind"] == "usb-c":
+            shell = _usb_c(8.94, 3.16, q["depth"])[0]
+        else:
+            shell = _back([[u, v] for u, v in q["section"]], 0, q["depth"], q["up"])
+        parts.append(shell.translate((q["x"], -h / 2 - q["out"], t)) + _box(q["x"] - 2.5, q["x"] + 2.5, -h / 2 + 0.5, -h / 2 + 3, t - 0.05, t + 0.3))
     if parts:
         s += _all(parts)
     vol["rest"] = s.volume() - vol["laminate"] - vol["glass"]
@@ -339,6 +364,26 @@ def _encoder(d):
     s += [_box(x - 0.4, x + 0.4, y - 0.4, y + 0.4, -d["down"], 0.5) + _box(x - 0.4, x + 0.4, *sorted((y + math.copysign(0.4, y), math.copysign(h / 2 - 0.3, y))), 0.0, 0.5)
           for x, y in d["pins"]]
     return _all(s), section
+
+
+def _fan(d):
+    """An axial fan lying on z = 0, blowing along z: its frame, the round way through it and its hub."""
+    w, t, h = d["frame"], d["deep"], d["holes"]
+    at = [(x * h["pitch"] / 2, y * h["pitch"] / 2) for x, y in ((-1, -1), (-1, 1), (1, 1), (1, -1))][:h.get("count", 4)]
+    s = _up(rounded(w, w, d["corner"]), 0, t) - _up(circle(d["bore"]), -1, t + 1)
+    s += _up(circle(d["hub"]), 0, t) + _all([_up(rounded(d["bore"] + 1, 1.5, 0.0), 0, 1.5).rotate((0, 0, q)) for q in (20, 80, 140)])
+    for q in at:
+        s -= _up(circle(h["d"]), -1, t + 1, q)
+    return s, at
+
+
+def _basic(d):
+    """A small snap-action switch on z = 0 with its plunger up: [length, width, height] of its body, its terminals as [x0, x1, y0, y1, z0, z1]."""
+    l, w, h = d["body"]
+    pl, pw, x, free = d["plunger"]
+    s = [_box(-l / 2, l / 2, -w / 2, w / 2, 0, h), _up(rounded(pl, pw, 0.2), h - 0.1, free, (x, 0))]
+    s += [_box(*q) for q in d["terminals"]] + [_up(circle(q["d"]), -q["down"], 0.1, (q["x"], 0)) for q in d.get("bosses", [])]
+    return _all(s)
 
 
 def _servo(d):
@@ -662,10 +707,17 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
                                                                                            if glass["glass"].kind == "assumed" else glass["glass"].ref)))
     if "lens" in d:
         mouths.append(Mouth("lens", "+z", [*d["lens"]["at"], round(t + d["lens"]["to"], 4)], circle(d["lens"]["d"]), use="look", source=size))
-    if "usb" in d:
-        why = said.get("usb")
-        mouths.append(Mouth("usb-c", "-y", [0.0, round(-d["board"][1] / 2 - d["usb"]["out"], 4), round(t + 1.58, 4)], _usb_c(8.94, 3.16, d["usb"]["depth"])[1], connector="usb-c",
-                            source=Figure([8.94, 3.16], "assumed", f"{why or 'its shell drawn as the common one on top of its board'}; its opening's shape is the standard's, {_ref('usb-if')}; {size.ref}")))
+    ports = []
+    for q in _sockets(d):
+        kind_, why, n = q["kind"], said.get("usb"), len([m for m in mouths if m.id.startswith(q["kind"])])
+        if kind_ == "usb-c":
+            shape = Figure([8.94, 3.16], "assumed", f"{why or 'its shell drawn as the common one on top of its board'}; its opening's shape is the standard's, {_ref('usb-if')}; {size.ref}")
+        else:
+            shape = Figure([round(float(v), 2) for v in np.ptp(q["section"], axis=0)], "assumed", f"{why or 'its place, off the drawing'}; its section as in data/ports.json; {size.ref}")
+        mouths.append(Mouth(kind_ + (f"-{n + 1}" if n else ""), "-y", [q["x"], round(-d["board"][1] / 2 - q["out"], 4), round(t + q["up"], 4)], q["section"], connector=kind_, source=shape))
+        ports.append({"id": mouths[-1].id, "at": list(mouths[-1].centre), "direction": "-y"})
+    for q in d.get("show", []):                   # what else of it has to be reached, seen or heard: {"id", "use", "at", "d"}
+        mouths.append(Mouth(q["id"], q.get("face", "+z"), q["at"], circle(q["d"]), use=q["use"], source=Figure(q["d"], "assumed" if q["id"] in said else size.kind, f"{said[q['id']]}; {size.ref}" if q["id"] in said else size.ref)))
     holes = d.get("holes")
     screw = holes and max((k for k in METRIC if float(k[1:]) < holes["d"] - 0.05), key=lambda k: float(k[1:]), default=None)
     p = _part(line, kind, solid, size, grams, mouths, maxTemp=hot, thickness=Figure(t, "assumed", f"{said['t']}; {size.ref}") if "t" in said else Figure(t, size.kind, size.ref), **glass)
@@ -676,8 +728,8 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
         p.figures["holes"] = Figure([{"at": a, "drill": holes["d"]} for a in holes["at"]], "assumed" if "holes" in said else size.kind, f"{said['holes']}; {size.ref}" if "holes" in said else size.ref)
     if screw:
         p.component["mount"] = {"type": "holes", "thickness": t, "holes": [{"at": a, "screw": screw, "pad": 0.0, "drill": holes["d"], "ref": f"H{i + 1}"} for i, a in enumerate(holes["at"])]}
-    if "usb" in d:
-        p.component["ports"] = [{"id": "usb-c", "at": list(mouths[-1].centre), "direction": "-y"}]
+    if ports:
+        p.component["ports"] = ports
     return p
 
 
@@ -873,6 +925,23 @@ def _sheet(line, name, e) -> Part:
         solid = _servo(d)
         p = _part(line, k, solid, size, grams, [Mouth("shaft", "+z", [d["axis"], 0.0, d["hub"][1]], circle(d["hub"][0]), use="reach", source=size)], maxTemp=hot,
                   held=Figure("ears", "assumed", "screws through the ears it is made with; the sheet gives no hole"))
+    elif k == "fan":
+        solid, at = _fan(d)
+        front = circle(d["bore"])
+        p = _part(line, k, solid, size, grams, [Mouth("air", "+z", [0.0, 0.0, d["deep"]], front, use="air", source=size)], maxTemp=hot,
+                  holes=Figure([{"at": list(q), "drill": d["holes"]["d"]} for q in at], size.kind, size.ref))
+        from .fasteners import METRIC
+        screw = max((q for q in METRIC if float(q[1:]) < d["holes"]["d"] - 0.05), key=lambda q: float(q[1:]))
+        p.component["mount"] = {"type": "holes", "thickness": d["deep"], "holes": [{"at": list(q), "screw": screw, "pad": 0.0, "drill": d["holes"]["d"], "ref": f"H{i + 1}"} for i, q in enumerate(at)]}
+        edge = rounded(d["frame"], d["frame"], d["corner"])
+        for f, z in (("+z", d["deep"]), ("-z", 0.0)):
+            p.zones += [Zone("blades " + f, "never", f, [0.0, 0.0, z], front, clear=3.0, source=Figure(3.0, "assumed", "mm kept free over its blades; a fan's own sheet gives none")),
+                        Zone("frame " + f, "hold", f, [0.0, 0.0, z], edge, [front], source=size)]
+    elif k == "basic-switch":
+        solid = _basic(d)
+        pl, pw, x, free = d["plunger"]
+        p = _part(line, k, solid, size, grams or _steel(solid), [Mouth("plunger", "+z", [x, 0.0, free], rounded(pl, pw, 0.2), use="press", source=size)], maxTemp=hot,
+                  travel=Figure(e["travel"], kind, ref), held=Figure("solder", "assumed", "a board-mounted switch: its terminals are soldered"))
     elif k == "battery-holder":
         solid = _holder(d)
         p = _part(line, k, solid, size, Figure(d["cells"] * 50 + (d["holder"][0] * d["holder"][1] * 2.0 / 1000 + 4) * 1.15, "assumed", f"its {d['cells']} cell(s) at 50 g, as Samsung's INR18650-35E "
@@ -914,6 +983,8 @@ def _sheet(line, name, e) -> Part:
             continue                              # already said on its thickness, its mouth or its holes
         v = d.get(what, d.get("cone", {}).get(what) if isinstance(d.get("cone"), dict) else None)
         p.figures[what] = Figure(v, "assumed", f"{how}; {ref}")
+    for what, why, ask in e.get("ask", []):
+        p.missing.append({"what": what, "why": why, "ask": ask.format(p.name)})
     return p
 
 

@@ -75,11 +75,16 @@ def test_a_mouth_is_the_solids_own_section_there(name):
     for m in p.mouths:
         axis, sign = "xyz".index(m.face[1]), 1 if m.face[0] == "+" else -1
         c = np.asarray(m.centre)
-        assert abs(p.solid.bounds[int(sign > 0)][axis] - c[axis]) < 1e-3                 # it is on the face it looks out of
+        if len([q for q in p.mouths if q.face == m.face]) == 1:
+            assert abs(p.solid.bounds[int(sign > 0)][axis] - c[axis]) < 1e-3             # it is on the face it looks out of
+        else:                                                                            # two sockets need not stand out as far as each other, but nothing is in front of one
+            ahead = np.insert(np.asarray(m.outline) * 0.98, axis, 0.0, axis=1) + c
+            k = np.eye(3)[axis] * sign
+            assert not any(p.solid.contains(ahead + d * k).any() for d in (0.05, 1.0, 5.0)) and p.solid.contains(ahead - 0.1 * k).any()
         loop = np.asarray(m.outline)
         if m.use in ("plug", "press") and name.startswith("TL") is False:
-            cut = sections(p.solid, axis, c[axis] - sign * 0.05)[0]
             mid = np.delete(c, axis)
+            cut = min(sections(p.solid, axis, c[axis] - sign * 0.05), key=lambda q: (round(np.linalg.norm((q.max(0) + q.min(0)) / 2 - mid), 1), -np.ptp(q, axis=0).prod()))
             assert partlib.outline_gap(loop + mid, cut) < 0.002
 
 
