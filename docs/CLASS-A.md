@@ -11886,6 +11886,33 @@ pass costs time when many scores are close. On 2,000 synthetic grids
 with uneven spacing, noise and cutoffs near the winning score, 63%
 of screened windows needed both passes and CPU time rose 7.0%.
 
+#### Bounding windows with a common right endpoint
+
+Visit the same left endpoints in reverse order so a window can also
+reuse a longer one ending at the same station. The centre stays fixed.
+Measure distance back from the right endpoint and subtract each
+window's net turn. Both residuals now start at zero. If `F(t)` is the
+integrated trend divided by the span, `F(1) - F(1-t)` has cubic and
+quartic coefficients `c(w) + 4d` and `-d`. The difference of the two
+residuals on the shorter window is again a quartic with only those
+two powers. Bound it with the same Bernstein controls, then add the
+shorter window's net turn back. Store padded extrema and trend data
+for each right endpoint in 1,920 bytes of scratch space per section.
+
+Against `69fa2eb8` on the 132 joined Carrera polish grids, the number
+of windows needing station scans fell from 179,081 to 98,380. All
+23,680,593 station comparisons stayed inside the new bounds. Disabling
+both earlier screens and evaluating the expanded integral gave the
+same scores and markers. Warm scan CPU time fell from 96.1 to 82.5 ms
+(15.0% less by median paired change over 60 alternating pairs on one
+logical CPU, 95% bootstrap interval 12.1–18.1% less).
+The full five-window batch with one decode showed no clear difference
+over 20 pairs (interval from 14.5% faster to 2.0% slower).
+
+On 2,000 uneven synthetic grids with noise and cutoffs near the winning
+score, only 5.6% fewer windows needed scans. Maintaining the extra
+bounds cost more than it saved there (10.9% more CPU over 40 pairs).
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

@@ -7357,6 +7357,23 @@ def test_nested_bump_can_win_inside_a_losing_window(samples, score):
     assert C._bump(k, s, 1., best=short) == (short, 0)
 
 
+@pytest.mark.parametrize("samples, score", [
+    ([1, 0, 0, -2, -2, 3, 0, -2, -1, -3], 5291/10368),
+    ([1, 1, 3, -2, 2, 3, 1, -2, 0, 0], 2461/3456),
+])
+def test_nested_bump_can_win_with_a_shared_right_endpoint(samples, score):
+    # The windows at centre 5 span 1..8 and 2..8. Preserving the
+    # shorter winner needs the shift in net turn in the first case
+    # and the cubic Bernstein control in the second.
+    k = np.array(samples) / 4
+    s = np.arange(len(k), dtype=float)
+    short, at = C._bump(k[1:], s[1:], 1.)
+    assert at == 4 and short == pytest.approx(score, abs=1e-14)
+    assert C._bump(k, s, 1.) == (short, 5)
+    assert C._bump(-k, s, 1., best=np.nextafter(short, 0.)) == (short, 5)
+    assert C._bump(k, s, 1., best=short) == (short, 0)
+
+
 def test_bump_screen_keeps_a_winner_one_float_above_the_cutoff():
     # A symmetric bump on a linear trend. In exact arithmetic the swing
     # is one and the offset vanishes. Horner rounds the upper bound below

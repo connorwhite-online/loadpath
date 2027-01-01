@@ -153,8 +153,8 @@ Sharing the best score across directions is checked against separate
 searches on the Carrera grids and on ties below the grade limit.
 Scanning inwards from both edges is checked against row order on
 Carrera fits and on tied peaks in different trimmed stretches.
-The Bernstein bound for nested windows is checked against individual
-window scores, including near ties and a change of the winning centre.
+The Bernstein bounds for windows sharing either endpoint are checked
+against individual window scores, near ties and the joined Carrera grids.
 The Horner screen is checked against expanded cubic integrals on
 uneven sections, nearly tied scores and the joined Carrera grids.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6791,6 +6791,10 @@ def _bump(k, s, eps, lap=0, best=0.0):
         return best, where
     turn = np.zeros(n)
     swing = np.empty_like(turn)
+    # With stride floor(count / probes), fewer than 2*probes right
+    # endpoints are visited. Keep one measured trend per endpoint.
+    probes = 24
+    prior = np.empty((2 * probes, 5))
     nested = s.dtype == k.dtype == np.dtype(np.float64)
     # Pad both integrated trends before pruning. Each expanded basis
     # has absolute coefficient sum <= 2.5 and fewer than 20 operations
@@ -6816,16 +6820,19 @@ def _bump(k, s, eps, lap=0, best=0.0):
             first -= 1
         while last < n - 2 and s[last] - s[right] < wide:
             last += 1
-        # Visit the same right endpoints longest first. All windows
-        # here mark the same centre, so this preserves tie order.
-        stride = max(1, (last - right) // 24)
+        # Visit the same endpoints longest first on both sides. All
+        # windows here mark the same centre, preserving tie order.
+        stride = max(1, (last - right) // probes)
         end = last - (last - right - 1) % stride
-        for a in range(left - 1, first - 1, -max(1, (left - first) // 24)):
-            if a < 1:
-                break
+        starts = max(1, (left - first) // probes)
+        begin = first + (left - 1 - first) % starts
+        ends = range(end, right, -stride)
+        for j in range(len(ends)):
+            prior[j, 0] = 0.
+        for a in range(begin, left, starts):
             da = (k[a+1] - k[a-1]) / (s[a+1] - s[a-1])
             span = cubic = lower = higher = 0.0
-            for b in range(end, right, -stride):
+            for j, b in enumerate(ends):
                 if b > n - 2:
                     break
                 w = s[b] - s[a]
@@ -6858,9 +6865,22 @@ def _bump(k, s, eps, lap=0, best=0.0):
                 # the padding since a shorter window can reuse both
                 # these extrema and an interior swing as its endpoint.
                 if safe and fp.tiny <= w <= 1. / fp.tiny:
+                    c4 = (k[a] - k[b]) / 2 + w * (da + db) / 4
+                    # From b towards a, subtract net to give both
+                    # residuals zero at b. The reversed trend has cubic
+                    # and quartic coefficients c3 + 4*c4 and -c4.
+                    # Its integral adds to the residual in this direction.
+                    reverse = c3 + 4*c4
+                    if prior[j, 0] > 0:
+                        ratio = w / prior[j, 0]
+                        d3 = w * (reverse - ratio*ratio*prior[j, 1])
+                        d4 = w * (ratio*ratio*ratio*prior[j, 2] - c4)
+                        lo = prior[j, 3] + net + min(0., d3 / 4, d3 + d4)
+                        hi = prior[j, 4] + net + max(0., d3 / 4, d3 + d4)
+                        if 2 * (min(-lo, hi) + guard * (scale + abs(net))) - abs(net) <= best:
+                            continue
                     inv = 1. / w
                     c2 = w * da / 2
-                    c4 = (k[a] - k[b]) / 2 + w * (da + db) / 4
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
                         swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
@@ -6868,6 +6888,8 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     for i in range(a + 1, b + 1):
                         low, high = min(low, swing[i]), max(high, swing[i])
                     margin = 2 * guard * (scale + max(-low, high))
+                    prior[j, 0], prior[j, 1], prior[j, 2] = w, reverse, c4
+                    prior[j, 3], prior[j, 4] = low - net - margin, high - net + margin
                     if 2 * (min(-low, high) + margin) - abs(net) <= best:
                         span, cubic, lower, higher = w, c3, low - margin, high + margin
                         continue
