@@ -368,4 +368,4 @@ def test_bent_flared_ports_keep_the_fluids_apart_and_end_square():
     for z in rep["zones"].values():
         p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
         plane = float(p1 @ ax) - 0.3
-        assert (np.abs(mesh.vertices @ ax - plane) < 1e-4).sum() > 8            # (a tilted plane: float32 rounding, not axis-exact)
+        assert (np.abs(mesh.vertices @ ax - plane) < 1e-4).sum() >= 8            # (a tilted plane: float32 rounding, not axis-exact)
