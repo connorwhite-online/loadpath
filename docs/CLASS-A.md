@@ -11751,6 +11751,31 @@ CPU time. The extra scratch array costs eight bytes per station, at most
 2,056 bytes here. With the JIT cache disabled, compiling and checking a
 257 × 257 grid took longer, 2.42 → 2.87 s median CPU time in eight pairs.
 
+#### Bounding shorter windows
+
+For each left endpoint, visit the same right endpoints from far to
+near. The centre stays fixed, so ties keep their marker. On the common
+stations the measured turn cancels when comparing two residuals. The
+integrated cubic trends agree in value and first two derivatives at the
+left endpoint. Their difference on the shorter window therefore has
+only cubic and quartic terms in the normalized distance `t`.
+
+Let `w` be the shorter length, `W` the last fully measured length and
+`c(w) = k[b] - k[a] - w (2 da + db) / 3`, with endpoint slopes `da, db`.
+The change in residual turn has cubic coefficient
+`d3 = w ((w/W)² c(W) - c(w))`. Its value at the new endpoint is the
+new net turn less the stored residual there. The five degree-four
+Bernstein coefficients are zero, zero, zero, `d3/4` and that endpoint
+change. Their range bounds the change at every station. Widen the old
+extrema by those bounds and a roundoff allowance for both trends. Only
+skip a window if even this upper score cannot beat the current maximum
+across the grid. Every survivor still uses the original station sums.
+
+Against `f954af59` on the same 132 Carrera grids, this skipped 462,129
+of 661,918 windows that passed the net-turn test, saving 35,909,951 of
+52,819,466 residual evaluations. A separate instrumented replay evaluated
+even the skipped stations and found none outside their bounds.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

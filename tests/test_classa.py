@@ -7311,6 +7311,24 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     assert C._worst_bump(rows, np.ones_like(rows), np.diff(s), np.zeros(3, bool), eps) == (h, 0, 4)
 
 
+@pytest.mark.parametrize("samples, score", [
+    ([1, 1, -2, 2, 3, -2, -3, 2, -2, -2], 247/1296),
+    ([0, 0, -2, -2, 3, 1, -3, 2, -1, -2], 211/2592),
+])
+def test_nested_bump_can_win_inside_a_losing_window(samples, score):
+    # The only windows at centre 4 span stations 1..7 and 1..8.
+    # The long one scores below zero. The short one needs the change
+    # at its endpoint in the first case and the cubic term in the second.
+    k = np.array(samples) / 4
+    s = np.arange(len(k), dtype=float)
+    # Removing the last sample leaves just the shorter window.
+    short, at = C._bump(k[:-1], s[:-1], 1.)
+    assert at == 4 and short == pytest.approx(score, abs=1e-14)
+    assert C._bump(k, s, 1.) == (short, at)
+    assert C._bump(-k, s, 1., best=np.nextafter(short, 0.)) == (short, at)
+    assert C._bump(k, s, 1., best=short) == (short, 0)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)

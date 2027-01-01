@@ -359,6 +359,16 @@ time from 1.936 to 1.571 s. The median within-pair time saving was 22.3%
 STEP data sections, four zebra comparisons and five deviation maps were
 byte-identical. The four intended windows retained A+ on readback.
 
+With the [bound for shorter windows](CLASS-A.md#bounding-shorter-windows),
+the same benchmark against `f954af59` took 2.027 → 1.565 s per batch
+and 781 → 571 ms for the windshield fit (medians). Across 40 alternating
+warm pairs on one logical CPU with one BLAS thread, the median paired
+batch saving was 18.5% (95% interval 10.3–23.0%, resampling adjacent
+opposite-order pairs). The other four fits together showed no clear
+change. All five STEP data sections and nine images matched byte for
+byte. The independent 768 × 768 grid and 200,000 fresh random rays per
+window showed no change in positions or normals.
+
 ### Constraining the polish on individual rays
 
 ```sh
