@@ -15,8 +15,9 @@ and solves, including overlapping quintic blocks, gapped rows and
 exact cancellations. Checked factored damping and selective ray sums
 against full accumulation on the joined Carrera fits and irregular
 tensor supports. Compared in-place band excesses with NumPy
-at adjacent floats on both limits
-and throughout the Carrera line searches. Checked
+at adjacent floats on both limits and throughout the Carrera line searches.
+Checked the band line search against scalar minima and the reopened
+joined Carrera panels. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -450,6 +451,54 @@ def _band_excess(heights, targets, band):
         heights[i] = error - min(max(error, -band), band)
 
 
+@njit(cache=True)
+def _band_step(error, slope, band, curvature, linear):
+    """Seek a minimum along a rejected Newton step, or return zero to backtrack.
+
+    At h - t * delta, each ray has error e - t * s. Outside the band
+    it contributes -s * excess to half the derivative and s² to its
+    slope. The jerk term adds a linear derivative with nonnegative slope.
+    """
+    if len(error) != len(slope):
+        raise ValueError("expected one slope per training ray")
+    if not (curvature >= 0. and band >= 0.):
+        return 0.
+    lo, hi = 0., 1.
+    t = hi
+    for _ in range(52):  # Cap derivative scans at the ordinary halving budget.
+        derivative = t * curvature - linear
+        second = curvature
+        for i in range(len(error)):
+            e = error[i] - t * slope[i]
+            if abs(e) <= band:
+                continue
+            derivative -= (e - np.copysign(band, e)) * slope[i]
+            second += slope[i] * slope[i]
+        # The Newton test established descent at zero. A rejected
+        # full step should bracket the minimum for this convex loss.
+        if not np.isfinite(derivative) or not np.isfinite(second) or (t == 1. and derivative <= 0.):
+            return 0.
+        if derivative == 0.:
+            return t
+        if derivative > 0.:
+            hi = t
+        else:
+            lo = t
+        if hi - lo <= np.sqrt(np.finfo(np.float64).eps) * t:
+            return t
+        # The local quadratic is exact until a ray crosses a limit.
+        # Bisect if its minimum leaves the derivative bracket.
+        if second > 0.:
+            trial = t - derivative / second
+            if trial == t:
+                return t
+            if lo < trial < hi:
+                t = trial
+                continue
+        t = (lo + hi) / 2
+    return 0.
+
+
 def _within_band(A, B, z, h, E, band):
     """Smooth inside a height band, paying squared distance past either side.
 
@@ -496,6 +545,24 @@ def _within_band(A, B, z, h, E, band):
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
 
+    def steps(h, Eh, delta):
+        yield 1.
+        if work is not None and work.nbytes <= sf._BASIS_CACHE_MAX_ENTRY:
+            # The rejected excess can hold the projected direction.
+            # Keep one additional grid for the signed uncut errors.
+            error = (A @ h.reshape(shape) @ B.T).ravel()
+            error -= targets
+            np.matmul(A @ delta.reshape(shape), B.T, out=work)
+            t = _band_step(error, work.ravel(), band, delta @ (E @ delta), delta @ Eh)
+            if eps < t < 1. and t != .5:
+                yield t
+        # Always verify with the full objective. Retain ordinary halving
+        # if rounding or a poor bracket defeats the proposed step.
+        step = .5
+        while step > eps:
+            yield step
+            step *= .5
+
     value, excess, Eh = objective(h)
     for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
         matrix, residual = system(excess)
@@ -506,14 +573,12 @@ def _within_band(A, B, z, h, E, band):
         if delta @ gradient <= np.sqrt(eps) * value:
             break
         # The local quadratic changes when a sample enters or leaves the band.
-        step = 1.
-        while step > eps:
+        for step in steps(h, Eh, delta):
             trial = h - step * delta
             score, excess, Eh = objective(trial)
             if score < value:
                 h, value = trial, score
                 break
-            step *= .5
         else:
             break
     return h.reshape(A.shape[1], B.shape[1])

@@ -3382,6 +3382,42 @@ def test_panel_band_excess_preserves_active_rays_at_both_limits():
     assert not heights.any()
 
 
+def test_panel_band_step_follows_rays_across_both_limits():
+    from loadpath.panelfit import _band_step
+
+    # On the active interval the minimum solves
+    # curvature*t - linear = sum(slope * signed excess).
+    s = np.array([4., -4.])
+    assert _band_step(np.zeros(2), s, .5, 2., 4.5) == .25
+    assert _band_step(np.array([1.5, -1.5]), s, .5, 8., 3.) == .375
+    # The ray alone drives descent even though jerk increases.
+    assert _band_step(np.array([1.5]), s[:1], .5, 2., -1.75) == .125
+
+    # A tiny correction near .5 drops the steep ray out of the active
+    # set. The minimum is well inside the band for both rays.
+    error = np.array([-.5000000001, -.999985])
+    slope = np.array([1., 2e-5])
+    assert _band_step(error, slope, 1., 1e-12, 3.75e-13) == .375
+    assert _band_step(error, slope, 1., -1., 0.) == 0.
+    assert _band_step(np.zeros(2), s, 5., 1., 2.) == 0.
+
+
+def test_panel_band_rechecks_the_proposed_step_and_keeps_halving():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    # h² + max(|2h - 2| - .25, 0)² has its minimum at .7. Both
+    # the full step from h=1 and a .95 step increase the objective.
+    a, h = np.array([[2.]]), np.ones((1, 1))
+    for proposal in (.95, 0.):
+        with patch.object(panelfit, "_band_step", return_value=proposal) as probe:
+            fit = panelfit._within_band(a, h, a, h, sparse.eye(1, format="csr"), .25)
+        if hasattr(panelfit._band_products, "py_func"):
+            probe.assert_called_once()
+        np.testing.assert_allclose(fit, .7, atol=1e-8, rtol=0)
+
+
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
     from unittest.mock import patch
     from scipy import sparse

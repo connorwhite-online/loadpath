@@ -1408,6 +1408,45 @@ Including one decode, STEP export and checks, the batch took 736 →
 gain. With caching disabled and fresh compilation after library warmup,
 the first seven fits took 803 → 997 ms over eight alternating pairs.
 
+### Choosing a step when rays cross the band
+
+Keep a full Newton step whenever it lowers the objective. If it fails,
+look along the same direction. A ray with error `e` and projected
+direction `s` has error `e − t s` at step `t`. Outside the band it adds
+`−s × signed excess` to half the objective derivative and `s²` to the
+slope of that derivative. Inside, both contributions vanish. The jerk
+term contributes a linear derivative. Solve for a zero within the
+current quadratic piece and bisect if the proposed zero leaves the
+bracket. Recompute the full objective to check for strict decrease.
+Keep halving as a fallback. The search uses the existing compiled
+trial path and one extra grid within the 2 MiB workspace limit.
+
+Against `14158b2c` on the joined polish command, the eight band fits
+used 295 → 239 Newton solves and 1,075 → 422 full objective evaluations.
+The new method also ran 181 derivative searches after rejected steps.
+Three exported panels changed slightly. On both 768² cell centres and
+200,000 independent random sites per window (PCG64 seed 23601 in
+benchmark order), the largest reopened position change was below
+1.2 × 10⁻⁹ mm. The four intended windows kept A+ and the wiper control
+still failed distance. All 270,336 windshield walks passed and all
+nine PNGs matched byte for byte.
+
+On one logical CPU with one BLAS thread, median CPU time for all eight
+fits fell from 163.1 to 137.3 ms in 80 alternating warm pairs (15.1%
+less within pairs, 95% interval 11.9–16.7% less, resampling adjacent
+pairs of opposite order). The first call to the extra kernel with
+caching disabled cost 303 ms median CPU time over eight compilations
+after library warmup. The search can also take more Newton solves on
+some inputs. Across 64 generated scans, 12 needed more solves while
+the total fell from 1,609 to 1,423.
+
+The five-window batch with one decode, STEP export and routine checks
+took 1.858 → 1.621 s across 20 warm pairs with separate packages and
+other checks running on other cores (paired change −10.6%, 95% interval
+−28.4% to −1.0%). With shared compiled kernels and no concurrent local
+benchmark, 24 pairs gave 1.197 → 1.213 s (+0.5%, interval −11.3% to
++8.2%). The full batch speed change remains uncertain.
+
 ### Factoring the damping term on a rectangular scan
 
 The band solver stabilizes each Newton step using all training rays.
