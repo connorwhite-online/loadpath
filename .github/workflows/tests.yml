@@ -141,6 +141,7 @@ jobs:
           - group: casting         # ~8 min
             files: tests/test_casting.py tests/test_slipcast.py tests/test_castfeed.py
           - group: enclosure       # ~11 min
+            extras: ",exterior"      # exact distances near a mesh (libigl), which its fit checks read
             files: tests/test_enclosure.py
             pytest: tests/test_retention.py
           - group: vibration       # vibration 9.5 min, direct 2, tetsolve 0.5
