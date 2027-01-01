@@ -509,15 +509,16 @@ def _in_order(G):
 
 def sweeps(mesh, lab, least=0.3):
     """(the mesh with the points of its straight fillets and low ribs on one smooth profile each, [Carried]): of the triangles no
-    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z: three quarters of a desk hub's. A
-    point shared with anything else stays; a triangle it leaves off the profile stays a facet."""
+    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z. A point shared with anything else
+    stays. Where two profiles meet in one stretch (a rib's foot on a wall, then on a mount) the larger is taken first, then what is
+    left; a triangle on none stays a facet."""
     import trimesh
 
     V, F = np.asarray(mesh.vertices, float).copy(), np.asarray(mesh.faces, np.int64)
     N, A = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces)
-    left, out = lab == 0, []
-    uses = np.bincount(F.ravel(), minlength=len(V))
-    for a in range(3):
+    left, out, held = lab == 0, [], np.zeros(len(V), bool)
+    held[F[~left]] = True
+    for a in (0, 1, 2) * 3:
         ax = np.eye(3)[a]
         for f in _stretches(mesh, left & (np.abs(N[:, a]) < 0.01), 35.0):
             if A[f].sum() < least or len(f) < 6:
@@ -527,35 +528,81 @@ def sweeps(mesh, lab, least=0.3):
             if np.linalg.norm(n) < 1e-9:
                 continue
             n /= np.linalg.norm(n)
-            if (N[f] @ n).min() < 0.17:                          # (past 80 degrees it is no height over its own width)
-                continue
+            f = f[N[f] @ n > 0.17]                               # (past 80 degrees it is no height over its own width)
             t = np.cross(ax, n)
-            v, inv = np.unique(F[f], return_counts=True)
-            own = inv == uses[v]
-            Q, z = np.c_[V[v] @ t, V[v] @ n], V[v] @ ax
-            if not 0.1 < np.ptp(Q[:, 0]) < 3.0:
+            v, inv = np.unique(F[f], return_inverse=True)
+            inv = inv.reshape(-1, 3)
+            Q = np.c_[V[v] @ t, V[v] @ n]
+            got = _profile(Q, inv, A[f], held[v])
+            if got is None:
                 continue
-            # the room's grid cuts a straight run at the same few places over and over: one point for each, the spline through them
-            nc, g = _heaps(Q, 0.02)
-            if nc < 3:
+            h, on = got
+            on = on[inv].all(1)
+            if A[f[on]].sum() < least:
                 continue
-            w = np.where(own, 1.0, 100.0)
-            m = np.bincount(g, w)
-            G = np.c_[np.bincount(g, w * Q[:, 0]), np.bincount(g, w * Q[:, 1])] / m[:, None]
-            o = np.argsort(G[:, 0])
-            for off in (2e-3, 5e-3, 1e-4):
-                h = _curve(G[o], np.ones(nc), off)
-                if h is None:
-                    continue
-                one = Carried(ax, t, n, h, span=(z.min(), z.max()))
-                if one.dist(V[v]).max() <= TOL and _bow(mesh, f, one) <= 2 * TOL:
-                    break
-            else:
+            g = f[on]
+            v = np.unique(F[g])
+            z = V[v] @ ax
+            one = Carried(ax, t, n, h, span=(z.min(), z.max()))
+            # its own facets may stand inside the curve (the grid puts six points round a rib's top), the corners may not
+            one.bow = _bow(mesh, g, one)
+            turn = np.einsum("ij,ij->i", one.normal(V[F[g]].mean(1)), N[g])
+            g = g[np.abs(turn) > one.lean] if one.bow <= COARSE else g[:0]
+            if A[g].sum() < least:
                 continue
-            V[v[own]] = one.onto(V[v[own]])
+            v = np.unique(F[g])
+            free = v[~held[v]]
+            V[free] = one.onto(V[free])
+            held[v] = True
             out.append(one)
-            left[f] = False
+            left[g] = False
     return trimesh.Trimesh(V, F, process=False), out
+
+
+def _bends(Q, least=0.05):
+    """How many times the curve through `Q` turns the other way, a turn under `least` rad in all not counted."""
+    a = np.unwrap(np.arctan2(*np.diff(Q, axis=0).T[::-1]))
+    n, way, far = 0, 0, a[0]
+    for x in a:
+        if way and (x - far) * way < -least or not way and abs(x - far) > least:
+            n, way, far = n + bool(way), 1 if x > far else -1, x
+        elif (x - far) * way > 0:
+            far = x
+    return n
+
+
+def _profile(Q, T, area, held):
+    """(the curve through the points `Q` of the triangles `T`, seen along the axis, which points are within TOL of it), or None: the
+    places most of the area is at first, and none beside one of those at another height."""
+    nc, g = _heaps(Q, 0.02)
+    if nc < 3:
+        return None
+    w = np.where(held, 100.0, 1.0)                               # (a point shared with a drawn face is where it is)
+    m = np.bincount(g, w)
+    G = np.c_[np.bincount(g, w * Q[:, 0]), np.bincount(g, w * Q[:, 1])] / m[:, None]
+    much = np.bincount(g[T].ravel(), np.repeat(area, 3), minlength=nc)
+    take = []
+    for k in np.argsort(-much):
+        if all(abs(G[k, 0] - G[j, 0]) > max(0.03, 0.2 * abs(G[k, 1] - G[j, 1])) for j in take):
+            take.append(int(k))
+    take = np.array(take)
+    for _ in range(4):
+        o = take[np.argsort(G[take, 0])]
+        if len(o) < 3 or not 0.05 < np.ptp(G[o, 0]) < 8.0:
+            return None
+        for off in (0.014, 0.01, 7e-3, 5e-3, 3e-3):                 # (the calmest first)
+            if (h := _curve(G[o], np.ones(len(o)), off)) is None:
+                continue
+            one = Carried(np.eye(3)[2], np.eye(3)[0], np.eye(3)[1], h, span=(0, 0))
+            d = one.dist(np.c_[Q, np.zeros(len(Q))])
+            if d[np.isin(g, o)].max() <= TOL and _bends(h(one._u)) <= max(_bends(G[o]), 1):
+                return h, d <= TOL
+        # the place that turns the curve most for what it holds goes
+        d = np.abs(np.diff(np.arctan2(*np.diff(G[o], axis=0).T[::-1])))
+        if len(d) < 2:
+            return None
+        take = np.delete(o, 1 + int(np.argmax(d / np.sqrt(much[o[1:-1]] + 1e-6))))
+    return None
 
 
 def solid(mesh, surfs, notes=None):
