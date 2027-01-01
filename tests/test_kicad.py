@@ -341,6 +341,22 @@ def test_leads_stand_as_far_as_their_part_leaves_them():
     assert z(P, "U16") == -4.0 and abs(z(P, "J5") + 1.8) < 1e-6 and P["U16"]["leads"]["from"] == "brief"
 
 
+def test_what_makes_heat_is_named_and_its_watts_asked_for():
+    d = lambda t: f'(property "Description" "{t}")'
+    so = "Package_TO_SOT_SMD:SOT-23-5"
+    b = _mini(_fp(so, "U1", value="ME6211C33M5G-N"), _fp(so, "U2", at="6 0", value="X1", extra=d("Synchronous Buck Converter, 1A")),
+              _fp(so, "U3", at="-6 0", value="X2", extra=d("4-channel ESD protection diode array for USB chargers")),
+              _fp(so, "Q1", at="0 6", value="BSS138", extra=d("50V Vds, 0.22A Id, N-Channel MOSFET")), _fp(so, "Q2", at="6 6", value="X3", extra=d("30V Vds, 3.4A Id, N-Channel MOSFET")),
+              _fp("Package_TO_SOT_SMD:SOT-223-3_TabPin2", "U4", at="-6 6", value="3V3"), _fp(so, "U5", at="-6 -6", value="X4", extra='(property "Power" "350mW")'))
+    h = {x["ref"]: x for x in b["heatSources"]}
+    assert {r: x["kind"] for r, x in h.items()} == {"U1": "linear regulator", "U2": "switching converter", "Q2": "power switch", "U4": "power package", "U5": "given"}
+    assert h["U5"]["watts"] == 0.35 and all(h[r]["watts"] is None for r in ("U1", "U2", "Q2", "U4"))         # named, never guessed
+    w = next(w for w in b["warnings"] if "give power in watts" in w)
+    assert "U1 (linear regulator, ME6211C33M5G-N: (volts in - volts out) x current)" in w and "U5" not in w and "U3" not in w
+    b = kicad.read_board(b["file"], power={"U1": 0.2, "U2": 0.0, "Q2": 0.0, "U4": 0.1})
+    assert not any("give power in watts" in w for w in b["warnings"])
+
+
 def _smd(num, x, y, w=0.6, h=1.2):
     return f'(pad "{num}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu"))'
 

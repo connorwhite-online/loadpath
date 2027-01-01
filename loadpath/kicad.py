@@ -498,6 +498,50 @@ def _name_height(fp: str):
     return None, None
 
 
+# parts that turn power into heat, by what their description says, else by their makers' own number series. Kind, the words, the numbers, and the sum that
+# gives the watts: never the watts, which are the product's own (its supply, its load, how long it runs).
+_HEAT = [
+    ("battery charger", r"charger\b|battery charg", r"TP40[5-7]\d|MCP738\d\d|BQ2[1-9]\d{3}|LTC40\d\d|IP53\d\d|MAX155\d|CN30\d\d",
+     "a linear one: (supply - battery volts) x charge current"),
+    ("LED driver", r"LED (driver|boost)|backlight driver", r"TPS92\d+|CAT4\d{3}|AL88\d\d|PT4115", "LED power x (1 / efficiency - 1)"),
+    ("switching converter", r"\b(buck|boost|step[- ]?(up|down)|switching regulator|dc[-/ ]?dc)\b",
+     r"TPS(5[4-6]|6[1-3])\d+|TLV6[12]\d+|MT3608|LM25\d\d|AP6\d{4}|SY8\d+|RT80\d\d|MP[12]\d{3}", "output power x (1 / efficiency - 1)"),
+    ("linear regulator", r"\bLDO\b|(low[- ]?drop\s?out|linear|voltage) (voltage )?regulator",
+     r"(AMS|LD|NCP|LM|AZ|TLV|AP)1117|TLV7\d+|TPS7\d+|ME6[2-4]\d\d|MCP170\d|AP2[12]\d\d|XC62\d\d|HT7\d\d\d|RT9\d{3}|MIC5\d{3}|[LM]{1,2}78M?\d\d|NCP1[67]\d|SPX3819",
+     "(volts in - volts out) x current"),
+    ("power amplifier", r"class[- ]?[dg]\b|(audio|power) amplifier|dac with amplifier|speaker driver", r"MAX98\d{3}|PAM8\d{3}|TAS\d{4}|TPA\d{4}|NS4168",
+     "output power x (1 / efficiency - 1)"),
+    ("motor driver", r"(motor|stepper|h-?bridge|gate) driver", r"DRV8\d+|A4988|TMC2\d{3}|TB6612|L298|L9110", "current squared x its on resistance, per coil"),
+    ("radio or processor", r"wi-?fi|\bsoc\b|microprocessor|cellular|\bLTE\b|lora\b", r"ESP32|ESP8266|ESP8285|RP2[03][45]0|RTL8\d{3}|BCM2\d{3}|SIM7\d{3}|RK3\d{3}|STM32[FHU][4-9]",
+     "volts x its average current as the product runs"),
+    ("power switch", r"power mux|load switch|efuse|mosfet|solid[- ]state relay", r"AO[34]4\d\d|IRL?ML\d{4}|SI23\d\d|DMG?\d{4}|FS8205|TPS2[12]\d+|CJ23\d\d",
+     "current squared x its on resistance"),
+]
+_NO_HEAT = r"\bESD\b|\bTVS\b|surge|sensor|monitor|converters? with internal reference|\bADCs?\b|real-time clock|level shift"
+
+
+def _heat_source(p) -> dict | None:
+    """What a part turns power into heat as, by its own words, its part number or a package made to shed heat, or None. A transistor is a power switch or
+    nothing, and one rated under 1 A is nothing. One whose watts are given is always named."""
+    said = {"ref": p["ref"], "part": p.get("part") or p["value"], "watts": p.get("watts"), **({"datasheet": p["datasheet"]} if p.get("datasheet") else {})}
+    given = {**said, "kind": "given", "by": p.get("wattsFrom"), "how": ""} if p.get("watts") is not None else None
+    if not re.match(r"[UQMI]C?\d|MOD|PS\d", p["ref"]):
+        return given
+    words, names = p.get("description") or "", f"{p.get('part') or ''} {p['value']} {p['footprint'].split(':')[-1]}"
+    if re.search(_NO_HEAT, words, re.I):
+        return given
+    amps = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?) ?A\b", words)]
+    for by_word in (True, False):
+        for kind, say, number, how in _HEAT if p["ref"][0] != "Q" else _HEAT[-1:]:
+            if re.search(say, words, re.I) if by_word else re.search(r"(?<![A-Z0-9])(%s)" % number, names, re.I):
+                if kind == "power switch" and amps and max(amps) < 1.0:
+                    return given
+                return {**said, "kind": kind, "by": "its description" if by_word else "its part number", "how": how}
+    if given is None and re.search(r"(^|[ _:-])(SOT-?223|SOT-?89|TO-?2(20|47|52|63)|D2?PAK|HSOP)", names):
+        return {**said, "kind": "power package", "by": "its package", "how": "a package made to shed heat: what is it?"}
+    return given
+
+
 # what a product shows of a board: the sockets a person plugs into from outside, by the words of KiCad's own footprints, of the common
 # libraries' and of parts lists. A lead's socket (JST SH, PH, XH, ZH), a coaxial antenna socket (U.FL, IPEX, MHF) and a board-to-board
 # one mate inside the product, and are never one of these. The names are portopenings' for their outlines.
@@ -874,15 +918,20 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
     if unfitted:
         warnings.append(f"{len(unfitted)} footprints are marked not fitted (do not populate) and have no body here; name one in heights to stand it up: "
                         + ", ".join(unfitted[:20]) + (" ..." if len(unfitted) > 20 else ""))
+    heat = sorted((h for h in map(_heat_source, parts) if h), key=lambda h: h["kind"] == "power switch")
     if not any(p.get("watts") for p in parts):
         warnings.append("no part has a power number (footprint field Power, or the brief's power map): "
                         "the board makes no heat here")
+    owed = [h for h in heat if h["watts"] is None]
+    if owed:
+        warnings.append("these turn power into heat and nothing says how much; give power in watts by reference, 0 for one that runs cold: "
+                        + "; ".join(f"{h['ref']} ({h['kind']}, {h['part']}: {h['how']})" for h in owed))
     return {"file": os.path.abspath(path), "thickness": round(float(t), 4), "thicknessFrom": thick_from,
             "size": [round(s, 4) for s in size], "outline": np.round(outer, 4).tolist(),
             "cutouts": [np.round(c, 4).tolist() for c in cut], "origin": np.round(ck, 4).tolist(),
             "copper": {"layers": len(cu_t), "thickness": round(t_cu, 4), "fill": copper_fill},
             "mass": round(m_board, 6), "conductivity": round(k_plane, 2), "parts": parts, "holes": holes,
-            "notFitted": unfitted, "heightsWanted": ask, "warnings": warnings}
+            "notFitted": unfitted, "heightsWanted": ask, "heatSources": heat, "warnings": warnings}
 
 
 def _heights_wanted(parts) -> list:
@@ -1169,7 +1218,7 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
         rec["_hull"] = hull
         if body_mesh is not None:
             rec["_body"] = body_mesh
-    if watts:
+    if watts is not None:
         rec["watts"], rec["wattsFrom"] = round(float(watts), 5), w_from
     if tmax is not None:
         rec["maxTemp"] = tmax
@@ -1470,7 +1519,7 @@ def enclosure_components(spec: dict, base_dir: str | None, out_dir: str):
               "parts": [{k: p[k] for k in ("ref", "footprint", "side", "height", "heightFrom", "mass", "massFrom")
                          if k in p} | ({"connector": p["connector"]} if p.get("connector") else {})
                         | ({"watts": p["watts"]} if p.get("watts") else {}) for p in board["parts"]],
-              "warnings": board["warnings"]}
+              "heightsWanted": board["heightsWanted"], "heatSources": board["heatSources"], "warnings": board["warnings"]}
     with open(os.path.join(kdir, f"{bid}.json"), "w") as fh:
         json.dump(_public(board), fh, indent=1)
     return comps, loads, report
