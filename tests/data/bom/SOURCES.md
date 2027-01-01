@@ -40,6 +40,16 @@ They were written, and committed, before the reader had seen any of them. The si
 
 The three "set aside second" were labelled and committed after the first six had been read, and read only once what those showed had been mended.
 
+A third set for #274, lists written by hand with numbered parts. Read by eye and labelled, and the keys committed, before the reader had seen any of them; no cause was mended until all four had been read cold.
+An alternative for a part already on the list, and the post for a board, are rows that are no further part (`skip`).
+
+| File | What | From, at the commit | Licence | Changes |
+|---|---|---|---|---|
+| lipsync.csv | a mouth-operated joystick and its hub | github.com/makersmakingchange/LipSync eb15886 | CERN-OHL-W-2.0 or later, https://ohwr.org/cern_ohl_w_v2.txt , Copyright (c) 2024-2025 Neil Squire / Makers Making Change | none |
+| chatterbox.csv | a four-button speaking aid | github.com/makersmakingchange/Chatterbox 0e985bd | the same licence, Copyright (c) 2025-2026 Neil Squire | none |
+| hexblocks.md | six-sided blocks that dock to a hub | github.com/zmk5566/Hexblocks b8de820 | CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ , HexBlocks hardware designs by the HexBlocks contributors | none |
+| prospect.md | a robot's sensing head with six small motors | github.com/RIVeR-Lab/prospect f4092d2 | MIT, Copyright (c) 2023 Robotics and Intelligent Ground Vehicle Research Laboratory | none |
+
 The MIT licence, which the lists marked so share:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
