@@ -1337,6 +1337,19 @@ def _screws(sc, base, out):
 
     by = []
 
+    def shared(h):
+        """What else on the board has its own hole on this one's axis: the same screw holds it, and how is that part's business (a room
+        sensor's speaker box, screwed through the board)."""
+        nom = float(h.get("diameter") or h["screw"][1:])
+        for r, it in sc.items.items():
+            if not it["part"].get("footprint"):
+                v = it["points"][:, :2] - np.asarray(h["at"], float)
+                d = np.linalg.norm(v, axis=1)
+                turn = np.degrees(np.arctan2(v[:, 1], v[:, 0]))[d < 0.75 * nom] + 180.0
+                if d.min(initial=np.inf) > 0.4 * nom and len(set((turn // 30.0).tolist())) >= 9:
+                    return r
+        return None
+
     def own(h, xy, sleeve):
         """What of the board itself is in the sleeve (on the `sleeve` face, 1 top or -1 bottom) or the head (on the other)."""
         nom = float(h.get("diameter") or h["screw"][1:])
@@ -1382,6 +1395,10 @@ def _screws(sc, base, out):
         return first
     for h in mt["holes"]:
         k = at.get((round(h["at"][0], 4), round(h["at"][1], 4)), h.get("ref"))
+        with_ = shared(h)
+        if with_ is not None:
+            out["looked"].append({"hole": k, "left": f"{with_} is screwed through it too"})
+            continue
         why = trouble(h, h["at"])
         if why is None:
             continue
@@ -1464,7 +1481,10 @@ def advise(brief: dict, base_dir=None, *, board: str | None = None, fixed=(), on
                 _cables(sc, base, room, need, out)
             log("the screws")
             _screws(sc, base, out)
-        out["suggestions"] = sorted((f for f in out["findings"] if f.get("gain")), key=_rank)
+        out["suggestions"] = []
+        for f in sorted((f for f in out["findings"] if f.get("gain")), key=_rank):
+            if f["kind"] == "hole" or f["ref"] not in {g["ref"] for g in out["suggestions"]}:        # one part, one move: the one that gains most
+                out["suggestions"].append(f)
         out["notMoved"] = [f for f in out.pop("findings") if not f.get("gain")]
         # the case's side is worth saying where something is wrong, not where a shorter form or cable is on offer
         out["tries"], out["seconds"] = sc.tries, round(time.time() - t0, 1)
@@ -1503,6 +1523,24 @@ def _why_not(sc, need, out, log):
         for s, r in rows:
             log(f"{r} is {s:.1f} mm short")
             _too_tall(sc, r, core, room, need, out, [x for _, x in rows])
+        if len(rows) > 1:
+            # each was tried with the others off the board: the board goes in only with all of them seen to
+            mine = [f for f in out["findings"] if f["ref"] in {x for _, x in rows}]
+            moved = {f["ref"]: f["_M"] for f in mine if "_M" in f}
+            forms = {}
+            for c in [c for c in out["case"] if c["kind"] == "form" and c.get("mm")]:
+                forms.setdefault(c["along"], []).append(c)
+            for its in forms.values():                       # one form holds them all: the largest asked
+                top = max(its, key=lambda c: c["mm"])
+                out["case"] = [c for c in out["case"] if c is top or c not in its]
+                if len(its) > 1:
+                    top["for"] = [c["for"] for c in its]
+                    top["say"] = top["say"].split(" and make ", 1)[1].join([f"leave {' and '.join(top['for'])} where they are and make ", ""])
+            whole = len(moved) == len(rows) and sc.fits(cables=False, moves=moved)["ok"]
+            for f in mine:
+                if f.get("gain"):
+                    f["with"] = [x for _, x in rows if x != f["ref"]]
+                    f["gain"]["fits"]["after"] = whole
         return core
     for r in ports:
         log(f"the board without {r}")
@@ -1626,10 +1664,12 @@ def _onboard(b) -> str:
     return (" In the way on the board: " + "; ".join(bits) + "." if bits else " Nothing stands there on the board.") + (f" {n} pads to connect again." if n else "")
 
 
-def _gained(g) -> str:
+def _gained(g, others=()) -> str:
     bits = []
     if g.get("fits"):
-        bits.append("the board fits, where it had no place")
+        bits.append("the board fits, where it had no place" if not others else
+                    f"with {' and '.join(others)} moved too the board fits, where it had no place" if g["fits"]["after"] else
+                    f"it is out of the way, and {' and '.join(others)} still has to be before the board fits")
     f = g.get("form")
     if f:
         word = "the form would otherwise have to grow" if g.get("fits") else "the form can come in"
@@ -1656,7 +1696,7 @@ def say(out) -> str:
         L.append("Nothing to suggest on the board." if out["fits"] and not out["notMoved"] else "No change of the board that was tried helps.")
     for i, f in enumerate(out["suggestions"], 1):
         verb = "screw hole " if f["kind"] == "hole" else ""
-        L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'])}.".replace("..", ".") + _onboard(f.get("board"))
+        L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'], f.get('with') or ())}.".replace("..", ".") + _onboard(f.get("board"))
                  + (f" But {f['cables']}." if f.get("cables") else ""))
     for f in out["notMoved"]:
         L.append(f"Found, not moved: {f['why'].rstrip('.')}. {'It is fixed.' if f.get('fixed') else _cap(f.get('none', ''))}".replace("..", "."))
@@ -1727,7 +1767,7 @@ def picture(out, path: str) -> str:
                 ax.annotate(f["opening"], ((b - at["T"]) @ at["R"])[:, :2].max(axis=0), fontsize=7, color="#e65100", zorder=7)
             ax.annotate("", new.mean(axis=0), old.mean(axis=0), arrowprops={"arrowstyle": "->", "color": "#1b5e20", "lw": 1.8}, zorder=7)
             import textwrap
-            ax.set_title("\n".join(textwrap.wrap(f"{i}. {'hole ' if f['kind'] == 'hole' else ''}{f['ref']}: {_words(f['move'])}. Gain: " + _gained(f["gain"]), 62)), fontsize=8.5, loc="left")
+            ax.set_title("\n".join(textwrap.wrap(f"{i}. {'hole ' if f['kind'] == 'hole' else ''}{f['ref']}: {_words(f['move'])}. Gain: " + _gained(f["gain"], f.get("with") or ()), 62)), fontsize=8.5, loc="left")
         else:
             ax.set_title("Nothing to suggest" if out["fits"] else "No change of the board helps", fontsize=9, loc="left")
         ax.set_aspect("equal")
