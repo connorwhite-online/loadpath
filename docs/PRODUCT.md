@@ -10,7 +10,8 @@ python -m loadpath product form.stl parts.csv --use hand --material pa12 --proce
 The form is the outside alone, a closed mesh or STEP, with its openings cut in it. The list is what the person has: CSV, TSV, a Markdown
 table, JSON, KiCad's BOM export. A line's part comes from its maker's figures, the board's own file, the CAD in a `File` column or
 the size on the line. A board can be its `.kicad_pcb` or a STEP of it with its parts on: its ports are read from the file
-([boardstep.py](../loadpath/boardstep.py)), so they are matched to the form's openings.
+([boardstep.py](../loadpath/boardstep.py)), so they are matched to the form's openings. Its screw holes, soldered nuts, heat, copper's conductivity and sockets come from the same
+reading; a hole that takes no screw (a tooling hole by its footprint's name, one with a part in it or over it) is listed with the reason and never becomes a mount.
 
 It prints a short list and writes the same to `out/product.json`:
 
@@ -33,6 +34,8 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `PART.size` | mm, and grams if known (`12x12x3, 1.5`), or `none` if it is not inside | leave it out |
 | `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
+| `BOARD.screws` | `yes` or `no`: screw it down through its own holes with screws the list does not have; not needed to go on | yes; without an answer it is held by its edge |
+| `BOARD.watts` | W the whole board gives off; not needed to go on | nothing: no heat is checked |
 | `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
 | `PART.SOCKET.at` | which opening a socket the line names is in, where two would take it; where one does, that one is taken and listed | none: no plug pushes there |
 
@@ -49,6 +52,7 @@ the name it can still be answered by (`--answer filter.size=6x4x0.1`):
 | a sheet is not placed | it is thinner than the room left each side of a part anyway (interiorfits.py): a 0.1 mm dust filter against 0.2 mm |
 | a mass, at 2 g/cm³ | even as solid steel a fall would push it with less than the 10 N its holder must stand anyway (mounts.py), and all masses taken so are together under 2% of the known whole (interiorlayout.py) |
 | openings are the screws' | round, at least two, as many as the list has of one screw, between its clearance hole and the way for its head (fasteners.py) |
+| what a board's holes are for (`BOARD.screws`) | screws of the holes' own size and enough for them, when the list does not say what they hold, are the board's. A row that is another part's, and that part on the board, leaves the holes to it: the room sensor's four M2 hold its speaker box |
 | rows of slots are for air | nothing on the list works through them (a speaker, a microphone, a sensor, a fan); if something does, the question helps but holds nothing up |
 | a line is no part to place | the list shows it: a second product with its own board and feet, a heading with a row number, a strap, rubber feet, a gasket with no size, a flexible circuit, a veneer |
 
@@ -67,6 +71,7 @@ A part that takes room and has no size is always asked about.
 | the split | searched by `enclosure`; in one plane for filament and milling, where a half stands on its rim |
 | what fastens a part or closes the case | the list's own words: "taped", "adhesive back", "glued"; screws "through the back". Screws it says nothing of are left out, with a note |
 | a cell's room to swell | its maker's figure. The 10% nobody gave is left to `enclosure`, which keeps the same and may give some of it up, saying so, before it refuses the cell |
+| how a board is held | by screws through its own holes (`mount`, type `holes`, as deep a thread as the list's screws reach) only where the list has screws for them ([devboards.py](../loadpath/devboards.py), `screws_for`); else `enclosure`'s ribs |
 | which side is down | assumed: the form's -z |
 
 Every figure in the brief has a row under `sources` in `product.json`: `datasheet`, `standard`, `code` (read out of the part's name by a stated

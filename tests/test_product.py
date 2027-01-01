@@ -277,6 +277,7 @@ def test_a_board_is_screwed_down_only_with_screws_somebody_has(world, monkeypatc
         assert got["holes"] == holes and "the list does not have" in rep["sources"]["components.board.mount"]["ref"]
     got, rep = go("screws for the board")
     assert got["threadLength"] == 4.4 and rep["sources"]["components.board.mount"]["kind"] == "given" and not [a for a in rep["assumed"] if a["id"] == "board.screws"]
+    assert not [n for n in rep["notes"] if "nothing is drawn for it" in n]
     assert go("screws for the board", answers={"board.screws": "no"})[0] is None
     got, rep = go("screws")
     assert got and next(a for a in rep["assumed"] if a["id"] == "board.screws")["from"].startswith("row 2")

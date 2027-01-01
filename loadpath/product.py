@@ -496,10 +496,10 @@ def _stacked(say, parts, rows, lines, mesh):
     return lib.stack(parts, text, np.ptp(mesh.bounds, axis=0), ask)
 
 
-def _board_screws(say, parts, rows, lines) -> None:
-    """Whether a board is held by screws through its own holes: only by screws the list has for it (devboards.screws_for). With none it is held by its edge, and the
+def _board_screws(say, parts, rows, lines) -> set:
+    """The rows whose screws hold a board through its own holes: only screws the list has for it do (devboards.screws_for). With none it is held by its edge, and the
     question says which screws would do; `yes` and `no` go before all of it."""
-    lib = _piece("devboards")
+    lib, used = _piece("devboards"), set()
     of = {pid: li for r, li in zip(rows, lines) for pid in r["became"]}
     closing = (_closing_screws(lines)[0] or (None,) * 3)[2]
     for p in parts:
@@ -526,6 +526,8 @@ def _board_screws(say, parts, rows, lines) -> None:
             ref = Figure(None, "given" if how == "given" else "code", f"{k}, which the list does not have")
         if mount:
             p.component["mount"], p.figures["mount"] = mount, ref
+            used |= {got["n"]} if got["mount"] and ref.ref == got["why"] else set()
+    return used
 
 
 def _too_big(say, parts, mesh, skin):
@@ -910,7 +912,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     _whole_list(say, res)
     parts = _bodies(say, res, rows, use, material, process, float(mesh.area) * (skin or 0.0) * 1e-6)              # plastic at about 1 g/cm^3, as interiorlayout.Costs
     parts, stacks = _stacked(say, parts, rows, lines, mesh)
-    _board_screws(say, parts, rows, lines)
+    screwed = _board_screws(say, parts, rows, lines)
     _too_big(say, parts, mesh, skin)
     pairs, holes, op_rep = _openings(say, parts, path, mesh, notes, lines)
 
@@ -933,7 +935,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         side = "+z" if word in ("lid", "top", "cover", "front") else "-z"
         brief["split"]["screws"] = {"from": side, "size": size}
         say.put("split.screws", Figure(brief["split"]["screws"], "assumed", f"row {_get(li, 'n')}: \"{_get(li, 'text')}\"; its {word} taken as the form's {side}"), "the screws that close it")
-    notes += [f"row {_get(li, 'n')}, {_get(li, 'name')}: the list does not say it closes the housing, so nothing is drawn for it (the brief's split.screws)" for li in other]
+    notes += [f"row {_get(li, 'n')}, {_get(li, 'name')}: the list does not say it closes the housing, so nothing is drawn for it (the brief's split.screws)" for li in other if _get(li, "n") not in screwed]
     if use_from is not None:
         say.put("loads.use.place", use_from, "where it is used")
     if skin and holes and path.lower().endswith((".step", ".stp")):
