@@ -27,6 +27,7 @@ corrected by hand on the way: `corrections` in the brief lists what a person had
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import subprocess
@@ -174,6 +175,62 @@ def _follow(brief, base, marks):
         t = np.array(a["centre"]) - box.mean(0)
         t[ax] = a["centre"][ax] - (1 if up else -1) * to.get("recess", 0.3) - box[up][ax]
         _onto(wanted, by, load, t, brief)
+
+
+def _apart(brief, base, marks):
+    """Two parts laid at their openings cannot be in one place. Where they are, one of the openings was misread, and the one that clears them with the
+    least share of its own sigma moves, along its face and by no more than three: a watch's button hole was read 0.6 mm high, the button pushed the
+    display out of its window, and the cell had no height left. What moved is kept in the opening's `apart`."""
+    import manifold3d as m3
+    import trimesh
+
+    by, parts, crews = {m["id"]: m for m in marks if "lost" not in m}, {c["id"]: c for c in brief["components"]}, {}
+    root = lambda c: root(parts[c["installedOn"]]) if c.get("installedOn") else c
+    for c in parts.values():
+        to, r = c.get("alignTo") or {}, root(c)
+        if to.get("opening") not in by or r["id"] in crews or r.get("rotate", "none") != "none" or not isinstance(c.get("shape"), str):
+            continue
+        a, face = by[to["opening"]], to.get("face", by[to["opening"]]["face"])
+        ax, up = "xyz".index(face[1]), int(face[0] == "+")
+        crew = [k for k in parts.values() if root(k) is r and isinstance(k.get("shape"), str)]
+        mesh = {k["id"]: trimesh.load(os.path.join(base, k["shape"]), force="mesh") for k in crew}
+        t = np.array(a["centre"]) - mesh[c["id"]].bounds.mean(0)
+        t[ax] = a["centre"][ax] - (1 if up else -1) * to.get("recess", 0.3) - mesh[c["id"]].bounds[up][ax]
+        solid = m3.Manifold.batch_boolean([m3.Manifold(m3.Mesh(np.asarray(m.vertices + t, np.float32), np.asarray(m.faces, np.uint32))) for m in mesh.values()], m3.OpType.Add)
+        if solid.is_empty():
+            continue
+        crews[r["id"]] = {"solid": solid, "opening": a, "margin": max(k.get("margin", 0.0) for k in crew)}
+    clear = lambda A, B, need: (A ^ B).volume() < 1e-6 and A.min_gap(B, need + 1.0) >= need
+    for _ in range(len(crews)):
+        moved = False
+        for p, q in itertools.combinations(crews, 2):
+            A, B = crews[p], crews[q]
+            need, ways = min(A["margin"], B["margin"]), []
+            if A["opening"] is B["opening"] or clear(A["solid"], B["solid"], need):
+                continue
+            for me, other in ((A, B), (B, A)):
+                o = me["opening"]
+                for k in range(3) if not o.get("told") and o["sigma"] > 0 and not o.get("moved") else ():
+                    for way in (-1, 1) if k != "xyz".index(o["face"][1]) and "xyz"[k] not in o["centredOn"] else ():
+                        gone = o.get("apart", [0.0, 0.0, 0.0])[k]
+                        at = lambda v: me["solid"].translate(tuple(way * v * np.eye(3)[k]))
+                        lo, hi = 0.0, 3 * o["sigma"] - way * gone
+                        if hi <= 0 or not clear(at(hi), other["solid"], need):
+                            continue
+                        while hi - lo > 0.005:
+                            mid = (lo + hi) / 2
+                            lo, hi = (lo, mid) if clear(at(mid), other["solid"], need) else (mid, hi)
+                        ways.append(((abs(gone + way * hi)) / o["sigma"], k, way * hi, me, at(hi)))
+            if not ways:
+                continue                                         # the layout says so, with both parts in hand
+            _, k, by_, me, solid = min(ways, key=lambda w: w[0])
+            me["solid"], moved = solid, True
+            me["opening"]["centre"][k] += float(by_)
+            gone = np.array(me["opening"].get("apart", [0.0, 0.0, 0.0]))
+            gone[k] += by_
+            me["opening"]["apart"] = gone.round(3).tolist()
+        if not moved:
+            break
 
 
 def _onto(wanted, by, load, t, brief):
@@ -491,6 +548,7 @@ def exterior_from_picture(brief, base, out):
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
     body = _leave_rim(fit, body, brief, [f for f in found if f.get("told")])
     _follow(brief, base, found)
+    _apart(brief, base, found)
     _plugs(brief, base, found)
     _shown(brief, base, found)
     seam, fit.plain = {}, body                                   # `plain`: before its groove

@@ -959,6 +959,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                        1 if turned == 3 else 4 * widen, slack,
                                        ranked.setdefault((si, slack, turned, g.rim is not None, g.swell and g.swell[1]), {}),
                                        thin if snug else None)
+                    # and the very place it is asked to sit, which the grid rules out where it has less play than half a cell
+                    cands += [(cands[0][0] if cands else 0.0, ri, R, t, lr) for ri, R, lr in orientations if (t := _asked(lr, op_shapes)) is not None]
                     if not cands:
                         continue
                     for cost, ri, R, t, lr in cands:
@@ -2019,6 +2021,12 @@ def _turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, poses
     return fit(room, _group_points(g, R), R, t, g.margin, 2.0 * G.h, about)[:2]
 
 
+def _asked(lr, op_shapes):
+    """Where a part lined up with an opening goes: on the opening's middle line, at the depth it is asked to sit. None for any other rule."""
+    mouth = op_shapes[lr["opening"]].get("plane") if lr is not None and lr["kind"] == "alignTo" else None
+    return None if mouth is None else lr["p0"] - lr["fp"] + (float(mouth) - lr["recess"] - float(lr["p0"] @ lr["axis"])) * lr["axis"]
+
+
 def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g, measure=False):
     """Snap a line rule's face onto its line, then push along the rule's
     direction as far as the exact room allows (up to a grid cell)."""
@@ -2042,6 +2050,11 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         return float(room(few + tt).min()) >= mg - 1e-3 and float(room(pts0 + tt).min()) >= mg - 1e-3
 
     t = np.asarray(t, float)
+    mouth = op_shapes[opening].get("plane") if opening is not None else None
+    short = (lambda tt: np.inf) if mouth is None else lambda tt: float(mouth) - recess - float((tt + lr["fp"]) @ lr["axis"])
+    if short(t) < 0:
+        # no further out than it is asked to sit: a watch's socket, asked 1.9 mm in, went out to 0.4, and its board into the buttons' places
+        t = t + short(t) * lr["axis"]
     if lr is not None:
         fpw = t + lr["fp"]
         rel = fpw - lr["p0"]
@@ -2054,6 +2067,12 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
                 break
         else:
             t = t - lat
+    if G.h < short(t) < np.inf and not measure:
+        # where it is asked to sit, a hair off the opening's middle, before it stays more than a cell back: a watch's button, its hole
+        # told 0.06 mm too near the display, went 17 mm back into the middle of the watch for want of it
+        at, w = _ease(room, pts0, t + short(t) * lr["axis"], mg, np.eye(3), 0.75 * G.h)
+        if w >= mg - 1e-3:
+            return at, True
     pushes = []
     if lr is not None:
         pushes.append(lr["axis"])
@@ -2080,12 +2099,12 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
     for i, d in enumerate(pushes):
         # into its opening as far as the exact room allows: the recess
         # stops it (the grid may have left it short of the opening's mouth)
-        reach = 3 * G.h if not (i == 0 and opening is not None) else 30 * G.h
+        reach = 3 * G.h if not (i == 0 and opening is not None) else min(30 * G.h, max(short(t), 0.0))
         # (to a few microns: a stack from one opening to the other, a light, a board, its cell and the charger's contacts, has
         # 0.1 mm in all to spare)
         step, moved = 0.5 * G.h, 0.0
         while step > 0.004 and moved < reach:
-            if ok(t + step * d):
+            if moved + step <= reach and ok(t + step * d):
                 t = t + step * d
                 moved += step
             else:

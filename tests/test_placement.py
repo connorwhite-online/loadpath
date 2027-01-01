@@ -182,6 +182,16 @@ def test_a_board_short_beside_its_port_is_said_to_be_short_by_what_it_is():
     assert max(s["short"] for s in r["blocked"]["board"]["short"]) < 0.12, r["blocked"]
 
 
+def test_a_part_goes_no_further_out_than_it_is_asked_to_sit():
+    """A socket asked 1.9 mm in from its wall went out as far as its hole let it, and its board into the next part's place."""
+    hole = _box((9, 6, 4), (0, 15, 5))
+    ext = _solid(_box((40, 30, 12), (0, 0, 5)) - hole)
+    socket = {"id": "socket", "size": [8, 7, 3], "mass": 0.001, "rotate": "none", "margin": 0.1, "alignTo": {"opening": "port", "face": "+y", "recess": 1.9}}
+    for pitch in (0.4, 0.7):
+        r = placement.place(ext, [dict(socket)], skin=1.0, margin=0.3, pitch=pitch, openings=[{"id": "port", "shape": _solid(hole), "inward": "-y", "depth": 1.2}])
+        assert not r["blocked"] and abs(r["best"]["components"]["socket"]["bounds"][1][1] - 13.1) < 0.03, r["best"]["components"]["socket"]["bounds"]
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the

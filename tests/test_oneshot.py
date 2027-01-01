@@ -124,6 +124,24 @@ def test_the_hidden_edge_leaves_a_rim_round_an_opening_that_is_told():
     assert oneshot._leave_rim(fit, after, brief, [told]) is after
 
 
+def test_two_parts_in_one_place_say_which_opening_was_misread(tmp_path):
+    """A watch's side button, its hole read 0.6 mm high, stood in the way of the display in the window above it."""
+    import trimesh
+    trimesh.creation.box((30, 30, 2)).export(tmp_path / "display.stl")
+    trimesh.creation.box((5, 5, 5)).export(tmp_path / "button.stl")
+    brief = {"components": [{"id": "display", "shape": "display.stl", "margin": 0.1, "alignTo": {"opening": "window", "face": "+z", "recess": 0.0}},
+                            {"id": "button", "shape": "button.stl", "margin": 0.1, "alignTo": {"opening": "hole", "face": "+y", "recess": -2.0}}]}
+    marks = lambda z, **k: [{"id": "window", "face": "+z", "centre": [0.0, 0.0, 12.0], "sigma": 0.2, "centredOn": []},
+                            {"id": "hole", "face": "+y", "centre": [0.0, 16.0, z], "sigma": 0.3, "centredOn": [], **k}]
+    m = marks(7.9)
+    oneshot._apart(brief, str(tmp_path), m)                                          # top at 10.4, the display from 10.0: 0.4 in, and 0.1 to clear
+    assert np.allclose(m[1]["centre"], [0, 16, 7.4], atol=0.02) and "apart" not in m[0]
+    for m in (marks(7.3), marks(9.0), marks(7.9, told=True)):                        # clear; past three sigmas; told, and the window cannot move that far
+        was = [list(k["centre"]) for k in m]
+        oneshot._apart(brief, str(tmp_path), m)
+        assert [k["centre"] for k in m] == was
+
+
 def test_a_groove_gets_shallower_for_the_part_behind_it():
     ext = {"seam": {"axis": "z", "groove": {"from": 5.2, "to": 6.5, "depth": 1.3}}}
     said = lambda d, z: f'{{"message": "NOT PLACED m: m does not fit: where it comes closest, m is {d} mm short of its 0.1 mm clearance to the skin at [7.9, 8.0, {z}]"}}'
