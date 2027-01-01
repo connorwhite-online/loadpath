@@ -771,6 +771,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     def stamp(occ, g, R, t):
         return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
 
+    def beside(g, s):
+        """The room left in state s for g: what its margin is read against, a part that asks for more standing that much nearer."""
+        read = s.setdefault("beside", {})
+        if g.margin not in read:
+            occ = s["occ"]
+            for k, RT in s["poses"].items():
+                if gb_all[k].margin > g.margin + 1e-6:
+                    occ = np.minimum(occ, _off(gb_all[k], g, RT)(P).reshape(G.n))
+            read[g.margin] = occ
+        return read[g.margin]
+
     gb_all = {x.id: x for x in groups}
     shared = {}
     rim = _Rim(exterior, skin, op_shapes) if op_shapes and groups else None
@@ -788,7 +799,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         if quick is not None:
             placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
         best = None
-        tries = [(R, t, lr) for _, _, R, t, lr in candidates(g, orientations, s["occ"], placed, 6, 2, np.inf)]
+        tries = [(R, t, lr) for _, _, R, t, lr in candidates(g, orientations, beside(g, s), placed, 6, 2, np.inf)]
         if not tries:
             # lined up, it reaches off the grid: read it where its line puts it
             tries = [(R, lr["p0"] - lr["fp"], lr) for _, R, lr in orientations if lr is not None]
@@ -805,7 +816,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
         sl = g.margin - lr["fit"] if opening is not None else 0.0
         things = {**{f"the {k} (fixed)": sh.sdf for k, sh in fixed}, **{k: sh.sdf for k, sh in given_shapes.items()},
-                  **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
+                  **{k: _off(gb_all[k], g, RT) for k, RT in s["poses"].items()}}
         if opening is not None and len(g.members) > 1:
             # what it carries is short of room up at the opening, where it belongs, not at the depth where it all but fits: a
             # pendant's magnets were read 4.5 mm down, under the lid they sit in. No further out than it was asked to sit: past that
@@ -957,7 +968,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     placed["__half__"] = s["halves"]
                     if quick is not None:
                         placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                    cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen,
+                    cands = candidates(g, orientations, beside(g, s), placed, max(3 * beam, 6) * widen,
                                        1 if turned == 3 else 4 * widen, slack,
                                        ranked.setdefault((si, slack, turned, g.rim is not None, g.swell and g.swell[1]), {}),
                                        thin if snug else None)
@@ -1342,7 +1353,7 @@ def _around(k, poses, gb, costs, meshes, env) -> tuple:
     moment about the exterior's centre."""
     g = gb[k]
     exterior, skin, op_shapes, fixed, given_shapes = env
-    others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items() if j != k]
+    others = [_off(gb[j], g, RT) for j, RT in poses.items() if j != k]
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim, pad=2.0)
@@ -2015,6 +2026,13 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
     return r
 
 
+def _off(o, g, RT):
+    """The room group g has off group o placed by RT, less what o asks for over g's own margin: each keeps its clearance,
+    whichever went in first (a cell that asked for 1.8 mm had a motor put 0.97 mm from it, which asked for 0.5)."""
+    more = max(o.margin - g.margin, 0.0)
+    return lambda p: o.room_sdf(*RT, p) - more
+
+
 def _group_points(g, R):
     """Dense points of the group turned by R, its cell's room to swell included."""
     v = np.vstack([_dense(g.meshes[m], 0.6) for m in g.members]) - g.pivot
@@ -2024,7 +2042,7 @@ def _group_points(g, R):
 def _turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, about):
     """The pose near (R, t) with the most room when the part may also turn a little about the rows of `about`."""
     from .formturns import fit
-    others = [(lambda p, gg=groups_by_id[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, None, 0.3 - g.margin, 0.0, g.through,
@@ -2042,7 +2060,7 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
     """Snap a line rule's face onto its line, then push along the rule's
     direction as far as the exact room allows (up to a grid cell)."""
     pts0 = _group_points(g, R)
-    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
     opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
     recess = lr["recess"] if lr is not None and lr["kind"] == "alignTo" else 0.3
     mg = g.margin
@@ -2144,7 +2162,7 @@ def _ease_all(poses, gb, ways, lines, G, exterior, skin, op_shapes, fixed, given
                            g.margin - lr["fit"] if o else 0.0, g.through, g.rim, g.margin + 0.02) - g.margin
 
     def off_part(k, j, p):
-        return gb[j].room_sdf(poses[j][0], at[j], p) - gb[ids[max(ids.index(k), ids.index(j))]].margin
+        return gb[j].room_sdf(poses[j][0], at[j], p) - max(gb[k].margin, gb[j].margin)
 
     def read(keep=None):
         """{(part, against): (room past the clearance, points)}, of the points that can matter."""
@@ -2254,7 +2272,7 @@ def _snug(g, R, t, free, G, exterior, skin, op_shapes, fixed, given_shapes, pose
     two cells the grid can be out by: to its clearance, by exact distances."""
     pts = _group_points(g, R)
     few = pts[::max(len(pts) // 1500, 1)]
-    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
 
     def least(p):
         return float(_exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, None, 0.3, 0.0, g.through, g.rim,

@@ -525,3 +525,17 @@ def test_what_a_rule_holds_stays_where_it_is_when_the_rest_are_fitted_at_once():
     x = {k: float(t[0]) for k, (_, t) in got.items()}
     assert (x["p1"] - 1.0) * (x["p2"] - 1.0) < 0 and abs(x["p1"] - 1.0) >= 15.3 - 0.02 and abs(x["p2"] - 1.0) >= 16.3 - 0.02
     assert ask([(28, 34, 16)] * 3, {}) is None
+
+
+def _cell_beside_motor(x, pitch):
+    """A cell that asks for 1.8 mm and a motor that asks for 0.5 under one roof, 4 mm rounded: what the layout says of each."""
+    comps = [{"id": "cell", "size": [22, 16, 4], "against": "+z", "margin": 1.8, "rotate": "none", "mass": 0.006},
+             {"id": "motor", "size": [6, 6, 6], "against": "+z", "near": ["cell"], "margin": 0.5, "rotate": "none", "mass": 0.001}]
+    return _place(m3d.Manifold.batch_hull([m3d.Manifold.sphere(4, 40).translate((a * x, 9 * b, 4 * c)) for a in (-1, 1)
+                                           for b in (-1, 1) for c in (-1, 1)]), comps, pitch=pitch)["components"]
+
+
+def test_each_part_keeps_the_clearance_it_asked_for_whichever_went_in_first():
+    """The cell goes in first; the motor was put 0.99 mm from it, its own 0.5 kept."""
+    lay = _cell_beside_motor(16, 0.7)
+    assert lay["motor"]["roomToParts"]["cell"] >= 1.79, lay["motor"]["roomToParts"]
