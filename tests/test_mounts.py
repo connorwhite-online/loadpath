@@ -529,6 +529,22 @@ def test_a_peg_that_would_snap_off_is_left_out_where_the_others_hold(monkeypatch
     assert m["stops"]["+z"][0]["count"] == len(left)
 
 
+@pytest.mark.parametrize("kind, dropped", [("module", True), ("battery", False)])
+def test_weak_posts_go_where_a_neighbour_keeps_the_board_in(monkeypatch, kind, dropped):
+    """A room sensor's 46 mm posts at its vents took 0.04 of a knock and were kept, with its air sensor 0.4 mm behind the board all
+    along. A cell is not leaned on."""
+    board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
+    near = mounts.Part("near", _box([-9, -9, 1.0], [9, 9, 5]), mass=0.01, kind=kind)
+    near.held = "clamp"
+    brace = mounts._brace
+    monkeypatch.setattr(mounts, "_brace", lambda job, view, part, f, *a, **k: {**(brace(job, view, part, f, *a, **k) or {"id": "side-push"}), "sf": 0.04,
+                                                                             "pass": False} if f["kind"] == "press" and part.id == "board" and f["p"][0] < 0 else None)
+    _ext, r = _posted([board, near])
+    left = [f for f in r["features"] if f["kind"] == "press" and f["part"] == "board"]
+    m = r["parts"]["board"]
+    assert left and all(f["p"][0] > 0 for f in left) == dropped and not m["open"] and not m["unbalanced"], (left, m)
+
+
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)

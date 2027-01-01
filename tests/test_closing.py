@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("manifold3d")
 
-from loadpath.closing import _Side, _solid, catches, closing_rows
+from loadpath.closing import _off, _Side, _solid, catches, closing_rows
 from loadpath.evals.fits import box, cap, mesh, tray
 from loadpath.interior import _Reading, grade
 
@@ -98,3 +98,13 @@ def test_the_report_answers_for_both_halves():
     assert {fit[i]["closes"] for i in ("box", "cap")} <= {"pass", "marginal"}
     out = next(q for m in got["measures"] if m["id"] == "assembly" for q in m["rows"] if q["subject"] == "cap")
     assert out["verdict"] != "fail" and "past its snaps" in out["why"] and "as declared" not in out["why"]      # its own hooks, as read here
+
+
+def test_a_lid_that_catches_alike_two_ways_comes_off_the_one_it_meets_first():
+    """A box's cover caught 0.64 mm after 0.03 of lift, and 0.63 mm after 0.63 of sliding: it was read as sliding off, with a snap that
+    lets it rattle. A tooth on a stem in a channel along y, under a roof and beside a stop."""
+    lid = box((4, 4, 1), (-2, -2, 0)) + box((2, 2, 4), (-1, -1, 0)) + box((20, 20, 1), (-10, -10, 4))
+    base = box((20, 20, 4), (-10, -10, 0)) - box((4.4, 30, 1.05), (-2.2, -2.7, -0.01)) - box((2.74, 30, 5), (-1.37, -2.7, -0.01))
+    base += box((0.82, 2, 1), (1.38, 2.6, 0))
+    off = _off(lid, base)
+    assert off["way"] == "+z" and off["first"] <= 0.1, off

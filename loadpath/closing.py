@@ -133,13 +133,13 @@ def _stops(X, O, d) -> dict | None:
 
 
 def _off(X, O) -> dict:
-    """The way X comes off: the one with least across it, {way, first, wide}."""
-    best = None
-    for d in ("+z", "-z", "-x", "+x", "-y", "+y"):
-        q = _stops(X, O, d) or {"way": d, "first": math.inf, "wide": 0.0}
-        if best is None or q["wide"] < best["wide"]:
-            best = q
-    return best
+    """The way X comes off: the one with least across it, {way, first, wide}. Of ways no further apart than the mesh reads,
+    the one it is stopped in soonest: a lid's teeth stood 0.64 mm under their straps lifted and 0.63 beside them slid."""
+    ways = [_stops(X, O, d) or {"way": d, "first": math.inf, "wide": 0.0} for d in ("+z", "-z", "-x", "+x", "-y", "+y")]
+    least = min(q["wide"] for q in ways)
+    if least <= SAG:                                     # (free that way, not caught)
+        return min(ways, key=lambda q: q["wide"])
+    return min((q for q in ways if q["wide"] <= least + SAG), key=lambda q: q["first"])
 
 
 def catches(X, O, d, first=None) -> list[dict]:

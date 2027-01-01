@@ -2453,6 +2453,9 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         taped = p.taped
         p.taped = taped or (p.kind == "motor" and not p.held and _tapes(job, p, home, drop))
         kept = report[p.id]["stops"]
+        # what stays may lean on a neighbour that is no cell: behind a room sensor's front board two posts stood sound and two,
+        # 46 mm tall at the vents, took 0.04 of the knock, with the air sensor 0.4 mm off all along
+        bodies = {f"part:{q.id}" for q in parts if q.kind not in CELLS and q.kind != "battery"} - {q["by"] for v in kept.values() for q in v}
 
         def without(gone):
             """The features left, and their report, or None where they do not hold it as well."""
@@ -2461,7 +2464,7 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
             # (without tape the others must do all it did: the same stops each way, none of them grown past its brace. A fifth
             # peg pressing on a Raspberry Pi broke at 0.06 of the knock, and four that take it held the board)
             if not r["open"] and not r["unbalanced"] and (p.taped or report[p.id].get("tape") or (
-                    all({q["by"] for q in kept[k]} == {q["by"] for q in v} for k, v in r["stops"].items())
+                    all({q["by"] for q in kept[k]} == {q["by"] for q in v if q["by"] not in bodies} for k, v in r["stops"].items())
                     and all(c["pass"] for f in rest for c in f.get("checks", []))
                     and all(any(f["solid"] is g["solid"] for g in feats) for f in rest))):
                 return rest, r
