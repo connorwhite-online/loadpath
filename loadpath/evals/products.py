@@ -365,13 +365,14 @@ def tool_grip(out):
             # where the index finger falls: on the front of the handle
             # just under the barrel, pressed toward the palm
             {"id": "trigger", "size": [7.0, 8.0, 12.0], "mass": 0.004, "rotate": "none",
-             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}, "ports": [_port("leads", [0.0, 0.0, 6.0], "+z")]},
+             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}, "ports": [_port("leads", [0.0, 4.0, 3.0], "+y")]},
             {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"],
-             "ports": [_port("motor", [16.0, 0.8, 4.0], "+y"), _port("batt", [-16.0, 0.8, -4.0], "+y"),
-                       _port("trigger", [0.0, 0.8, -6.0], "+y")]}],
+             # flat on one face, each toward its part: the motor's over the top edge, the other two under the bottom one
+             "ports": [_port("motor", [5.0, 2.3, 3.0], "+z"), _port("batt", [-14.0, 2.3, -4.0], "-z"),
+                       _port("trigger", [-4.0, 1.8, 0.0], "-z")]}],
         "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 4.0),
                   _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 4.0),
-                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01)],
+                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01, length=30)],
         "assembly": ["cell", "board", "trigger", "motor"],
         # screwed from one side, as power tools are: the handle is too full
         # of cell, and its wall too round, for snaps at both ends
