@@ -681,3 +681,24 @@ def test_a_web_is_as_tall_as_its_own_piece_with_straight_edges():
     assert (np.abs(slope - np.round(slope)) > 1e-3).sum() <= 8           # the corners between them, a cell each
     (b, sign, *_), = it.lines((1, 0.0), ["snap-1-hook"])
     assert (b, sign) == (0, -1)                                          # into the wall beside it
+    it.crossed([(0, 13.5)])                                              # and its whole width stands in the post it holds
+    held = [c for (a, c), ids in it.holding.items() if "mount-part" in ids]
+    assert len(held) == 2 and all(abs(abs(c) - 15) <= 0.4 + it.w for c in held)
+
+
+def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
+    """A puck's web ends at 45 degrees: every point of its edge lay on it, and the faces between them went in steps."""
+    import trimesh
+
+    from loadpath.interiorstandard import _teeth
+    from loadpath.narrowband import narrowband_mc, straightened
+
+    def web(P):
+        rib = -skinribs._blend(0.6 - np.abs(P[:, 0] - 0.18), 4 - P[:, 2] - 0.6 * P[:, 1], 0.42)
+        return np.maximum(rib, np.maximum(np.abs(P[:, 1]) - 4.03, np.abs(P[:, 2] - 1) - 6.07))
+    V, F, _ = narrowband_mc(web, np.array([-2, -6, -7.0]), np.array([12, 34, 45]), 0.36, lipschitz=2.5)
+    V = np.asarray(V, float)
+    G = straightened(V, F)
+    before, after = trimesh.Trimesh(V, F), trimesh.Trimesh(V, G)
+    assert _teeth(before) and not _teeth(after)
+    assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)

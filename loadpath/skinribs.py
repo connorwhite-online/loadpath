@@ -832,7 +832,13 @@ class Interior:
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
             a = max((i for i in range(3) if i != self.pull), key=lambda i: hi[i] - lo[i])
-            spans.append((hi[a] - lo[a], mid, a, lo, hi, self.ax[a][np.unique(idx[:, a])]))
+            # where a web's whole width stands in the mount, or the middle of what is thinner: half off a puck's post, its
+            # edge ran in saw teeth down the post's side
+            k = np.unique(idx[:, a])
+            runs = np.split(k, np.nonzero(np.diff(k) > 1)[0] + 1)
+            trim = int(round(0.5 * self.width / self.w))
+            there = np.concatenate([q[trim:-trim] if len(q) > 2 * trim else q[(len(q) - 1) // 2:len(q) // 2 + 1] for q in runs])
+            spans.append((hi[a] - lo[a], mid, a, lo, hi, self.ax[a][there]))
         for size, mid, a, lo, hi, there in sorted(spans, key=lambda s: s[0]) if step else spans:
             ends = (0.2, 0.8) if size > 4 * self.width else (0.5,)
             if len(ends) == 2 and 0.6 * size < step:
@@ -842,7 +848,7 @@ class Interior:
             for f in ends:
                 # where a piece of it stands: 0.2 in from the end of a puck's battery stops there was none to hold
                 at = there[np.argmin(np.abs(there - lo[a] - f * size))]
-                met = [c for b, c in out if b == a and np.abs(there - c).min() < 0.5 * self.width]
+                met = [c for b, c in out if b == a and np.abs(there - c).min() < self.w]
                 held = [c for c in met if (a, round(c, 3)) in self.holding]
                 near = min(met, key=lambda c: abs(c - at), default=np.inf)
                 web = min(held, key=lambda c: abs(c - at), default=np.inf)
@@ -850,7 +856,7 @@ class Interior:
                     near = web
                 elif abs(near - at) > 0.2 * size:
                     near = self.beside(a, float(at), self.web((a, float(at)), [mid]))
-                    if np.abs(there - near).min() >= 0.5 * self.width or any(abs(c - near) < step for c in held):
+                    if np.abs(there - near).min() >= self.w or any(abs(c - near) < step for c in held):
                         near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
@@ -1298,7 +1304,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import manifold3d as m3d
     import trimesh
 
-    from .narrowband import narrowband_mc
+    from .narrowband import narrowband_mc, straightened
     from .shapes import MeshShape, Sweep, closed_in_file, main_piece, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
@@ -1516,7 +1522,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             step = pitch * (1.0 - 0.037 * tries)
             dims = np.ceil((hi - lo) / step).astype(int) + 7
             V, F, _ = narrowband_mc((reached if it.one_way else joined_up)(lo - 3 * step, dims, step), lo - 3 * step, dims, step, lipschitz=2.5)
-            room = trimesh.Trimesh(V, F, process=False)
+            room = trimesh.Trimesh(V, straightened(np.asarray(V, float), F), process=False)
             if room.volume < 0:
                 room.invert()
             try:

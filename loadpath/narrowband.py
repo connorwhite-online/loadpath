@@ -422,3 +422,60 @@ def shell_volumes(V, F):
     ren = np.full(lab.max() + 1, -1)
     ren[used] = np.arange(len(used))
     return ren[fl], vol[used]
+
+
+def straightened(V, F, sharp: float = 15.0, rounds: int = 12):
+    """The faces of a closed mesh read off a grid, its edges turned where that shortens the folds: marching cubes joins
+    the points along a sloping edge the way each cell happens to lie, and half of those edges came out in steps a cell high
+    though every point is on the surface (the 45 degree end of a puck's web). Two faces' shared edge is turned
+    when the sum of length times fold angle round them drops: least absolute curvature picks the straight crease."""
+    F = np.asarray(F, np.int64).copy()
+    n = len(V)
+
+    def unit(a, b, c):
+        q = np.cross(V[b] - V[a], V[c] - V[a])
+        s = np.linalg.norm(q, axis=-1)
+        return q / np.maximum(s, 1e-12)[..., None], s
+
+    def fold(p, q):
+        return np.arctan2(np.linalg.norm(np.cross(p, q), axis=-1), (p * q).sum(-1))
+    for _ in range(rounds):
+        N, _s = unit(*F.T)
+        he = np.stack([F, np.roll(F, -1, 1)], -1).reshape(-1, 2)          # half-edge 3 f + k runs F[f, k] to F[f, k + 1]
+        key, back = he[:, 0] * n + he[:, 1], he[:, 1] * n + he[:, 0]
+        order = np.argsort(key)
+        at = np.minimum(np.searchsorted(key[order], back), len(key) - 1)
+        twin = order[at]
+        if (key[twin] != back).any() or (np.diff(key[order]) == 0).any():
+            return F                                                        # open or pinched: left as it is
+        face = np.arange(len(he)) // 3
+        nxt, far = face * 3 + (np.arange(len(he)) + 1) % 3, face * 3 + (np.arange(len(he)) + 2) % 3
+        bend = fold(N[face], N[face[twin]])
+        h = np.nonzero((np.arange(len(he)) < twin) & (np.maximum.reduce([bend, bend[nxt], bend[far], bend[nxt[twin]], bend[far[twin]]])
+                                                     > np.radians(sharp)))[0]
+        t = twin[h]
+        a, b, c, d = he[h, 0], he[h, 1], he[far[h], 0], he[far[t], 0]
+        # the faces a b c and b a d become c d b and d c a
+        N1, s1 = unit(c, d, b)
+        N2, s2 = unit(d, c, a)
+        size = lambda p, q: np.linalg.norm(V[p] - V[q], axis=-1)
+        out = [N[face[twin[e]]] for e in (nxt[h], far[h], nxt[t], far[t])]  # across b c, c a, a d, d b
+        old = size(a, b) * bend[h] + sum(size(he[e, 0], he[e, 1]) * bend[e] for e in (nxt[h], far[h], nxt[t], far[t]))
+        new = size(c, d) * fold(N1, N2) + size(b, c) * fold(N1, out[0]) + size(c, a) * fold(N2, out[1]) \
+            + size(a, d) * fold(N2, out[2]) + size(d, b) * fold(N1, out[3])
+        mean = N[face[h]] + N[face[t]]
+        there = np.searchsorted(key[order], np.stack([c * n + d, d * n + c]))
+        taken = (key[order][np.minimum(there, len(key) - 1)] == np.stack([c * n + d, d * n + c])).any(0)
+        gain = np.where(taken | ((N1 * mean).sum(1) <= 0.2) | ((N2 * mean).sum(1) <= 0.2) | (np.minimum(s1, s2) < 1e-9), 0.0, old - new)
+        k = np.nonzero(gain > 1e-3 * np.maximum(old, 1e-9))[0]
+        if not len(k):
+            break
+        # the best first, and none beside another turned in the same round
+        k = k[np.argsort(-gain[k], kind="stable")]
+        about = np.stack([face[h[k]], face[t[k]]] + [face[twin[e[k]]] for e in (nxt[h], far[h], nxt[t], far[t])], 1)
+        rank = np.full(len(F), len(k))
+        np.minimum.at(rank, about.ravel(), np.repeat(np.arange(len(k)), 6))
+        k = k[(rank[about] == np.arange(len(k))[:, None]).all(1)]
+        F[face[h[k]]] = np.stack([c[k], d[k], b[k]], 1)
+        F[face[t[k]]] = np.stack([d[k], c[k], a[k]], 1)
+    return F
