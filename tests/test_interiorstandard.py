@@ -146,6 +146,10 @@ def test_an_enclosure_that_fails_inside_says_so_first_thing():
     assert not ok and "INTERIOR FAILS" in said and "16 of 26" in said
     out["interior"]["ok"] = True
     assert _headline(out)[0]
+    # a half whose load met nothing drawn is delivered as the optimizer's near-solid block: never done, and it says why
+    out["parts"]["base"] = {"ok": True, "notRibs": "sized: load in case 'snap-pull' touches no surface node of the part"}
+    ok, said = _headline(out)
+    assert not ok and "snap-pull" in said
 
 
 @pytest.mark.parametrize("skin, build, verdict", [(0.5, "+z", "pass"), (0.5, "-z", "fail"), (0.3, "+z", "fail")])

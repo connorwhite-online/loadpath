@@ -2940,6 +2940,9 @@ def _child(job_path: str):
 def _headline(out: dict) -> tuple[bool, str]:
     """(ok, one sentence) of checks.json: what failed, the interior included."""
     bad = [f"{k}: {v.get('error') or v.get('summary') or 'failed'}" for k, v in out["parts"].items() if not v.get("ok")]
+    # a half the ribs gave up on can be delivered as good as solid and read 57 of 60 on the interior: said, whatever it scored
+    bad += [f"{k} was not designed as ribs on an even wall: {v['notRibs']}" for k, v in out["parts"].items()
+            if "touches no surface node" in (v.get("notRibs") or "")]
     if not out["retention"]["ok"]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
     if not out.get("closure", {"ok": True})["ok"]:
