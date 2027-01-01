@@ -215,6 +215,7 @@ def test_what_the_list_says_fastens_a_part_or_closes_the_case_is_in_the_brief(wo
     brief, rep = world([shown], lines=lines)
     assert brief["components"][0]["held"] == "tape" and brief["split"]["screws"] == {"from": "-z", "size": "M2"}
     assert any(a["id"] == "split.screws" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == [] and not [x for x in lint(brief, "enclosure") if x["level"] == "error"]
+    assert "M2, from the bottom (-z)" in product.describe(rep)           # a person reads it (#284)
     for text in ("Speaker screws | M2 button head", "M3 wood screw", "M3 machine screw, through the bracket"):
         brief, _ = world([shown], lines=[said(1, "Display", "Display"), said(2, "Screw", text, "fastener", (3.0, None))])
         assert "screws" not in brief["split"] and "held" not in brief["components"][0]

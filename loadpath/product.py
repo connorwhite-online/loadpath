@@ -1026,6 +1026,13 @@ def _value(a):
         if len(v) == 3 and all(isinstance(x, (int, float)) for x in v):
             return " x ".join(f"{x:.1f}" for x in v) + " mm"
         return ", ".join(map(str, v[:4])) + (f" and {len(v) - 4} more" if len(v) > 4 else "")
+    if isinstance(v, dict):                 # the screws that close it, say: {"from": "-z", "size": "M2"}
+        rest = [f"{k} {x}" for k, x in v.items() if k not in ("size", "from")]
+        return ", ".join([str(v["size"])] * ("size" in v) + [f"from the {_side_words(v['from'])}"] * ("from" in v) + rest)
+    return _side_words(v)
+
+
+def _side_words(v):
     return {"-z": "bottom (-z)"}.get(v, str(v))
 
 
