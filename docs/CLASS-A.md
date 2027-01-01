@@ -10578,6 +10578,31 @@ indices to match the grid-first spline rows before applying their signs
 and distances. A mismatch can produce a feasible net that moves farther
 than necessary.
 
+Before refinement, a failed triangle check appends a witness and
+projects the same free net again. The grid, existing probe rows,
+weights, modes and limit stay fixed. Reuse the first correction and
+its binding rows only if the ordered first batch and its signed
+errors at the free net match exactly. Keep one batch within the
+existing basis cache entry budget. Scan every constraint again at
+the corrected net. A new witness can pass at the free net and fail
+after this correction. Discard the batch before refinement.
+
+On the guarded Carrera windshield with 0.0001 mm triangle precision,
+the two-axis fit needed 15 initial projections. Reusing the first
+batch cut nonnegative least squares solves from 47 to 35. Four
+axes went from 26 to 16 and isotropic from 34 to 24. A single
+projection saves no solves.
+
+Against `6f94624e`, replaying those 15 projections on one CPU with
+one BLAS thread took 34.72 → 26.80 ms median wall time, faster in
+all 60 alternating warm pairs. Complete two-axis fits on six panels
+with `--triangle-precision .0001 --refine 4 --repair` took 764 → 754 ms
+excluding setup, STEP and grading. Only 24 of 40 pairs were faster.
+All 18 STEP data sections and triangle bounds matched across the three
+modes. Two-axis zebra tiles matched at 35° and 80° on all six open
+faces. The four-axis and isotropic windshields still failed the
+default bump check.
+
 Within a refinement round the RMS multiplier search often hits the same
 limits repeatedly. After a multi-batch projection, try the previous
 active rows and signs first. Recompute their multipliers with the current

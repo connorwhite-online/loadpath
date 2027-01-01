@@ -133,6 +133,8 @@ Higher-order quadrature for newly affected sections is checked against
 quintic bending integrals, rippled scans and dense STEP sections.
 The bending per projected cell is checked against tangent cross products
 and the reopened Carrera windshield under strip lights.
+Reusing the first height correction across triangle witnesses was checked
+against fresh projections and STEP readback on six Carrera windows.
 Strip widths at excess turns were checked against tangent cross products
 on a tilted graph and on rippled scans and the reopened Carrera windows.
 Shared turn gradients were compared with independent assemblies on
@@ -1339,9 +1341,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 return False
 
         warm = None
+        first_batch = [] if certify is not None else None
 
         def project(trial, directions, weights):
-            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit, warm=warm)
+            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit,
+                                    warm=warm, first_batch=first_batch)
 
         for _ in range(modes.shape[0] + 1):
             # Project from the soft net each time. A new constraint can
@@ -1353,6 +1357,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 break
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
+        first_batch = None  # Refinement changes both the free net and its metric.
         if refine:
             del V, modes  # Refinement builds a new eigensystem at the projected net.
             # Predict active points during the multiplier search only,

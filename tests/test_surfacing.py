@@ -3381,6 +3381,44 @@ def test_height_projection_reuses_only_fixed_rectangle_layout():
         assert find.call_count == 3
 
 
+def test_height_projection_rechecks_appended_witnesses_after_reusing_first_batch():
+    from unittest.mock import patch
+    from scipy.optimize import nnls
+
+    grid = np.zeros((2, 3))
+    probes = np.array([.8, -.42, .65])
+    U = np.array([[1., 0.], [1., 0.], [0., 1.]])
+    W = np.array([[1., 0., 0.], [.5, .5, 0.], [1., 0., 0.]])
+    modes, keep = np.eye(6), np.ones(6)
+    first = []
+
+    def project(n):
+        args = grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n], grid, modes, keep, .5
+        with patch("scipy.optimize.nnls", wraps=nnls) as solve:
+            expected = S._limit_heights(*args)
+            calls = solve.call_count
+            solve.reset_mock()
+            actual = S._limit_heights(*args, first_batch=first)
+        assert expected is not None
+        np.testing.assert_array_equal(actual, expected)
+        return calls, solve.call_count
+
+    assert project(1) == (1, 1)
+    # The second probe is feasible at the free net but the first
+    # correction violates it. Only the second solve is still needed.
+    assert project(2) == (2, 1)
+    # A larger first batch invalidates the old correction.
+    assert project(3) == (2, 2)
+    assert project(3) == (2, 1)
+    # Even a rounding change in the initial errors forces a fresh solve.
+    probes[0] = np.nextafter(probes[0], 1.)
+    assert project(3) == (2, 2)
+    first.clear()
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 1):
+        assert project(3) == (2, 2)
+        assert not first
+
+
 def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
     from unittest.mock import patch
     from scipy.optimize import nnls

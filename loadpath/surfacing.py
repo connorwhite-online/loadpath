@@ -36,6 +36,8 @@ does:
   optionally limiting peak error, checked on quadratic crowns and sampled
   Porsche bodywork. Repeated height projections are checked against
   fresh projections and the triangle bounds on six reopened Carrera windows.
+  First-batch reuse checked against fresh solves with appended witnesses,
+  changed violations and the same six windows after STEP readback.
   Blocked probe scans are checked against full products on those windows
   and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
@@ -2310,12 +2312,16 @@ def _probe_heights(z, U, W, block, rectangle, out):
         np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=out[rows])
 
 
-def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
+def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None, first_batch=None):
     """Project the heights into slabs using only active point constraints.
 
     XY is reproduced by the affine part of the spline. Each bound is
     therefore linear in the height poles. Evaluate all rows in factored
     form. Build the dual system only for active rows and violations.
+
+    For append-only probes with the grid, P, modes, keep and peak fixed,
+    pass an empty list as first_batch and reuse it across calls. Use warm
+    instead when the free net or the weights can change.
     """
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
@@ -2375,6 +2381,15 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
                 new.sort()
             sel = np.union1d(active, new) if len(active) else new
             sign = np.sign(error[sel])
+        if iteration == 0 and first_batch and warm is None:
+            # The same ordered rows and signed free errors give the same
+            # first dual problem. Appending a probe can change rounding
+            # in the last block, so compare the actual errors too.
+            indices, initial, binding, corrected = first_batch[0]
+            if np.array_equal(sel, indices) and np.array_equal(start[sel], initial):
+                Z, active = corrected, binding
+                error = residual(Z)  # Include every new witness.
+                continue
         # Selection is sorted with grid rows first. Reuse the signed
         # projected rows while the basis and mode matrix are fixed.
         ng = sel.searchsorted(grid.size)
@@ -2412,6 +2427,9 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         Z = P - (modes @ (keep * (alpha @ M))).reshape(P.shape)
         if not np.isfinite(Z).all() or np.array_equal(Z, previous):
             break
+        if iteration == 0 and first_batch is not None and warm is None:
+            if sel.nbytes + initial.nbytes + active.nbytes + Z.nbytes <= _BASIS_CACHE_MAX_ENTRY:
+                first_batch[:] = [(sel, initial, active, Z)]
         error = residual(Z)
     if reuse:
         # A bad prediction (including a reversal of all active signs)
