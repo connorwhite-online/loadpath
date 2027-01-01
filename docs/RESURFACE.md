@@ -350,6 +350,15 @@ was 67% (95% bootstrap interval 53–81%, resampling adjacent pairs of
 opposite order). All five reports matched their respective benchmark
 runs apart from timing.
 
+The subsequent [bump scoring change](CLASS-A.md#scoring-candidate-bump-windows)
+cut the cost of checking the dense windshield. Against `74f35e81`, in
+40 alternating warm pairs on one logical CPU with one BLAS thread,
+median windshield fit time fell from 1,142 to 740 ms and median batch
+time from 1.936 to 1.571 s. The median within-pair time saving was 22.3%
+(95% bootstrap interval 11.7–27.7% with the same resampling). All five
+STEP data sections, four zebra comparisons and five deviation maps were
+byte-identical. The four intended windows retained A+ on readback.
+
 ### Constraining the polish on individual rays
 
 ```sh

@@ -11724,6 +11724,25 @@ zebra did not show. Look at the zebra of any face that passes. The close-ups
 from `--sheet` shade triangle normals, so their stripes are jagged on smooth
 faces too. `surfacequality.zebra_scan` reads the spline.
 
+### Scoring candidate bump windows
+
+For each window, `classa._bump` subtracts the integrated cubic trend
+at each station. Those residual turns are independent, so the compiler
+can evaluate several at once. The smaller of the swings to either side
+of zero, doubled, less the absolute net turn bounds the score from
+above. The remaining penalty is twice the absolute offset divided by
+the positive span. Skip the offset if the bound cannot beat the best
+score. Only a possible new winner needs the curvature comparison with
+the trend. This keeps the first marker on ties, even below one degree.
+
+On the [joined Carrera polish run](RESURFACE.md#constraining-the-polish-on-individual-rays)
+against `74f35e81`, all 132 grids (5,800 sections, including rejected
+fits) gave identical scores and markers. In 20 alternating warm pairs
+on one logical CPU, replaying those grids took 704 → 422 ms of median
+CPU time. The extra scratch array costs eight bytes per station, at most
+2,056 bytes here. With the JIT cache disabled, compiling and checking a
+257 × 257 grid took longer, 2.42 → 2.87 s median CPU time in eight pairs.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

@@ -147,6 +147,8 @@ Using strided speeds and shared parameter intervals in fitting is checked
 against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
+The ordered bump search is checked against the full calculation on
+uneven sections, trimmed and closed rows and the Carrera fitting trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
@@ -6777,6 +6779,7 @@ def _bump(k, s, eps, lap=0):
     if len(ext) < 5:
         return best, where
     turn = np.zeros(n)
+    swing = np.empty_like(turn)
     for i in range(1, n):
         turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
     for c in range(2, len(ext) - 2):
@@ -6805,25 +6808,40 @@ def _bump(k, s, eps, lap=0):
                 net = turn[b] - turn[a] - w * (0.5 * (k[a] + k[b]) + w * (da - db) / 12)
                 if abs(net) >= eps:
                     continue
-                low = high = offset = before = 0.0
+                # Evaluate the turn left by the cubic at independent
+                # stations so the compiler can vectorize this pass.
+                for i in range(a + 1, b + 1):
+                    t = (s[i] - s[a]) / w
+                    t2, t3, t4 = t*t, t*t*t, t*t*t*t
+                    swing[i] = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
+                                                        + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                # The offset penalty can only reduce the swing. Keep
+                # the first winner on ties, even below the grade limit.
+                low = high = 0.0
+                for i in range(a + 1, b + 1):
+                    low, high = min(low, swing[i]), max(high, swing[i])
+                upper = 2 * min(-low, high) - abs(net)
+                if w > 0 and upper <= best:
+                    continue
+                offset = before = 0.0
+                for i in range(a + 1, b + 1):
+                    offset += 0.5 * (swing[i] + before) * (s[i] - s[i-1])
+                    before = swing[i]
+                value = upper - 2 * abs(offset) / w
+                if not value > best:
+                    continue
+                # Only a new maximum needs the comparison with form.
                 form_low = form_high = k[a]
                 add_low = add_high = 0.0
                 for i in range(a + 1, b + 1):
                     t = (s[i] - s[a]) / w
-                    t2, t3, t4 = t*t, t*t*t, t*t*t*t
-                    now = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
-                                                   + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                    t2, t3 = t*t, t*t*t
                     form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
                     form_low, form_high = min(form_low, form), max(form_high, form)
                     add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
-                    offset += 0.5 * (now + before) * (s[i] - s[i-1])
-                    before = now
-                    low, high = min(low, now), max(high, now)
                 if form_high - form_low > add_high - add_low:
                     continue            # the form's own swing
-                value = 2 * min(-low, high) - abs(net) - 2 * abs(offset) / w
-                if value > best:
-                    best, where = value, mid
+                best, where = value, mid
     return best, where
 
 

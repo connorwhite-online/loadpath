@@ -7284,6 +7284,33 @@ def test_bump_cancels_itself_and_form_does_not(base):
     assert s[at] == pytest.approx(7, abs=2)
 
 
+def test_bump_score_accounts_for_offset_before_choosing_a_winner():
+    # With unit spacing the three nonzero curvatures sum to zero.
+    # Across the six-interval window the endpoint trend vanishes.
+    # The remaining turns are -h/2, d/2, (h+d)/2, hence swing h
+    # and integrated offset d. Shorter windows fail the net turn test.
+    def section(h, d):
+        return np.array([0., 0., 0., -h, 2*h + d, -h - d, 0., 0., 0.])
+
+    eps = np.radians(C.KINK_DEG)
+    s = np.arange(9.)
+    h = 1/32
+    for d in (0., 1.5*h, 3*h):
+        value = h - 2*d/6
+        assert C._bump(section(h, d), s, eps) == (value, 4 if value else 0)
+
+    # Halving h keeps the intervening troughs below the minimum
+    # turn for a centre. The two equal crests tie below one degree.
+    small = h / 2
+    repeated = np.tile(section(small, 0.), 2)
+    assert C._bump(repeated, np.arange(18.), eps) == (small, 4)
+
+    # A larger swing loses on offset. The equal opposite bump
+    # must not move the marker away from the first winner.
+    rows = np.array([section(h, 0.), section(9*h/8, 3*h/4), -section(h, 0.)])
+    assert C._worst_bump(rows, np.ones_like(rows), np.diff(s), np.zeros(3, bool), eps) == (h, 0, 4)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)
