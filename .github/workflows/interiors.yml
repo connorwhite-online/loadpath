@@ -64,6 +64,7 @@ jobs:
             --uid="$(id -u)" --gid="$(id -g)" /usr/bin/time -v timeout 13500 \
             python -m loadpath.evals.flow out/flow "$NAME" --run --minutes 210 2> out/flow.err || true
           tail -n 40 out/flow.err
+          cat "out/flow/$NAME/flow.json"          # what each step handed on, readable in the log
           test -f "out/flow/$NAME/product/enclosure/checks.json"
       - name: Design it
         if: ${{ !inputs.from_list }}

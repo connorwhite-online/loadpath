@@ -20,7 +20,7 @@ hand-written brief of `evals/interiors` beside it. `--again` reads what is alrea
 | holding | every part, by its own arithmetic, stays put every way |
 | closing | the halves go together and stay together |
 | design | both halves were delivered (`--run`) |
-| score | all six gates of `evals.bodies` pass (`--run`) |
+| score | every gate of `evals.bodies` passes (`--run`) |
 
 A step that is not done is written with what it `lacked`: one row for each thing a person would have to add or mend by hand, with the area it belongs
 to. Those rows are the hand fixes. A run `reached` the last step before the first that is not done; later steps still run where they can, so one run
@@ -65,6 +65,15 @@ def _call(args: list, log: str, minutes: float) -> dict:
         except subprocess.TimeoutExpired:
             code = None
     return {"command": "python -m " + " ".join(args), "exit": code, "seconds": round(time.time() - t, 1)}
+
+
+def _why(call: dict, log: str) -> str:
+    """Why a command left nothing behind: stopped from outside, which says nothing of the product, or its own last words."""
+    if call["exit"] is None:
+        return "not read: over its time limit"
+    if call["exit"] < 0 or call["exit"] == 137:
+        return f"not read: stopped by signal {-call['exit'] if call['exit'] < 0 else 9}" + (", as a box out of memory does" if call["exit"] in (-9, 137) else "")
+    return _last(log)
 
 
 def _last(log: str) -> str:
@@ -183,12 +192,11 @@ def read_boards(rep: dict, brief: dict, base: str) -> dict:
 def read_plan(enc: dict | None, call: dict, log: str) -> dict:
     """Steps placement, holding and closing, from enclosure.json."""
     if enc is None:
-        why = "over its time limit" if call["exit"] is None else _last(log)
-        return {"placement": {"handedOn": {}, "lacked": [lack("placement", why)]}}
+        return {"placement": {"handedOn": {}, "lacked": [lack("placement", _why(call, log))]}}
     pl, sp = enc["placement"], enc.get("split") or {}
     s = {"placement": {"handedOn": {"placed": list(pl["components"])}, "lacked": [lack("placement", f"{k} not placed: {v.get('reason')}") for k, v in pl["blocked"].items()]
                        + [lack("placement", f"{t['part']}: {t['room']} mm of room along {t['axis']} and {t['need']} needed, so some of the cases made will not take it") for t in pl.get("tooTight") or []]},
-         "holding": {"handedOn": {}, "lacked": []}, "closing": {"handedOn": {"cut": sp.get("cut"), "snaps": (sp.get("snaps") or {}).get("count", 0), "screws": len(sp.get("screws") or [])}, "lacked": []}}
+         "holding": {"handedOn": {}, "lacked": []}, "closing": {"handedOn": {"cut": sp.get("cut"), "snaps": {k: (sp.get("snaps") or {}).get(k) for k in ("count", "strain", "strainWorst", "allowable")}, "screws": len(sp.get("screws") or [])}, "lacked": []}}
     for w in (enc.get("holds") or {}).get("why") or []:
         if w.split(": ")[0] in pl["blocked"]:              # a part that is not in is the placement's row already
             continue
@@ -205,14 +213,14 @@ def read_body(checks: dict | None, body: dict | None, call: dict, log: str) -> d
         if (v or {}).get("error") or not (v or {}).get("part"):
             s["design"]["lacked"].append(lack("interiors", f"the {k} was not delivered: {(v or {}).get('error') or 'no part'}"))
     if not (checks or {}).get("parts"):
-        s["design"]["lacked"].append(lack("interiors", "over its time limit" if call["exit"] is None else _last(log)))
+        s["design"]["lacked"].append(lack("interiors", _why(call, log)))
     if body is None:
         return s
-    where = {"ragged": "surfaces", "joints": "surfaces", "surface": "surfaces", "drawn": "surfaces", "inside": "interiors", "strength": "interiors"}
+    where = {"ragged": "surfaces", "joints": "surfaces", "surface": "surfaces", "drawn": "surfaces", "inside": "interiors", "strength": "interiors", "wiring": "boards and wiring"}
     s["score"] = {"handedOn": {"gates": {k: g["verdict"] for k, g in body["gates"].items()}, "first": body.get("first")}, "lacked": []}
     for k, g in body["gates"].items():
         for w in (*g["fails"], *(f"unmeasured: {u}" for u in g["unmeasured"])):
-            s["score"]["lacked"].append(lack("boards and wiring" if "wir" in w and k == "inside" else where[k], f"{k}: {w}"))
+            s["score"]["lacked"].append(lack(where[k], f"{k}: {w}"))
     if not body["gates"]:
         s["score"]["lacked"].append(lack("interiors", body.get("why") or "nothing to score"))
     return s

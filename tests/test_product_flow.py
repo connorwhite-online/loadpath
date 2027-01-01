@@ -75,6 +75,10 @@ def test_a_step_counts_only_when_every_step_before_it_is_done():
     assert flow.reached({k: ok for k in flow.STEPS}) == "score"
     assert flow.reached({**{k: ok for k in flow.STEPS}, "wiring": bad}) == "boards"
     body = {"gates": {"ragged": {"verdict": "fail", "fails": ["rim of port"], "unmeasured": []}, "surface": {"verdict": "unmeasured", "fails": [], "unmeasured": ["no STEP"]}}, "first": "ragged"}
+    from loadpath.evals.bodies import GATES
+    every = {"gates": {k: {"verdict": "fail", "fails": ["x"], "unmeasured": []} for k in GATES}}
+    assert len(flow.read_body({"parts": {"base": {"part": "a.stl"}}}, every, {"exit": 0}, "")["score"]["lacked"]) == len(GATES)       # each gate has an area that owns it
+    assert "out of memory" in flow.read_plan(None, {"exit": -9}, "")["placement"]["lacked"][0]["what"]                                  # the box's fault, and said so
     s = flow.read_body({"parts": {"base": {"part": "a.stl"}, "cover": {"error": "no fit"}}}, body, {"exit": 1}, "")
     assert [x["what"] for x in s["design"]["lacked"]] == ["the cover was not delivered: no fit"]
     assert [x["what"] for x in s["score"]["lacked"]] == ["ragged: rim of port", "surface: unmeasured: no STEP"]      # what nobody could read is no pass
