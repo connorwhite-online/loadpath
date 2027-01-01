@@ -363,7 +363,9 @@ def bores(study, part, kept=None, accuracy: float | None = None, cutter: float =
     """Every bore of a study (a keep-out that a screw, pin or button passes: `bore`, spec.Region) in the delivered `part` (a
     Manifold): [{"id", "ok", **read()}]. `kept`: the drawn material round them, less what cuts it (verify.drawn_kept)."""
     from .sharp import exact_manifold
+    from .shapes import Cylinder
     members = {m.id for m in getattr(study, "stock", None) or []}
+    asked = {f["id"]: f for f in getattr(study, "fits", None) or [] if f.get("bias") and f.get("p0") is not None}
     rows = []
     for k in study.keep_out:
         if not (k.bore and k.cuts) or k.body is not None or k.id in members:
@@ -375,8 +377,16 @@ def bores(study, part, kept=None, accuracy: float | None = None, cutter: float =
         except Exception as exc:  # noqa: BLE001 - a shape with no exact solid is not read, and says so
             rows.append({"id": k.id, "ok": None, "why": f"{type(exc).__name__}: {exc}"})
             continue
-        rows.append({"id": k.id, **(read({"part": part}, man, kept, d, accuracy, seen=False, cutter=cutter) if d is not None else
-                                    {"ok": None, "why": "no one way through it (not a prism)"})})
+        if d is None:
+            rows.append({"id": k.id, "ok": None, "why": "no one way through it (not a prism)"})
+            continue
+        r = read({"part": part}, man, kept, d, accuracy, seen=False, cutter=cutter)
+        if r["ok"] is False and r["kind"] == "into" and k.id in asked:
+            # a study opens a bore by what the process closes it (fits.py: 0.09 mm a side on an 8 mm one in nylon); a part from
+            # elsewhere with the bore as asked has it as drawn
+            f = asked[k.id]
+            r = read({"part": part}, exact_manifold(Cylinder(f["p0"], f["p1"], 0.5 * f["drawn"])), kept, d, accuracy, seen=False, cutter=cutter)
+        rows.append({"id": k.id, **r})
     return rows
 
 
