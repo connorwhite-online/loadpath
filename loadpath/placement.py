@@ -1515,8 +1515,11 @@ def _straighten(s, gb, free, costs, heat, byid, meshes, env, straight, holds) ->
 
         def way(tt, need, k=k, g=g, R=R, d=d, shell=shell, at=at):
             return straight(k, shell + tt, lambda p: g.sdf(R, tt, p), _pbounds(g, R, tt), at, d, need)
-        # the path stops as soon as it is free, the clearance is a little further on
-        start = next(((t + move + x * u, need) for need in (g.margin, 0.0) for x in (0.0, g.margin, 2.0 * g.margin)
+        # the path stops as soon as the grid has it free, by as much as a cell too soon; the clearance is a little further on
+        near = [(need, x) for need in (g.margin, 0.0) for x in (0.0, g.margin, 2.0 * g.margin)]
+        past = [(need, x) for x in np.arange(2.0 * g.margin, 2.0 * g.margin + 2.0 * holds[-1].h, 0.5 * g.margin)[1:]
+                for need in (g.margin, 0.0)]
+        start = next(((t + move + x * u, need) for need, x in near + past
                       if float(room(full + t + move + x * u).min()) >= g.margin - 0.02 and way(t + move + x * u, need)), None)
         if start is None:
             continue

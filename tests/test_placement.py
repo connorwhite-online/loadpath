@@ -421,15 +421,16 @@ def test_parts_already_in_move_up_for_one_that_is_short_of_room():
     assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345
 
 
-def _through_the_roof(mouth, straight=True):
-    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first."""
+def _through_the_roof(mouth, straight=True, early=0.0):
+    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first.
+    early: how far before the opening the grid says the slide may stop."""
     def access(gid, sdf, bounds, placed):
         lo, hi = bounds
         over = [max(hi[a] - mouth, 0.0) + min(lo[a] + mouth, 0.0) for a in (0, 1)]
         return [{"toward": ("-" if v > 0 else "+") + "xy"[a], "length": abs(v)} for a, v in enumerate(over) if abs(v) > 1e-6] + ["+z"]
     if straight:
         access.straight = lambda gid, pts, sdf, bounds, placed, d, need: bool(
-            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - need)
+            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - early - need)
     return access
 
 
@@ -443,6 +444,10 @@ def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
     assert was[0] > 25.0
     now = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
     assert abs(now[0]) + 7.0 <= 18.0 and abs(now[2]) > 5.0       # in the clear of the opening, still on a wall
+    # the grid may stop the slide the better part of a cell too soon: a change to how openings are cut moved it by 0.2 mm,
+    # and the speaker's cell was back under the rim
+    soon = _place(ext, [hot, cell], access=_through_the_roof(18.0, early=1.2))["components"]["cell"]["centre"]
+    assert abs(soon[0]) + 7.0 <= 16.8
     # 1 W in the search's 0.1 W/mK is 13 K at the far end and 20 K here: a limit only the far end keeps is worth the slide
     cell = {**cell, "maxTemp": 41.0}
     kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
