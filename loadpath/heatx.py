@@ -145,6 +145,8 @@ class HeatExchangerSpec:
     header_ribs: int = 0            # retired (ignored, with a warning): hand-placed fins no load sized
     port_diameter: float = 8.0      # mm; or one per fluid, (A, B): an air side wants a far bigger port
     port_length: float = 8.0
+    port_bend: float = 0.0          # degrees a port's axis turns on its way out, toward the end of the core its zone lies at (the flow's way)
+    port_flare: float = 0.0         # mm the bore is wider than port_diameter / 2 where it leaves the plenum, easing to it
     axes: tuple = (0, 1)            # cross: A along axes[0], B along axes[1]; counter: A along axes[0], B's side ports along axes[1]
     layout: str = "cross"
     zones: list | None = None       # explicit zones, instead of the layout's
@@ -236,7 +238,7 @@ def heat_exchanger_from_spec(spec: dict, base_dir=None) -> HeatExchangerSpec:
     hx = HeatExchangerSpec(core=shape_from_spec(core, base_dir))
     for key, attr in (("cell", "cell"), ("wall", "wall"), ("shell", "shell"), ("header", "header"),
                       ("cap", "cap"), ("blend", "blend"), ("portLength", "port_length"),
-                      ("exteriorBlend", "exterior_blend")):
+                      ("exteriorBlend", "exterior_blend"), ("portBend", "port_bend"), ("portFlare", "port_flare")):
         if key in spec:
             setattr(hx, attr, float(spec[key]))
     if "portDiameter" in spec:
@@ -622,6 +624,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                 warnings.append(f"{hx.names[z.fluid]}-{z.end}: the {zi['portDiameter']:g} mm port is wider than "
                                 f"the plenum at its lid ({2 * (zi['ellMax'] - cap - 0.5 * h):.1f} mm); "
                                 "use a smaller port or a larger zone")
+            zi["lid"] = zi["ellMax"] - cap - 0.5 * h        # half the plenum's width at its lid
             a = zi["normal"]
             p0 = zi["center"] + a * 0.5 * h
             if up is not None:
@@ -662,7 +665,12 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                     zi["exit"] = zi["exit"] + shift
                     zi["portDrop"] = float(-np.linalg.norm(shift))
 
-    reach = max(zi["height"] for zi in zinfo) + hx.shell + hx.port_length + 4.0
+    if hx.port_bend or hx.port_flare:
+        for zi in zinfo:
+            _port_path(hx, zi, 0.5 * (clo + chi))
+    # (a bent port ends off its first axis by up to its length times the sine of the bend)
+    reach = max(zi["height"] for zi in zinfo) + hx.shell + hx.port_length \
+        * (1.0 + abs(np.sin(np.radians(hx.port_bend)))) + 4.0
     # off the round numbers a core's faces sit on, so no face lands on a sample plane
     lo, hi = clo - reach - 0.137 * step, chi + reach
     step = max(step, (float(np.prod(hi - lo)) / hx.max_points) ** (1.0 / 3.0))
@@ -842,7 +850,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
             p0, p1 = zi["port"]
             ax = (p1 - p0) / np.linalg.norm(p1 - p0)
             q = pts[sel]
-            tube = Cylinder(p0, p1, 0.5 * zi["portDiameter"] + hx.shell).sdf(q)
+            tube = _swept_port(hx, zi, q)[1] if "path" in zi else Cylinder(p0, p1, 0.5 * zi["portDiameter"] + hx.shell).sdf(q)
             d_body[sel] = np.minimum(np.maximum(d_body[sel], (q - p1) @ ax), tube)
             del q, tube
     del body, ell, coords
@@ -1485,9 +1493,7 @@ def _cleanouts(hx, zones, zinfo, grid, masks, d_body, d_core, lo, step, dims):
         for z, zi in zip(zones, zinfo):
             if z.fluid != f:
                 continue
-            p0, p1 = zi["port"]
-            ax = (p1 - p0) / np.linalg.norm(p1 - p0)
-            q = p1 - ax * (0.5 * hx.port_length)
+            q = _port_probe(zi, 0.5 * hx.port_length)
             starts.append(np.clip(np.floor((q - lo) / step).astype(int), 0, np.asarray(dims) - 1))
         other = masks[1 - f]
         ok = m & core & (dist_out <= reach_in)
@@ -1649,8 +1655,10 @@ def _port_box(hx, zi, pts, up, bed):
     p0, p1 = zi["port"]
     ax = (p1 - p0) / np.linalg.norm(p1 - p0)
     ends = np.array([p0, p1 + ax * 3.0])
+    if "path" in zi:
+        ends = np.vstack([zi["path"][0], ends])
     # (and the outside's blend with the plenum reaches as far, or its edge shows as a square patch)
-    pad = max(0.5 * zi["portDiameter"], zi.get("crown", 0.0)) + hx.shell + 1.0 + (hx.exterior_blend or 0.0) * G2_SCALE
+    pad = max(0.5 * zi["portDiameter"] + hx.port_flare, zi.get("crown", 0.0)) + hx.shell + 1.0 + (hx.exterior_blend or 0.0) * G2_SCALE
     blo, bhi = ends.min(axis=0) - pad, ends.max(axis=0) + pad
     if up is not None and abs(float(ax @ up)) <= 0.7:
         k = int(np.argmax(np.abs(up)))
@@ -1678,6 +1686,8 @@ def _port(hx, zi, pts, up, bed):
     p0, p1 = zi["port"]
     length = float(np.linalg.norm(p1 - p0))
     ax = (p1 - p0) / length
+    if "path" in zi:
+        return _swept_port(hx, zi, pts)
     bore = Cylinder(p0, p1 + ax * 2.0, r).sdf(pts)
     tube = Cylinder(p0, p1, ro).sdf(pts)
     if up is None or abs(float(ax @ up)) > 0.7:
@@ -1706,6 +1716,73 @@ def _port(hx, zi, pts, up, bed):
     return bore, tube
 
 
+def _port_path(hx, zi, core_center, spacing=0.25):
+    """A port's centerline and bore radius. It leaves the plenum along its axis, turns hx.port_bend
+    degrees toward the end of the core its zone lies at (the way the flow goes on to the core's
+    channels, so the stream is never asked for a right angle) and runs straight the last stretch,
+    so the end face is square. Heading follows a quintic smoothstep: curvature starts and ends at zero.
+    The bore is wider by hx.port_flare where it leaves the plenum and eases to the port's radius over
+    most of the length ((1 - t)^3: curvature continuous where it ends). Sets zi["path"] = (points,
+    bore radii), zi["tend"] = the end's direction and zi["port"] to end on the true end."""
+    p0, p1 = zi["port"]
+    length = float(np.linalg.norm(p1 - p0))
+    ax = (p1 - p0) / length
+    r = 0.5 * zi["portDiameter"]
+    rel = zi["center"] - core_center
+    n = rel - (rel @ ax) * ax
+    n = n / np.linalg.norm(n) if np.linalg.norm(n) > 1e-6 else np.zeros(3)
+    n_s = max(int(length / spacing), 8)
+    s = np.linspace(0.0, length, n_s + 1)
+    t = np.clip((s / length - 0.2) / 0.6, 0.0, 1.0)
+    ease = t ** 3 * (t * (6 * t - 15) + 10)
+    phi = np.radians(hx.port_bend) * ease
+    ds = np.diff(s)
+    mid = 0.5 * (phi[1:] + phi[:-1])
+    steps = np.cos(mid)[:, None] * ax + np.sin(mid)[:, None] * n
+    pts = p0 + np.vstack([np.zeros(3), np.cumsum(steps * ds[:, None], axis=0)])
+    tend = np.cos(phi[-1]) * ax + np.sin(phi[-1]) * n
+    tend /= np.linalg.norm(tend)
+    # wider than the plenum's lid, the flare would cut through the seal into the other fluid
+    flare = min(hx.port_flare, max(0.0, zi.get("lid", np.inf) - r - hx.wall))
+    rad = r + flare * np.clip(1.0 - s / (0.85 * length), 0.0, 1.0) ** 3
+    zi["path"] = (pts, rad)
+    zi["tend"] = tend
+    zi["port"] = (pts[-1] - tend * length, pts[-1])
+
+
+def _port_probe(zi, back):
+    """A point `back` mm inside the port's end, on its bore."""
+    p0, p1 = zi["port"]
+    if "path" in zi:
+        pts, _ = zi["path"]
+        k = int(np.argmin(np.abs(np.linalg.norm(pts - pts[-1], axis=1) - back)))
+        return pts[k]
+    ax = (p1 - p0) / np.linalg.norm(p1 - p0)
+    return p1 - ax * back
+
+
+def _swept_port(hx, zi, pts):
+    """Bore and tube fields of a port along its curved, flared path (distance to the path's samples,
+    less the radius there; the tube a shell wider, cut square at the end)."""
+    from scipy.spatial import cKDTree
+    path, rad = zi["path"]
+    tend = zi["tend"]
+    ext = np.arange(1, 9)[:, None] * 0.25 * tend + path[-1]
+    cl = np.vstack([path, ext])
+    rr = np.concatenate([rad, np.full(len(ext), rad[-1])])
+    dist, k = cKDTree(cl).query(pts.astype(np.float64))
+    # the radius changes along the path: the true distance to the surface is shorter by the slope
+    slope = np.gradient(rr, 0.25)[k]
+    shrink = 1.0 / np.sqrt(1.0 + slope * slope)
+    # (it starts on a flat face, as a cylinder does: a round end would reach back past the plenum's seal)
+    t0 = (path[1] - path[0]) / np.linalg.norm(path[1] - path[0])
+    start = -((pts - path[0]) @ t0).astype(np.float32)
+    bore = np.maximum((dist - rr[k]) * shrink, start).astype(np.float32)
+    tube = np.maximum((dist - rr[k] - hx.shell) * shrink, start).astype(np.float32)
+    end = ((pts - zi["port"][1]) @ tend).astype(np.float32)
+    return bore, np.maximum(tube, end)
+
+
 def _check(hx, zones, zinfo, grid, side_a, d_body, d_core, dims, step, lo, cap, mouths=()):
     """Isolation, walls and capacity, measured on the grid the part was
     meshed from. `mouths` (a, b, r): clean-out bores, left out of the outer
@@ -1721,7 +1798,7 @@ def _check(hx, zones, zinfo, grid, side_a, d_body, d_core, dims, step, lo, cap, 
         # a point in the bore just inside the tube's mouth
         p0, p1 = zi["port"]
         ax = (p1 - p0) / np.linalg.norm(p1 - p0)
-        q = p1 - ax * (0.5 * hx.port_length)
+        q = _port_probe(zi, 0.5 * hx.port_length)
         ijk = np.clip(np.floor((q - lo) / step).astype(int), 0, np.asarray(dims) - 1)
         # and nothing solid on the way out from there: a closed mouth leaves the port unconnected
         way = q + np.arange(0.0, 0.5 * hx.port_length + 2.0 * step, 0.5 * step)[:, None] * ax
