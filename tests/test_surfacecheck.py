@@ -1286,6 +1286,41 @@ def test_zebra_scan_guard_matches_shading_tables_without_building_them():
     assert Q._scan_guard(165) is None
 
 
+def test_zebra_scan_repeats_compact_guards_only_at_whole_bin_offsets():
+    from unittest.mock import patch
+
+    # Beyond 164 frames, the distinct fractional offsets can still
+    # fit the setup budget. Include a power of two and mixed factors.
+    for frames in (166, np.int64(240), 256, 360):
+        expected = np.zeros(Q._STRIPE_BINS, bool)
+        for shift, table in Q._stripe_period(Q._stripe_frame_table, frames):
+            expected |= np.roll(table, -int(shift)) == 0
+        guard = Q._scan_guard(frames)
+        assert guard is not None and not guard.flags.writeable
+        np.testing.assert_array_equal(guard, expected)
+
+    # Even a single fractional offset must not trigger a huge schedule.
+    with patch.object(Q, "_stripe_period", side_effect=AssertionError):
+        assert Q._scan_guard(330) is None  # 165 distinct offsets
+        assert Q._scan_guard(Q._STRIPE_BINS) is None
+
+
+def test_zebra_scan_long_compact_sweep_keeps_exact_transition_samples():
+    frames = 240
+    phase = 2*np.pi*137/frames
+    up = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    edges = np.r_[up, np.pi-up] - phase
+    source = np.r_[np.arange(Q._STRIPE_BINS)/Q._PHASE_SCALE, edges,
+                   np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    indexed = Q._scan_patterns([(slice(0, source.size), source)], frames=frames)
+    (_, (index, exact), _), = indexed[0]
+    assert index.nbytes + exact.nbytes < source.nbytes
+    for i in (0, 1, 14, 15, 137, 239):
+        offset = 2*np.pi*i/frames
+        (_, gray), = Q._scan_frame_samples(indexed, offset, None, None)
+        np.testing.assert_array_equal(gray, Q._scan_direct(source + offset))
+
+
 def test_zebra_scan_aligned_table_matches_every_shifted_bin_and_guard():
     # Include a half-bin tie, negative guard positions, and a phase
     # that rounds up to a full turn even after phase normalization.

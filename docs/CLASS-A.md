@@ -9620,10 +9620,22 @@ Once the sweep reaches 65,536 indexed samples, all indexed strips
 qualify for packing, including earlier subpixel offsets. Each group
 of eight samples shares a one-byte mask and the starting index of
 its exact phases. Counting the marked bits before a sample gives its
-offset in that group. Sweeps of 165 frames or more skip packing to
-bound setup work. Each strip keeps its original phases if packing
-would take as much space. Grid normals stay intact. Consume one frame
-at a time to avoid storing the output sequence.
+offset in that group. Frames that differ by a whole number of table
+bins share the same fractional offset. For example, 240 frames give
+16 repeats of just 15 offsets. Packing skips sweeps with 165 or more
+distinct offsets (including 165 and 330 frames) or 65,536 or more
+frames to bound setup work. Each strip keeps its original phases if
+packing would take as much space. Grid normals stay intact. Consume
+one frame at a time to avoid storing the output sequence.
+
+On the reopened Carrera windshield, a 240-frame compact sweep at
+1920 × 1080 with a 35° light, 145 stripes and four rotated samples
+per pixel retained 54.70 MB of phase and index arrays, down from
+82.94 MB at `60b724f3`. The memory saving cost playback time. Median
+setup and playback together rose from 2.80 to 3.32 seconds in six
+alternating warm pairs on one CPU with the compiled lookup. All 240
+frames matched the earlier sweep byte for byte. Across six reopened
+STEP windows, 6,006 smaller frames per mode matched direct shading.
 
 On the reopened Carrera windshield, a 24-frame sweep at 1920 × 1080
 with a 35° light, 90.5 stripes and four rotated samples per pixel
