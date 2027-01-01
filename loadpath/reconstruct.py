@@ -1659,17 +1659,19 @@ def _pieces(shapes):
 SEAT_CLEAR = os.environ.get("LOADPATH_SEAT_CLEAR", "1") != "0"
 
 
-def _seat_clearances(study):
+def _seat_clearances(study, domain=None, xphys=None, level=0.5):
     """Clearances (they cut the designed material, nothing drawn) over the seats a keep-out stands on: a boss's end face under a screw's
     driver, a hub's face on a servo's horn. Where the keep-out leaves only a ring of the face narrower than a member can be, whatever grows
     onto that ring is a film with a knife edge on one side and a wandering line on the other; the keep-out is taken out to the boss's own
-    rim instead, as a spot face is, as far as it reaches."""
+    rim instead, as a spot face is, as far as it reaches. Not where the body stands all round the ring: that is a counterbore already,
+    and wider it would only thin the wall (the motor mount's feet)."""
     import copy
 
     from .shapes import Cylinder
 
     kos = [r for r in study.keep_out]
     out = []
+    grid = None if domain is None else np.pad(domain.full_grid(np.asarray(xphys, float)), 1)
     ring = float(study.min_member or 3.0)
     for reg in study.preserve:
         if reg.id == "skin":
@@ -1690,6 +1692,11 @@ def _seat_clearances(study):
                         return (r.shape.sdf(at + s * n + disk) < 0).mean() > 0.5 and rim.max() < ring and rim.max() > 1e-3
                     if over(-0.25) or not over(0.25):          # (through the face: a bore in a ring, not what stands on a seat)
                         continue
+                    if grid is not None:
+                        up = at + 0.5 * domain.pitch * n + (sh.r + 0.5 * domain.pitch) * around
+                        stands = ndimage.map_coordinates(grid, ((up - domain.origin) / domain.pitch + 0.5).T, order=1) > 0.5 * level
+                        if stands.mean() > 0.95 or not stands.any():
+                            continue
                     far = 0.25
                     while far < 200.0 and over(far + 0.25):
                         far += 0.25
@@ -3056,7 +3063,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     if SEAT_CLEAR:
         import copy
         study = copy.copy(study)
-        study.keep_out = list(study.keep_out) + _seat_clearances(study)
+        study.keep_out = list(study.keep_out) + _seat_clearances(study, domain, xphys, o.level)
     mesh_block = (getattr(study, "raw", None) or {}).get("mesh") or {}
     if mesh_block:
         # a study's own say over the delivered surface: bigger blends read as grown, not assembled
