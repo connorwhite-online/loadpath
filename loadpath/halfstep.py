@@ -35,6 +35,7 @@ import numpy as np
 
 TOL = 0.015        # mm: how near a triangle's corners are to a surface it lies on: a round given as 40 facets is 0.009 mm inside its circle
 BOW = 0.02         # mm: a flat of a mesh is one facet of something round where a round through it would bow out by less than this
+COARSE = 0.05      # mm: how far a drawn round's own facets may stand inside it
 SIMPLE = 1e-3      # mm: what the room's grid cut a flat or a round into is joined up again within this
 
 
@@ -123,6 +124,12 @@ def _of(shape):
     return out
 
 
+def _of_mesh(mesh):
+    from .shapes import MeshShape
+
+    return _of(MeshShape(mesh))
+
+
 def surfaces(study, report: dict) -> list:
     """[(Surf, what)]: every plane and cylinder the half is bounded by, by construction, the surest first."""
     from .brep import Surf
@@ -137,6 +144,10 @@ def surfaces(study, report: dict) -> list:
                 out.append((Surf("plane", p=q.p - s * wall * q.n, n=q.n, box=None, disk=None), "wall"))
         elif (r := q.r - wall * (1 if getattr(q, "shaft", True) else -1)) > 0.05:
             out.append((Surf("cylinder", p0=q.p0, axis=q.axis, r=r, length=q.length), "wall"))
+    from .shapes import MeshShape
+
+    for q in (q for s in given for q in _leaves(s) if isinstance(q, MeshShape)):
+        out += turned(q.mesh, wall)
     ribs = report.get("ribPlanes") or []
     for high in sorted({round(h, 6) for _, _, h in ribs if h >= 0.05}):       # (skinribs.solid draws no rib lower than this)
         for q, what in list(out):
@@ -179,6 +190,8 @@ def put(mesh, surfs, tol=TOL):
     def onto(s, P):
         if s.kind == "plane":
             return P - ((P - s.p) @ s.n)[:, None] * s.n
+        if hasattr(s, "onto"):
+            return s.onto(P)
         d = P - s.p0
         t = d @ s.axis
         return s.p0 + t[:, None] * s.axis + s.normal(P) * s.r
@@ -210,49 +223,85 @@ def put(mesh, surfs, tol=TOL):
     return trimesh.Trimesh(X, F, process=False), lab, float(np.linalg.norm(X - V, axis=1).max(initial=0.0))
 
 
-class Swept:
-    """A profile carried straight along an axis: a fillet or a low rib between two places where something crosses it. `h`, a cubic
-    spline, is the profile (across, out) over its own length u; (u, along the axis) are the surface's parameters."""
-    kind, lean = "swept", 0.9
+class Carried:
+    """A profile carried along an axis, one smooth surface. `h`, a cubic spline, is the profile over its own length. Straight (`c`
+    None): the profile is (along `t`, along `n`) and the surface's parameters are (length of profile, along `axis`): a fillet or a
+    low rib between two places where something crosses it. Round (`c`, a point of the axis): the profile is (out from the axis,
+    along it) and the parameters are (angle, length of profile): a turned outside, or its wall."""
+    lean = 0.9
 
-    def __init__(self, axis, t, n, h, lo, hi):
-        self.axis, self.t, self.n, self.h, self.lo, self.hi = axis, t, n, h, np.asarray(lo, float), np.asarray(hi, float)
-        self._u = np.linspace(self.lo[0], self.hi[0], 4001)
-        self._q = h(self._u)
+    def __init__(self, axis, t, n, h, c=None, span=None, within=None, role=None):
+        self.axis, self.t, self.n, self.h, self.c, self.span, self.role = axis, t, n, h, c, span, role
+        self.kind, self.turns = ("swept", False) if c is None else ("turned", True)
+        self.within = within
+        self._u = np.linspace(h.t[0], h.t[-1], 4001)
+        self._q, self._d = h(self._u), h.derivative()(self._u)
+        from scipy.spatial import cKDTree
+        self._near = cKDTree(self._q)
 
     def key(self):
-        return ("swept", *np.round(self.axis, 6), *np.round(self.n, 6), *np.round(np.r_[self.lo, self.hi], 4), *np.round(self.h.c.ravel(), 5))
+        return (self.kind, *np.round(self.axis, 6), *np.round(self.n, 6), *np.round(np.r_[self.span if self.c is None else self.c], 4),
+                *np.round(self.h.c.ravel(), 5))
+
+    def flat(self, P):
+        """The points in the profile's plane."""
+        if self.c is None:
+            return np.c_[P @ self.t, P @ self.n]
+        d = P - self.c
+        z = d @ self.axis
+        return np.c_[np.linalg.norm(d - z[:, None] * self.axis, axis=1), z]
+
+    def _at(self, P):
+        q = self.flat(P)
+        i = self._near.query(q)[1]
+        for _ in range(2):
+            d = self._d[i]
+            step_ = np.einsum("ij,ij->i", q - self._q[i], d) / np.einsum("ij,ij->i", d, d)
+            u = np.clip(self._u[i] + step_, self._u[0], self._u[-1])
+        return q, u
 
     def uv(self, P):
-        return np.c_[np.interp(P @ self.t, self._q[:, 0], self._u), P @ self.axis]
+        _, u = self._at(P)
+        if self.c is None:
+            return np.c_[u, P @ self.axis]
+        d = P - self.c
+        return np.c_[np.arctan2(d @ self.n, d @ self.t), u]
 
     def dist(self, P):
-        u = self.uv(P)[:, 0]
-        q, d = self.h(u), self.h.derivative()(u)
-        x, y = P @ self.t - q[:, 0], P @ self.n - q[:, 1]
-        return np.hypot(x, y) if len(P) == 0 else np.where((u > self.lo[0]) & (u < self.hi[0]),
-                                                            np.abs(x * d[:, 1] - y * d[:, 0]) / np.linalg.norm(d, axis=1), np.hypot(x, y))
+        q, u = self._at(P)
+        return np.linalg.norm(q - self.h(u), axis=1)
 
     def inside(self, P, tol=1e-3):
-        q = self.uv(P)
-        return ((q >= self.lo - tol) & (q <= self.hi + tol)).all(1)
+        if self.c is not None:
+            return self.flat(P)[:, 0] > 0.05
+        z = P @ self.axis
+        return (z >= self.span[0] - tol) & (z <= self.span[1] + tol)
+
+    def _out(self, P):
+        """The direction(s) the profile's first coordinate runs along at each point."""
+        if self.c is None:
+            return np.broadcast_to(self.t, P.shape), self.n
+        d = P - self.c
+        d = d - (d @ self.axis)[:, None] * self.axis
+        return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12), self.axis
 
     def normal(self, P):
-        d = self.h.derivative()(self.uv(P)[:, 0])
-        v = d[:, :1] * self.n - d[:, 1:] * self.t
-        return v / np.linalg.norm(v, axis=1, keepdims=True)
+        d = self.h.derivative()(self._at(P)[1])
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        a, b = self._out(P)
+        return d[:, :1] * b - d[:, 1:] * a
+
+    def onto(self, P):
+        q = self.h(self._at(P)[1])
+        a, b = self._out(P)
+        if self.c is None:
+            return q[:, :1] * a + q[:, 1:] * b + (P @ self.axis)[:, None] * self.axis
+        return self.c + q[:, :1] * a + q[:, 1:] * b
 
     def geom(self):
-        from OCP.Geom import Geom_BSplineSurface
-        from OCP.gp import gp_Pnt
-        from OCP.OCP.collections import Array1_double, Array1_int, Array2_gp_Pnt
-
-        k, c = self.h.t, self.h.c
-        v0, v1 = self.lo[1] - 0.01, self.hi[1] + 0.01
-        poles = Array2_gp_Pnt(1, len(c), 1, 2)
-        for i in range(len(c)):
-            for j, v in enumerate((v0, v1)):
-                poles.SetValue(i + 1, j + 1, gp_Pnt(*(float(x) for x in c[i, 0] * self.t + c[i, 1] * self.n + v * self.axis)))
+        from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_SurfaceOfRevolution
+        from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
+        from OCP.OCP.collections import Array1_double, Array1_gp_Pnt, Array1_int, Array2_gp_Pnt
 
         def arrays(x, y):
             a, b = Array1_double(1, len(x)), Array1_int(1, len(x))
@@ -260,70 +309,257 @@ class Swept:
                 a.SetValue(i + 1, float(q))
                 b.SetValue(i + 1, int(r))
             return a, b
+        k, c = self.h.t, self.h.c
         ku, mu = arrays(*np.unique(k, return_counts=True))
+        if self.c is not None:
+            poles = Array1_gp_Pnt(1, len(c))
+            for i in range(len(c)):
+                poles.SetValue(i + 1, gp_Pnt(*(float(x) for x in self.c + c[i, 0] * self.t + c[i, 1] * self.axis)))
+            return Geom_SurfaceOfRevolution(Geom_BSplineCurve(poles, ku, mu, 3),
+                                            gp_Ax1(gp_Pnt(*map(float, self.c)), gp_Dir(*map(float, self.axis))))
+        v0, v1 = self.span[0] - 0.01, self.span[1] + 0.01
+        poles = Array2_gp_Pnt(1, len(c), 1, 2)
+        for i in range(len(c)):
+            for j, v in enumerate((v0, v1)):
+                poles.SetValue(i + 1, j + 1, gp_Pnt(*(float(x) for x in c[i, 0] * self.t + c[i, 1] * self.n + v * self.axis)))
         kv, mv = arrays((v0, v1), (2, 2))
         return Geom_BSplineSurface(poles, ku, kv, mu, mv, 3, 1)
 
 
-def sweeps(mesh, lab, least=1.0):
-    """(the mesh with the points of its straight fillets and low ribs on one smooth profile each, [Swept]): of the triangles no
-    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z: three quarters of a desk hub's. A
-    point shared with anything else stays; a triangle it leaves off the profile stays a facet."""
+class Ball(Carried):
+    """A rounded corner: a sphere, its poles on `axis`. The parameters are (angle, latitude), OpenCascade's own."""
+
+    def __init__(self, axis, t, n, c, r, within=None, role=None):
+        self.axis, self.t, self.n, self.c, self.r, self.within, self.role = axis, t, n, c, float(r), within, role
+        self.kind, self.turns = "turned", True
+
+    def key(self):
+        return ("ball", *np.round(self.c, 5), round(self.r, 5))
+
+    def uv(self, P):
+        d = P - self.c
+        return np.c_[np.arctan2(d @ self.n, d @ self.t), np.arcsin(np.clip(d @ self.axis / np.maximum(np.linalg.norm(d, axis=1), 1e-12), -1, 1))]
+
+    def dist(self, P):
+        return np.abs(np.linalg.norm(P - self.c, axis=1) - self.r)
+
+    def normal(self, P):
+        return (P - self.c) / np.maximum(np.linalg.norm(P - self.c, axis=1, keepdims=True), 1e-12)
+
+    def onto(self, P):
+        return self.c + self.r * self.normal(P)
+
+    def geom(self):
+        from OCP.Geom import Geom_SphericalSurface
+        from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt
+
+        return Geom_SphericalSurface(gp_Ax3(gp_Pnt(*map(float, self.c)), gp_Dir(*map(float, self.axis)), gp_Dir(*map(float, self.t))), self.r)
+
+
+def _curve(Q, w, off, flat=0.45):
+    """The cubic spline over its own length through the points `Q` in order, curvature continuous and as calm as `off` mm allows, or
+    None. Between two points over `flat` apart (wider than the room's grid: a straight run joined up) it stays straight."""
+    from scipy.interpolate import BSpline, splprep
+
+    L = np.linalg.norm(np.diff(Q, axis=0), axis=1)
+    P, W = [Q[:1]], [w[:1]]
+    for i, d in enumerate(L):
+        k = int(np.ceil(d / flat)) * 3 if flat and d > flat else 1
+        t = np.arange(1, k + 1)[:, None] / k
+        P.append(Q[i] + t * (Q[i + 1] - Q[i]))
+        W.append(np.r_[np.full(k - 1, 1.0), w[i + 1]])
+    P, W = np.concatenate(P), np.concatenate(W)
+    u = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    if len(P) < 4 or (np.diff(u) < 1e-6).any():
+        return None
+    try:
+        (t, c, k), _ = splprep(P.T, w=W / off, u=u, k=3, s=0.5 * len(P) if off > 2e-4 else 0)
+    except (ValueError, TypeError):
+        return None
+    h = BSpline(t, np.array(c).T, 3)
+    return h if np.isfinite(h.c).all() else None
+
+
+def _heaps(Q, gap):
+    """The group of each point of `Q`: those nearer than `gap` to one another are one."""
     import scipy.sparse as sp
-    import trimesh
-    from scipy.interpolate import make_interp_spline
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    p = cKDTree(Q).query_pairs(gap, output_type="ndarray")
+    return connected_components(sp.coo_matrix((np.ones(len(p)), (p[:, 0], p[:, 1])), shape=(len(Q), len(Q))), directed=False)
+
+
+def _stretches(mesh, on, angle):
+    """[triangles] of each connected stretch of those `on`, no fold over `angle` degrees inside it."""
+    import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
 
+    adj = np.asarray(mesh.face_adjacency)
+    k = on[adj].all(1) & (np.asarray(mesh.face_adjacency_angles) < np.radians(angle))
+    i = np.flatnonzero(on)
+    _, c = connected_components(sp.coo_matrix((np.ones(k.sum()), (adj[k, 0], adj[k, 1])), shape=(len(on),) * 2), directed=False)
+    o = i[np.argsort(c[i], kind="stable")]
+    return np.split(o, np.flatnonzero(np.diff(c[o])) + 1) if len(o) else []
+
+
+def _bow(mesh, f, one):
+    """mm the middles of the triangles `f` and of their sides lie off the surface, at most: a chord's own rise, or a bulge between points."""
+    T = np.asarray(mesh.vertices)[np.asarray(mesh.faces)[f]]
+    return float(one.dist(np.r_[T.mean(1), 0.5 * (T[:, 0] + T[:, 1]), 0.5 * (T[:, 1] + T[:, 2]), 0.5 * (T[:, 2] + T[:, 0])]).max())
+
+
+def turned(mesh, wall=0.0, least=1.0):
+    """[(Carried, what)] of a drawn mesh's round shapes that are no cylinder: each smooth stretch of its facets that is the same all
+    round an axis (a lathe's outside, a rounded corner), through its own points, and that stretch moved in by the `wall`. The mesh's
+    own facets rise up to 2 TOL over it, no more."""
+    from .brep import label
+
+    V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
+    N, A, C = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces), np.asarray(mesh.triangles_center)
+    lab = label(mesh, _of_mesh(mesh), 2e-3)
+    uses = np.bincount(F.ravel(), minlength=len(V))
+    out = []
+    for f in _stretches(mesh, lab == 0, 20.0):
+        if A[f].sum() < least or len(f) < 8:
+            continue
+        # a surface turned about (d, p): at each point the normal, the axis and the way to it lie in one plane
+        w = np.sqrt(A[f])[:, None]
+        mid = C[f].mean(0)
+        v = np.unique(F[f])
+        on = np.ones(len(v), bool)
+        for _ in range(2):                                   # (again without a corner that something was cut out at, on a facet)
+            ball = np.linalg.lstsq(np.c_[2 * (V[v[on]] - mid), np.ones(on.sum())], ((V[v[on]] - mid) ** 2).sum(1), rcond=None)[0]
+            r = np.sqrt(max(ball[3] + ball[:3] @ ball[:3], 0.0))
+            on = np.abs(np.linalg.norm(V[v] - mid - ball[:3], axis=1) - r) < 2e-3
+            if on.mean() < 0.9:
+                break
+        centre, r = np.round(mid + ball[:3], 4), round(r, 4)
+        if r < 200 and on.mean() > 0.9 and np.abs(np.linalg.norm(V[v[on]] - centre, axis=1) - r).max() < 2.2e-3:
+            m = mid - centre                                 # (its poles square to its middle, far off)
+            k = np.eye(3)[int(np.argmin(np.abs(m)))]
+            d = np.cross(m, k) / np.linalg.norm(np.cross(m, k))
+            t = m / np.linalg.norm(m)
+            one = Ball(d, t, np.cross(d, t), centre, r, role="outside")
+            one.bow = _bow(mesh, f, one)
+            one.within = max(TOL, min(one.bow, 2 * TOL) + 2e-3)
+            out.append((one, "outside"))
+            if wall and (ri := one.r - wall * np.sign((np.einsum("ij,ij->i", one.normal(C[f]), N[f]) * A[f]).sum())) > 0.05:
+                out.append((Ball(d, t, one.n, centre, ri, one.within, "wall"), "wall"))
+            continue
+        _, _, M = np.linalg.svd(np.c_[np.cross(C[f] - mid, N[f]), -N[f]] * w, full_matrices=False)
+        d = M[-1, :3]
+        if np.linalg.norm(d) < 1e-6:
+            continue
+        m = M[-1, 3:] / np.linalg.norm(d)
+        d = d / np.linalg.norm(d)
+        k = int(np.argmax(np.abs(d)))
+        if abs(d[k]) > 1 - 1e-4:                             # (square to an axis but for its facets)
+            d = np.eye(3)[k]
+        p = mid + np.cross(d, m)
+        box = 0.5 * (V[v].min(0) + V[v].max(0))
+        p = box + ((p - box) @ d) * d if np.linalg.norm(np.cross(p - box, d)) < 0.02 else p          # (all the way round: the middle)
+        p = p - ((p - mid) @ d) * d
+        t = np.cross(d, np.eye(3)[int(np.argmin(np.abs(d)))])
+        t /= np.linalg.norm(t)
+        n = np.cross(d, t)
+        q = V[v] - p
+        z = q @ d
+        Q = np.c_[np.linalg.norm(q - z[:, None] * d, axis=1), z]
+        nc, c = _heaps(Q, 4e-3)
+        if nc < 4:
+            continue
+        G = np.c_[np.bincount(c, Q[:, 0]), np.bincount(c, Q[:, 1])] / np.bincount(c)[:, None]
+        o = _in_order(G)
+        h = _curve(G[o], np.ones(nc), 1e-4, flat=0)
+        if h is None:
+            continue
+        one = Carried(d, t, n, h, c=p, role="outside")
+        bow, own = _bow(mesh, f, one), np.bincount(F[f].ravel(), minlength=len(V))[v] == uses[v]
+        # (a corner it shares with something cut out of it is on a facet, not on the round)
+        if one.dist(V[v[own]]).max(initial=0.0) > 4e-3 or max(bow, one.dist(V[v]).max()) > COARSE:
+            continue
+        one.bow, one.within = bow, max(TOL, min(bow, 2 * TOL) + 2e-3)
+        out.append((one, "outside"))
+        if wall:
+            away = np.sign((np.einsum("ij,ij->i", one.normal(C[f]), N[f]) * A[f]).sum())
+            u = np.linspace(h.t[0], h.t[-1], max(40, 4 * nc))
+            e = h.derivative()(u)
+            e /= np.linalg.norm(e, axis=1, keepdims=True)
+            I = h(u) - wall * away * np.c_[-e[:, 1], e[:, 0]]
+            ok = np.einsum("ij,ij->i", np.gradient(I, axis=0), e) > 0        # (tighter than the wall: nothing is left of it inside)
+            if ok.sum() > 8 and (I[ok, 0] > 0).all() and (np.diff(np.flatnonzero(ok)) == 1).all():
+                if (hi := _curve(I[ok], np.ones(ok.sum()), 1e-4, flat=0)) is not None:
+                    out.append((Carried(d, t, n, hi, c=p, within=one.within, role="wall"), "wall"))
+    return out
+
+
+def _in_order(G):
+    """The points of a curve, given in no order, along it: from the one farthest along, the nearest left each time."""
+    left = list(range(len(G)))
+    a = int(np.argmax(np.linalg.norm(G - G.mean(0), axis=1)))
+    a = int(np.argmax(np.linalg.norm(G - G[a], axis=1)))
+    o = [a]
+    left.remove(a)
+    while left:
+        k = int(np.argmin(np.linalg.norm(G[left] - G[o[-1]], axis=1)))
+        o.append(left.pop(k))
+    return np.array(o)
+
+
+def sweeps(mesh, lab, least=0.3):
+    """(the mesh with the points of its straight fillets and low ribs on one smooth profile each, [Carried]): of the triangles no
+    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z: three quarters of a desk hub's. A
+    point shared with anything else stays; a triangle it leaves off the profile stays a facet."""
+    import trimesh
+
     V, F = np.asarray(mesh.vertices, float).copy(), np.asarray(mesh.faces, np.int64)
-    N, A, adj = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces), np.asarray(mesh.face_adjacency)
-    soft = np.asarray(mesh.face_adjacency_angles) < np.radians(35.0)
+    N, A = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces)
     left, out = lab == 0, []
     uses = np.bincount(F.ravel(), minlength=len(V))
     for a in range(3):
-        on = left & (np.abs(N[:, a]) < 0.01)
-        k = on[adj].all(1) & soft
-        _, c = connected_components(sp.coo_matrix((np.ones(k.sum()), (adj[k, 0], adj[k, 1])), shape=(len(F), len(F))), directed=False)
-        ar = np.bincount(c, A * on)
-        order = np.argsort(c, kind="stable")
-        start = np.searchsorted(c[order], np.arange(len(ar) + 1))
-        for b in np.flatnonzero(ar > least):
-            f = order[start[b]:start[b + 1]]
+        ax = np.eye(3)[a]
+        for f in _stretches(mesh, left & (np.abs(N[:, a]) < 0.01), 35.0):
+            if A[f].sum() < least or len(f) < 6:
+                continue
             n = (N[f] * A[f][:, None]).sum(0)
             n[a] = 0.0
-            if len(f) < 8 or np.linalg.norm(n) < 1e-9:
+            if np.linalg.norm(n) < 1e-9:
                 continue
             n /= np.linalg.norm(n)
             if (N[f] @ n).min() < 0.17:                          # (past 80 degrees it is no height over its own width)
                 continue
-            ax = np.eye(3)[a]
             t = np.cross(ax, n)
             v, inv = np.unique(F[f], return_counts=True)
             own = inv == uses[v]
-            x, y, z = V[v] @ t, V[v] @ n, V[v] @ ax
-            lo, hi = x.min(), x.max()
-            if not 0.2 < hi - lo < 3.0:
+            Q, z = np.c_[V[v] @ t, V[v] @ n], V[v] @ ax
+            if not 0.1 < np.ptp(Q[:, 0]) < 3.0:
                 continue
             # the room's grid cuts a straight run at the same few places over and over: one point for each, the spline through them
-            o = np.argsort(x, kind="stable")
-            g = np.r_[0, np.cumsum(np.diff(x[o]) > 0.04)]
-            w = np.where(own[o], 1.0, 100.0)
-            at, high = (np.bincount(g, w * q[o]) / np.bincount(g, w) for q in (x, y))
-            if len(at) < 4:
+            nc, g = _heaps(Q, 0.02)
+            if nc < 3:
                 continue
-            at[0], at[-1] = lo, hi
-            u = np.r_[0.0, np.cumsum(np.hypot(np.diff(at), np.diff(high)))]
-            one = Swept(ax, t, n, make_interp_spline(u, np.c_[at, high], k=3), (0.0, z.min()), (u[-1], z.max()))
-            if one.dist(V[v]).max() > TOL or (np.diff(one._q[:, 0]) <= 0).any():
+            w = np.where(own, 1.0, 100.0)
+            m = np.bincount(g, w)
+            G = np.c_[np.bincount(g, w * Q[:, 0]), np.bincount(g, w * Q[:, 1])] / m[:, None]
+            o = np.argsort(G[:, 0])
+            for off in (2e-3, 5e-3, 1e-4):
+                h = _curve(G[o], np.ones(nc), off)
+                if h is None:
+                    continue
+                one = Carried(ax, t, n, h, span=(z.min(), z.max()))
+                if one.dist(V[v]).max() <= TOL and _bow(mesh, f, one) <= 2 * TOL:
+                    break
+            else:
                 continue
-            q = one.h(one.uv(V[v[own]])[:, 0])
-            V[v[own]] = q[:, :1] * t + q[:, 1:] * n + z[own, None] * ax
+            V[v[own]] = one.onto(V[v[own]])
             out.append(one)
             left[f] = False
     return trimesh.Trimesh(V, F, process=False), out
 
 
 def solid(mesh, surfs, notes=None):
-    """(OpenCascade solid, the mesh it was built on, mm moved): the closed `mesh` with one face on each stretch of `surfs`, its
+    """(OpenCascade solid, the mesh it was built on, mm moved, mm a drawn round's own facets stand inside it): the closed `mesh` with one face on each stretch of `surfs`, its
     other triangles planar faces. Raises RuntimeError where that is not a valid solid of the mesh's volume."""
     from . import step
     from .shapes import Cylinder, manifold_from_trimesh, trimesh_from_manifold
@@ -343,9 +579,10 @@ def solid(mesh, surfs, notes=None):
             break
     used = {int(i) for i in np.unique(lab) if i}
     round_ = [Cylinder(s.p0, s.p0 + s.length * s.axis, s.r) for i, s in enumerate(surfs, 1) if i in used and s.kind == "cylinder"]
-    area = float(np.asarray(mesh.area_faces)[[i > 0 and surfs[i - 1].kind == "cylinder" for i in lab]].sum())
-    shape = step._mesh_solid(built, round_ + swept, float(built.volume), notes, slack=TOL * (area + float(built.area)))
-    return step._unify(shape), built, moved
+    swept += [s for i, s in enumerate(surfs, 1) if i in used and s.kind == "turned"]
+    rise = max((getattr(s, "bow", 0.0) for s in swept), default=0.0)
+    shape = step._mesh_solid(built, round_ + swept, float(built.volume), notes, slack=max(TOL, rise) * float(built.area))
+    return step._unify(shape), built, moved, rise
 
 
 def kinds(shape, surfs):
@@ -395,7 +632,7 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
     mesh.merge_vertices()
     surfs = [s for s, _ in surfaces(study, report)]
     try:
-        shape, _, moved = solid(mesh, surfs, notes := [])
+        shape, _, moved, rise = solid(mesh, surfs, notes := [])
         if not shape_valid(shape) or count(shape, "solid") != 1:
             raise RuntimeError("not one valid solid")
     except RuntimeError as exc:
@@ -405,13 +642,17 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
     out["area"] = {k: round(sum(a for q, a in made if q == k), 1) for k in out["faces"]}
     back = shape_to_trimesh(shape, deflection=0.004)
     P = mesh.vertices[::max(1, len(mesh.vertices) // 40000)]
-    far = max(float(np.abs(mesh_distance(back, P, cap=1.0)).max()), float(np.abs(mesh_distance(mesh, back.sample(40000, seed=0), cap=1.0)).max()))
-    out.update(volume=round(float(back.volume), 3), farthest=round(far, 4), moved=round(moved, 4))
+    far = float(np.abs(mesh_distance(back, P, cap=1.0)).max())
+    over = float(np.abs(mesh_distance(mesh, back.sample(40000, seed=0), cap=1.0)).max())
+    out.update(volume=round(float(back.volume), 3), farthest=round(max(far, over), 4), cornersOff=round(far, 4), moved=round(moved, 4),
+               givenFacets=round(rise, 4))
     if notes:
         out["notes"] = notes
-    # a true round holds more than its facets did, a hole less: by TOL over its area at most
-    if far > 2 * TOL or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + TOL * out["area"].get("cylinder", 0.0):
-        out["why"] = f"{far:.3f} mm from the STL and {back.volume - mesh.volume:.2f} mm3 off it"
+    # Every corner of the STL is on the solid. The solid may stand off a facet of the STL by what a drawn round's own facets stand
+    # inside it (the tolerance the designer exported with). A true round holds more than its facets did, a hole less: that much at most.
+    soft = sum(out["area"].get(k, 0.0) * max(TOL, rise if k != "cylinder" else 0.0) for k in ("cylinder", "sphere", "free"))
+    if far > 2 * TOL or over > max(2 * TOL, rise + TOL) or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:
+        out["why"] = f"{max(far, over):.3f} mm from the STL and {back.volume - mesh.volume:.2f} mm3 off it"
     else:
         wrote = write_step(shape, path, name=name, verify=True)
         if wrote.get("readBackValid"):

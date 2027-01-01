@@ -1087,7 +1087,7 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     surfs = []
     for q in cutters:
         _shape_surfaces(q, surfs)
-    surfs = [s for s in surfs if s.kind == "cylinder"] + [q for q in cutters if getattr(q, "kind", None) == "swept"]
+    surfs = [s for s in surfs if s.kind == "cylinder"] + [q for q in cutters if hasattr(q, "uv")]
     keys, geo = {}, {}
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
@@ -1155,7 +1155,7 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     sector = np.full(len(F), -1)
     for lk, s in geo.items():
         on = lab == lk
-        if s.kind != "cylinder":
+        if not getattr(s, "turns", True):
             sector[on] = 0
             continue
         u = _uv(s, C[on])[:, 0]
@@ -1330,12 +1330,13 @@ def _cylinder_region(s, tris, Vx, F, faces, ends):
             P.append((p.X(), p.Y(), p.Z()))
         P = np.array(P + [P[0]])
         UV = _uv(s, P)
-        UV[:, 0] = np.unwrap(UV[:, 0])
-        if abs(UV[-1, 0] - UV[0, 0]) > np.pi:
-            raise RuntimeError("a loop wraps the cylinder")
-        if ref is None:
-            ref = float(UV[:, 0].mean())
-        UV[:, 0] += 2 * np.pi * np.round((ref - UV[:, 0].mean()) / (2 * np.pi))   # holes inside the outer loop
+        if getattr(s, "turns", True):
+            UV[:, 0] = np.unwrap(UV[:, 0])
+            if abs(UV[-1, 0] - UV[0, 0]) > np.pi:
+                raise RuntimeError("a loop wraps the cylinder")
+            if ref is None:
+                ref = float(UV[:, 0].mean())
+            UV[:, 0] += 2 * np.pi * np.round((ref - UV[:, 0].mean()) / (2 * np.pi))   # holes inside the outer loop
         wire = TopoDS_Wire()
         bb.MakeWire(wire)
         for k, (a, b_) in enumerate(loop):
