@@ -11824,6 +11824,26 @@ depends on finding a competitive bump in U. The full five-window batch
 with one decode showed no clear change over 40 pairs (95% bootstrap
 interval from 7.6% faster to 11.0% slower).
 
+#### Searching from both edges
+
+Visit the first and last rows, then the next pair inwards. A strong
+bump near either edge can rule out losing windows early. Keep the
+original row order for ties. If a lower row index challenges the
+current winner, pass the preceding floating-point value to the strict
+comparison. This admits equality and nothing smaller. Recompute that
+cutoff at each trim break so the first equal stretch on a row wins.
+
+Against `070ff6eb`, capture the grids from the three screen fits with
+four repair steps on the six triangle-bounded Carrera windows above.
+Include STEP readback at 65 and 129 stations, default, 143 and 257.
+On one CPU, replay of the 406 directional grids took 371 → 234 ms
+(20 alternating warm pairs). The six two-axis fits took 526 → 478 ms
+(16 pairs). The search order helps less when a strong score already
+comes early. With rows reversed the replay took 234 → 243 ms, and the
+132 joined polish grids took 78 → 79 ms in their original order.
+All scores and markers matched in both orders. All 18 window and
+five joined STEP data sections matched.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

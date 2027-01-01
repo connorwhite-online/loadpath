@@ -151,6 +151,8 @@ The ordered bump search is checked against the full calculation on
 uneven sections, trimmed and closed rows and the Carrera fitting trials.
 Sharing the best score across directions is checked against separate
 searches on the Carrera grids and on ties below the grade limit.
+Scanning inwards from both edges is checked against row order on
+Carrera fits and on tied peaks in different trimmed stretches.
 The Bernstein bound for nested windows is checked against individual
 window scores, including near ties and a change of the winning centre.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6896,7 +6898,10 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0):
     unless a row strictly beats the previous direction's score."""
     row = at = 0
     n = K.shape[1]
-    for r in range(len(K)):
+    # A strong bump near either edge can rule out windows farther in.
+    # Visit every row once, alternating between the two ends.
+    for scan in range(len(K)):
+        r = scan // 2 if scan % 2 == 0 else len(K) - 1 - scan // 2
         whole = closed[r] and not np.isnan(K[r]).any()
         m = n - 1 + n // 2 if whole else n      # the last station repeats the first
         k = np.empty(m)
@@ -6912,8 +6917,12 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0):
                 for i in range(1, len(part)):
                     j = (start + i - 1) % (n - 1) if whole else start + i - 1
                     part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
-                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, best)
-                if value > best:
+                # An earlier row wins an exact tie. Lower the strict
+                # cutoff by one float only until that row has won, so
+                # later stretches cannot displace its first marker.
+                cutoff = np.nextafter(best, -np.inf) if r < row else best
+                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, cutoff)
+                if value > cutoff:
                     best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
             start = stop + 1
     return best, row, at

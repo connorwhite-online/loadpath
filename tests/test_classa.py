@@ -7319,6 +7319,26 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
 
 
+@pytest.mark.parametrize("rows", [4, 5])
+def test_bump_search_keeps_the_first_row_and_stretch_on_ties(rows):
+    # The far edge is visited before the middle. The middle row has
+    # two equal bumps separated by a trim, both tied with the edge.
+    h = 1 / 32
+    bump = np.array([0., 0., 0., -h, 2*h, -h, 0., 0., 0.])
+    k = np.full((rows, 19), np.nan)
+    k[-1, 10:] = bump
+    mid = rows // 2
+    k[mid, :9] = k[mid, 10:] = -bump
+    grid = k, np.ones_like(k), np.ones(18), np.zeros(rows, bool), np.radians(C.KINK_DEG)
+    assert C._worst_bump(*grid) == (h, mid, 4)
+    assert C._worst_bump(*grid, h) == (h, 0, 0)
+
+    # One representable step below the edge must lose, even though
+    # the middle row would take precedence if the scores were equal.
+    k[mid] *= np.nextafter(1., 0.)
+    assert C._worst_bump(*grid) == (h, rows - 1, 14)
+
+
 @pytest.mark.parametrize("samples, score", [
     ([1, 1, -2, 2, 3, -2, -3, 2, -2, -2], 247/1296),
     ([0, 0, -2, -2, 3, 1, -3, 2, -1, -2], 211/2592),
