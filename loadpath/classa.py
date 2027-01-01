@@ -151,6 +151,8 @@ Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 The ordered bump search is checked against the full calculation on
 uneven sections, trimmed and closed rows and the Carrera fitting trials.
+Dense section scans are checked against full curvature grids on open
+splines, rational patches and the six reopened Carrera windows.
 Sharing the best score across directions is checked against separate
 searches on the Carrera grids and on ties below the grade limit.
 Scanning inwards from both edges is checked against row order on
@@ -5734,6 +5736,91 @@ def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
         t = np.concatenate([np.linspace(a, b, m, endpoint=False) for a, b, m in zip(ends[:-1], ends[1:], n)] + [ends[-1:]])
         out.append(t)
     return out
+
+
+def section_bumps(surface, axis, sections, samples, *, reverse=False):
+    """Locate narrow bumps on selected open sections of a surfacing.Surface.
+
+    For axis="u", walk u from 0 to 1 at each fixed v in sections.
+    For axis="v", fix u and walk v. The samples are evenly spaced,
+    including the ends. Set reverse=True to start at 1. Return one
+    {"section", "deg", "uv"} per cut in input order, with uv=None
+    for a zero score. UVs locate the peak on a fixed-UV zebra scan.
+
+    This diagnostic uses the open-section bump test in face_metrics.
+    It reads the whole parameter interval without trims or seam wrapping.
+    A peak between sections can still be missed. It does not grade a face.
+    """
+    from .surfacing import Surface, _probe_block_size, _probe_blocks
+
+    if not isinstance(surface, Surface) or surface.uperiodic or surface.vperiodic:
+        raise ValueError("expected a nonperiodic spline surface")
+    if axis not in ("u", "v"):
+        raise ValueError("expected axis 'u' or 'v'")
+    if not isinstance(samples, (int, np.integer)) or samples < 5:
+        raise ValueError("a bump needs at least five stations")
+    if not isinstance(reverse, (bool, np.bool_)):
+        raise ValueError("reverse must be a boolean")
+    cuts = np.asarray(sections, float)
+    if cuts.ndim != 1 or not len(cuts) or not np.all((0 <= cuts) & (cuts <= 1)):
+        raise ValueError("expected section parameters in [0, 1]")
+
+    e = _BSplineFace.from_surface(surface, cache_grid=True)
+    along = np.linspace(0., 1., int(samples))
+    walk = slice(None, None, -1 if reverse else 1)
+    path = along[walk]
+    steps = np.abs(np.diff(path))
+    eps = np.radians(KINK_DEG)
+    closed = np.zeros(1, bool)
+    result = []
+    # Keep complete scalar walks for the scorer, even across strip edges.
+    # Share the basis work across at least a span's worth of cuts.
+    transverse_degree = e.q if axis == "u" else e.p
+    batch = max(transverse_degree + 1, _probe_block_size(along.nbytes))
+    for rows in _probe_blocks(len(cuts), batch):
+        speed, curvature = _section_combs(e, axis, cuts[rows], along)
+        for r, t in enumerate(cuts[rows]):
+            value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], steps, closed, eps,
+                                      0., np.inf)
+            uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
+            result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
+        del speed, curvature
+    return result
+
+
+def _section_combs(e, axis, cuts, along):
+    """Stream derivative grids, retaining both speeds for the singularity test."""
+    from OCP.Precision import Precision
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY, _probe_block_size, _probe_blocks
+
+    a = 0 if axis == "u" else 1
+    # Keep a one-cut request on the same matrix products as a batch.
+    # A matrix-vector product can move a peak at the visibility limit.
+    if len(cuts) == 1:
+        cuts = cuts.repeat(2)
+    speed, curvature = np.empty((2, len(cuts), len(along)))
+    across = np.empty_like(speed)
+    # Budget for the derivative grids, the basis and the U projection.
+    width = max(len(cuts), e.A.shape[a], e.A.shape[1])
+    block = _probe_block_size(width * e.A.shape[2] * e.A.itemsize)
+    for cols in _probe_blocks(len(along), block):
+        u, v = (along[cols], cuts) if a == 0 else (cuts, along[cols])
+        D = e.grid_derivs(u, v, order=2) if e.rational else _open_comb_derivs(e, u, v, _BASIS_CACHE_MAX_ENTRY)
+        # A single cut has zero transverse extent. Both tangent scales
+        # refer to the full [0, 1] domains, independent of strip size.
+        combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                                   1., 1., Precision.Confusion_s()**2, None)
+        if combs is None:
+            raise ValueError("singular surface on a sampled section")
+        for dst, src in zip((speed, across, curvature), (combs[a][0], combs[1-a][0], combs[a][1])):
+            dst[:, cols] = src.reshape(len(u), len(v)).swapaxes(a, 1)
+        del D, combs
+    for speeds in (speed, across):
+        for row in speeds:
+            low = row.min()
+            if low < SINGULAR * row.max() and low < SINGULAR * np.median(row):
+                raise ValueError("singular surface on a sampled section")
+    return speed, curvature
 
 
 def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=None):

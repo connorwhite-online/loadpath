@@ -7554,15 +7554,77 @@ def test_designed_sections_read_no_bump():
         assert C._bump(comb, s, eps)[0] < eps
 
 
+def _edge_bump_poles():
+    heights = [-5.47, -4.312, -4.085, -3.642, -3.793, -5.566, -9.532, -15.27, -20.864, -27.52, -35.578, -43.606]
+    return np.array([[[x, y, z] for y in np.linspace(0, 60, 6)] for x, z in zip(np.linspace(0, 800, 12), heights)])
+
+
 def test_a_bump_beside_the_face_edge_is_read_at_more_stations():
     # Its outer lobe turns within a station or two of the end, so the first
     # reading finds next to nothing where 257 stations find 1.2 degrees.
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-    heights = [-5.47, -4.312, -4.085, -3.642, -3.793, -5.566, -9.532, -15.27, -20.864, -27.52, -35.578, -43.606]
-    poles = np.array([[[x, y, z] for y in np.linspace(0, 60, 6)] for x, z in zip(np.linspace(0, 800, 12), heights)])
+    poles = _edge_bump_poles()
     face = BRepBuilderAPI_MakeFace(SU.Surface(poles, udeg=5, vdeg=5).geom, 1e-6).Face()
     coarse, = C.face_metrics(face, grid=36, size=800.)
     fine, = C.face_metrics(face, grid=257, size=800.)
     default, = C.face_metrics(face, size=800.)
     assert 0 < coarse["bump"]["deg"] < C.KINK_DEG <= fine["bump"]["deg"]
     assert default["wiggle"] and default["bump"]["deg"] >= C.KINK_DEG and default["face"] == 0
+
+
+@pytest.mark.parametrize("axis", ["u", "v"])
+@pytest.mark.parametrize("rational", [False, True])
+def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational):
+    from unittest.mock import patch
+
+    poles = _edge_bump_poles()
+    poles[:, :, 2] *= np.linspace(.6, 1.4, poles.shape[1])
+    if axis == "v":
+        poles = poles.swapaxes(0, 1)
+    weights = 1 + poles[:, :, 0]/8000 if rational else None
+    panel = SU.Surface(poles, 5, 5, weights=weights)
+    t = np.linspace(0., 1., 257)
+    cuts = np.linspace(0., 1., 9)
+    u, v = (t, cuts) if axis == "u" else (cuts, t)
+    D = C._BSplineFace.from_surface(panel).grid_derivs(u, v, order=2)
+    normal, _ = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+    a, b = (1, 0) if axis == "u" else (0, 1)
+    square = C._dot(D[a, b], D[a, b])
+    k = C._dot(D[2*a, 2*b], normal) / square
+    speed, curvature = [x.reshape(len(u), len(v)).swapaxes(b, 1) for x in (np.sqrt(square), k)]
+    for reverse in (False, True):
+        order = [8, 0, 3, 3, 1, 5, 7, 2, 4]
+        # Force both section and station batches, including a short tail.
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 8192):
+            rows = C.section_bumps(panel, axis, cuts[order], len(t), reverse=reverse)
+        assert rows[0] == C.section_bumps(panel, axis, [1.], len(t), reverse=reverse)[0]
+        assert max(row["deg"] for row in rows) > C.KINK_DEG
+        step = -1 if reverse else 1
+        for i, row in zip(order, rows, strict=True):
+            s = speed[i, ::step]
+            arc = np.r_[0., np.cumsum(.5*(s[1:]+s[:-1])*np.diff(t))]
+            value, j = C._bump(curvature[i, ::step].copy(), arc, np.radians(C.KINK_DEG))
+            assert row["section"] == cuts[i]
+            assert row["deg"] == np.degrees(value)
+            station = t[::step][j]
+            uv = [station, cuts[i]] if axis == "u" else [cuts[i], station]
+            assert row["uv"] == (uv if value else None)
+
+
+def test_section_bumps_require_regular_open_sections():
+    plane = _graph(lambda x, y: 0., 0., 1., 0., 1.)
+    assert C.section_bumps(plane, "v", [.5], 5) == [{"section": .5, "deg": 0., "uv": None}]
+    for args in [("z", [.5], 5), ("u", [], 5), ("v", [np.nan], 5), ("u", [1.1], 5), ("v", [0.], 4)]:
+        with pytest.raises(ValueError):
+            C.section_bumps(plane, *args)
+    poles = plane.poles.copy()
+    poles[0] = poles[0, 0]
+    with pytest.raises(ValueError, match="singular"):
+        C.section_bumps(SU.Surface(poles), "u", [.5], 17)
+    # A nonzero speed can still fall below the section's median-based
+    # limit. Checking only within each derivative strip would miss it.
+    from unittest.mock import patch
+    poles = plane.poles.copy()
+    poles[:, :, 0] = np.array([0., .05, .4, 1.])[:, None]
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 256), pytest.raises(ValueError, match="singular"):
+        C.section_bumps(SU.Surface(poles), "u", [.5], 257)

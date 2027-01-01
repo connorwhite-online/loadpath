@@ -12239,6 +12239,37 @@ the expanded calculation on 17 local U sections at each of 65,537,
 Every score and first winning station matched. Five of 65 local cuts
 still exceeded 1° at the finest spacing, peaking at 1.0801° forward.
 
+### Locating a bump on a zebra scan
+
+Use `classa.section_bumps` to inspect a band of a regular, nonperiodic
+`surfacing.Surface`. For example, walk U at 65 fixed V values on the
+reopened Carrera highlight windshield.
+
+```python
+import numpy as np
+from loadpath import classa
+
+cuts = np.linspace(.5, .75, 65)
+rows = classa.section_bumps(surface, "u", cuts, 262145)
+peak = max(rows, key=lambda row: row["deg"])
+```
+
+Use `"v"` to walk V at fixed U, or `reverse=True` to start at the far
+end. Each row gives the fixed parameter (`section`), the angle in degrees
+(`deg`) and its normalized `uv` pair, or `None` for a zero score. On a
+fixed-UV zebra scan, measure U from the left and V from the bottom.
+The walk covers the entire underlying surface interval, ignoring trims.
+This diagnostic leaves the grade unchanged and can miss peaks between cuts.
+
+Five forward cuts exceeded 1°, peaking at 1.080° near (0.50009, 0.58984).
+At 65,537 stations only three did. Across six windows, all 2,080 angles
+and locations matched the batched grid and bump calculation on `ed0404ca`.
+Streaming the derivatives for 65 full-span windshield U cuts at 262,145
+stations took 3.75 s including scoring, down from 6.05 s with 22 batches
+(median of six alternating warm pairs on one logical CPU, excluding STEP I/O).
+Peak traced memory fell from 258 to 48 MB. At 4,097 stations the new scan
+groups more cuts together and used 13.8 MB against 6.7 MB for nine batches.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
