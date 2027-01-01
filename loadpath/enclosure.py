@@ -1163,7 +1163,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if not split:
             ups = [np.asarray(it["legs"][-1][0], float) for it in items if it["legs"] and not _turns(it["legs"][-1])]
             up = ups[0] if ups else -_axis_vec("-z")
-            avoid = [shape_from_spec(k["shape"], base_dir) for k in study["keepOut"]
+            # a wire's channel was just written beside the study, not beside the brief
+            avoid = [shape_from_spec(k["shape"], out_dir if k["id"].startswith("wire-") else base_dir) for k in study["keepOut"]
                      if k["id"] not in byid and not _mt.is_room(k["id"], byid)]
             r_ = _mt.draw(study, items, exterior, [_mt.Shell("whole", up, skin_shape.sdf, avoid, set(todo))],
                           out_dir, extra=others)
