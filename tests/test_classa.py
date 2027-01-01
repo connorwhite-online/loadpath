@@ -7574,7 +7574,8 @@ def test_a_bump_beside_the_face_edge_is_read_at_more_stations():
 
 @pytest.mark.parametrize("axis", ["u", "v"])
 @pytest.mark.parametrize("rational", [False, True])
-def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational):
+@pytest.mark.parametrize("samples", [257, 260])
+def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational, samples):
     from unittest.mock import patch
 
     poles = _edge_bump_poles()
@@ -7583,7 +7584,7 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational):
         poles = poles.swapaxes(0, 1)
     weights = 1 + poles[:, :, 0]/8000 if rational else None
     panel = SU.Surface(poles, 5, 5, weights=weights)
-    t = np.linspace(0., 1., 257)
+    t = np.linspace(0., 1., samples)
     cuts = np.linspace(0., 1., 9)
     u, v = (t, cuts) if axis == "u" else (cuts, t)
     D = C._BSplineFace.from_surface(panel).grid_derivs(u, v, order=2)
@@ -7592,17 +7593,23 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational):
     square = C._dot(D[a, b], D[a, b])
     k = C._dot(D[2*a, 2*b], normal) / square
     speed, curvature = [x.reshape(len(u), len(v)).swapaxes(b, 1) for x in (np.sqrt(square), k)]
-    for reverse in (False, True):
-        order = [8, 0, 3, 3, 1, 5, 7, 2, 4]
-        # Force both section and station batches, including a short tail.
+    order = [8, 0, 3, 3, 1, 5, 7, 2, 4]
+    # Force both section and station batches, including a short tail.
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 8192), patch.object(
+            C, "_section_combs", wraps=C._section_combs) as combs:
+        pair = C.section_bumps_both(panel, axis, cuts[order], len(t))
+        assert sum(len(call.args[2]) for call in combs.call_args_list) == len(order)
+    for reverse, paired in zip((False, True), pair, strict=True):
         with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 8192):
             rows = C.section_bumps(panel, axis, cuts[order], len(t), reverse=reverse)
+        assert rows == paired
         assert rows[0] == C.section_bumps(panel, axis, [1.], len(t), reverse=reverse)[0]
         assert max(row["deg"] for row in rows) > C.KINK_DEG
         step = -1 if reverse else 1
         for i, row in zip(order, rows, strict=True):
             s = speed[i, ::step]
-            arc = np.r_[0., np.cumsum(.5*(s[1:]+s[:-1])*np.diff(t))]
+            # With 260 stations the steps differ in their low bits.
+            arc = np.r_[0., np.cumsum(.5*(s[1:]+s[:-1])*np.abs(np.diff(t[::step])))]
             value, j = C._bump(curvature[i, ::step].copy(), arc, np.radians(C.KINK_DEG))
             assert row["section"] == cuts[i]
             assert row["deg"] == np.degrees(value)
@@ -7614,6 +7621,10 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational):
 def test_section_bumps_require_regular_open_sections():
     plane = _graph(lambda x, y: 0., 0., 1., 0., 1.)
     assert C.section_bumps(plane, "v", [.5], 5) == [{"section": .5, "deg": 0., "uv": None}]
+    forward, reverse = C.section_bumps_both(plane, "v", [.5], 5)
+    assert forward == reverse == C.section_bumps(plane, "v", [.5], 5)
+    with pytest.raises(ValueError, match="boolean"):
+        C.section_bumps(plane, "v", [.5], 5, reverse="both")
     for args in [("z", [.5], 5), ("u", [], 5), ("v", [np.nan], 5), ("u", [1.1], 5), ("v", [0.], 4)]:
         with pytest.raises(ValueError):
             C.section_bumps(plane, *args)
@@ -7621,6 +7632,8 @@ def test_section_bumps_require_regular_open_sections():
     poles[0] = poles[0, 0]
     with pytest.raises(ValueError, match="singular"):
         C.section_bumps(SU.Surface(poles), "u", [.5], 17)
+    with pytest.raises(ValueError, match="singular"):
+        C.section_bumps_both(SU.Surface(poles), "u", [.5], 17)
     # A nonzero speed can still fall below the section's median-based
     # limit. Checking only within each derivative strip would miss it.
     from unittest.mock import patch

@@ -152,7 +152,8 @@ peak on separated bumps, late turns and the joined Carrera windows.
 The ordered bump search is checked against the full calculation on
 uneven sections, trimmed and closed rows and the Carrera fitting trials.
 Dense section scans are checked against full curvature grids on open
-splines, rational patches and the six reopened Carrera windows.
+splines, rational patches and the six reopened Carrera windows. Paired
+walks are checked against scanning from each end separately.
 Sharing the best score across directions is checked against separate
 searches on the Carrera grids and on ties below the grade limit.
 Scanning inwards from both edges is checked against row order on
@@ -5743,7 +5744,8 @@ def section_bumps(surface, axis, sections, samples, *, reverse=False):
 
     For axis="u", walk u from 0 to 1 at each fixed v in sections.
     For axis="v", fix u and walk v. The samples are evenly spaced,
-    including the ends. Set reverse=True to start at 1. Return one
+    including the ends. Set reverse=True to start at 1, or use
+    section_bumps_both to check both directions. Return one
     {"section", "deg", "uv"} per cut in input order, with uv=None
     for a zero score. UVs locate the peak on a fixed-UV zebra scan.
 
@@ -5751,6 +5753,24 @@ def section_bumps(surface, axis, sections, samples, *, reverse=False):
     It reads the whole parameter interval without trims or seam wrapping.
     A peak between sections can still be missed. It does not grade a face.
     """
+    if not isinstance(reverse, (bool, np.bool_)):
+        raise ValueError("reverse must be a boolean")
+    rows, = _section_bump_walks(surface, axis, sections, samples, (-1 if reverse else 1,))
+    return rows
+
+
+def section_bumps_both(surface, axis, sections, samples):
+    """Return (forward, reverse) as two lists of section_bumps readings.
+
+    Both lists follow the input order of the cuts. Share the spline
+    derivatives but search from each end independently. A different
+    starting end can change which extrema bracket a bump and where
+    the peak is found. The same open, untrimmed restrictions apply.
+    """
+    return _section_bump_walks(surface, axis, sections, samples, (1, -1))
+
+
+def _section_bump_walks(surface, axis, sections, samples, directions):
     from .surfacing import Surface, _probe_block_size, _probe_blocks
 
     if not isinstance(surface, Surface) or surface.uperiodic or surface.vperiodic:
@@ -5759,33 +5779,34 @@ def section_bumps(surface, axis, sections, samples, *, reverse=False):
         raise ValueError("expected axis 'u' or 'v'")
     if not isinstance(samples, (int, np.integer)) or samples < 5:
         raise ValueError("a bump needs at least five stations")
-    if not isinstance(reverse, (bool, np.bool_)):
-        raise ValueError("reverse must be a boolean")
     cuts = np.asarray(sections, float)
     if cuts.ndim != 1 or not len(cuts) or not np.all((0 <= cuts) & (cuts <= 1)):
         raise ValueError("expected section parameters in [0, 1]")
 
     e = _BSplineFace.from_surface(surface, cache_grid=True)
     along = np.linspace(0., 1., int(samples))
-    walk = slice(None, None, -1 if reverse else 1)
-    path = along[walk]
-    steps = np.abs(np.diff(path))
+    steps = np.diff(along)
+    walks = [slice(None, None, d) for d in directions]
+    results = tuple([] for _ in walks)
     eps = np.radians(KINK_DEG)
     closed = np.zeros(1, bool)
-    result = []
     # Keep complete scalar walks for the scorer, even across strip edges.
     # Share the basis work across at least a span's worth of cuts.
     transverse_degree = e.q if axis == "u" else e.p
     batch = max(transverse_degree + 1, _probe_block_size(along.nbytes))
     for rows in _probe_blocks(len(cuts), batch):
         speed, curvature = _section_combs(e, axis, cuts[rows], along)
-        for r, t in enumerate(cuts[rows]):
-            value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], steps, closed, eps,
-                                      0., np.inf)
-            uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
-            result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
+        for walk, result in zip(walks, results):
+            # Even a linspace can have unequal steps. Reverse the steps
+            # with the samples and accumulate length from the new start.
+            path, ds = along[walk], steps[walk]
+            for r, t in enumerate(cuts[rows]):
+                value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], ds, closed, eps,
+                                          0., np.inf)
+                uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
+                result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
         del speed, curvature
-    return result
+    return results
 
 
 def _section_combs(e, axis, cuts, along):

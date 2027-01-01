@@ -12303,6 +12303,31 @@ stations took 3.75 s including scoring, down from 6.05 s with 22 batches
 Peak traced memory fell from 258 to 48 MB. At 4,097 stations the new scan
 groups more cuts together and used 13.8 MB against 6.7 MB for nine batches.
 
+#### Checking both ends of each cut
+
+```python
+forward, reverse = classa.section_bumps_both(surface, "u", cuts, 262145)
+for a, b in zip(forward, reverse, strict=True):
+    if max(a["deg"], b["deg"]) >= classa.KINK_DEG:
+        print(a, b)
+```
+
+Both lists keep the order of `cuts`. The walks share the sampled speeds
+and curvatures, then accumulate arc length and select extrema from each
+end independently. Keep both locations. On the four-axis Carrera
+windshield at V = 0.6640625, 1,048,577 stations gave 0.761° forward
+near U = 0.130 and 1.265° in reverse near U = 0.500. Repeating the
+walks with OpenCascade D2 derivatives gave the same peak stations.
+At 16,385 stations only the forward walk exceeded 1° there. Check
+multiple spacings when a reading matters.
+
+Against two calls on `6249473c`, the paired scan of the two-axis
+windshield band above took 4.94 s instead of 6.51 s (median of six
+alternating warm pairs on one logical CPU, excluding STEP I/O).
+Peak traced memory stayed at 48 MB. All 8,536 directional readings
+and locations matched across the six windows, two alternative
+windshield fits and finer checks of cuts straddling the limit.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
