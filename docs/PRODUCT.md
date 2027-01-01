@@ -116,6 +116,9 @@ with an IndexError.
 So a list alone makes a sound brief for each of the five, and a finished product for none of them yet. No part designed from such a brief has been run through
 `--run` or printed.
 
+`python -m loadpath.evals.flow OUT [NAME ...] [--run]` takes the same products the whole way, each in one run: list, parts, board, wiring, placement, closing and, with `--run`, the
+designed halves and their score. No file is edited between steps. It names every thing a step did not hand on to the next, with the area it belongs to.
+
 ## What it does not do
 
 - It does not know where a magnet or a motor should sit unless something on the list or the form says so: it goes where the interior has least to carry.
