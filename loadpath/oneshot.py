@@ -295,6 +295,38 @@ def _give_corner(fit, ext, log):
     return True
 
 
+def _leave_rim(fit, body, brief, told):
+    """An opening that is told, not shown, in the face the picture does not see says something about the edge round that face: it is no rounder than leaves a
+    rim. The fit takes that edge to be like the top's, and an Ubo's front came out with no rim at its corners, the outside torn there. So where the
+    opening leaves less than the thinnest wall, that far down the edge, the edge gets sharper, within three sigmas. Returns the body."""
+    import trimesh
+    from shapely import Point, Polygon
+
+    from .dfm_reference import limits
+
+    least = brief.get("minMember") or (limits(brief.get("process")) or {}).get("minWall", 0.0)
+    rounds = {m["id"]: m.get("round", 0.0) for m in brief.get("unseen", []) if isinstance(m, dict)}
+    holes = [_prism(m, brief.get("skin", 1.6), None, rounds[m["id"]]).vertices[:, :2] for m in told if m["face"] == "-z" and not m.get("holes")]
+    if not holes or not least or fit.slab.turned:
+        return body
+    P = [Point(p) for p in np.vstack(holes)]
+
+    def rim(b):
+        cut = b.section([0, 0, 1], [0, 0, b.bounds[0][2] + least])
+        whole = max((Polygon(q[:, :2]) for q in cut.discrete), key=lambda q: q.area)
+        return min(whole.exterior.distance(p) * (1 if whole.contains(p) else -1) for p in P)
+
+    was = fit.slab.q["bottom"]
+    if rim(body) >= least:
+        return body
+    lo, hi = max(was - 3 * float(fit.sigma["bottom"]), 0.02), was
+    for _ in range(8):
+        fit.slab.q["bottom"] = mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if rim(fit.slab.faired().mesh(16)) >= least else (lo, mid)
+    fit.slab.q["bottom"] = lo
+    return fit.slab.faired().mesh(32)
+
+
 def _write_body(fit, body, out):
     body.export(os.path.join(out, "body.stl"))
     fit.write_step(os.path.join(out, "exterior.step"))
@@ -457,6 +489,7 @@ def exterior_from_picture(brief, base, out):
         twin = next((f for f in found if f["id"] == m.get("like") and f.get("holes") and f["face"][1] == m["face"][1]), None)
         if twin:                                                 # the same set of holes on the other side, seen through the body
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
+    body = _leave_rim(fit, body, brief, [f for f in found if f.get("told")])
     _follow(brief, base, found)
     _plugs(brief, base, found)
     _shown(brief, base, found)

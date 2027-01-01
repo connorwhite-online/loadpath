@@ -108,6 +108,22 @@ def test_the_bodys_corners_give_way_to_a_board_within_the_pictures_error():
     assert not oneshot._give_corner(fit, ext, said(2.0, [29.6, 24.4, 27.4])) and np.isclose(far() - was, 0.07, atol=0.01)
 
 
+def test_the_hidden_edge_leaves_a_rim_round_an_opening_that_is_told():
+    """An Ubo's front opening ran out through the round edge it was only assumed to have: no rim at the corners, and the outside torn."""
+    from types import SimpleNamespace
+
+    from loadpath.oneview import FORM, Slab
+    slab = Slab({**dict.fromkeys(FORM, 0.0), "b": 0.76, "h": 0.8, "corner": 0.35, "top": 0.5, "bottom": 0.5, "planease": 0.3, "rimease": 0.3}, half=65.0)
+    fit, body = SimpleNamespace(slab=slab, sigma={"bottom": 0.15}), slab.faired().mesh(16)
+    low = float(body.bounds[0][2])
+    told = {"id": "front", "face": "-z", "centre": [0.0, 0.0, low], "size": [2 * 65 - 8.0, 2 * 65 * 0.76 - 8.0], "told": True}
+    brief = {"skin": 1.6, "minMember": 1.0, "unseen": [{"id": "front", "round": 0.33}]}
+    size = lambda b: b.section([0, 0, 1], [0, 0, low + 1.0]).extents[0]
+    after = oneshot._leave_rim(fit, body, brief, [told])
+    assert size(body) < 122.0 + 2.0 <= size(after) + 0.02 and slab.q["bottom"] >= 0.05 - 1e-9
+    assert oneshot._leave_rim(fit, after, brief, [told]) is after
+
+
 def test_a_groove_gets_shallower_for_the_part_behind_it():
     ext = {"seam": {"axis": "z", "groove": {"from": 5.2, "to": 6.5, "depth": 1.3}}}
     said = lambda d, z: f'{{"message": "NOT PLACED m: m does not fit: where it comes closest, m is {d} mm short of its 0.1 mm clearance to the skin at [7.9, 8.0, {z}]"}}'
