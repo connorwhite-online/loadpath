@@ -7,7 +7,7 @@ carries it. `OUT_DIR/bodies/` gets `body.json` and a close-up of every opening, 
 all. The cameras follow the brief (the opening's own cut, each component's box), not the part that came out; `--like` takes
 them from an earlier `body.json`, for the same view where a component has moved.
 
-The columns stand in the order they are read (issue 232). A product is finished when all six pass, and the first that does not is
+The columns stand in the order they are read (issue 232). A product is finished when all seven pass, and the first that does not is
 what to fix, whatever comes after it:
 
 1. ragged: one body a part (`interior`, pieces); clean rims round openings and snap pockets and no torn edge or chips
@@ -16,8 +16,13 @@ what to fix, whatever comes after it:
 3. surface: the delivered STEP against Class A, flat faces and G2 (`surfaceread`, with what `loadpath surface-check` runs)
 4. drawn: the exterior (`enclosure.exterior_check`, as the run recorded it), every kept region (`drawncheck`), and how far each
    delivered opening's outline is from the one meant, in mm (`outline`, here)
-5. inside: `interior.grade`, what must pass first, and `retention` as the run recorded it. The process limits are in it (`processcheck`)
+5. inside: `interior.grade`, what must pass first, and `retention` as the run recorded it. The process limits are in it (`processcheck`),
+   and a fit it leaves undecided (docs/FIT.md) is not read
 6. strength: the safety factor the run read, or a switch's or grip's own targets, against the goal
+7. wiring: room for every plug, finger and lead (`interior`, wiring). A brief that lists no wire has not said how its parts are
+   connected, so it is unmeasured, also where a pair of leads was assumed for its cell and they fit
+
+A second table gives docs/FIT.md's six answers: for each question, the worst any part got and how many got it.
 
 Then plastic against a plain ribbed shell for the same loads (`skinribs`, where the run sized one) and the maker's own (where
 `original/product.json` is beside the folder), the empty part of the cavity, time and memory (from a log of `/usr/bin/time -v`
@@ -48,7 +53,7 @@ STEP = 0.1               # mm between readings along an outline
 TOLERANCE = 0.05         # mm: enclosure.exterior_check's, the same promise about the same surface
 REACH = 3.0              # mm out from the drawn edge the delivered one is looked for
 RUN = 9                  # readings side by side (0.9 mm): fewer than half of them over 1 mm from the rest look into the seam of two halves
-GATES = ("ragged", "joints", "surface", "drawn", "inside", "strength")
+GATES = ("ragged", "joints", "surface", "drawn", "inside", "strength", "wiring")
 
 
 def _json(path):
@@ -69,6 +74,14 @@ def _gate(rows, unread=()):
     bad = [w for ok, w in rows if not ok]
     v = "fail" if bad else "unmeasured" if unread or not rows else "pass"
     return {"verdict": v, "fails": bad, "unmeasured": list(unread) or ([] if rows else ["nothing to read"])}
+
+
+def _wiring(product, measure):
+    """The wiring column (module docstring), from interior's own measure of it."""
+    rows = measure.get("rows", [])
+    said = product.get("wires") or any(c.get("mates") for c in product["components"])
+    return _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in rows if q["verdict"] in ("pass", "warn", "fail")],
+                 ([] if said else ["no wires listed (`wires`, docs/WIRES.md)"]) + [f"{q['subject']}: {q['why']}" for q in rows if q["verdict"] == "unmeasured"])
 
 
 def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
@@ -383,15 +396,23 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         seen["outlines"].append({"id": o["id"], **r})
     g["drawn"] = _gate(rows, unread)
 
-    fails = [(m["id"], q) for m in ins["measures"] for q in m["rows"] if q["verdict"] == "fail" and m["id"] != "pieces"]
+    fails = [(m["id"], q) for m in ins["measures"] for q in m["rows"] if q["verdict"] == "fail" and m["id"] not in ("pieces", "wiring")]
     fails.sort(key=lambda x: x[0] not in ins["mustPass"]["measures"])
     ret = chk.get("retention") or {}
-    rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (ins["judged"] - len(fails))
+    wired, fit = of.get("wiring", {}), ins.get("fit") or {}
+    open_ = [f"{i}: {', '.join(k for k, a in p.items() if a == 'undecided')}" for i, p in fit.get("parts", {}).items() if "undecided" in p.values()]
+    judged, passed = ins["judged"] - wired.get("judged", 0), ins["passed"] - wired.get("passed", 0)
+    rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (judged - len(fails))
     if "ok" in ret:
         rows.append((ret["ok"], ret.get("error") or f"falls out: {', '.join(map(str, ret.get('failed') or []))}"))
-    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
-    g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=ins["passed"], judged=ins["judged"])
+    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured" and m["id"] != "wiring"]
+                        + ([f"fit ({'; '.join(open_)})"] if open_ else []) + ([] if "ok" in ret else ["retention"]))
+    g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=passed, judged=judged)
     seen["interior"] = {m["id"]: [m["passed"], m["judged"]] for m in ins["measures"]}
+    row["fit"] = fit or None
+    g["wiring"] = _wiring(product, wired)
+    if missing and g["wiring"]["verdict"] == "pass":
+        g["wiring"] = _gate([], missing)
 
     rows, unread, row["safety"] = [], list(missing), {}
     for h in parts:
@@ -442,6 +463,20 @@ def _num(v, f, off):
     return "-" if v is None else f"({format(v, f)})" if off else format(v, f)
 
 
+def _fits(rows) -> list[str]:
+    """docs/FIT.md's six questions, a row a product: the worst answer any of its parts got, and how many of those it was asked of got it."""
+    from ..fitreport import QUESTIONS
+    lines = ["", "| Fit | " + " | ".join(QUESTIONS) + " | all |", "|" + " --- |" * (len(QUESTIONS) + 2)]
+    for r in rows:
+        fit, cells = r.get("fit") or {}, []
+        for q in QUESTIONS:
+            got = [p[q] for p in (fit.get("parts") or {}).values() if p[q] != "n/a"]
+            a = next((a for a in ("fail", "undecided", "marginal", "pass") if a in got), None)
+            cells.append("-" if a is None else a if a == "pass" else f"{'FAIL' if a == 'fail' else a} {got.count(a)} of {len(got)}")
+        lines.append(f"| {r['product']} | " + " | ".join(cells) + f" | {fit.get('verdict', 'unmeasured').replace('fail', 'FAIL')} |")
+    return lines
+
+
 def table(rows) -> str:
     """Finished products first; then what each of the others fails, first things first."""
     rows = sorted(rows, key=lambda r: (not r["finished"], r["product"]))
@@ -467,13 +502,15 @@ def table(rows) -> str:
         lines.append(f"| {r['product']} | {'yes' if r['finished'] else 'no: ' + str(r['first'])} | " + " | ".join(cells)
                      + f" | {_num(r.get('plasticGrams'), '.1f', off)} | {_num(r.get('overPlain'), '.2f', off)} | {_num(r.get('overMaker'), '.2f', off)} | "
                      f"{_num(r.get('emptyCm3'), '.1f', off)} | {_num(r.get('seconds'), '.0f', False)} | {_num(r.get('peakGB'), '.1f', False)} |")
+    lines += _fits(rows)
     for r in rows:
         if not r["finished"]:
             lines += ["", f"{r['product']}:" + (f" nothing delivered: {r['why']}" if not r["gates"] else "")]
             for i, k in enumerate(GATES, 1):
                 x = r["gates"].get(k) or {"fails": [], "unmeasured": []}
                 lines += [f"- {i}. {k}: {w}" for w in x["fails"][:8]] + ([f"- {i}. {k}: and {len(x['fails']) - 8} more"] if len(x["fails"]) > 8 else [])
-                lines += [f"- {i}. {k}: unmeasured: {'; '.join(x['unmeasured'])}"] if x["unmeasured"] else []
+                lines += [f"- {i}. {k}: unmeasured: {'; '.join(x['unmeasured'][:8])}"
+                          + (f"; and {len(x['unmeasured']) - 8} more" if len(x["unmeasured"]) > 8 else "")] if x["unmeasured"] else []
             lines += [f"- said, not failed: {o['id']} is a USB-C port the exterior draws with corners, {o['cornersMm']:.2f} mm off round ends"
                       for o in (r.get("detail") or {}).get("outlines", []) if o.get("drawnBy") == "the exterior" and o["cornersMm"] > TOLERANCE]
     return "\n".join(lines)
