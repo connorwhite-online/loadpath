@@ -1262,9 +1262,75 @@ def _drawn_level(grid, domain: Domain, preserve):
     return np.where(own, level, grid)
 
 
+HOLE_CARRY = 2.0     # cells past a hole's wall the body runs on before the exact cut
+HOLE_ROUND = 0.8     # share of a hole's wall the body stands at, slice by slice, for it to (1: whole; a mouth in a rounded side less)
+
+
+def _round_holes(shapes):
+    """(cylinder, the shape it is part of) for every round hole in `shapes`: bolts and counterbores come as unions, an import's less
+    what it keeps of the drawn face."""
+    from .shapes import Boolean, Cylinder, Union
+
+    out = []
+    for sh in shapes:
+        todo = [sh]
+        while todo:
+            x = todo.pop()
+            if isinstance(x, Cylinder):
+                out.append((x, sh))
+            elif isinstance(x, Union):
+                todo += x.shapes
+            elif isinstance(x, Boolean) and x.kind == "subtract":
+                todo.append(x.parts[0])
+    return out
+
+
+def _holes_carried(grid, domain: Domain, keep_out, preserve, level=0.5):
+    """`grid` with the body run on into the round holes it stands all round, HOLE_CARRY cells deep, for the exact cut to end.
+
+    A cell whose centre is in a keep-out is left out, so the body ended on those cells' staircase, up to a cell short of the hole's wall,
+    and the cut found nothing to cut: the counterbores of an imported bolt face came out torn open (issue #217). Read slice by slice along
+    the hole, and only where the body goes all the way round: run on into a face it merely stands beside, a web's rounded edge is cut
+    through its middle and ends as a feather (motor mount, 0.9 mm down to 0.06). Not where the wall is a drawn shape, which is exact."""
+    out = None
+    t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    for sh, whole in _round_holes(keep_out):
+        p0, axis = np.asarray(sh.p0, float), np.asarray(sh.axis, float)
+        long = float((np.asarray(sh.p1) - p0) @ axis)
+        s = (np.arange(max(int(np.ceil(2 * long / domain.pitch)), 1)) + 0.5) * 0.5 * domain.pitch
+        s = s[s < long]
+        if not len(s):
+            continue
+        u = np.cross(axis, np.eye(3)[np.argmin(np.abs(axis))])
+        u /= np.linalg.norm(u)
+        round_ = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(axis, u)
+        middle = p0 + s[:, None, None] * axis
+        # (half a cell to a cell off the wall: nearer are the cells left out, farther is past a thin wall)
+        beside = [ndimage.map_coordinates(grid, (((middle + (sh.r + q * domain.pitch) * round_).reshape(-1, 3) - domain.origin)
+                                                 / domain.pitch - 0.5).T, order=1, cval=0.0) for q in (0.5, 0.75, 1.0)]
+        stands = (np.max(beside, axis=0) > level).reshape(len(s), -1).mean(1) > HOLE_ROUND
+        if preserve and stands.any():
+            wall = (middle + (sh.r + 1e-2) * round_).reshape(-1, 3)
+            stands &= (_min_sdf(preserve, wall) > 0).reshape(len(s), -1).mean(1) > 0.5
+        if not stands.any():
+            continue
+        if out is None:
+            out = grid.copy()
+            active = domain.full_grid(np.ones(domain.mesh.n_elem)) > 0
+            far, near = edt(~active, return_indices=True)
+            idx = np.argwhere(~active & (far <= HOLE_CARRY))
+            c = domain.origin + (idx + 0.5) * domain.pitch
+        k = np.clip(((c - p0) @ axis / (0.5 * domain.pitch)).astype(int), 0, len(s) - 1)
+        q = tuple(idx[(whole.sdf(c) <= 0) & (sh.sdf(c) <= 0) & stands[k]].T)
+        out[q] = grid[tuple(a[q] for a in near)]
+    return grid if out is None else out
+
+
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
     grid = domain.full_grid(xphys)
+    if keep_out and HOLE_CARRY and o.fillet and getattr(o, "soft_cut", True):
+        grid = _holes_carried(grid, domain, keep_out, preserve, o.level)
     if preserve and o.fillet and o.blend > 0:
         grid = _drawn_level(grid, domain, preserve)
     pad = 3
