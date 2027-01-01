@@ -64,6 +64,30 @@ def test_indexed_flat_candidates_keep_strict_angle_and_band_tests():
     assert len(expected) and np.array_equal(got, expected)
 
 
+def test_deep_plane_index_culls_mixed_leaves_without_losing_band_neighbours():
+    from loadpath.flatfaces import BAND, TILT, _plane_index, _plane_kernel
+
+    # An incomplete final block at every depth. Consecutive vertices
+    # alternate between the plane, its band limits and beyond the band.
+    i = np.arange(16**4 + 1)
+    c = np.array([1.2e6, -1.6e6, 0.])
+    n = np.array([0.6, -0.8, 0.])
+    heights = np.resize([0., -BAND, 2*BAND, BAND, -2*BAND], len(i))
+    p = c + heights[:, None]*n
+    p[:, 2] = i
+    triangles = np.repeat(p[:, None, :], 3, axis=1)
+    triangles[::7, 2] += 2*BAND*n  # The last vertex still decides.
+    normals = np.tile(n, (len(i), 1))
+    free = i % 3 != 0
+    cos = np.cos(np.radians(TILT))
+    select = _plane_index(triangles, normals, p, np.abs(triangles).max() + 1.)
+    ids = select(free, c, n, cos)
+    if _plane_kernel() is not None:
+        assert np.all(np.abs(heights[ids]) <= BAND)
+    inside = np.abs((triangles - c) @ n).max(1) < BAND
+    assert np.array_equal(ids[inside[ids]], np.flatnonzero(free & (normals @ n > cos) & inside))
+
+
 def test_a_step_face_must_have_strictly_more_than_nine_tenths_in_the_area():
     # Two separated patches of one STEP face split its area 90/10.
     # Only the independent 100 mm² face contributes a reading.

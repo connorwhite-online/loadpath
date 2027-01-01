@@ -18,9 +18,11 @@ What is not failed: a gentle crown. A lid drawn with a large radius reads as fla
 area is taken out before the step is read, and an area that is one STEP face is never a patchwork. Nor are a few large faces that
 meet each other at a shallow angle (`_drawn`): a designer's taper. Read on 23 designers' STEP files, no area fails (issue #221).
 The indexed plane search was checked against exhaustive scans on stepped and crowned slabs, tied planes and the reopened
-Carrera panels.
+Carrera panels. The compiled box and leaf tests were compared to direct facet scans on rotated and translated planes.
 """
 from __future__ import annotations
+
+from functools import lru_cache
 
 import numpy as np
 
@@ -99,6 +101,34 @@ def _seeds(N, A, C, free, scale):
         yield k
 
 
+@lru_cache(maxsize=1)
+def _plane_kernel():
+    """Expand surviving boxes directly, without gathering their rows."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def expand(ids, centres, radii, count, width, n, offset, tilt, band):
+        x, y, z = n
+        ax, ay, az = abs(x), abs(y), abs(z)
+        out = np.empty(min(len(ids) * width, count), dtype=np.intp)
+        end = 0
+        for i in ids:
+            p = centres[i]
+            angle = p[3]*x + p[4]*y + p[5]*z
+            distance = abs(p[0]*x + p[1]*y + p[2]*z - offset)
+            if len(radii):
+                r = radii[i]
+                angle += r[3]*ax + r[4]*ay + r[5]*az
+                distance -= r[0]*ax + r[1]*ay + r[2]*az
+            if angle >= tilt and distance <= band:
+                for j in range(i*width, min((i+1)*width, count)):
+                    out[end] = j
+                    end += 1
+        return out[:end]
+
+    return expand if hasattr(expand, "py_func") else None
+
+
 def _plane_index(T, N, C, scale):
     """Bound the first vertex and normal of spatially adjacent facets."""
     from scipy.spatial import cKDTree
@@ -106,12 +136,17 @@ def _plane_index(T, N, C, scale):
     tree = cKDTree(C)
     order, width = tree.indices, tree.leafsize
     low = high = np.column_stack((T[order, 0], N[order]))
-    levels = []
+    # Compilation cost exceeded the savings on the elbow and saddle
+    # (up to three reductions). Keep shallow trees on the NumPy path.
+    expand = _plane_kernel() if len(T) > width**4 and T.dtype == N.dtype == np.float64 else None
+    # At the leaves each box is a single vertex and normal with zero
+    # radius. Cull these before sorting and testing all three vertices.
+    levels = [(low, low[:0], len(low), 1)] if expand is not None else []
     while len(low) > width:
         rows = np.arange(0, len(low), width)
         count = len(low)
         low, high = np.minimum.reduceat(low, rows), np.maximum.reduceat(high, rows)
-        levels.append(((low + high)/2, (high - low)/2, count))
+        levels.append(((low + high)/2, (high - low)/2, count, width))
     children = np.arange(width)
     # Bound roundoff in the box test (centre and radius, two dot
     # products and the projected offset) in units of coordinate scale.
@@ -120,15 +155,19 @@ def _plane_index(T, N, C, scale):
 
     def candidates(free, c, n, cos):
         ids = np.arange(len(low))
-        offset, size = c @ n, np.abs(n)
-        for centres, radii, count in reversed(levels):
-            p, r = centres[ids], radii[ids]
-            keep = (p[:, 3:] @ n + r[:, 3:] @ size >= cos - eps) & (
-                np.abs(p[:, :3] @ n - offset) <= BAND + r[:, :3] @ size + scale*eps)
-            ids = (ids[keep, None]*width + children).ravel()
+        offset = c @ n
+        size = np.abs(n)
+        for centres, radii, count, step in reversed(levels):
+            if expand is not None:
+                ids = expand(ids, centres, radii, count, step, n, offset, cos - eps, BAND + scale*eps)
+            else:
+                p, r = centres[ids], radii[ids]
+                keep = (p[:, 3:] @ n + r[:, 3:] @ size >= cos - eps) & (
+                    np.abs(p[:, :3] @ n - offset) <= BAND + r[:, :3] @ size + scale*eps)
+                ids = (ids[keep, None]*width + children).ravel()
+                ids = ids[ids < count]
             if not len(ids):
                 return ids
-            ids = ids[ids < count]
         ids = order[ids]
         ids = ids[free[ids]]
         dot = N[ids] @ n
