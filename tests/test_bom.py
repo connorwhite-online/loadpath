@@ -404,6 +404,8 @@ def test_what_seven_new_lists_got_wrong(row, role):
 def test_a_board_on_the_list_as_a_board_is_one_and_a_shopping_list_beside_the_list_is_not_read_twice():
     roles, gone, _ = _sorted("# BOM\n\n| Item | Qty | Material | Cost | Subtotal |\n|---|---|---|---|---|\n| Rotation sensor | 1 | PCB | $1 | $1 |\n| Battery | 1 | | $3 | $3 |\n| | | | **Hub total** | **$4** |\n\n## Ordering checklist\n\n- [ ] Shop: battery x2, motor x2\n")
     assert roles == {"Rotation sensor": "place", "Battery": "place"} and any("about the list" in w for w in gone.values())
+    roles, _, _ = _sorted("| Item | Qty |\n|---|---|\n| Hook-up wire, red | 1 |\n| Same, black | 2 |\n\n## Not bought yet\n\n- A battery\n- A sensor\n")
+    assert roles == {"Hook-up wire, red": "cable", "Same, black": "cable"}
 
 
 

@@ -43,7 +43,11 @@ Now it is right on 642 (99.2%).
 
 Then on 19 more (#274), sorted by hand first. On nine of them, 200 rows nobody had tuned on, the first read was right on 191, with
 6 parts lost to a board (foot switches on a pin header, a stick and a cable whose "reference" was a word), against 187 and 7 for
-the version before; those causes are mended, and all 491 rows of the 19 are right now. Remarks of a long document still come out as parts
+the version before; those causes are mended, and all 491 rows of the 19 are right now.
+
+Then on 7 more, written by hand and laid out as people lay out a spreadsheet, each read cold before anything was mended for it: 208 of 273 rows
+right, 15 asked about, 28 wrong and 22 lost to a board. That, not the scores above, is what to expect of a list like them. Mending the first four by
+their causes did nothing for the next three (72 of 89 before, 71 after). All but one misspelt row of the 273 are right now. Remarks of a long document still come out as parts
 now and then. tests/test_bom.py holds the lists whose licence lets them be kept here
 (tests/data/bom/SOURCES.md) and what it must get right on them.
 """
@@ -882,6 +886,9 @@ def _finish(line, by=None):
 
 def _together(lines):
     """What only the whole list tells."""
+    for above, k in zip(lines, lines[1:]):
+        if k.role == "unknown" and re.match(r"(?i)\W*(?:the )?(?:same|ditto|as above)\b(?! \w+ing)", k.name):
+            _set(k, above.role, above.kind, f"{k.name!r}: as row {above.n}, {above.name!r}", above.ask)
     loose = [k for k in lines if k.kind in ("passive", "semiconductor") and k.role == "on-board"]
     table = [k for k in lines if getattr(k, "_by", None)]
     if len([k for k in loose if k in table]) >= max(3, len(table) / 4) and not any(k.refs for k in lines):
@@ -1019,7 +1026,7 @@ def _set_apart(lines):
 _NOT_PARTS = re.compile(r"\b(notes?|safety|warnings?|licen[cs]e|instructions?|steps?|assembly guide|overview|features|contents|changelog|"
                         r"credits|links|references|troubleshooting|wiring guide|where to buy)\b", re.I)
 # about the list, whatever part of its name it bears: "Component count summary", "What is NOT on this BOM", "Sourcing notes"
-_ABOUT_LIST = re.compile(r"\b(?:summary|not (?:on|in|part of|included)|notes|where to buy|purchasing|suppliers|sourcing|budget|runtime|estimates?|breakdown|total (?:\w+ ){0,2}costs?|costs? (?:summary|roll-?up|overview)|order(?:ing)? checklist)\b", re.I)
+_ABOUT_LIST = re.compile(r"\b(?:summary|not (?:on|in|part of|included|bought|ordered|needed)|notes|where to buy|purchasing|suppliers|sourcing|budget|runtime|estimates?|breakdown|total (?:\w+ ){0,2}costs?|costs? (?:summary|roll-?up|overview)|order(?:ing)? checklist)\b", re.I)
 _LIST_ITSELF = re.compile(r"\b(?:boms?|bill of materials|parts? list)\b", re.I)
 _PARTS_HEAD = re.compile(r"\b(boms?|bill of materials|bill|parts?(?: list)?|components?|materials|hardware|electronics|electrical|"
                          r"mechanical|fasteners|screws|tools|consumables|shopping list|(?:what )?you(?:'| wi)?ll need|requirements|vitamins)\b", re.I)
