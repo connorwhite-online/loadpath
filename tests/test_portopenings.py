@@ -235,3 +235,38 @@ def test_two_loose_fits_do_not_place_a_board_whose_sockets_have_no_hole():
     b.mouths += [Mouth(f"usb {i}", "-y", [x, -24.6, 8], po.outline("usb-c")[0], "usb-c") for i, x in enumerate((-10, 20))]
     r = po.match([b], SHELL - prism(Point(0, 0).buffer(2), 12, 20))
     assert not any(m["sure"] for m in r["matched"]) and not r["places"]
+
+
+def named(*at, kind="light", size=(1.6, 0.8), use="look"):
+    """Lights told by their names in a board's file alone, lying on the board's top face."""
+    u, v = size[0] / 2, size[1] / 2
+    return [Mouth(f"{kind} {i}", "+z", [x, y, 7.0], [[-u, -v], [u, -v], [u, v], [-u, v]], use=use, source=Figure(kind, "code", "its name in a file")) for i, (x, y) in enumerate(at)]
+
+
+def test_a_light_known_by_its_name_is_taken_for_the_hole_over_it_and_the_rest_are_not_asked_about():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), (0, 0), (12, -4), (3, 5))
+    r = po.match([b], HOLED)
+    assert {m["mouth"]: m["sure"] for m in r["matched"]} == {"usb": True, "light 0": True}
+    assert not r["proposed"] and not r["idle"] and {m["mouth"] for m in r["inside"]} == {"light 1", "light 2", "light 3"}
+
+
+def test_lights_known_by_their_names_place_no_board():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), (0, 0), (12, -4), (3, 5))
+    r = po.match([b], HOLED - front(Polygon(np.array(USB.exterior.coords) - [18, 0]), 6))      # two holes the socket fits as well in: a light does not choose
+    assert not any(m["sure"] for m in r["matched"]) and not r["places"]
+    for lit in (named((-10, 5), (0, 0)), named((-10, 5))):                                   # a light over a hole somewhere, and no socket to say where the board is
+        b.mouths = lit
+        r = po.match([b], SHELL - prism(Point(-10, 5).buffer(2), 12, 20) - prism(Point(0, 0).buffer(2), 12, 20))
+        assert not r["matched"] and not r["proposed"] and not r["places"] and len(r["idle"]) == 2 and len(r["inside"]) == len(lit)
+
+
+def test_an_eyes_hole_is_told_by_its_middle_not_its_size():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), kind="eye")
+    form = SHELL - front(USB, 6) - prism(Point(-10, 5).buffer(5.5), 12, 20)
+    assert {m["mouth"]: m["sure"] for m in po.match([b], form)["matched"]} == {"usb": True, "eye 0": True}
+    b.mouths[1:] = named((-7, 5), kind="eye")
+    r = po.match([b], form)
+    assert [m["mouth"] for m in r["matched"]] == ["usb"] and len(r["idle"]) == 1

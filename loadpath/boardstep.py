@@ -1,4 +1,4 @@
-"""An assembled board's STEP file as one part: its body with everything on it, and the ports and buttons its maker named.
+"""An assembled board's STEP file as one part: its body with everything on it, and the ports, buttons, lights and screens its maker named.
 
     find(line)        # a Part for a line whose file is a STEP, else None
 
@@ -11,6 +11,8 @@ no word on which of them a person has to reach. What a housing needs from it is 
 - **ports**: a solid's own name in the file says what it is (`NAMES`): "HRO USB-C", "EVQP7C01K", "MICRO_HDMI". It is a reading, so each one is
   given with the name it was read from. A port faces the nearest edge of the board it stands at; a button does when it stands within
   `EDGE` mm of one, else it is pressed from above. The mouth is the solid's own section just behind its front, not its bounding box.
+- **lights and sensors of light or warmth** shine off the board's face, or out over its edge where the name says so. Most boards have some that
+  nobody is meant to see, so `portopenings.match` takes one only for a hole it stands in the middle of, and says nothing of the rest.
 
 - **mates**: what goes into or onto another board (boardstack.py): a plug by its name ("USB_TYPE_MALE_31C"), and a pin header's socket by its
   shape, a block with a 2.54 mm grid of holes in its open end. Which of its holes is pin 1 a STEP file does not say.
@@ -41,11 +43,19 @@ NAMES = [(k, use, re.compile(p, re.I)) for k, use, p in (
     ("usb-a", "plug", r"usb[-_ ]?a(?![a-z])|type[-_ ]?a(?![a-z])"),
     ("usb-micro-b", "plug", r"micro[-_ ]?usb|usb[-_ ]?micro|micro[-_ ]?b(?![a-z])"),
     ("hdmi-d", "plug", r"micro[-_ ]?hdmi"), ("hdmi-c", "plug", r"mini[-_ ]?hdmi"), ("hdmi-a", "plug", r"hdmi|kdmix"),          # Kycon's KDMIX: the Ubo's side board has two, which its README calls HDMI, with 14 mm mouths
-    ("microsd", "plug", r"micro[-_ ]?sd"),
+    ("microsd", "plug", r"micro[-_ ]?sd|(?<![a-z])tf[-_ ]?(card|push|0\d)|(?<![a-z])dm3(at|bt|cs|d)(?![a-z])|(?<!\d)(104031|503398)"),          # Hirose DM3, Molex 104031 and 503398
     ("audio-3.5", "plug", r"audio|headphone|pj-3\d\d"),
     ("rj45", "plug", r"rj[-_ ]?45|ethernet"),
-    ("switch", "press", r"evq|b3u|tl3315|(?<![a-z])sw[-_ ]|switch|push[-_ ]?button|ts-\d{4}|(?<![a-z])tact"),
+    ("slide", "press", r"(?<![a-z])(ms-?12d|msk-?1[12]|ss-?12[df]|sk-?12d|pcm12s|js10\d\d|slide(?!r))"),
+    ("knob", "press", r"rotary[-_ ]?encoder|(?<![a-z])p?ec1[12][a-z\d]"),
+    ("light", "look", r"(?<![a-z])(r?gb)?leds?(?![a-z])|ws28\d\d|sk6[58]\d\d|sk9822|apa10\d|neo[-_ ]?pixel|dotstar"),
+    ("eye", "look", r"(?<![a-z])(ekm[bc]\d|am312|pir(?![a-z])|veml\d|tsl2\d|bh1750|apds-?99|opt300\d)"),                    # sensors of light and of people's warmth
+    ("screen", "look", r"(?<![a-z])(tft|lcd|oled|ips(?![a-z])|st77\d\d|ili9\d{3}|ssd13\d\d|sh110\d|gc9a01)"),
+    ("switch", "press", r"evq|b3u|tl3315|(?<![a-z])sw[-_ ]|switch(?!ing|er|mode)|push[-_ ]?button|ts-\d{4}|(?<![a-z])tact|(?<![a-z])(sw\d[-_ ]|pts\d{3}|kmr\d|sk(hh|qg|rk|rp|ta)[a-z])"),
 )]
+SIDEWAYS = re.compile(r"horizontal|right[-_ ]?angle|angled|side(?!d)|(?<![a-z])ra(?![a-z])|evq-?p7|b3u-3|pcm12s|msk-?12c|ms-?12d|js10\d\d\d[sa]aq", re.I)          # works along the board, not off its face
+INSIDE = re.compile(r"(?<![a-z])dip|jumper|driver|controller|regulator|(?<!rotary)(?<!rotary[-_ ])encoder|load[-_ ]?switch|(?<![a-z])(j?fpc|ffc)[-_ ]|(?<![a-z])(conn(?![a-z])|jst)|connector", re.I)                                     # has the word and is not the thing
+SCREEN = 8.0        # mm: what is named after a screen and is smaller across is its plug or its chip
 
 
 PITCH = 2.54        # mm, a pin header's
@@ -88,7 +98,7 @@ def _closed(m):
 
 
 def _kind(name):
-    return next(((k, use) for k, use, p in NAMES if p.search(name)), None) if not PLUGS_BOARD.search(name) else None
+    return next(((k, use) for k, use, p in NAMES if p.search(name) and not (use != "plug" and INSIDE.search(name))), None) if not PLUGS_BOARD.search(name) else None
 
 
 def _plug_kind(name):
@@ -155,7 +165,7 @@ def _read(path, _when) -> Part | None:
         for gap, d in ((m.bounds[0][n] - hi[n], -1), (lo[n] - m.bounds[1][n], 1)):
             if 0 <= gap <= SOLDER:
                 ks.append(k.translate((np.eye(3)[n] * d * (gap + 0.02)).tolist()))
-        if kind is not None:
+        if kind is not None and not (kind[0] == "screen" and np.sort(np.ptp(m.bounds, axis=0))[1] < SCREEN):
             ports.append([kind, nm, m.bounds.copy(), [m]])
         elif _plug_kind(nm) is not None:
             plugs.append([_plug_kind(nm), nm, m.bounds.copy(), [m]])
@@ -192,23 +202,24 @@ def _read(path, _when) -> Part | None:
 def _mouths(ports, lo, hi, n, file):
     """A mouth for each port or button."""
     import trimesh
+    from scipy.sparse.csgraph import connected_components
     from shapely.geometry import MultiPoint
-    done = list(ports)
-    while True:                                              # a switch's cap and legs are solids of their own, a millimetre apart
-        pair = next(((p, q) for i, p in enumerate(done) for q in done[:i]
-                     if q[0] == p[0] and (p[2][0] <= q[2][1] + 1.0).all() and (p[2][1] >= q[2][0] - 1.0).all()), None)
-        if pair is None:
+    done = [list(p) for p in ports]
+    while len(done) > 1:                                     # a switch's cap and legs are solids of their own, a millimetre apart
+        box, kinds = np.array([p[2] for p in done]), [p[0] for p in done]
+        near = np.array([0.05 if use == "look" else 1.0 for _, use in kinds])[:, None]
+        meet = (box[:, None, 0] <= box[None, :, 1] + near[:, None]).all(-1)
+        _, one = connected_components(meet & meet.T & [[p == q for q in kinds] for p in kinds])
+        if len(groups := dict.fromkeys(one)) == len(done):
             break
-        p, q = pair
-        q[2] = np.array([np.minimum(q[2][0], p[2][0]), np.maximum(q[2][1], p[2][1])])
-        q[3] = q[3] + p[3]
-        done = [x for x in done if x is not p]
+        rows = [[p for p, q in zip(done, one) if q == g] for g in groups]
+        done = [[*g[0][:2], np.array([np.min([p[2][0] for p in g], axis=0), np.max([p[2][1] for p in g], axis=0)]), [m for p in g for m in p[3]]] for g in rows]
     out, count = [], {}
     for (kind, use), nm, b, ms in done:
         inplane = [k for k in range(3) if k != n]
         gaps = [(b[0][k] - lo[k], k, 0) for k in inplane] + [(hi[k] - b[1][k], k, 1) for k in inplane]       # how far its outer face stands in from each edge
         gap, k, side = min(gaps)
-        if use == "press" and gap > EDGE:
+        if use == "look" and not SIDEWAYS.search(nm) or use != "plug" and gap > EDGE:
             k, side = n, int(b.mean(axis=0)[n] > 0.5 * (lo[n] + hi[n]))
         elif gap > EDGE:
             continue                                         # a socket in the middle of the board is for a cable inside
@@ -232,7 +243,8 @@ def _mouths(ports, lo, hi, n, file):
         c[across], c[k] = mid, b[side][k]
         count[kind] = count.get(kind, 0) + 1
         out.append(Mouth(f"{kind}-{count[kind]}" if count[kind] > 1 else kind, ("+" if side else "-") + "xyz"[k], np.round(c, 4).tolist(), np.round(q - mid, 4).tolist(),
-                         connector=kind if use == "plug" else None, use=use, source=Figure(kind, "code", f"its name in {file}: {nm}")))
+                         connector=kind if use == "plug" else None, use=use,
+                         source=Figure(kind, "cad" if kind == "screen" else "code", f"its name in {file}: {nm}")))
     return out
 
 

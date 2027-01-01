@@ -94,10 +94,6 @@ def test_a_line_with_another_kind_of_file_is_for_someone_else(step):
     assert p.kind == "display" and p.value("size") == [30, 20, 2] and p.mouths == []
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))
-
-
 @pytest.mark.parametrize("name, kind", [("USB_TYPE_MALE_31C_J10A", "usb-c"), ("USB-C plug", "usb-c"), ("AUDIO_3.5MM_JACK_MALE", "audio-3.5"), ("HRO USB-C v9", None),
                                         ("USB_C_FEMALE_16P", None), ("wall plug", None)])
 def test_a_plug_is_told_by_its_name(name, kind):
@@ -121,3 +117,30 @@ def test_a_header_socket_is_told_by_its_holes():
     assert face == "-z" and at == pytest.approx([25.4, 2.54, -8.5]) and len(pins) == 40
     assert boardstep._socket(block(2.0), 2, lo, hi) is None                            # another pitch is another header
     assert boardstep._socket(trimesh.creation.box((50.8, 5.08, 8.5)), 2, lo, hi) is None
+
+
+@pytest.mark.parametrize("name, kind", [("MS-12D16G5", "slide"), ("MSK12C02", "slide"), ("SW_SPDT_PCM12SMTR", "slide"), ("FH12 slider", None), ("LED_0603_1608Metric", "light"), ("SK6812MINI-E", "light"),
+                                        ("LED_Driver_TPS61169", None), ("LED_CONN", None), ("controlled impedance", None), ("RotaryEncoder_Alps_EC11E-Switch_Vertical_H20mm", "knob"), ("AS5600_encoder", None),
+                                        ("SW_DIP_SPSTx04", None), ("SolderJumper-2_Switch", None), ("USB switching regulator", None), ("SKRPACE010", "switch"), ("SW4-SMD-2.8-2.6X1.6", "switch"),
+                                        ("DM3AT-SF-PEJM5", "microsd"), ("TF_PUSH", "microsd"), ("TFT_1.54_240x240", "screen"), ("FPC_TFT_12P", None), ("EKMC1603111", "eye"), ("chips", None)])
+def test_what_a_name_says_a_thing_is(name, kind):
+    got = boardstep._kind(name)
+    assert (got and got[0]) == kind
+
+
+def test_lights_screens_slides_and_card_slots_of_a_step_board(tmp_path):
+    """Two lights 0.4 mm apart stay two; the slide at the edge works along the board; the screen's ribbon connector and the slot in the middle of the board show nowhere."""
+    parts = [_solid(0, 0, 0, 60, 40, 1.6, "PCB"), _solid(10, 10, 1.6, 12, 12, 2.6, "WS2812B-2020"), _solid(12.4, 10, 1.6, 14.4, 12, 2.6, "WS2812B-2020"),
+             _solid(20, -0.5, 1.6, 27, 3, 3.1, "MS-12D16G5"), _solid(22, -2, 2, 24, -0.5, 2.8, "MS-12D16G5"),
+             _solid(28, 12, 1.6, 56, 38, 4.0, "TFT_1.3in"), _solid(30, 5, 1.6, 42, 9, 2.8, "TFT_1.3in"),
+             _solid(-0.5, 20, 1.6, 14, 34, 3.4, "DM3AT-SF-PEJM5"), _solid(40, 18, -2.0, 52, 30, 0, "TF_PUSH")]
+    _write(parts, tmp_path / "b.step")
+    ms = {m.id: m for m in boardstep.read_board_step(tmp_path / "b.step").mouths}
+    assert {k: (m.face, m.use, m.source.kind) for k, m in ms.items()} == {
+        "light": ("+z", "look", "code"), "light-2": ("+z", "look", "code"), "slide": ("-y", "press", "code"), "screen": ("+z", "look", "cad"), "microsd": ("-x", "plug", "code")}
+    assert np.allclose(ms["slide"].centre, [23, -2, 2.4], atol=0.02) and np.allclose(np.ptp(ms["slide"].outline, 0), [2, 0.8], atol=0.02)          # its lever, not its body
+    assert np.allclose(np.ptp(ms["screen"].outline, 0), [28, 26], atol=0.02) and np.allclose(ms["screen"].centre, [42, 25, 4.0], atol=0.02)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
