@@ -35,7 +35,7 @@ Every exterior is the designer's: nothing here or downstream edits it.
 
 Wiring: each has every connection its parts need (`wires`, `joint`; wiringneeds.py). No maker stands behind these, so a
 lead's gauge, insulation and ends are assumed, in the sizes such parts are sold with (`sources` beside each), and its
-length is left to the layout: what it is laid at is what it is cut to. The tool's charge socket is on no list and is not wired.
+length, where none is given, is left to the layout: what it is laid at is what it is cut to. The tool's charge socket is on no list and is not wired.
 """
 from __future__ import annotations
 
@@ -156,14 +156,16 @@ def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     return name, L
 
 
-def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads"):
-    """A lead between two `component.port`s; no length, so it is cut to the layout."""
-    return {"id": wire_id, "from": a, "to": b, "cable": cable, "current": current,
-            "sources": {"cable": f"assumed: {cable_from}", "ends": "assumed"}}
+def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads", length=None):
+    """A lead between two `component.port`s. With no length it is cut to the layout; one is given where the shortest way turns too
+    sharply and a longer lead does not."""
+    return {"id": wire_id, "from": a, "to": b, "cable": cable, "current": current, **({"length": length} if length else {}),
+            "sources": {"cable": f"assumed: {cable_from}", "ends": "assumed", **({"length": "assumed"} if length else {})}}
 
 
-def _pair(awg, insulation="pvc"):
-    return {"type": "bundle", "wires": 2, "awg": awg, "insulation": insulation}
+def _pair(awg, across=None):
+    """Two loose wires; `across`: mm over one, where its insulation is thinner than wires.py takes it to be, for the bend (3 x that)."""
+    return {"type": "bundle", "wires": 2, "awg": awg, "insulation": "pvc", **({"minBendRadius": round(3 * across, 2)} if across else {})}
 
 
 def _port(port_id, at, direction, joint="solder", **more):
@@ -239,7 +241,7 @@ def band_pod(out):
         "openings": [{"id": "sensor-window", "shape": f["window"], "inward": "+z"}],
         "components": [
             {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
-             "ports": [_port("batt", [-11.0, 4.0, 0.6], "-x"), _port("motor", [-11.0, -4.0, 0.6], "-x")]},
+             "ports": [_port("batt", [-11.0, 4.0, 1.5], "-x"), _port("motor", [-11.0, -4.0, 1.5], "-x")]},
             # 1.8 mm of room round the cell: the travel its cushioning
             # needs; held from the side (its top lands first, and it comes
             # in from below)
@@ -249,8 +251,8 @@ def band_pod(out):
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
              "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
-        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28), 0.1),
-                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32), 0.08)],
+        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=16),
+                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=20)],
         "assembly": ["cell", "motor", "board", "back"],
         "rest": "-z",
         "feel": {
@@ -368,7 +370,7 @@ def tool_grip(out):
                        _port("trigger", [0.0, 0.8, -6.0], "+y")]}],
         "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 4.0),
                   _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 4.0),
-                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28), 0.01)],
+                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01)],
         "assembly": ["cell", "board", "trigger", "motor"],
         # screwed from one side, as power tools are: the handle is too full
         # of cell, and its wall too round, for snaps at both ends
