@@ -34,6 +34,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
 | `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
+| `PART.SOCKET.at` | which opening a socket the line names is in, where two would take it; where one does, that one is taken and listed | none: no plug pushes there |
 
 A figure nobody asked about can be told the same way: `mass` (g), `watts`, `maxTemp` (C), `growth`, `tolerance` and `margin` (mm), as `board.margin=0.1`.
 

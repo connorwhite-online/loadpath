@@ -164,7 +164,7 @@ def read_boards(rep: dict, brief: dict, base: str) -> dict:
         if p["kind"] not in ("board", "dev-board", "pcb") or p.get("on"):
             continue
         c, src = comp[p["id"]], ((rep["sources"].get(f"components.{p['id']}.shape") or rep["sources"].get(f"components.{p['id']}.size") or {}))
-        has = {"body": "shape" if "shape" in c else "a plain box", "from": src.get("ref") or src.get("kind"), "ports": sum(m["connector"] is not None for m in p["mouths"]),
+        has = {"body": "its own" if "shape" in c and src.get("kind") not in ("given", "assumed") else "a plain box", "from": src.get("ref") or src.get("kind"), "ports": sum(m["connector"] is not None for m in p["mouths"]),
                "watts": c.get("watts"), "screwed": bool((c.get("mount") or {}) == "holes" or isinstance(c.get("mount"), dict) and c["mount"].get("type") == "holes" or c.get("kicad"))}
         holes = _holes(os.path.join(base, str(src.get("ref"))))
         if holes is not None:
@@ -172,8 +172,9 @@ def read_boards(rep: dict, brief: dict, base: str) -> dict:
             if holes and not has["screwed"]:
                 s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: its file has {holes} screw holes and the brief does not say so, so nothing is screwed there"))
         s["boards"]["handedOn"][p["id"]] = has
-        if "shape" not in c:
-            s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: a plain box, with none of the parts, sockets or holes on it"))
+        bare = "shape" not in c or src.get("kind") in ("given", "assumed")      # known by its size: at most a socket the list names was put on it
+        if bare:
+            s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: a plain box: none of its parts, its holes or the sockets nobody named are on it"))
         if not has["ports"]:
             s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: no socket of it is known, so no plug pushes on it and its port is lined up by a whole side"))
         if c.get("watts") is None:

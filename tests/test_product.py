@@ -46,10 +46,10 @@ def world(tmp_path, monkeypatch):
     """make_brief on a 40 x 60 x 20 mm form with a stand-in list, stand-in parts and stand-in openings."""
     _box([-20, -30, -10], [20, 30, 10]).export(tmp_path / "form.stl")
 
-    def go(parts=(), lines=(), matched=(), proposed=(), idle=(), missing=(), **k):
+    def go(parts=(), lines=(), matched=(), proposed=(), idle=(), missing=(), lib=None, **k):
         reader = SimpleNamespace(read_bom=lambda src, base_dir=None: list(lines),
                                  resolve=lambda ls, base_dir=None, providers=None: {"parts": list(parts), "lines": ls, "assumed": [], "missing": list(missing)})
-        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)})
+        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)}, **(lib or {}))
         monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": ports}.get)
         k = {"use": "worn", "material": "pa12", "process": "sls", **k}
         return product.make_brief(str(tmp_path / "form.stl"), [], str(tmp_path / "out"), **k)
@@ -381,6 +381,38 @@ def test_two_sockets_of_one_kind_with_no_hole_are_one_question_with_both_places(
     assert rep["ready"] and brief["openings"] == []
     brief, rep = world([part], **kw, accept=["board.hdmi-0.opening"])
     assert rep["ready"] and np.allclose(sorted(trimesh.load(world.out / o["shape"], force="mesh").bounds.mean(0)[0] for o in brief["openings"]), [-2.5, 2.5], atol=1e-3)
+
+
+def test_a_socket_the_list_names_is_the_one_in_the_opening_of_its_size(world):
+    """A board known only by its size: its USB-C is on the side the person named, on top of the board, and the plug pushes there."""
+    from loadpath import portopenings
+    words = "Main board | PCB 30 x 20 mm; USB-C, two buttons"
+    board = lambda t=1.6: Part("board", "Main board", "board", figures={"size": Figure([30, 20, t], SAID), "mass": Figure(0.004, SAID)})           # noqa: E731
+    line = _line(1, "Main board")
+    line.text = words
+    hole = lambda i, x, w, h: {"id": i, "face": "+y", "centre": [x, 30, 0], "outline": [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]}       # noqa: E731
+    one, two = hole("+y1", 0, 12.4, 6.7), hole("+y2", 3, 12.0, 6.5)
+    kw = dict(lines=[line], lib={"outline": portopenings.outline, "connectors": portopenings.connectors, "FREE": portopenings.FREE}, answers={"ymax1.shows": "board:+x"})
+    brief, rep = world([board()], idle=[one], **kw)
+    usb = next(c for c in brief["components"] if c.get("alignTo"))
+    assert brief["loads"]["connector"] == {"component": usb["id"], "type": "usb-c"} and usb["installedOn"] == "board" and usb["alignTo"]["opening"] == "ymax1"
+    b = trimesh.load(world.out / "parts" / "board.stl", force="mesh")
+    w, h = np.ptp(np.asarray(portopenings.outline("usb-c")[0]), axis=0)
+    assert np.allclose(b.extents, [30, 20, 1.6 + h], atol=0.01) and b.volume == pytest.approx(30 * 20 * 1.6 + 7.3 * w * h, rel=0.001)
+    assert any(a["id"] == "board.usb-c" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == [] and rep["parts"][0]["mouths"][0]["connector"] == "usb-c"
+    # too small for the shell, so wide that nothing says it is the port's, and a list that names none: nothing is invented
+    for o, text in ((hole("+y1", 0, 8.0, 3.0), words), (hole("+y1", 0, 25.0, 8.0), words), (one, "Main board | PCB 30 x 20 mm; USB-C charger sold apart")):
+        line.text = text
+        brief, rep = world([board()], idle=[o], **kw)
+        assert "connector" not in brief["loads"] and not rep["parts"][0]["mouths"]
+    line.text = words
+    # two openings of its size: asked
+    both = {**kw, "answers": {"ymax1.shows": "board:+x", "ymax2.shows": "board:+x"}}
+    brief, rep = world([board()], idle=[one, two], **both)
+    assert [m["id"] for m in rep["missing"]] == ["board.usb-c.at"] and "ymax1" in rep["missing"][0]["ask"] and "ymax2" in rep["missing"][0]["ask"]
+    both["answers"]["board.usb-c.at"] = "ymax2"
+    brief, _ = world([board()], idle=[one, two], **both)
+    assert next(c for c in brief["components"] if c.get("alignTo"))["alignTo"]["opening"] == "ymax2"
 
 
 def test_a_part_whose_size_was_told_is_not_asked_about_again(world):

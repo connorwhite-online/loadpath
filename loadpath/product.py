@@ -47,6 +47,9 @@ from .partrecord import Figure, Mouth, Part
 __all__ = ["make_brief", "describe", "turns"]
 
 SAFETY = 2.0                                # enclosure.py's own, written out so that the brief says it
+BARE = 2.4                                  # mm: a board no thicker is its laminate alone (KiCad's stackups run 0.4 to 2.4), and its sockets stand on it
+SOCKET_DEEP = {"usb-c": 7.3}                # mm behind its mouth, the common one on top of its board (partlib); a kind not here pushes on the board's edge
+NAMED = "named on the list"
 FILL = 2.0                                  # g/cm^3, kicad.py's effective density of a moulded package: offered, and used unasked only where `_masses` shows that it cannot matter
 SLACK = 0.5                                 # mm two mouths of one part may be off the openings' own spacing and still be the same ports
 LOST = 0.02                                 # share of the whole under which the layout itself tells no two masses apart (interiorlayout.Costs.share)
@@ -666,6 +669,8 @@ def _openings(say, parts, form, mesh, notes, lines=()):
                 raise ValueError(f"{o['id']}.shows: a part of {sorted(by)} and its side, as board:-y or board:top; got {v!r}")
             p, face = by[who.group(1)], SIDES.get(who.group(2).lower(), who.group(2).lower())
             pairs += [(p.id, _side(p, face, q["id"]), q) for q in g]
+    for k, m in _sockets(say, pairs, by, lines):
+        pairs[k] = (pairs[k][0], m, pairs[k][2])
     rep["matched"] = [{"part": p, "mouth": m.id, "opening": o["id"], "face": o["face"]} for p, m, o in pairs]
     return pairs, list(holes.values()), rep
 
@@ -752,6 +757,71 @@ def _fills(p, m, o):
     c = np.zeros(3)
     c[ax] = 0.5 * s[ax] * (1.0 if m.face[0] == "+" else -1.0)
     return _prism(m.face, c, np.asarray(body.exterior.coords)[:-1], 0.0, float(s[ax])), body.area < 0.999 * s[a].prod()
+
+
+def _sockets(say, pairs, by, lines) -> list:
+    """[(row of pairs, Mouth)] of each socket a part's line names, where the person named the side it is on and one opening there is its size: a board known only by
+    its size has that socket, and the plug that goes in pushes on it. Its outline is the standard's (portopenings.outline); where on the side it sits is the
+    middle, on top of a bare board, and that is listed as assumed. Where two would do, it is asked."""
+    from .connectors import CONNECTORS
+    from .kicad import _connector_type
+    lib, out = _piece("portopenings"), []
+    if not hasattr(lib, "outline"):
+        return out
+    size = lambda loop: np.sort(np.ptp(np.asarray(loop, float)[:, :2], axis=0))           # noqa: E731
+    for p in by.values():
+        text = next((str(_get(li, "text", "") or "") for li in lines if _get(li, "name", "") == p.name), "")
+        named = dict.fromkeys(k for k in (_connector_type(w) for w in re.split(r"[,;|/()+&]| and ", text)) if k)
+        fits = {}
+        for kind in named:
+            if kind not in CONNECTORS or kind not in lib.connectors() or any(m.connector == kind for m in p.mouths) or any(q == p.id and m.connector == kind for q, m, _ in pairs):
+                continue
+            s = size(lib.outline(kind)[0])
+            # as wide a gap as a hole made for the plug leaves, the one match() allows; a hole the shell does not go into is no port's
+            at = [k for k, (q, m, o) in enumerate(pairs) if q == p.id and _said(m) and not _up(p, m.face) and (size(o["outline"]) >= s).all() and (size(o["outline"]) <= s + 2 * lib.FREE["plug"]).all()]
+            if at:
+                fits[kind] = at
+        for kind, at in fits.items():
+            rivals = [k for k in fits if k != kind and set(fits[k]) & set(at)]
+            if len(at) > 1 or rivals:
+                ids = [pairs[k][2]["id"] for k in at]
+                got, v = say.ask(f"{p.id}.{kind}.at", f"{p.name}: where its {kind} is", f"{', '.join(ids)} would take it" + (f", and its {', '.join(rivals)} too" if rivals else ""),
+                                 f"Which opening is the {PLAIN.get(kind, kind)} of {p.id} in: {', '.join(ids)}, or none?", True, "none", "no plug is taken to push there")
+                at = [k for k in at if pairs[k][2]["id"] == str(v).strip()] if got else []
+                if got == "given" and not at and str(v).strip().lower() not in NONE:
+                    raise ValueError(f"{p.id}.{kind}.at: one of {', '.join(ids)}, or none; got {v!r}")
+            out += [(k, _socket(say, p, kind, pairs[k][1], lib.outline(kind))) for k in at]
+    return out
+
+
+def _up(p, face) -> bool:
+    """Whether `face` looks along a flat part's thickness: what shows there stands up off it, and how far is not known."""
+    return "xyz".index(face[-1]) == int(np.argmin(_size(p)))
+
+
+def _socket(say, p, kind, side, std) -> Mouth:
+    """A named socket's mouth on the side the person gave. On a bare board of known thickness the socket stands on top, and its body is added to the board's."""
+    loop, n, k = np.asarray(std[0], float), int(np.argmin(_size(p))), "xyz".index(side.face[-1])
+    w, h = np.ptp(loop, axis=0)
+    a, c = _across(side.face), np.asarray(side.centre, float).copy()
+    lies = loop if a[1] == n else loop[:, ::-1]                       # its wide side along the board
+    where = f"the middle of the {side.face} side"
+    if p.solid is None and _size(p)[n] <= BARE:
+        import trimesh
+        half = 0.5 * np.asarray(_size(p), float)
+        c[n] = half[n] + h / 2
+        where += ", on top of the board"
+        if kind in SOCKET_DEEP:
+            lo, hi = c.copy(), c.copy()
+            lo[a], hi[a] = c[a] + lies.min(axis=0), c[a] + lies.max(axis=0)
+            lo[n] -= 0.02                                             # joined to the board, not laid on it
+            inward = -1.0 if side.face[0] == "+" else 1.0
+            lo[k], hi[k] = sorted((c[k], c[k] + inward * SOCKET_DEEP[kind]))
+            p.solid = trimesh.boolean.union([trimesh.creation.box(extents=2 * half), trimesh.creation.box(bounds=[lo, hi])], engine="manifold")
+    src = f"the list names it and the {side.face} side shows in an opening it fits; {where}"
+    say.assumed.append({"id": f"{p.id}.{kind}", "what": f"{p.name}: its {PLAIN.get(kind, kind)}", "value": f"{w:.2f} x {h:.2f} mm", "from": f"{src}; {std[1].ref}"})
+    p.mouths.append(Mouth(kind, side.face, c.tolist(), lies.tolist(), connector=kind, source=Figure([round(w, 3), round(h, 3)], "standard", f"{NAMED}: {src}; {std[1].ref}")))
+    return p.mouths[-1]
 
 
 def _said(m):
@@ -942,6 +1012,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                 comp[who]["alignTo"] = {"opening": o["id"], "face": m.face, **({"recess": 0.0} if (pid, m.id) in flush else {})}
                 say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed",
                                                                     "only the side was said, not where on it" + ("; level with the outside, since the opening is drawn round it" if (pid, m.id) in flush else "")) if _said(m) else
+                        Figure(f"its {m.connector}", "given", m.source.ref) if m.source is not None and str(m.source.ref).startswith(NAMED) else
                         Figure(m.face, "cad", "its mouth, and the opening of the form it fits"), f"{by[pid].name}: what sits on the middle of {o['id']}")
             else:
                 comp[pid].setdefault("through", [])
