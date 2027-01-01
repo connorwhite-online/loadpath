@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["Figure", "Mate", "Mouth", "Part", "SOURCE_KINDS"]
+__all__ = ["Figure", "Mate", "Mouth", "Part", "Zone", "MAY", "SOURCE_KINDS"]
 
 SOURCE_KINDS = ("datasheet", "standard", "code", "given", "cad", "assumed")
 
@@ -72,6 +72,30 @@ class Mate:
     source: Figure | None = None
 
 
+MAY = ("hold", "bond", "never")
+
+
+@dataclass
+class Zone:
+    """A patch of a part's surface and what the housing may do there: a speaker's rim and its cone, a display's border and its glass, its flat cable.
+
+    may: "hold", a stop, a seat or a gasket may bear on it; "bond", only tape or glue, which spread the load; "never", nothing touches it.
+    outline: closed loop of [u, v] mm about `centre`, as a Mouth has it. inner: loops cut out of it, so that a rim is a ring.
+    clear: mm in front of a "never" kept free of everything (a cone moves, a cable bends)."""
+    id: str
+    may: str
+    face: str                       # outward, in the part's frame: "+z"
+    centre: list                    # on that face
+    outline: list
+    inner: list = field(default_factory=list)
+    clear: float = 0.0
+    source: Figure | None = None
+
+    def __post_init__(self):
+        if self.may not in MAY:
+            raise ValueError(f"zone {self.id!r}: may is one of {', '.join(MAY)}, not {self.may!r}")
+
+
 @dataclass
 class Part:
     """A part to place, and what is known, assumed and missing about it."""
@@ -85,6 +109,7 @@ class Part:
     on: str | None = None           # id of the board it is soldered to; its solid is then in that board's frame
     missing: list = field(default_factory=list)       # [{"what", "why", "ask"}]
     mates: list = field(default_factory=list)         # where it goes onto another part, or another onto it
+    zones: list = field(default_factory=list)         # where it may be held and where nothing may touch it; [] says nobody has said
 
     @property
     def assumed(self) -> list:

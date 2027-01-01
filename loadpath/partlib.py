@@ -54,7 +54,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .partrecord import Figure, Mouth, Part
+from .partrecord import Figure, Mouth, Part, Zone
 
 __all__ = ["find", "known", "circle", "slot", "rounded", "outline_gap"]
 
@@ -87,7 +87,7 @@ def _data() -> dict:
 
 def _ref(src, at=None) -> str:
     s = _data()["sources"][src]
-    return f"{s['doc']}{', ' + at if at else ''}; {s['url']} (read {_data()['read']})"
+    return f"{s['doc']}{', ' + at if at else ''}; {s['url']} (read {s.get('read', _data()['read'])})"
 
 
 def _pattern(name, tail=None):
@@ -246,12 +246,36 @@ def _speaker(d):
     return s, cone
 
 
+def _pane(g) -> list:
+    """A display's glass as a loop about its middle: a rectangle, or round with the tongue its flat cable leaves by, at -y."""
+    if "round" not in g:
+        return rounded(*g["size"], g.get("corner", 0.0))
+    from shapely.geometry import Polygon, polygon
+    (a, b), r = g["tab"], g["round"] / 2
+    end = g["size"][1] - r                        # below the middle of the round part
+    whole = Polygon(circle(g["round"])).union(Polygon([[-a / 2, -math.sqrt(r * r - a * a / 4)], [-b / 2, -end], [b / 2, -end], [a / 2, -math.sqrt(r * r - a * a / 4)]]))
+    return [[round(u, 6), round(v, 6)] for u, v in list(polygon.orient(whole).exterior.coords)[:-1]]
+
+
+def _lit(d) -> tuple:
+    """(loop, middle) of what lights up on a board's display."""
+    if "active_round" in d:
+        return circle(d["active_round"]), d["glass"]["at"]
+    a, b, x, y = d["active"]
+    return rounded(a, b, d.get("active_corner", 0.0)), [x, y]
+
+
 def _board(d):
     """(solid, {"laminate", "glass", "rest": mm3}, thickness) of parts on a board: its underside at z = 0, its display, lens or sockets up, a USB-C
     socket's mouth out at -y. Of what stands on it the big parts are drawn, at their own height; small ones share a block."""
     import manifold3d as m3d
     (w, h), t, r = d["board"], d["t"], d.get("corner", 0.0)
-    s = _up(rounded(w, h, r), 0, t)
+    if "disc" in d:                               # round, with a tab for its pins at -y
+        s = _up(circle(w), 0, t, (0.0, (h - w) / 2)) + _up(rounded(d["disc"]["tab"], h / 2, r), 0, t, (0.0, -h / 4))
+    else:
+        s = _up(rounded(w, h, r), 0, t)
+    for a, b, c, e in d.get("notches", []):       # cut from its edge
+        s -= _box(a, b, c, e, -1, t + 1)
     if "ears" in d:                               # the lower holes stand on two ears past the board
         across, long = d["ears"]
         ear = _up(rounded(across, long, across / 2), 0, t)
@@ -263,12 +287,15 @@ def _board(d):
     clear = _all([_up(circle(2 * holes["d"]), -50, 50, at) for at in holes["at"]]) if holes["at"] else m3d.Manifold()       # a screw's head and its washer
     if "glass" in d:
         g = d["glass"]
-        glass = _up(rounded(*g["size"], 0.0), t - 0.05, t + g["thick"], g["at"])
-        vol["glass"] = math.prod(g["size"]) * g["thick"]
+        glass = _up(_pane(g), t - 0.05, t + g["thick"], g["at"])
+        vol["glass"] = glass.volume() * g["thick"] / (g["thick"] + 0.05)
         s += glass
     if d.get("behind"):
         x, y = w / 2 - 1, h / 2 - 1
-        parts.append(_box(-x, x, -y, y, -d["behind"], 0.05) - clear)
+        room = _box(-x, x, -y, y, -d["behind"], 0.05) - clear
+        if "disc" in d:
+            room ^= _up(circle(w - 2), -50, 50, (0.0, (h - w) / 2)) + _box(-d["disc"]["tab"] / 2 + 1, d["disc"]["tab"] / 2 - 1, -h / 2 + 1, 0, -50, 50)
+        parts.append(room)
     parts += [_box(a, b, c, e, t - 0.05, t + up) for a, b, c, e, up in d.get("blocks", [])]
     parts += [_box(a, b, c, e, -down, 0.05) for a, b, c, e, down in d.get("back", [])]
     if "lens" in d:
@@ -600,6 +627,22 @@ def _switch(line, text) -> Part | None:
                 size=Figure(dims, "given") if len(dims) == 3 else None)
 
 
+def _speaker_zones(d, cone, size, e) -> list:
+    """Its rim, where it is held and sealed, and its cone, which nothing may touch. The opening its maker asks for in the housing (`baffle`) is the line
+    between the two; where the sheet gives none it is the cone's own edge, and a cone drawn as wide as the frame leaves no rim to speak of."""
+    front = circle(d["round"]) if "round" in d else rounded(*d["frame"], d.get("corner", 0.0))
+    if "baffle" in d:
+        line, how = circle(d["baffle"]["d"]), size
+        clear = Figure(d["baffle"]["clear"], size.kind, size.ref)
+    else:
+        line, how = cone, Figure("rim", "assumed", f"the sheet asks for no opening: its rim is taken as what is round its cone; {size.ref}")
+        clear = Figure(1.0, "assumed", "mm the cone may move: Same Sky asks for 0.6 in front of its CMS-2847 and 1.0 in front of its CMS-2854; " + _ref("samesky-cms2854"))
+    out = [Zone("cone", "never", "+z", [0.0, 0.0, 0.0], line, clear=clear.value, source=clear)]
+    if np.ptp(front, axis=0).min() - np.ptp(line, axis=0).min() > 0.4:
+        out.append(Zone("rim", "hold", "+z", [0.0, 0.0, 0.0], front, [line], source=how))
+    return out
+
+
 def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
     """A part on its own board: its glass or socket is what shows, and its board's holes are what holds it."""
     from .fasteners import METRIC
@@ -608,12 +651,15 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
                             "2.5 and what stands on it at 0.5 of the blocks it is drawn as; so read, seven boards here with a published weight come to 0.6 to 1.3 of it")
     said = guess or {}
     mouths = []
-    if "active" in d:
-        a, b, x, y = d["active"]
-        g = d["glass"]
-        why = said.get("active")
-        mouths.append(Mouth("glass", "+z", [x, y, round(t + g["thick"], 4)], rounded(a, b, 0.0), use="look", source=Figure(
-            "what lights up", "assumed" if why or size.kind == "assumed" else size.kind, f"{why}; {size.ref}" if why else size.ref)))
+    zones, glass = [], {}
+    if "active" in d or "active_round" in d:
+        g, (loop, (x, y)) = d["glass"], _lit(d)
+        why, top = said.get("active"), round(t + g["thick"], 4)
+        fig = lambda v, w: Figure(v, "assumed" if w or size.kind == "assumed" else size.kind, f"{w}; {size.ref}" if w else size.ref)
+        mouths.append(Mouth("glass", "+z", [x, y, top], loop, use="look", source=fig("what lights up", why)))
+        glass = {"glass": fig([*g["size"], g["thick"]], said.get("glass")), "window": fig([round(float(v), 3) for v in np.ptp(loop, axis=0)], why)}
+        zones.append(Zone("glass", "never", "+z", [*g["at"], top], _pane(g), source=Figure("its glass", glass["glass"].kind, "the board carries it: a stop on the glass carries the board's load through it; " + glass["glass"].ref
+                                                                                           if glass["glass"].kind == "assumed" else glass["glass"].ref)))
     if "lens" in d:
         mouths.append(Mouth("lens", "+z", [*d["lens"]["at"], round(t + d["lens"]["to"], 4)], circle(d["lens"]["d"]), use="look", source=size))
     if "usb" in d:
@@ -622,7 +668,10 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
                             source=Figure([8.94, 3.16], "assumed", f"{why or 'its shell drawn as the common one on top of its board'}; its opening's shape is the standard's, {_ref('usb-if')}; {size.ref}")))
     holes = d.get("holes")
     screw = holes and max((k for k in METRIC if float(k[1:]) < holes["d"] - 0.05), key=lambda k: float(k[1:]), default=None)
-    p = _part(line, kind, solid, size, grams, mouths, maxTemp=hot, thickness=Figure(t, "assumed", f"{said['t']}; {size.ref}") if "t" in said else Figure(t, size.kind, size.ref))
+    p = _part(line, kind, solid, size, grams, mouths, maxTemp=hot, thickness=Figure(t, "assumed", f"{said['t']}; {size.ref}") if "t" in said else Figure(t, size.kind, size.ref), **glass)
+    p.zones = zones
+    if "header" in d:
+        p.figures["header"] = Figure(d["header"], size.kind, f"mm its pins stand behind its board if they are soldered on, which is not drawn here; {size.ref}")
     if holes:
         p.figures["holes"] = Figure([{"at": a, "drill": holes["d"]} for a in holes["at"]], "assumed" if "holes" in said else size.kind, f"{said['holes']}; {size.ref}" if "holes" in said else size.ref)
     if screw:
@@ -852,10 +901,11 @@ def _sheet(line, name, e) -> Part:
         solid, cone = _speaker(d)
         grams = grams or Figure(solid.volume() / 1000 * 3.0, "assumed", "no mass published: 3.0 g/cm3 as " + _ref("samesky-cms15113"))
         p = _part(line, k, solid, size, grams, [Mouth("cone", "+z", [0.0, 0.0, 0.0], cone, use="sound", source=size)], maxTemp=hot)
+        p.zones = _speaker_zones(d, cone, size, e)
         if e.get("spring"):
             p.figures["contacts"] = Figure(e["spring"], kind, f"mm its spring contacts stand behind it, free (the S and SP kinds); {ref}")
     else:
-        p = _display(line, d, size, grams, hot)
+        p = _display(line, d, size, grams, hot, {**e.get("scaled", {}), **e.get("guess", {})})
     for what, how in {**e.get("scaled", {}), **e.get("guess", {})}.items():
         if isinstance(how, list):                 # [value, why]
             p.figures[what] = Figure(how[0], "assumed", f"{how[1]}; {ref}")
@@ -867,8 +917,9 @@ def _sheet(line, name, e) -> Part:
     return p
 
 
-def _display(line, d, size, grams, hot) -> Part:
-    t = d["depth"]
+def _display(line, d, size, grams, hot, said=None) -> Part:
+    """A bare panel, its face at z = 0. Its glass, the window that lights up in it and the flat cable that leaves it at -y are figures of their own."""
+    t, said = d["depth"], said or {}
     if "round" in d:
         r, end = d["round"] / 2, d["long"] - d["round"] / 2
         a, b = d["tab"]
@@ -876,16 +927,31 @@ def _display(line, d, size, grams, hot) -> Part:
         solid = _up(circle(d["round"]), -t, 0) + _up(neck, -t, 0)
         see, at = circle(d["active_round"]), [0.0, 0.0, 0.0]
         what = "what lights up; the drawing asks for a window 0.3 mm larger on each side"
+        front, clean, wide, low = circle(d["round"]), circle(d["active_round"] + 0.6), [d["round"], d["long"]], -end
     else:
         w, h = d["panel"]
         solid = _box(-w / 2, w / 2, -h / 2, h / 2, -t, 0)
         see = rounded(*d["active"], 0.0)
-        at = [0.0, round(h / 2 - d["from_top"] - d["active"][1] / 2, 4), 0.0]
+        at = [d.get("side", 0.0), round(h / 2 - d["from_top"] - d["active"][1] / 2, 4), 0.0]
         what = f"what lights up; the dark border round it is clear to {d['view'][0]:g} x {d['view'][1]:g} mm"
+        front, clean, wide, low = rounded(w, h, 0.0), (np.asarray(rounded(*d["view"], 0.0)) + at[:2]).round(6).tolist(), [w, h], -h / 2
     if grams is None:
         grams = Figure(solid.volume() / 1000 * 2.5, "assumed", "its sheet leaves the mass open: glass throughout, 2.5 g/cm3")
-    return _part(line, "display", solid, size, grams, [Mouth("glass", "+z", at, see, use="look", source=Figure(what, size.kind, size.ref))], maxTemp=hot,
-                 held=Figure("tape", "assumed", "a bare panel has nothing to screw: taped round the back of its window"))
+    window = Figure([round(float(v), 3) for v in np.ptp(see, axis=0)], "assumed" if "active" in said else size.kind, size.ref)
+    p = _part(line, "display", solid, size, grams, [Mouth("glass", "+z", at, see, use="look", source=Figure(what, size.kind, size.ref))], maxTemp=hot,
+              held=Figure("tape", "assumed", "a bare panel has nothing to screw: taped round the back of its window"),
+              glass=Figure([*wide, t], size.kind, size.ref), window=window)
+    touch = Figure("glass", "assumed", f"bare glass: nothing in front of what is seen, and only what spreads the load, tape or foam, on its border and its back; {size.ref}")
+    p.zones = [Zone("window", "never", "+z", [0.0, 0.0, 0.0], clean, source=touch), Zone("border", "bond", "+z", [0.0, 0.0, 0.0], front, [clean], source=touch),
+               Zone("back", "bond", "-z", [0.0, 0.0, -t], front, source=touch)]
+    if "cable" in d:
+        c = d["cable"]
+        turn = round(11.0 * c["thick"], 2)        # its outside, bent as tight as wires.py lets a flat cable be bent once
+        p.figures["cable"] = Figure({k: c[k] for k in ("width", "out", "thick", "at") if k in c}, size.kind, f"mm: how wide its flat cable is, how far it reaches past the glass laid flat, how thick it is and "
+                                    f"how far its middle is to the side, where it leaves the glass at -y; not drawn here; {size.ref}")
+        p.zones.append(Zone("cable", "never", "-y", [c.get("at", 0.0), round(low, 4), round(-t / 2, 4)], rounded(c["width"], t, 0.0), clear=turn, source=Figure(
+            turn, "assumed", f"mm kept free where the flat cable turns to go behind the glass: ten times its thickness as its radius, the house rule of wires.py; {size.ref}")))
+    return p
 
 
 def _named(line, text) -> Part | None:
