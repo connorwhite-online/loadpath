@@ -557,6 +557,12 @@ def test_a_glued_part_over_a_slope_sits_in_one_cup():
     f, = [f for f in r["features"] if f["part"] == "magnet"]
     assert f["kind"] == "pocket"
     assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
+    # and to one that rides on another part (the pendant's cell on its board: only the board's own body was looked at)
+    board = mounts.Part("board", _box([-6, -4, -5], [4, 4, -4]), mass=0.004, riders=[cell.mesh], held="snug")
+    r = mounts.hold(ext, [magnet, board], [mounts.Shell(base.id, base.up, base.solid, home={"magnet", "board"}), cover], 1.0,
+                    "pa12", "mjf", None, 0.8, 1.5)
+    f, = [f for f in r["features"] if f["part"] == "magnet"]
+    assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
 
 
 def test_a_front_boards_ledge_stands_on_the_side_wall_not_the_floor_over_it():
@@ -670,6 +676,8 @@ def test_a_plan_says_which_part_or_rib_does_not_hold():
     assert not got["ok"] and len(got["why"]) == 2
     assert "coil" in got["why"][0] and "cell-rib-1" in got["why"][1] and "0.67" in got["why"][1]
     assert _holds({"split": {"seam": {"ok": False}}})["why"] == ["the halves come apart in a drop"]
+    got = _holds({"split": {"holding": {"parts": {"pi": {"open": [], "unbalanced": {"drop -z": 0.8, "drop +x": 0.1}}}}}})
+    assert not got["ok"] and got["why"][0].startswith("pi: what holds it stands on one side") and "drop -z (80%" in got["why"][0]
     # a Raspberry Pi with no way into its half, or left out, was reported as holding
     got = _holds({"placement": {"blocked": {"pi": {"reason": "pi does not fit"}}},
                   "split": {"cut": {"ok": False, "why": "no way in for ['pi'] with the other half off"}}})
@@ -804,3 +812,16 @@ def test_a_part_level_with_the_seam_gets_seats_under_its_far_end():
     assert not b["open"] and not b["unbalanced"], (b, r["warnings"])
     assert all(c["pass"] for f in r["features"] for c in f["checks"]), r["warnings"]
     assert all(f["pts"][:, 2].max() < 7.0 for f in ribs)
+
+
+def test_a_side_chopped_up_by_sockets_still_has_edges():
+    """A Raspberry Pi's side of sockets: five straights of 4 to 16 mm, none long enough to count, so nothing was ever tried there
+    and the computer was free to slide out through its ports (#166)."""
+    P = np.array([[-43, -28], [42, -28], [42, -23], [45, -23], [45, -10], [42, -10], [42, -5], [45, -5], [45, 8], [42, 8], [42, 12],
+                  [45, 12], [45, 28], [-43, 28.0]])
+    got = mounts._edges(P)
+    assert all(e["kind"] == "edge" for e in got)
+    right = [e for e in got if e["n"][0] > 0.9]
+    assert sorted(round(e["L"]) for e in right) == [4, 5, 5, 13, 13, 16] and sum(e["n"][0] < -0.9 for e in got) == 1
+    # a side with a long edge keeps to it
+    assert len(mounts._edges(np.array([[0, 0], [40, 0], [40, 4], [44, 4], [44, 30], [0, 30.0]]))) == 4

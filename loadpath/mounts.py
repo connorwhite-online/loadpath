@@ -208,7 +208,9 @@ def _outline(mesh, R, body=False):
 
 def _edges(P):
     """Straight edges (start, unit tangent, outward normal, length) longer
-    than 5 mm, or the whole ring as one round outline when it has none."""
+    than 5 mm, or the whole ring as one round outline when it has none. A side
+    that sockets chop up has its shorter straights, from 3 mm: a computer's
+    had no edge over its ports, and nothing stopped it there."""
     Q = np.roll(P, -1, axis=0)
     L = np.linalg.norm(Q - P, axis=1)
     total = float(L.sum())
@@ -218,6 +220,11 @@ def _edges(P):
         for i in straight:
             t = (Q[i] - P[i]) / L[i]
             out.append({"kind": "edge", "p": P[i], "t": t, "n": np.array([t[1], -t[0]]), "L": float(L[i])})
+        for n in (q for q in np.vstack([e["n"] for e in out]) if not any(e["n"] @ q < -0.9 for e in out)):
+            for i in np.nonzero(L >= 3.0)[0]:
+                t = (Q[i] - P[i]) / L[i]
+                if (m := np.array([t[1], -t[0]])) @ n < -0.9:
+                    out.append({"kind": "edge", "p": P[i], "t": t, "n": m, "L": float(L[i])})
         return out
     return [{"kind": "round", "ring": P, "seg": L, "L": total}]
 
@@ -2339,8 +2346,11 @@ def _pocket(job, view, part, bond) -> dict | None:
     if pad:
         base = min(base, pad["floor"] - 0.3)
         # what fills the wall up under it stays clear of a neighbour that reaches as deep (a cell between its magnets)
-        deep = [sg.Polygon(_outline(o.mesh, view.R)).buffer(CLEAR) for o in job.parts.values() if o.id != part.id
-                and (z := o.mesh.vertices @ view.up).min() < lo - pad["gap"] + CLEAR and z.max() > base]
+        # or what rides on it (the cell on a pendant's board: the fill ran into it, and the cell stopped the board at no play)
+        deep = [sg.Polygon(_outline(m, view.R)).buffer(max(CLEAR, job.gap(o, view.world(np.array([1.0, 0.0, 0.0])),
+                                                                        float(np.ptp(m.vertices, axis=0).max()))["drawn"]))
+                for o in job.parts.values() if o.id != part.id for m in (o.mesh, *o.riders)
+                if (z := m.vertices @ view.up).min() < lo - pad["gap"] + CLEAR and z.max() > base]
         area, under = (g.difference(unary_union(deep)) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
         for g in (area, under):                        # (the rim's foot goes down with it)
             for h in [] if g.is_empty else getattr(g, "geoms", [g]):

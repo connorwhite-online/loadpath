@@ -2583,6 +2583,10 @@ def _holds(report: dict) -> dict:
     why += [f"the cut does not work: {cut.get('why')}"] if cut.get("ok") is False else []
     why += ["the halves come apart in a drop"] if seam.get("ok") is False else []
     why += [f"{b}: nothing stops it going {', '.join(v['open'])}" for b, v in (holding.get("parts") or {}).items() if v.get("open")]
+    # (a computer's 126 g on one rib at its corner: every way had its stop, and the plan said no more than that the rib was weak, #166)
+    why += [f"{b}: what holds it stands on one side of its middle, so it tips in {(w := max(v['unbalanced'], key=v['unbalanced'].get))} "
+            f"({100 * v['unbalanced'][w]:.0f}% of the load finds no stop)"
+            for b, v in (holding.get("parts") or {}).items() if v.get("unbalanced") and not v.get("open")]
     why += [f"{f['part']}: {f['id']} is under its margin, {c['id']} {c['sf']}" for f in holding.get("features") or []
             for c in f.get("checks") or [] if not c.get("pass", True)]
     return {"ok": not why, "why": why}
