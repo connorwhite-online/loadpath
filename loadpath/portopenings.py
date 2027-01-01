@@ -799,7 +799,8 @@ def _as_one(openings, made):
 def _rows(mouths, holes):
     """The runs of like holes that a row of one board's switches, lights, keys or sockets stands behind: [(holes, how many must be taken one by
     one)]. Each way round and every shift that lays a mouth in a hole is tried; a run is a row when half its holes, and three at the least,
-    get a mouth of their own at once. Fewer may be chance: a lamp under a grille lands in one of its slots as often as not."""
+    get a mouth of their own at once, in the middle as a row drawn to its holes is, and no more of the board's lie beside the holes than in
+    them. Less may be chance: a lamp under a grille lands in one of its slots as often as not."""
     out, by = [], {}
     for o in holes:
         if o.group:
@@ -812,24 +813,27 @@ def _rows(mouths, holes):
         flat = [q for q in range(3) if q != "xyz".index(run[0].face[1])]
         one, best = replace(run[0], kind="opening"), 0
         H = np.array([o.centre for o in run])[:, flat]
-        pitch = np.sort(np.linalg.norm(H[:, None] - H[None], axis=-1), axis=1)[:, 1].min()
+        apart = np.linalg.norm(H[:, None] - H[None], axis=-1)
+        pitch = np.sort(apart, axis=1)[:, 1].min()
+        near = apart <= 1.5 * pitch
         for R in _turns():
-            M, room = [], []
-            for m in mouths:
-                face, c, q = _turned(m, R)
-                f = _fit(m, q, one) if face == one.face else None
-                if f is not None:
-                    M.append(c[flat])
-                    room.append(np.minimum(np.abs(f[1]) + OFF, pitch / 4))
+            M = np.array([c[flat] for m in mouths for face, c, q in [_turned(m, R)] if face == one.face and _fit(m, q, one)])
             if len(M) < need:
                 continue
-            M, room = np.array(M), np.array(room)
             for t in (H[:, None] - M[None]).reshape(-1, 2):
-                hit = (np.abs(H[:, None] - M[None] - t) <= room + 1e-9).all(-1)
-                best = max(best, min(int(hit.any(1).sum()), int(hit.any(0).sum())))
+                hit = (np.abs(H[:, None] - M[None] - t) <= min(OFF, pitch / 6)).all(-1)
+                over = ((M + t >= H.min(0) - OFF) & (M + t <= H.max(0) + OFF)).all(1)           # those under the run, in a hole or not
+                if 2 * hit.any(0).sum() >= over.sum():
+                    best = max(best, min(_side_by_side(near[np.ix_(hit.any(1), hit.any(1))]), int(hit.any(0).sum())))
         if best >= need:
             out.append((run, need))
     return out
+
+
+def _side_by_side(near):
+    """How many of some holes lie next to each other: switches twice as far apart as the holes, in every second one, are no row of theirs."""
+    from scipy.sparse.csgraph import connected_components
+    return int(np.bincount(connected_components(near)[1]).max()) if len(near) else 0
 
 
 def _opened(rows, holes):
@@ -899,7 +903,7 @@ def _places(group, mouths, openings, form):
                 if f is None:
                     continue
                 t, room = np.array(o.centre) - c, np.zeros(3)
-                room[flat] = np.abs(f[1]) + OFF
+                room[flat] = OFF if o.row else np.abs(f[1]) + OFF
                 lo, hi = t - room, t + room
                 lo[k], hi[k] = sorted((t[k] + s * PROUD.get(m.use, STANDS), t[k] - s * DEEP))
                 pairs.append((i, o, f[0], f[1], lo, hi, t, k))
