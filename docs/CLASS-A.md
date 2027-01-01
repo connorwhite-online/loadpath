@@ -12154,6 +12154,30 @@ and 4.8%. The default six-window check showed no clear timing change.
 On 65 crosswise windshield sections at 65,537 stations, both versions
 still found one section above 1°, peaking at 1.120°.
 
+#### Bounding long bump windows with chords
+
+On dense sections many windows survive the shared-endpoint bounds
+but lose on offset. Divide the row into blocks of about √n stations
+and measure the largest departure E of the accumulated turn from its
+block chords. A window can cut a block short at either end. Its chord
+then moves by at most E, giving a bound of 2E on the clipped block.
+For the integrated trend add the linear interpolation error bound
+max |T″| Δt² / 8 in normalized arc length, plus a rounding allowance.
+
+This bounds both residual extrema and the mean residual turn. The
+original trapezoids integrate a chord exactly and the normalized
+weights sum to one. Each term counts twice, so add four times the
+bound to the chord score before discarding a window. A possible
+winner still gets the full station checks in the original order.
+
+Compared with `14158b2c`, 65 crosswise sections of the reopened Carrera
+windshield at 65,537 stations took 5.64 → 2.99 s for bump scoring alone
+(12 warm pairs on one logical CPU). Complete 2,049 × 2,049 face checks
+took 3.31 → 2.80 s (10 pairs). The 143 and 513 grids showed no speedup.
+All 534 grid results matched. At 262,145 stations the same five of
+65 sections in v = 0.5–0.75 exceeded 1° in each direction. The forward
+peak remained 1.0801°.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

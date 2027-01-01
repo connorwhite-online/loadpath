@@ -159,6 +159,8 @@ The Bernstein bounds for windows sharing either endpoint are checked
 against individual window scores, near ties and the joined Carrera grids.
 The Horner screen is checked against expanded cubic integrals on
 uneven sections, nearly tied scores and the joined Carrera grids.
+The long-window chord bound is checked against full scores on uneven
+and closed sections and on dense cuts across the reopened Carrera windshield.
 Paired residual extrema are checked against a serial scan on uneven
 windows and against the original bump search on six reopened Carrera faces.
 Early bump rejection during polish is checked against full adaptive
@@ -6782,6 +6784,58 @@ def _swing_range(swing, start, stop):
 
 
 @njit(cache=True)
+def _turn_chords(s, turn, block):
+    """Largest arc span and interpolation error of the measured turn."""
+    gap = error = magnitude = 0.
+    for p in range(0, len(s) - 1, block):
+        q = min(p + block, len(s) - 1)
+        width = s[q] - s[p]
+        if not np.finfo(np.float64).tiny <= width < np.inf:
+            return np.inf, np.inf, np.inf
+        gap = max(gap, width)
+        for i in range(p, q + 1):
+            t = (s[i] - s[p]) / width
+            delta = (turn[i] - turn[p]) - t * (turn[q] - turn[p])
+            if not np.isfinite(delta):
+                return np.inf, np.inf, np.inf
+            error = max(error, abs(delta))
+            magnitude = max(magnitude, abs(turn[i]))
+    return gap, error, magnitude
+
+
+@njit(cache=True)
+def _chord_loses(s, turn, block, chords, a, b, w, k0, c2, c3, c4, scale, net, best):
+    """Bound the swing AND the offset using just the ends of each block."""
+    gap, error, magnitude = chords
+    fp = np.finfo(np.float64)
+    guard = 128 * fp.eps * (b - a)
+    size = scale + magnitude + fp.tiny / fp.eps / w
+    if not (gap <= w and guard < 1 and size < fp.max / 128):
+        return False
+    inv = 1. / w
+    low = high = prev = offset = 0.
+    before = a
+    for p in range((a // block + 1) * block, b + block, block):
+        i = min(p, b)
+        t = (s[i] - s[a]) * inv
+        x = turn[i] - turn[a] - w*t * (k0 + t * (c2 + t * (c3 + t*c4)))
+        low, high = min(low, x), max(high, x)
+        offset += 0.5 * (x + prev) * ((s[i] - s[before]) * inv)
+        before, prev = i, x
+    # Clipping a block at a or b costs at most twice its error: subtract
+    # the chord through the two endpoint errors. For the integrated cubic
+    # use max |second derivative| times the squared t interval over eight.
+    bend = 2*abs(c2) + 6*abs(c3) + 12*abs(c4)
+    # Allow the integral's rounding budget per station for both sums,
+    # including the measured turn and subnormal offsets divided by w.
+    margin = 2*error + w*bend * (gap*inv)**2 / 8 + guard * size
+    # Fine trapezoids integrate a chord exactly. Their weights divided
+    # by w sum to one, so both the mean and the smaller side of the swing
+    # can move by at most margin. Each counts twice in the score.
+    return 2 * (min(-low, high) - abs(offset)) + 4*margin - abs(net) <= best
+
+
+@njit(cache=True)
 def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
 
@@ -6855,6 +6909,8 @@ def _bump(k, s, eps, lap=0, best=0.0):
     for i in range(1, n):
         nested = nested and s[i] >= s[i-1]
         turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
+    block = 0
+    chords = (0., 0., 0.)
     for c in range(2, len(ext) - 2):
         left, mid, right = ext[c-1], ext[c], ext[c+1]
         wide = s[right] - s[left]
@@ -6930,6 +6986,16 @@ def _bump(k, s, eps, lap=0, best=0.0):
                             continue
                     inv = 1. / w
                     c2 = w * da / 2
+                    # On spans longer than the nominal number of trial
+                    # windows per centre, balance block size and count
+                    # to screen long windows in O(sqrt(n)) after one scan.
+                    if b - a > probes * probes:
+                        if not block:
+                            block = int(np.sqrt(n))
+                            chords = _turn_chords(s, turn, block)
+                        if _chord_loses(s, turn, block, chords, a, b, w, k[a],
+                                        c2, c3, c4, scale, net, best):
+                            continue
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
                         swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))

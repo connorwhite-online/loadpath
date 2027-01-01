@@ -7434,6 +7434,47 @@ def test_bump_screen_keeps_a_winner_one_float_above_the_cutoff():
     assert C._bump(k, s, 1., best=score) == (score, 0)
 
 
+def test_bump_chords_bound_offset_and_hidden_turn_on_partial_blocks():
+    # Clip the first and last blocks to [0, 4]. The three straight
+    # pieces have swing 2 and signed areas -1/2, 2 and 3/2. The score
+    # is 1/2. Averaging the unevenly spaced samples would be wrong.
+    s = np.array([-2., 0., .125, .5, 1., 2., 2.5, 2.75, 3., 3.25, 3.5, 4., 5.])
+    turn = np.where(s < 1, -s, np.where(s < 3, 2*s - 3, 3*(4 - s)))
+
+    def loses(best):
+        chords = C._turn_chords(s, turn, 4)
+        return C._chord_loses(s, turn, 4, chords, 1, 11, w=4., k0=0., c2=0., c3=0., c4=0.,
+                              scale=0., net=0., best=best)
+
+    assert loses(.75)
+    assert not loses(np.nextafter(.5, 0.))
+    # Same chord endpoints, but a deeper trough inside the first block.
+    turn[3] = -3.
+    assert not loses(.75)
+
+
+def test_bump_chord_bounds_the_integrated_trend_between_equal_ends():
+    # The measured turn is flat. The trend integral t(1-t)(1-2t)
+    # vanishes at both ends but reaches +/-3/32 at the quarter points.
+    s = np.arange(5.)
+    turn = np.zeros_like(s)
+    chords = C._turn_chords(s, turn, 4)
+    assert not C._chord_loses(s, turn, 4, chords, 0, 4, w=4., k0=.25, c2=-.75, c3=.5, c4=0.,
+                              scale=14., net=0., best=np.nextafter(3/16, 0.))
+
+
+def test_dense_bump_keeps_the_winner_one_float_above_a_tie():
+    # Three impulses on a straight section. The integrated turn has
+    # plateaus at -h and h with equal lengths and zero net offset.
+    s = np.arange(1025.)
+    k = np.zeros_like(s)
+    h = 1/32
+    k[[3, 512, -4]] = [-h, 2*h, -h]
+    eps = np.radians(C.KINK_DEG)
+    assert C._bump(k, s, eps, best=np.nextafter(2*h, 0.)) == (2*h, 512)
+    assert C._bump(k, s, eps, best=2*h) == (2*h, 0)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)
