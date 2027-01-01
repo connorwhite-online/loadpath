@@ -94,6 +94,23 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
+def test_a_short_stop_backed_by_the_wall_is_checked_at_its_foot():
+    """It does not bend, so only its bearing was checked: a dev board's 1 x 1 mm stop under 15 N passed at 5.6 and read 1.33
+    on the delivered half, at its foot, where the layers part."""
+    from types import SimpleNamespace as NS
+    job = NS(sf=1.5, st={"inPlane": 47.0}, allow=lambda d: 18.0 / 1.5, mat=NS(E=2000.0))
+    f = {"t": 1.0, "w": 1.0, "engage": 1.8, "H": 0.0, "D": 1.5, "e": 1.5, "seat": True, "n": np.array([0.0, -1.0])}
+    at = {c["id"]: c for c in mounts._rib_checks(job, NS(up=np.array([0.0, 0, 1])), f, 0.0, 15.2)}
+    assert at["stop-bearing"]["sf"] > 5 and at["stop-foot"]["sf"] == pytest.approx(1.33, abs=0.08) and not at["stop-foot"]["pass"]
+
+
+def test_a_check_just_short_of_its_goal_is_not_met():
+    """A watch's board stop at 1.498 read as 1.50: the sizing stopped there and the plan was refused for it."""
+    from loadpath.joints import _row
+    short, good = (_row("stop-bearing", 47.0 / sf, 47.0, target=1.5) for sf in (1.498, 1.5))
+    assert short["sf"] == 1.5 and mounts._met(short) < 1.0 <= mounts._met(good)
+
+
 def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below

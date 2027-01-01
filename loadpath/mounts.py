@@ -968,9 +968,17 @@ def _leaning(n3, f):
     return v / np.linalg.norm(v)
 
 
+def _met(r) -> float:
+    """How much of its goal a check meets: 1 or more only where it passes. Its safety is rounded, and a stop at 1.498 that
+    read as 1.50 ended the sizing and then failed the plan."""
+    m = r["sf"] / r["target"]
+    return m if r["pass"] else min(m, 1.0 - 1e-3)
+
+
 def _rib_checks(job, view, f, seat_N, stop_N) -> list:
     """The rib against its worst seat and stop load."""
     from .joints import _row
+    from .verify import STRESS_ALLOWANCE
 
     t, sf = f["t"], job.sf
     rows = []
@@ -995,6 +1003,12 @@ def _rib_checks(job, view, f, seat_N, stop_N) -> list:
         cr = 4.01 * math.sqrt(E * D * t ** 3 / 12 * E / (2 * (1 + nu)) * D * t ** 3 / 3 * (1 - 0.63 * t / D)) \
             / max(f["H"], 0.5) ** 2
         rows.append(_row("tipping", stop_N / (t * D), cr / (t * D), basis="lateral-torsional buckling", target=sf))
+    elif stop_N > 0 and f["engage"] > 0.2 and not f.get("ledge"):
+        # one the side wall holds up to its top does not bend: its foot parts from the layer under it, and the wall behind
+        # takes half. The bond's stress at six stops of a dev board's box, each solved on tets, was 0.37 to 0.52 of load over
+        # foot, and 0.75 to 0.77 as the delivered half is judged: half of a beam's 1.5
+        rows.append(_row("stop-foot", 0.5 * 1.5 * stop_N / (t * f["w"]), a_up / STRESS_ALLOWANCE,
+                         basis="layer bond at the foot, half the push in the wall behind", target=sf))
     if seat_N > 0 and f["seat"] and f.get("ledge"):
         out3, d = view.world(np.array([f["n"][0], f["n"][1], 0.0])), f["ledge"]["depth"]
         rows.append(_row("ledge-bending", 6 * seat_N * f["ledge"]["arm"] / (t * d ** 2), job.allow(out3) * sf,
@@ -1094,7 +1108,7 @@ def _home_ribs(job, view, part, drop_g):
         low = {}
         for f in feats:
             for r in f["checks"]:
-                low[f["edge"]] = min(low.get(f["edge"], 9e9), r["sf"] / r["target"])
+                low[f["edge"]] = min(low.get(f["edge"], 9e9), _met(r))
         worst = min(low.values(), default=9e9)
         cs = [c for f in feats for c in _rib_contacts(view, f)] + _screwed(view, part) + _pressed(job, view, part)
         loose = sum(reactions(cs, F, at, mu=FRICTION)["left"] > 0.05 for _n, F, at in loads)
@@ -1155,7 +1169,7 @@ def _ribs_round(job, view, part, drop_g, more):
     # one that cannot carry its share is better left out where the others
     # hold the part as well without it, and are stronger for it
     def margin(fs):
-        return round(min((r["sf"] / r["target"] for f in fs for r in f["checks"]), default=9.0), 3)
+        return round(min((_met(r) for f in fs for r in f["checks"]), default=9.0), 3)
 
     def lefts(fs, more=()):
         cs = [c for f in fs for c in _rib_contacts(view, f)] + list(more)
@@ -1248,7 +1262,7 @@ def _size_ribs(job, view, part, feats, loads):
             if all(r["pass"] for r in f["checks"]):
                 break
             g = None
-            thin = any(r["id"] in ("tipping", "column", "bearing", "stop-bearing", "ledge-bending", "ledge-shear") and not r["pass"] for r in f["checks"])
+            thin = any(r["id"] in ("tipping", "column", "bearing", "stop-bearing", "stop-foot", "ledge-bending", "ledge-shear") and not r["pass"] for r in f["checks"])
             if not thin:
                 g = _resized(job, view, part, f, 1.12 * f["w"], f["t"])
             if g is None and f["t"] < 3 * job.t:
@@ -1268,7 +1282,7 @@ def _yielded(job, view, part, feats, loads, grown=0):
     rib's strength will do (the lower bound theorem; bending and buckling
     failures do not share, and are left as they are)."""
     def margins(fs):
-        return [min((r["sf"] / r["target"] for r in f["checks"]), default=9.0) for f in fs]
+        return [min((_met(r) for r in f["checks"]), default=9.0) for f in fs]
     now = margins(feats)
     crushed = [any(not r["pass"] for r in f["checks"]) and all(r["pass"] or r["id"] in ("bearing", "stop-bearing") for r in f["checks"])
                for f in feats]
@@ -2509,7 +2523,7 @@ def _across(job, ov, part, feats, add):
                     continue
                 f["edge"], f["firm"] = ei, firm
                 f["checks"] = _rib_checks(job, ov, f, 0.0, N)
-                m = min([r["sf"] / r["target"] for r in f["checks"]] or [9.0])
+                m = min([_met(r) for r in f["checks"]] or [9.0])
                 if best is None or m > best[0]:
                     best = (m, f)
                 if m >= 1.0:
@@ -2611,7 +2625,7 @@ def _place(job, parts, shells, drop):
                 r_ = reactions([c for f in mine for c in f["contacts"]] + more + cs_, F, p.com)
                 fs = r_["f"][len(r_["f"]) - len(cs_):]
                 gs = [{**_grow_press(job, ov, p, g, float(x)), "edge": g["edge"]} for g, x in zip(gs, fs)]
-                low = [min(q["sf"] / q["target"] for q in _press_checks(job, ov, g, float(x))) if x > 1e-6 else 9.0
+                low = [min(_met(q) for q in _press_checks(job, ov, g, float(x))) if x > 1e-6 else 9.0
                        for g, x in zip(gs, fs)]
                 return gs, low, r_["left"]
             grown, low, left = pressed(got)
