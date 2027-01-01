@@ -226,6 +226,9 @@ from how the part goes in:
 - *Above it*, ribs from the other half that come down over the same places,
   so a squeeze goes through the part's edge and not across a board. In a
   one-piece shell, a clip that springs over the edge instead.
+- *Behind a part that slid into its port*, a finger it holds bent aside on its
+  way in, and that springs in behind it once it is home
+  ([picture](images/interiors/slid-board-fingers.png)).
 - *A cell under a board*, nothing that presses on it: tape on the floor under
   it, raised where the cell stands clear of it, listed for you to buy.
 
