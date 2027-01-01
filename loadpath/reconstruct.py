@@ -1191,7 +1191,7 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
     millimetre: it wandered, worst along a boss's rim, which it crossed back and forth (torn crescents up to a millimetre deep under a face a
     washer sits on: 58% of the bell crank's pivot rim). So the cover's footprint on the drawn faces is settled first, with no gap in it that
     has no room for a fillet of the blend's radius `r`: a strip left bare between the cover and the rim is covered when it is narrower than
-    `r`, and one between two members on the same boss when it is narrower than two of them. A face no member reaches stays bare and exact. The
+    `r`, and one between two members on the same boss, beside such a rim, when it is narrower than two of them. A face no member reaches stays bare and exact. The
     cover then leaves the drawn face at an angle, never as a skin thinner than a cell."""
     shape = du.shape
     ext, past = sd.reshape(-1).copy(), np.zeros(sd.size, bool)
@@ -1214,15 +1214,21 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
         return ext + inset
 
     # up to the rim, straight along the face's normal: a strip left bare over the cover
-    under = seen.reshape(-1).copy()
+    under, beside = seen.reshape(-1).copy(), np.zeros(sd.size, bool)
     for i, q, _, n in _past_rims(sd, preserve, design, keep_out, sdfs, step, r, back=r / step):
         up = (sdfs.pts[i] - q) @ n
+        beside[i] = True
         for h in np.arange(0.0, r, step):
             under[i] |= seen.reshape(-1)[_cells_at(q + h * n, sdfs, shape, step)] & (up >= h)
     under = under.reshape(shape) & band
-    # and between members: closed by a ball of the blend's radius along the face
+    # and between members: closed by a ball of the blend's radius along the face, but only within `r` of such a rim. Further off, and at a
+    # seat with room beside it, a gap is the body's own and stays open: closed there, the wall past the seat bridged two members 7 mm apart
+    # with a strap 2 mm thick and 6 mm wide over a wall bracket's screw head (3% of the part).
     bare = band & (edt(~under) * step > r)
     into = edt(~bare) * step - r if bare.any() else np.full(shape, np.inf)
+    gap = band & ~under & ~beside.reshape(shape)
+    if gap.any():
+        into = np.minimum(into, edt(~gap) * step)
     reach = (8.0 if high.any() else 2.0 * COVER_START) * step       # past the ends of the clips below
     e = np.where(into > 0, np.minimum(into, reach), -np.minimum(edt(~seen) * step, reach))      # mm inside the footprint's edge
     # smoothed along the face, then carried out from it
