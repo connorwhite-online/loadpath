@@ -19,7 +19,7 @@ from loadpath.partrecord import Figure, Part
 DATA = Path(__file__).parent / "data" / "bom"
 LISTS = {"omi-bom": "omi-bom.csv", "marpy-bom": "marpy-bom.md", "open-book-a1": "open-book-a1.md", "starkpad-bom": "starkpad-bom.md",
          **{k: f"{k}.csv" for k in ("singularitron", "task-light-board", "task-light", "gbpp", "rowing-light", "mp3-player", "sesame-board", "flappyino")}, "bike-speedometer": "bike-speedometer.md", "arcdice": "arcdice.md",
-         **{k: f"{k}.csv" for k in ("t3k-pedal", "16n", "nova-modem", "openflaps-controller")}, "dds1": "dds1.md", "body-haptics": "body-haptics.md"}
+         **{k: f"{k}.csv" for k in ("t3k-pedal", "16n", "nova-modem", "openflaps-controller", "gmdrec", "funbox", "psboomerang")}, "dds1": "dds1.md", "body-haptics": "body-haptics.md"}
 # rows of a document that read as parts and are none: what it says about its files and spreadsheet, and two tools our key forgot (Helping Hands, Safety Glasses)
 STRAY = {"body-haptics": 8}
 
@@ -196,6 +196,12 @@ def test_a_reference_that_names_a_body_keeps_it_a_part():
     assert [k.role for k in bom] == ["place", "on-board", "place", "place", "on-board", "on-board", "on-board"] and bom[5].plug == "battery"
     only = read_bom('"Refs","Value","Footprint","Qty"\n"J5","LIPO 3.7V","TerminalBlock:TB_1x02","1"\n"J6","Conn_01x04","PinHeader_1x04","1"\n')
     assert any(m["what"] == "battery" and "J5" in m["ask"] for m in resolve(only, providers=[])["missing"]) and not any(m["what"] == "battery" for m in resolve(bom, providers=[])["missing"])
+
+
+def test_a_word_in_the_reference_column_is_no_reference_and_a_switch_on_a_header_is_on_wires():
+    bom = read_bom('"Designator","Footprint","Quantity","Designation"\n"case","-","1","G1911C"\n"Front cables","","2","JST PH 3-pin cable"\n"STICK","5-pin FPC","2","Analog stick"\n"HOME","HDR-TH_2P-P2.54","1","PZ2.54-1*2"\n'
+                   '"FS1","PinHeader_1x02_P2.54mm","1","Foot_Switch"\n"SW1","SW_PUSH_6mm","1","SW_Push"\n"SW2","","1","Key switch"\n"J1","PinHeader_1x02_P2.54mm","1","Conn_01x02"\n"R1","R_0603","1","10k"\n"R2","R_0603","1","1k"\n"C1","C_0603","1","1u"\n"C2","C_0603","1","1u"\n')
+    assert [k.role for k in bom] == ["printed", "cable", "place", "on-board", "place", "on-board", "place"] + ["on-board"] * 5, [(k.name, k.role, k.why) for k in bom]
 
 
 def test_a_package_column_that_holds_no_footprint():

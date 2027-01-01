@@ -292,7 +292,7 @@ _KINDS = [(k, r, w) for k, r, p in (
                        r"nucleo|(?:micro)?controllers?|(?:buck|boost|step[- ](?:up|down)|dc-dc)?(?: \w+)? ?converters?|(?:motor |h-bridge |servo |display )?drivers?|amplifiers?|"
                        r"transceivers?|receivers?|transmitters?|card (?:readers?|modules?)|rf ?id readers?|readers?|hubs?|relays?|pcb sets?"),
     ("switch", "place", r"(?:foot ?)?switch(?:es)?|(?:rocker|toggle|slide|power|key|tact(?:ile)?|limit|micro|dip|push)(?: \w+)? switch(?:es)?|tact(?:ile)?s?"),
-    ("button", "place", r"buttons?|(?:push|tact(?:ile)?|momentary)[- ]?buttons?|joysticks?|d-?pads?|rubber pads?|trackballs?"),
+    ("button", "place", r"buttons?|(?:push|tact(?:ile)?|momentary)[- ]?buttons?|joysticks?|(?:analog(?:ue)? ?|thumb ?|control )sticks?|d-?pads?|rubber pads?|trackballs?"),
     ("key", "place", r"key ?caps?|key ?switch(?:es)?|cherry mx(?: \w+){0,3}|gateron(?: \w+){0,3}"),
     ("knob", "place", r"knobs?|(?:rotary )?encoders?|potentiometers?|pots?"),
     ("usb", "place", r"(?:micro[- ]?|mini[- ]?)?usb(?:[- ]?type)?(?:[- ]?[abc])?(?: \w+)? (?:receptacles?|ports?|sockets?|connectors?|jacks?|plugs?|breakouts?)|usb[- ]c|type[- ]c"),
@@ -421,7 +421,7 @@ _REFS_FIRST = re.compile(rf"({_REF}(?:\s*(?:[,&/]|and|-|\s)\s*{_REF})*)\s*[:\s,.
 def _mpn_words(text, kind=None):
     """The first word that reads as a part number: letters and figures together, not a size, a rating, a thread or a package."""
     for tok in re.findall(r"[A-Za-z0-9](?:[A-Za-z0-9_./+#-]*[A-Za-z0-9])?(?:\([A-Z0-9]{1,4}\))*(?:[+#](?![A-Za-z0-9]))?", text):
-        if _CHIP_NAME.match(tok) or _IC_PACKAGE.fullmatch(tok) or re.match(r"(?:DIODE|MOSFET|TRANSISTOR|LED|SWITCH)\w*SO[TD]\d", tok) or re.search(r"_\d+(?:MM|POS|PIN|P)(?:_|$)|^B\d{4}$|^[DLWHT]\d+(?:\.\d+)?$", tok):
+        if _CHIP_NAME.match(tok) or _IC_PACKAGE.fullmatch(tok) or re.match(r"(?:DIODE|MOSFET|TRANSISTOR|LED|SWITCH)\w*SO[TD]\d", tok) or re.search(r"_\d+(?:MM|POS|PIN|P)(?:_|$)|^B\d{4}$|^[DLWHT]\d+(?:\.\d+)?$|^[A-Za-z]+_\d$", tok):
             continue                                                # a drawing program's name for a footprint; a thermistor's B value; a length
         if re.fullmatch(r"\d{6,7}", tok) and kind == "battery":
             return tok                                              # a cell's own code
@@ -679,7 +679,8 @@ def _sort(line, by=None):
     foot = first("footprint")
     if _NO_FOOTPRINT.match(foot) or not re.search(r"(?i)[\d_:]|axial|radial|smd|smt|tht|dip|through|melf|bga|castell", foot) and " " in foot or len(foot.split()) > 5 and not re.search(r"\d+x\d+|_", foot):
         foot = ""                                                   # "Module", "Pouch", "Enclosure", a remark: no pattern on a board
-    soldered = bool(line.refs or foot)
+    label = bool(line.refs) and not any(re.search(r"[A-Z$_]\d|[+_$]", r) for r in line.refs)        # "case", "Shoulder cables", "STICK": a word in the column for references, which no board prints beside a part
+    soldered = bool(line.refs or foot) and not (label and (not foot or _ON_PLUG.search(foot) and not re.search(r"(?i)[a-z]{2}-?th[_-]|-?smd", foot)))
     if soldered:
         body = body.replace("_", " ")                               # KiCad's names: USB_C_Receptacle
     noun = _noun(re.sub(r"\.(stl|step|stp|3mf|obj)\b", " ", re.sub(r"(?<=[a-z])_(?=[a-z])", " ", body)))
@@ -691,6 +692,8 @@ def _sort(line, by=None):
             if got:
                 noun, where = got, f"its {k}"
                 break
+    if noun is None and label and not soldered:
+        noun, where = _noun(" ".join(line.refs)), "its label"
     kind, role, word = noun or (None, None, None)
     if soldered and not line.refs and noun is None and re.fullmatch(r"\W*M\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?:\s*mm)?\W*", _plain(name)):
         return _set(line, "fastener", "screw", f"a metric thread, {name!r}, and no reference")
@@ -747,6 +750,8 @@ def _sort(line, by=None):
             return _set(line, "place", kind, f"{said}; the list numbers it {line.refs[0]} and gives no footprint for it")
         if kind in _LOOSE and not chip and not fixed:
             return _set(line, "place", kind, f"{said}; it plugs into the board that lists it" + (f" as {line.refs[0]}" if line.refs else ""))
+        if kind in ("switch", "button", "knob", "key", "led") and line.refs and not re.match(r"(?:J|P|CN|X|CON|U|IC|A|M|MOD)\d", line.refs[0]) and re.search(r"(?i)pin_?(?:header|socket)|\bjst|_jst|solder_?wire|wire_?pad|terminal_?block", foot):
+            return _set(line, "place", kind, f"{said}; its footprint, {foot.split(':')[-1]!r}, is for a plug or wires, so it is held off the board")
         kept = kind if role in ("place", "on-board") else None
         if kind in ("battery", "display", "speaker", "motor", "camera") and re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0] if line.refs else "") and _ON_PLUG.search(foot):
             line.plug = kind
