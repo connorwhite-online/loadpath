@@ -215,6 +215,48 @@ def turns(pairs, slack: float = SLACK) -> list:
     return out
 
 
+def _anchor(pairs, rot, cut=()) -> list:
+    """`pairs` [(part id, Mouth, opening)] of one rigid part, the one to line it up by first. placement.py puts that mouth on the middle of its opening and
+    lets it off by under a grid cell, so it is the one that leaves every other mouth room in its own opening: a socket may sit 0.5 mm off the
+    middle of a wide hole where a light in a hole of its own size may not. After that a plug's, which a person pushes on, then the one that leaves
+    most room, then the tightest. Never a hole in `cut` while the form has one of its own: it was put where those said."""
+    def room(k, R):
+        _, m, o = pairs[k]
+        a = _across(o["face"])
+        t = np.full(3, np.nan)
+        t[a] = (np.asarray(o["centre"], float) + _middle(np.asarray(o["outline"], float)[:, :2], a) - R @ (np.asarray(m.centre, float) + _middle(np.asarray(m.outline, float)[:, :2], _across(m.face))))[a]
+        least = np.inf
+        for j, (_, q, h) in enumerate(pairs):
+            if j == k or _said(q) or h["id"] in cut:
+                continue
+            b = _across(h["face"])
+            P = np.zeros((len(q.outline), 3))
+            P[:, _across(q.face)] = np.asarray(q.outline, float)[:, :2]
+            P = (P @ R.T + R @ np.asarray(q.centre, float) + t - np.asarray(h["centre"], float))[:, b]
+            H = np.asarray(h["outline"], float)[:, :2]
+            # inside its hole or, where it is the bigger (a glass behind its window), over all of it: what is left at the nearer edge, as `turns` reads it
+            left = np.sort([H.max(axis=0) - P.max(axis=0), P.min(axis=0) - H.min(axis=0)], axis=0)[0]
+            big = np.ptp(P, axis=0) > np.ptp(H, axis=0)
+            left = np.where(big, np.sort([P.max(axis=0) - H.max(axis=0), H.min(axis=0) - P.min(axis=0)], axis=0)[0], left)
+            left = left[np.isfinite(left)]                 # along the way this mouth faces, the anchor says nothing
+            least = min(least, float(left.min())) if len(left) else least
+        return least
+
+    def key(k):
+        _, m, o = pairs[k]
+        s, h = (np.sort(np.ptp(np.asarray(x, float)[:, :2], axis=0)) for x in (m.outline, o["outline"]))
+        left = max((room(k, R) for R in rot), default=0.0)
+        return _said(m), o["id"] in cut, left < 0, m.use != "plug", -round(left, 2), float(np.abs(h - s).max())
+    return [pairs[k] for k in sorted(range(len(pairs)), key=key)]
+
+
+def _middle(loop, a):
+    """The middle of a loop's own bounds, as a point of the two axes `a` it lies along."""
+    c = np.zeros(3)
+    c[a] = 0.5 * (loop.min(axis=0) + loop.max(axis=0))
+    return c
+
+
 class _Say:
     """What the report says, kept while the brief is made."""
 
@@ -635,7 +677,19 @@ def _shows(say, groups, parts, lines):
     return out
 
 
-def _openings(say, parts, form, mesh, notes, lines=()):
+def _round_port(board, material, process) -> tuple:
+    """(mm a hole cut for a port stands off it all round, why): what interiorfits.port_rows takes off the room round a port in the finished product, so
+    that it still goes in at the worst sizes. Its board goes as far as its seat lets it; the hole's edge, and the port on its board, are out by their own tolerances."""
+    from .interiorfits import TOLERANCES, _bias, side_gap, wall_accuracy
+    a, src = wall_accuracy(material, process)
+    play = max(side_gap({"id": board.id, "kind": board.kind}, _size(board), material, process)[0])
+    off = TOLERANCES["board"]["across"]
+    gap = play + float(np.hypot(0.5 if a is None else a, off)) + 0.5 * _bias(process)
+    return round(gap, 2), (f"{gap:.2f} mm round the port: {play:.2f} its board can move in its seat, and by root sum square the hole's edge ({src if a is not None else '0.5 mm taken: ' + src}) "
+                           f"and the port on its board (+-{off:g} mm)")
+
+
+def _openings(say, parts, form, mesh, notes, lines=(), made=(None, None)):
     """(matched [(part id, Mouth, opening)], openings used, the report's rows)."""
     lib, by = _piece("portopenings"), {p.id: p for p in parts}
     rep = {"matched": [], "proposed": [], "idle": []}
@@ -706,11 +760,15 @@ def _openings(say, parts, form, mesh, notes, lines=()):
             a = _across(face)
             if side.group(2):
                 mid[a] = _numbers(side.group(2), 2, f"{p.id}.{m.id}.opening")
-            o = _drawn(mesh, face, mid, loop, f"{p.id}-{m.id}")
+            board = p
+            while board.on in by:
+                board = by[board.on]
+            free, why = _round_port(board, *made)
+            o = _drawn(mesh, face, mid, _wider(loop, free), f"{p.id}-{m.id}")
             holes[o["id"]] = o
-            row["cut"] = {"face": face, "centre": o["centre"]}
-            say.put(f"openings.{o['id']}", Figure(None, "given", "the side and place the person gave; its outline is the port's own") if side.group(2) else
-                    Figure(row["cut"], "assumed", "the person named the side only: put at its middle, turned as the part has it"))
+            row["cut"] = {"face": face, "centre": o["centre"], "round": free}
+            say.put(f"openings.{o['id']}", Figure(None, "given", f"the side and place the person gave; its outline is the port's own, {why}") if side.group(2) else
+                    Figure(row["cut"], "assumed", f"the person named the side only: put at its middle, turned as the part has it, {why}"))
             pairs.append((p.id, m, o))
     groups = {}
     for o in (hole(o) for o in res["idle"]):
@@ -739,6 +797,12 @@ def _drawn(mesh, face, at, loop, oid):
     if not len(hit):
         raise ValueError(f"{oid}: the form has no surface on {face} at {np.round(at, 1).tolist()}")
     return {"id": oid, "face": face, "centre": np.round(hit[0], 3).tolist(), "outline": np.asarray(loop, float)[:, :2].tolist()}
+
+
+def _wider(loop, d):
+    """A loop moved out by `d` mm."""
+    from shapely.geometry import Polygon
+    return np.asarray(Polygon(np.asarray(loop, float)[:, :2]).buffer(0).buffer(d, quad_segs=6).exterior.coords)[:-1]
 
 
 def _wall_deep(mesh, holes, skin):
@@ -937,7 +1001,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     parts, ends = _plugged(say, parts, rows, lines, base_dir)
     screwed = _board_screws(say, parts, rows, lines)
     _too_big(say, parts, mesh, skin)
-    pairs, holes, op_rep = _openings(say, parts, path, mesh, notes, lines)
+    pairs, holes, op_rep = _openings(say, parts, path, mesh, notes, lines, (material, process))
 
     # the brief
     brief = {"name": name, "description": f"Made by loadpath product from {os.path.basename(path)} and a parts list of {len(rows)} lines.",
@@ -1038,13 +1102,8 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     for pid, m, o in pairs:
         groups.setdefault(root(pid), []).append((pid, m, o))
     for r, ms in groups.items():
-        # the mouth the group is lined up by: a plug's, which has least room to be off, then the tightest
-        def play(x):
-            _, m, o = x
-            s, h = np.sort(np.ptp(np.asarray(m.outline, float)[:, :2], axis=0)), np.sort(np.ptp(np.asarray(o["outline"], float)[:, :2], axis=0))
-            return (_said(m), m.use != "plug", float(np.abs(h - s).max()))
-        ms = sorted(ms, key=play)
         rot = turns([(m, o) for _, m, o in ms])
+        ms = _anchor(ms, rot, cut={f"{pid}-{m.id}" for pid, m, _ in ms})
         if rot:
             comp[r]["rotate"] = [np.round(q).astype(int).tolist() for q in rot]
             say.put(f"components.{r}.rotate", Figure(None, "cad", f"the {len(rot)} of 24 quarter turns that bring its {len(ms)} port{'s' * (len(ms) > 1)} to the form's openings"))

@@ -445,6 +445,44 @@ def test_a_socket_the_list_names_is_the_one_in_the_opening_of_its_size(world):
     assert next(c for c in brief["components"] if c.get("alignTo"))["alignTo"]["opening"] == "ymax2"
 
 
+def test_a_hole_cut_for_a_port_leaves_it_what_the_worst_sizes_take(world):
+    """docs/FIT.md, `linesUp`: the board moved as far as its seat lets it, the hole's edge and the port on its board out by their tolerances, and the port still clears."""
+    from loadpath.interiorfits import TOLERANCES, side_gap, wall_accuracy
+    kw = dict(lines=BOARD["lines"], proposed=[{"part": "board", "mouth": "usb", "outline": SLOT}], answers={"board.usb.opening": "-y@0,2"})
+    gaps = []
+    for material, process in (("petg", "fdm"), ("pa12", "sls")):
+        brief, rep = world([_board()], **kw, material=material, process=process)
+        size = trimesh.load(world.out / brief["openings"][0]["shape"], force="mesh").extents
+        gaps.append(0.5 * (size[[0, 2]] - [9.0, 3.2]))
+        play = max(side_gap({"id": "board", "kind": "dev-board"}, [30, 20, 5], material, process)[0])
+        assert gaps[-1].min() >= play + np.hypot(wall_accuracy(material, process)[0], TOLERANCES["board"]["across"]) - 0.01
+        assert "root sum square" in rep["sources"]["openings.board-usb"]["ref"]
+    assert gaps[0].max() < 1.0 and np.ptp(gaps[0]) < 1e-3
+
+
+def _lined_up(brief):
+    return next((c["alignTo"]["opening"], brief["components"][0].get("through", [])) for c in brief["components"] if "alignTo" in c)
+
+
+def test_a_board_is_lined_up_by_the_mouth_that_leaves_the_others_in_their_holes(world):
+    """A socket 0.6 mm off the middle of a wide hole, as makers draw them, beside a light in a hole 0.2 mm larger all round: put on the middle of the socket's hole,
+    the light would stand in the wall. Where the two agree it is the socket, which is what a person pushes on."""
+    light = {**EYE, "outline": [[-1.2, -1.2], [1.2, -1.2], [1.2, 1.2], [-1.2, 1.2]]}
+    wide = {**PORT, "outline": [[1.3 * a, 1.2 * b] for a, b in SLOT]}
+    two = lambda off: [{"part": "board", "mouth": "usb", "opening": {**wide, "centre": [off, 30, 0]}}, {"part": "board", "mouth": "light", "opening": light}]
+    assert _lined_up(world([_board()], lines=BOARD["lines"], matched=two(0.0))[0]) == ("ymax1", ["zmax1"])
+    assert _lined_up(world([_board()], lines=BOARD["lines"], matched=two(0.6))[0]) == ("zmax1", ["ymax1"])
+
+
+def test_a_board_is_not_lined_up_by_a_hole_that_was_cut_for_it(world):
+    part = _board()
+    part.mouths.append(Mouth("hdmi", "-x", [-15, 6.0, 3], [[-2, -1], [2, -1], [2, 1], [-2, 1]], "hdmi-d", source=CAD))
+    kw = dict(lines=BOARD["lines"], matched=[{"part": "board", "mouth": "usb", "opening": {**PORT, "outline": [[1.5 * a, 2 * b] for a, b in SLOT]}}],
+              proposed=[{"part": "board", "mouth": "hdmi", "outline": part.mouths[-1].outline, "faces": [{"face": "+y", "centre": [6.0, 30, 0]}]}])
+    brief, rep = world([part], **kw, accept=["board.hdmi.opening"])
+    assert rep["ready"] and _lined_up(brief) == ("ymax1", ["board-hdmi"])
+
+
 def test_a_part_whose_size_was_told_is_not_asked_about_again(world):
     part = Part("board-1", "Xiao", "dev-board", missing=[{"what": "which board", "why": "several", "ask": "Which one is it?"}])
     _, rep = world([part], lines=[_line(1, "Xiao")], use=None, answers={"board-1.size": "21x17x3, 2"}, accept=["use"])
