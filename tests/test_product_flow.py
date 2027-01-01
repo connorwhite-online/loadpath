@@ -44,7 +44,8 @@ def small(tmp_path, monkeypatch):
             return real(args, log, minutes)
         os.makedirs(args[args.index("--out") + 1], exist_ok=True)
         with open(os.path.join(args[args.index("--out") + 1], "enclosure.json"), "w") as fh:
-            json.dump({"placement": {"components": {"board": {}}, "blocked": {"pouch-cell-2": {"reason": "no room: 0.4 mm short"}}}, "split": {"cut": {"normal": "+z"}},
+            json.dump({"placement": {"components": {"board": {}}, "blocked": {"pouch-cell-2": {"reason": "no room: 0.4 mm short"}},
+                                     "tooTight": [{"part": "board", "axis": "x", "room": 0.12, "need": 0.36}]}, "split": {"cut": {"normal": "+z"}},
                        "holds": {"ok": False, "why": ["pouch-cell-2: no room: 0.4 mm short", "the halves come apart in a drop", "board: nothing stops it going +x"]}, "warnings": []}, fh)
         return {"command": " ".join(args), "exit": 0, "seconds": 1.0}
     monkeypatch.setattr(flow, "_call", call)
@@ -60,7 +61,7 @@ def test_one_run_answers_what_it_is_asked_and_names_each_broken_join(small):
     assert len(said["list"]) == 3 and all(any(w in x for x in said["list"]) for w in ("x M2 screw", "Ribbon cable", "x Case button"))
     assert len(said["parts"]) == 1 and "motor" in said["parts"][0].lower()
     assert any("pouch-cell" in x for x in said["wiring"]), said
-    assert said["placement"] == ["pouch-cell-2 not placed: no room: 0.4 mm short"]
+    assert said["placement"][0] == "pouch-cell-2 not placed: no room: 0.4 mm short" and said["placement"][1].startswith("board: 0.12 mm of room along x")
     assert said["closing"] == ["the halves come apart in a drop"] and said["holding"] == ["board: nothing stops it going +x"]
     assert r["reached"] is None and r["furthest"] == "closing" and r["handFixes"] == sum(map(len, said.values()))
     assert [a[1] for a in seen].count("enclosure") == 1 and seen[-1][2] == str(tmp / "out" / "small" / "product" / "product.brief.json")

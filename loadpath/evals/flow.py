@@ -16,7 +16,7 @@ hand-written brief of `evals/interiors` beside it. `--again` reads what is alrea
 | brief | nothing needed is missing and the brief is sound |
 | boards | every board came from a file or a record that has its outline, holes and heat |
 | wiring | everything that takes or gives current has a lead, a plug or a board it is soldered to |
-| placement | `loadpath enclosure` placed every part |
+| placement | `loadpath enclosure` placed every part, each with the room its worst sizes need |
 | holding | every part, by its own arithmetic, stays put every way |
 | closing | the halves go together and stay together |
 | design | both halves were delivered (`--run`) |
@@ -186,8 +186,9 @@ def read_plan(enc: dict | None, call: dict, log: str) -> dict:
         why = "over its time limit" if call["exit"] is None else _last(log)
         return {"placement": {"handedOn": {}, "lacked": [lack("placement", why)]}}
     pl, sp = enc["placement"], enc.get("split") or {}
-    s = {"placement": {"handedOn": {"placed": list(pl["components"])}, "lacked": [lack("placement", f"{k} not placed: {v.get('reason')}") for k, v in pl["blocked"].items()]},
-         "holding": {"handedOn": {}, "lacked": []}, "closing": {"handedOn": {"cut": sp.get("cut"), "snaps": len(((sp.get("snaps") or {}).get("places")) or []), "screws": len(sp.get("screws") or [])}, "lacked": []}}
+    s = {"placement": {"handedOn": {"placed": list(pl["components"])}, "lacked": [lack("placement", f"{k} not placed: {v.get('reason')}") for k, v in pl["blocked"].items()]
+                       + [lack("placement", f"{t['part']}: {t['room']} mm of room along {t['axis']} and {t['need']} needed, so some of the cases made will not take it") for t in pl.get("tooTight") or []]},
+         "holding": {"handedOn": {}, "lacked": []}, "closing": {"handedOn": {"cut": sp.get("cut"), "snaps": (sp.get("snaps") or {}).get("count", 0), "screws": len(sp.get("screws") or [])}, "lacked": []}}
     for w in (enc.get("holds") or {}).get("why") or []:
         if w.split(": ")[0] in pl["blocked"]:              # a part that is not in is the placement's row already
             continue
