@@ -161,6 +161,9 @@ The Horner screen is checked against expanded cubic integrals on
 uneven sections, nearly tied scores and the joined Carrera grids.
 The long-window chord bound is checked against full scores on uneven
 and closed sections and on dense cuts across the reopened Carrera windshield.
+Testing form before the expanded integral is checked against the full
+search on uneven and closed sections, near ties and dense sections
+of the reopened Carrera windshield.
 Paired residual extrema are checked against a serial scan on uneven
 windows and against the original bump search on six reopened Carrera faces.
 Block bounds for the form comparison are checked against station values
@@ -6888,6 +6891,20 @@ def _form_dominates(k, s, blocks, a, b, w, da, db):
 
 
 @njit(cache=True)
+def _bump_is_form(k, s, a, b, w, da, db):
+    """Compare the two curvature ranges at every station. A tie stays in play."""
+    form_low = form_high = k[a]
+    add_low = add_high = 0.0
+    for i in range(a + 1, b + 1):
+        t = (s[i] - s[a]) / w
+        t2, t3 = t*t, t*t*t
+        form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+        form_low, form_high = min(form_low, form), max(form_high, form)
+        add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
+    return form_high - form_low > add_high - add_low
+
+
+@njit(cache=True)
 def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
 
@@ -6964,6 +6981,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
     block = 0
     chords = (0., 0., 0.)
     blocks = None
+    form_first = False
     for c in range(2, len(ext) - 2):
         left, mid, right = ext[c-1], ext[c], ext[c+1]
         wide = s[right] - s[left]
@@ -7022,6 +7040,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
                 # absolute sum bound as the expanded basis. Allow twice
                 # the padding since a shorter window can reuse both
                 # these extrema and an interior swing as its endpoint.
+                checked_form = False
                 if safe and fp.tiny <= w <= 1. / fp.tiny:
                     c4 = (k[a] - k[b]) / 2 + w * (da + db) / 4
                     # From b towards a, subtract net to give both
@@ -7063,9 +7082,16 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     margin = 2 * guard * (scale + max(-low, high))
                     prior[j, 0], prior[j, 1], prior[j, 2] = w, reverse, c4
                     prior[j, 3], prior[j, 4] = low - net - margin, high - net + margin
-                    if 2 * (min(-low, high) + margin) - abs(net) <= best:
+                    # Overlapping windows often lose to the same form.
+                    # If it just won, compare curvature before expanding
+                    # the integral. A loss still leaves the padded Horner
+                    # range available to shorter windows.
+                    checked_form = form_first
+                    if (2 * (min(-low, high) + margin) - abs(net) <= best
+                            or (checked_form and _bump_is_form(k, s, a, b, w, da, db))):
                         span, cubic, lower, higher = w, c3, low - margin, high + margin
                         continue
+                    form_first = False
                 # A possible winner needs the original rounding, even on ties.
                 # Evaluate the turn left by the cubic at independent
                 # stations so the compiler can vectorize this pass.
@@ -7091,17 +7117,9 @@ def _bump(k, s, eps, lap=0, best=0.0):
                 value = upper - 2 * abs(offset) / w
                 if not value > best:
                     continue
-                # Only a new maximum needs the comparison with form.
-                form_low = form_high = k[a]
-                add_low = add_high = 0.0
-                for i in range(a + 1, b + 1):
-                    t = (s[i] - s[a]) / w
-                    t2, t3 = t*t, t*t*t
-                    form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
-                    form_low, form_high = min(form_low, form), max(form_high, form)
-                    add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
-                if form_high - form_low > add_high - add_low:
-                    continue            # the form's own swing
+                if not checked_form and _bump_is_form(k, s, a, b, w, da, db):
+                    form_first = True
+                    continue
                 best, where = value, mid
     return best, where
 

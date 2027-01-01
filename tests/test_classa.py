@@ -7319,6 +7319,34 @@ def test_bump_swing_range_matches_serial_extrema_on_every_subwindow():
             assert np.asarray(actual).tobytes() == np.asarray([low, high]).tobytes()
 
 
+def test_bump_form_keeps_equal_curvature_ranges():
+    # The cubic goes from -.5 to .5 through zero. Only the midpoint
+    # contributes to the added curvature, with range exactly h.
+    s = np.array([0., .5, 1.])
+    for h in (np.nextafter(1., 0.), 1., np.nextafter(1., np.inf)):
+        k = np.array([-.5, h, .5])
+        for row in (k, -k):
+            assert C._bump_is_form(row, s, 0, 2, 1., 0., 0.) == (h < 1.)
+
+
+def test_bump_form_rejection_keeps_shorter_winner():
+    # The three impulses cancel in turn and offset. Their range is 3.
+    # The linear trend spans more than 3 on [1,9] and [1,8], less on
+    # [1,7]. The first loss moves the form test ahead of the integral
+    # on float64 stations. Compare with [1,7] alone in both orders.
+    for dtype in (np.float64, np.float32):
+        s = np.arange(11, dtype=dtype)
+        s[7:] = [6.5, 6.875, 8., 9.]
+        k = (17/32) * (s - 4)
+        k[3:6] += [-1., 2., -1.]
+        for row in (k, -k):
+            value, at = C._bump(row[:-2], s[:-2], .5)
+            assert value == pytest.approx(1.) and at == 4
+            assert C._bump(row, s, .5) == (value, at)
+            assert C._bump(row, s, .5, best=np.nextafter(value, 0.)) == (value, at)
+            assert C._bump(row, s, .5, best=value) == (value, 0)
+
+
 def test_bump_form_blocks_keep_boundary_peaks_and_both_slope_signs():
     # Uneven stations, partial first and last blocks. The exact Hermite
     # trend changes by two between the endpoints. A residual of the same

@@ -12203,6 +12203,26 @@ and confirmed each rejection. The peak stayed at 1.028° near
 U = 0.50009, V = 0.59375. All 132 grading reports across the six
 windows and three fit energies matched apart from elapsed time.
 
+#### Choosing when to compare curvature ranges
+
+Overlapping windows often fail the same test. When the cubic form's
+curvature range exceeds the added range on a would-be winner, try
+that exact comparison first on the next window that clears the
+Horner screen. Keep the padded Horner range for shorter windows.
+Return to scoring first when the form comparison lets a window
+through. This avoids scanning curvature on every offset loss. A tie
+in curvature ranges still qualifies, and every winning score uses
+the expanded integral and offset in the original order.
+
+Against `0b882111`, the complete check of the reopened Carrera
+highlight windshield at 2,049 × 2,049 took 3.53 → 2.86 s (median of
+10 alternating warm pairs on one logical CPU, excluding STEP I/O).
+Default checks of all six faces split the 32 pairs evenly. Replaying
+the expanded calculation on 17 local U sections at each of 65,537,
+131,073 and 262,145 stations confirmed all 650 early form rejections.
+Every score and first winning station matched. Five of 65 local cuts
+still exceeded 1° at the finest spacing, peaking at 1.0801° forward.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
