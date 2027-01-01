@@ -678,12 +678,20 @@ def _short_of_steps(mesh, view, p, n, e, t, gap):
             e = min(e, float(r[level[0] + down[0]]) - gap)
     return e if e > 2.0 * gap else None        # the part may move a gap off it and still bears
 
-def _rib(job, view, part, p, n, w, seat=True, t=None):
+_SEAM = "past the seam, against the other half's wall"
+
+
+def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
     """_rib_at with its stop up past the part's centre of mass, or, where
-    something is in the way of that, 1 mm up the part's edge."""
-    got, why = _rib_at(job, view, part, p, n, w, seat, t)
-    if got is None and why in ("another part or its way in", "a clip's room"):
-        got, _w = _rib_at(job, view, part, p, n, w, seat, t, low=True)
+    something is in the way of that (or `low`), 1 mm up the part's edge."""
+    got, why = _rib_at(job, view, part, p, n, w, seat, t, low=low)
+    if not low and got is None and why in ("another part or its way in", "a clip's room", _SEAM):
+        got, again = _rib_at(job, view, part, p, n, w, seat, t, low=True)
+        if got is None and seat and why == again == _SEAM:
+            # the seam takes any stop there: the step alone, for a part whose end stands level with it (a dev board's radio
+            # hangs 0.9 mm under its lid's edge: with no seat below it the board lay on its plug's end alone, 44 mm long)
+            got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="seat")
+            got = got if got and got["seat"] else None
     return (got, None) if got is not None else (None, why)
 
 
@@ -735,9 +743,9 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         e = _short_of_steps(mesh, view, p, n, e, t, gd)
     # up to the part's centre of mass at least, so a side load does not tip
     # it over the stop, and never past the part's own edge
-    stop = min(sb, sa + 1.0 if low else max(com + 0.5, sa + 1.0))
+    stop = sa if low == "seat" else min(sb, sa + 1.0 if low else max(com + 0.5, sa + 1.0))
     c = min(0.2 if low else 0.6, 0.5 * w)
-    top_s = stop + c
+    top_s = stop + (0.0 if low == "seat" else c)
     beside = None
     if view.shell.front:
         # the side wall it stands on, at the height of the ledge: not the floor over it (under a watch's display), which
@@ -858,7 +866,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         # the face that stops the part, and what it sits on, have to be left
         # once the seam is cut (a room sensor's ribs lost theirs and counted, #192)
         if view.shell.loses(view.world(pts[((r_ > gd - 0.05) & (r_ < gd + 0.6) & (pts[:, 2] > sa)) | (r_ <= 0)])).any():
-            why = "past the seam, against the other half's wall"
+            why = _SEAM
             continue
         why = None
         break
@@ -877,7 +885,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     return {"kind": "rib", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "e": e if use_seat else 0.0,
             "seat": bool(use_seat), "gap": g, "t": t, "stop": stop, "sa": sa, "H": max(H, 0.0), "D": D, "poly": poly,
             "width": t, "tied": tied, "pts": view.world(pts), "tall": float(np.max(hi) - np.nanmin(lo)),
-            "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean, "ledge": ledge}, None
+            "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean, "ledge": ledge, "low": low}, None
 
 
 CELLS = {"battery", "coin-cell", "can"}
@@ -1064,7 +1072,7 @@ def _home_ribs(job, view, part, drop_g):
             for r in f["checks"]:
                 low[f["edge"]] = min(low.get(f["edge"], 9e9), r["sf"] / r["target"])
         worst = min(low.values(), default=9e9)
-        cs = [c for f in feats for c in _rib_contacts(view, f)] + _screwed(view, part)
+        cs = [c for f in feats for c in _rib_contacts(view, f)] + _screwed(view, part) + _pressed(job, view, part)
         loose = sum(reactions(cs, F, at, mu=FRICTION)["left"] > 0.05 for _n, F, at in loads)
         if best is None or loose < best[0] or (loose == best[0] and worst > best[1] + 0.02):
             best = (loose, worst, feats, whys)
@@ -1074,6 +1082,11 @@ def _home_ribs(job, view, part, drop_g):
         for e in weak:
             more[e] = more.get(e, 0) + 1
     return best[2], best[3]
+
+
+def _pressed(job, view, part) -> list:
+    """The other half's press on a part, before it is drawn: taken as one push over its middle. `_report` reads it as drawn."""
+    return [{"p": np.asarray(part.com, float), "d": view.up}] if len(job.views) > 1 else []
 
 
 def _ribs_round(job, view, part, drop_g, more):
@@ -1120,8 +1133,8 @@ def _ribs_round(job, view, part, drop_g, more):
     def margin(fs):
         return round(min((r["sf"] / r["target"] for f in fs for r in f["checks"]), default=9.0), 3)
 
-    def lefts(fs):
-        cs = [c for f in fs for c in _rib_contacts(view, f)]
+    def lefts(fs, more=()):
+        cs = [c for f in fs for c in _rib_contacts(view, f)] + list(more)
         return [reactions(cs, F, at)["left"] for _n, F, at in loads], cs
     for _ in range(8):
         now = round(margin(feats), 3)
@@ -1138,6 +1151,22 @@ def _ribs_round(job, view, part, drop_g, more):
         if (margin(got), -sum(margin([f]) < 1.0 for f in got)) <= (now, -sum(margin([f]) < 1.0 for f in feats)):
             break
         feats = got
+    # a stop as high as the centre of mass that is too weak standing there gives way to one at the part's own edge, if the
+    # rest still keep the part from tipping over it: a dev board's pin headers put its middle 4 mm up, and fingers 8.4 mm
+    # high, 3 of them free above the wall, bent at 1.13 of the 1.5 where stops 1 mm up the board carry 2.4. What it tips
+    # against is the other half, pressing on it
+    down = _pressed(job, view, part)
+    for _ in range(3):
+        weak = [i for i, f in enumerate(feats) if not f["low"] and margin([f]) < 1.0]
+        less = {i: _rib(job, view, part, feats[i]["p"], feats[i]["n"], job.t, seat=feats[i]["seat"], low=True)[0] for i in weak}
+        less = {i: {**g, "edge": feats[i]["edge"], "at_s": feats[i]["at_s"]} for i, g in less.items()
+                if g is not None and g["seat"] == feats[i]["seat"]}
+        if not less:
+            break
+        got = _size_ribs(job, view, part, [less.get(i) or dict(f) for i, f in enumerate(feats)], loads)
+        if any(x > max(0.05, y + 0.01) for x, y in zip(lefts(got, down)[0], lefts(feats, down)[0])) or margin(got) <= margin(feats):
+            break
+        feats = got
     return feats, whys
 
 
@@ -1150,7 +1179,7 @@ def _screwed(view, part) -> list:
 def _resized(job, view, part, f, w, t):
     """Rib f at another depth and thickness, or None: one the part rests on
     is not traded for a stop at its side alone."""
-    got, _why = _rib(job, view, part, f["p"], f["n"], float(w), seat=f["seat"], t=t)
+    got, _why = _rib(job, view, part, f["p"], f["n"], float(w), seat=f["seat"], t=t, low=f["low"])
     return None if got is not None and f["seat"] and not got["seat"] else got
 
 

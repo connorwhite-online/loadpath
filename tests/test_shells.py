@@ -835,6 +835,11 @@ def test_a_lip_leaves_a_part_its_play():
     assert stays.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 2.0) and past.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 3.5)
     assert _off_parts(trimesh_from_manifold(lip), [(MeshShape(trimesh_from_manifold(box([-11, -11, -3], [11, 11, 3]))), False)],
                       [0, 0, 1.0], 1.0) is None
+    # what a room shaves to half the lip's thickness goes too, and a wall it leaves whole keeps its square ends
+    shaved = MeshShape(trimesh_from_manifold(box([-9.5, -5, -4], [5, 5, 5])))
+    got = manifold_from_trimesh(_off_parts(trimesh_from_manifold(lip), [(shaved, False)], [0, 0, 1.0], 2.0, (0.0, 2.0)))
+    assert (got ^ box([-10, -4.9, 0.001], [-8, 4.9, 5])).volume() < 1e-3
+    assert got.volume() == pytest.approx(lip.volume() - 2.0 * 10 * 2 - (1.5 * 10 + 0.5 * 6) * 1.5, rel=0.01)   # (root 2 mm past each end)
 
 
 def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():

@@ -751,3 +751,30 @@ def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
     assert got["by"] == "glue" and got["stress"] > 2 * 0.0004 * 9.81 * 150 / got["area"]
     assert stuck(0.0004, 40.0)["by"] == "tape" and stuck(0.004, 150.0) is None
     assert stuck(0.0004, 150.0, mounts._Job(ext, parts, sh, 0.8, "tpu", "mjf", None, 0.8, 1.5)) is None
+
+
+def test_a_part_level_with_the_seam_gets_seats_under_its_far_end():
+    """A dev board's headers put its middle 4 mm up, and its radio end stands 0.9 mm under the seam: stops as high as its middle
+    were lost past the seam or bent at 1.13 of 1.5, and with them went the seats under that end. Low stops, and a bare step where
+    the seam takes those too."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-15, -23, 0], [15, 23, 16]))
+    up, down = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0])
+    solid = manifold_from_trimesh(_box([-12.5, -21, 4.0], [12.5, 21.4, 5.6]))
+    solid = solid - manifold_from_trimesh(_box([-20, 15, 3], [20, 30, 5.3]))                # its far end, 0.3 mm under the seam
+    for x in (-12.5, 10.0):
+        solid = solid + manifold_from_trimesh(_box([x, -20, 5.5], [x + 2.5, 14, 14.0]))
+    parts = [mounts.Part("board", trimesh_from_manifold(solid), mass=0.008, legs=[(up, None)], kind="board")]
+    parts[0].com = np.array([0.0, 0.0, 8.0])
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -1.2 - d, sg * (np.asarray(p, float).reshape(-1, 3)[:, 2] - 5.6)])
+    lost = [lambda p: np.asarray(p, float).reshape(-1, 3)[:, 2] - 5.7, None]
+    sh = [mounts.Shell("base", up, wall(1.0), home={"board"}, keep=lost[0]), mounts.Shell("cover", down, wall(-1.0))]
+    r = mounts.hold(ext, parts, sh, 1.2, "pla", "fdm", None, 1.0, 1.5)
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert any(f["pts"][:, 1].max() > 19 and f["seat"] for f in ribs), [(f["seat"], f["pts"].mean(axis=0)) for f in ribs]
+    b = r["parts"]["board"]
+    assert not b["open"] and not b["unbalanced"], (b, r["warnings"])
+    assert all(c["pass"] for f in r["features"] for c in f["checks"]), r["warnings"]
+    assert all(f["pts"][:, 2].max() < 7.0 for f in ribs)

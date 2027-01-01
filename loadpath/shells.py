@@ -2161,8 +2161,10 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     return got if all(v is not None for v in got.values()) else None
 
 
-def _off_parts(lip, rooms, n, w):
-    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left."""
+def _off_parts(lip, rooms, n, w, over=None):
+    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left.
+    over: (from, to) along n where it stands free, past a flat cut: what a room shaves thinner than the lip itself there is
+    left out (a pendant's ended in a 0.1 mm sliver beside its motor, torn down to its foot)."""
     import trimesh
 
     from .shapes import manifold_from_trimesh, trimesh_from_manifold
@@ -2176,6 +2178,17 @@ def _off_parts(lip, rooms, n, w):
             lo, hi = up.bounding_box()[2], up.bounding_box()[5]
             q = up.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, lo)).transform(back)
         m = m - q
+    if over is not None and not m.is_empty():
+        import manifold3d as m3d
+        up, r, keep = m.transform(T[:3]), 0.45 * w, None      # (a tenth under w: the grid draws a round wall's that much thinner)
+        for z in np.linspace(*over, 5)[1:-1]:
+            thick = up.slice(float(z)).offset(-r, m3d.JoinType.Miter, 4.0).offset(r + 0.02, m3d.JoinType.Miter, 4.0)
+            keep = thick if keep is None else keep ^ thick
+        lo, hi = up.bounding_box()[2] - 1.0, up.bounding_box()[5] + 1.0
+        # (its root below the cut reaches out into the wall, by less than the lip is thick)
+        m = m3d.Manifold() if keep.is_empty() else (
+            (up ^ keep.extrude(hi - over[0]).translate((0.0, 0.0, over[0])))
+            + (up ^ keep.offset(w, m3d.JoinType.Round).extrude(over[0] - lo).translate((0.0, 0.0, lo)))).transform(back)
     # (a crumb no longer than it is thick guides nothing, as in _lip_mesh)
     left = [q for q in m.decompose() if q.volume() > w ** 3]
     if not left:
@@ -3148,7 +3161,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
         full = float(m_lip.volume) if m_lip is not None else 0.0
-        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw) \
+        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw,
+                           (float(C.point(0.0, 0.0) @ C.n), float(C.point(0.0, 0.0) @ C.n) + lh) if C.planar else None) \
             if m_lip is not None else None
         if m_lip is not None and m_lip.volume < 0.99 * full:
             # its margin was read on the whole of it: what the parts leave has not been checked, so none is claimed
