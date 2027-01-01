@@ -129,14 +129,16 @@ parts and margins chosen by hand:
 
 | product | brief made here | hand-written brief |
 |---|---|---|
-| TinyWATCH S3 | board refused, 0.03 mm short of its clearance; with `board.margin=0.1`, as in the hand-written brief, it goes in, but the 502530 cell is 0.37 mm short and the display 0.31 | all placed, every part held, with a cell 1 mm thinner |
-| room multisensor | both parts placed; the halves come apart in a drop, the air sensor is free one way, 3 ribs short of their margin | all placed; 2 board stops short of their margin |
-| Omi pendant | 7 of 10 pieces placed, without its main board (its list has no size for it) | all placed; the halves come apart in a drop |
-| Ubo Pod | both boards placed, without the Raspberry Pi 4 (not a board devboards.py has) | the Pi with its boards does not fit |
-| Near-DAP case | bare board placed; the halves come apart in a drop | placed; the halves come apart in a drop |
+| TinyWATCH S3 | board, display and cell placed, the cell with its 0.5 mm to swell | all placed, every part held, with a cell 1 mm thinner |
+| room multisensor | both parts placed, with the seats of a root sum square: at the worst sizes the board is 0.95 mm short. Planned on 31 December the halves came apart in a drop, the air sensor was free one way and 3 ribs were short of their margin | all placed; 2 board stops short of their margin |
+| Omi pendant | 7 of 7 placed, without its main board (its list has no size for it) | all placed; the halves come apart in a drop |
+| Ubo Pod | the Raspberry Pi 4 and both boards on it placed. The front board is within 0.1 mm of the maker's place up and across and 1.8 mm further in; the side board stands 0.9 mm further out, and which is as built is not known | the Pi with its boards does not fit |
+| Near-DAP case | bare board placed. Planned on 31 December the halves came apart in a drop | placed; the halves come apart in a drop |
 
-These were run with a one-line fix in placement.py that is not part of this change: without it the hand-written multisensor brief and the watch's second try stop
-with an IndexError.
+The left column is the layout alone, of 1 January 2027; its halves and holders were not planned again where a date is given. Until then the TinyWATCH's board was 0.03 mm short, its cell 0.37 and its display 0.31,
+and the Ubo's front board 3.92 ([#276](https://github.com/connorwhite-online/loadpath/issues/276)). All but the multisensor have the room every seat needs at the worst sizes (0.25 mm a side for a routed board).
+The makers' own parts under the same rules, with no margin chosen by hand, show what is still wrong: a light or a row of pins that stands in a hole of its own is asked a seat's margin to that hole's edge. Near-DAP's board is then
+refused by 0.20 mm and the multisensor's by 0.93, where their makers draw 0.11 to 0.20 mm round the pins and 0.19 round the light.
 So a list alone makes a sound brief for each of the five, and a finished product for none of them yet. No part designed from such a brief has been run through
 `--run` or printed.
 
