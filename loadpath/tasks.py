@@ -577,7 +577,7 @@ def _glued_faces(s, warnings_=None) -> list[str]:
             # plain bolt-hole keep-outs through that face count too (a plate
             # milled from +z held at four M5 holes and its glued bottom)
             for k in s.keep_out:
-                for c in _leaves(k.shape):
+                for c in _leaves(k.shape) if not k.opening else ():          # a round port is no bolt hole
                     if getattr(c, "kind", None) == "cylinder" and abs(float(c.axis[thin])) > 0.9 \
                             and min(c.p0[thin], c.p1[thin]) <= sh.hi[thin] and max(c.p0[thin], c.p1[thin]) >= sh.lo[thin]:
                         bolted = True
@@ -622,7 +622,7 @@ def _split_shafts(s) -> list[str]:
         ds = list(s.design_space)
         cyl = []
         for k in s.keep_out:
-            for c in _leaves(k.shape):
+            for c in _leaves(k.shape) if not k.opening else ():             # no shaft runs from port to port
                 if getattr(c, "kind", None) == "cylinder" and getattr(c, "r_inner", 0) <= 0:
                     cyl.append((k, c))
         seen = set()

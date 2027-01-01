@@ -199,3 +199,64 @@ def test_verify_says_when_a_bore_came_out_as_a_hexagon():
     rep, said, _r = bracket(6, out)
     assert all(g["ok"] for g in rep["regions"]) and not rep["ok"]                     # under 2 % of the boss: its volume passes
     assert rep["features"][0]["worst"] == pytest.approx(out, abs=0.005) and "'screw' did not keep its shape" in said[0]
+
+
+# ---- an opening is no room to grow in (#283)
+def _case(openings, **more):
+    """A 24 x 16 x 12 mm case open to the search, 1.5 mm skin."""
+    return {"name": "case", "material": "pa12", "process": "sls", "goal": {"safetyFactor": 1.5},
+            "designSpace": {"type": "box", "min": [-12, -8, 0], "max": [12, 8, 12]},
+            "skin": {"thickness": 1.5, "openings": openings},
+            "supports": [{"shape": {"type": "box", "min": [-13, -9, -1], "max": [13, 9, 0.3]}}],
+            "loadCases": [{"name": "press", "loads": [{"region": "skin", "force": [0, 0, -30]}]}],
+            "structure": "search", "resolution": {"pitch": 1.0}, **more}
+
+
+_PORT = {"type": "box", "min": [-5, -9, 4], "max": [5, -7, 8]}             # through the side, 0.5 mm short of the skin's inside
+
+
+def _cells(d):
+    from loadpath.domain import build_domain
+    from loadpath.spec import study_from_dict
+    st = study_from_dict(d)
+    dom = build_domain(st, 1.0)
+    at = dom.origin + (dom.mesh.elem_ijk + 0.5) * dom.pitch
+    return st, dom, at
+
+
+def test_the_search_may_not_grow_in_an_opening_as_deep_as_it_is_drawn():
+    st, dom, at = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}]))
+    across = (np.abs(at[:, 0]) < 5) & (np.abs(at[:, 2] - 6) < 2)
+    assert not (across & (at[:, 1] < -5)).any() and (across & (at[:, 1] > -5)).any()      # the port's 2 mm, and no more
+    room = next(k for k in st.keep_out if k.opening)
+    assert room.id == "skin-opening-0" and not room.bore and not room.cuts
+
+
+def test_what_the_study_draws_in_an_opening_stays_and_a_load_on_its_rim_has_material():
+    lip = {"id": "lip", "shape": {"type": "box", "min": [-5, -8, 4], "max": [5, -5, 5]}}
+    rim = {"type": "box", "min": [-7, -8.5, 2], "max": [7, -6, 10]}
+    st, dom, at = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}], preserve=[lip], loadCases=[
+        {"name": "plug", "loads": [{"shape": rim, "force": [0, 20, 0]}]}]))
+    inside = (np.abs(at[:, 0]) < 5) & (at[:, 1] < -5) & (np.abs(at[:, 2] - 6) < 2)
+    assert inside.any() and (at[inside, 2] < 5).all()                                      # the lip, and nothing on it
+    f = dom.loads[0].reshape(-1, 3)
+    assert f[:, 1].sum() == pytest.approx(20.0)
+    assert (np.abs(dom.mesh.node_xyz[np.abs(f[:, 1]) > 0][:, 0]) <= 7.5).all()
+
+
+def test_what_only_comes_off_the_skin_keeps_no_wall_from_standing_behind_it():
+    bead = {"type": "box", "min": [-5, -8, 4], "max": [5, 0, 8]}
+    _st, _dom, at = _cells(_case([{"shape": bead, "rim": True}]))
+    across = (np.abs(at[:, 0]) < 5) & (np.abs(at[:, 2] - 6) < 2)
+    assert not (across & (at[:, 1] < -7)).any() and (across & (at[:, 1] > -6)).sum() > 200
+
+
+def test_a_half_has_the_room_of_the_openings_on_its_side():
+    whole = {"type": "box", "min": [-12, -8, 0], "max": [12, 8, 12]}
+    roof = {"type": "box", "min": [-3, -3, 11], "max": [3, 3, 13]}
+    d = _case([{"shape": _PORT, "inward": "+y", "depth": 2.0}, {"shape": roof, "inward": "-z", "depth": 1.0}],
+              designSpace={"type": "box", "min": [-12, -8, 0], "max": [12, 8, 6]})
+    d["skin"]["of"] = whole
+    st, _dom, at = _cells(d)
+    assert [k.id for k in st.keep_out if k.opening] == ["skin-opening-0"]
+    assert not ((np.abs(at[:, 0]) < 5) & (at[:, 1] < -5) & (at[:, 2] > 4)).any()

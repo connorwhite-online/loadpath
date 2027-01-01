@@ -114,6 +114,9 @@ class Region:
     # preserve only: the shape as given, before the bodies cut it (verify
     # says what each drawn shape lost, and to which part)
     uncut: "Shape | None" = None
+    # keepOut only: the room of one of the skin's openings (_opening_rooms),
+    # not a region the study lists: no bore, and nothing drawn is cut by it
+    opening: bool = False
 
 
 @dataclass
@@ -1270,7 +1273,18 @@ def _skin(v, design, base_dir=None):
     skin thick across the cavity behind it (the touch microphone's first
     study had one, 0.4 mm thick, across its board bay). The skin is not
     kept inside an opening, swept `depth` mm `inward` when given."""
-    from .shapes import Shell, Union, shrink
+    return _skin_and_rooms(v, design, base_dir)[:2]
+
+
+def _skin_and_rooms(v, design, base_dir=None):
+    """(_skin's thickness, its shape, and per opening the room nothing may be grown in).
+
+    The room of an opening is the cut it makes, as deep as it is drawn: what comes through it (a plug, a cap, air, light)
+    meets material there wherever it came from. Only the skin was taken off, so a searched interior grew back across a USB-C
+    port and two of five vents just behind the wall (#283). One with no `depth` is no way through, only what comes off the skin
+    (the bead round a port), so its room ends where the skin does: behind it a wall may stand, as in skinribs. What the study
+    draws in an opening (a flap's rail, a lip, a mount) stays: a designer put it there."""
+    from .shapes import Boolean, Shell, Union, shrink
 
     if isinstance(v, (int, float)):
         v = {"thickness": v}
@@ -1307,12 +1321,16 @@ def _skin(v, design, base_dir=None):
         # the thinnest skin is the one the grid has to resolve
         t = min([float(t)] + [z[1] for z in zones])
     holes = skin_openings(v.get("openings") or [], ds, base_dir)
+    rooms = [h if o.get("depth") is not None else Boolean("intersect", [Shell(ds, inner), h])
+             for o, h in zip(v.get("openings") or [], holes)]
     if holes:
         inner = Union([inner] + holes)
     if part is not ds:
-        from .shapes import Boolean
-        return float(t), Boolean("intersect", [Shell(ds, inner), part])
-    return float(t), Shell(ds, inner)
+        lo, hi = part.bounds()
+        rooms = [r if np.all(np.asarray(h.bounds()[0]) < hi) and np.all(np.asarray(h.bounds()[1]) > lo) else None
+                 for r, h in zip(rooms, holes)]                    # (None: it opens into the other half)
+        return float(t), Boolean("intersect", [Shell(ds, inner), part]), rooms
+    return float(t), Shell(ds, inner), rooms
 
 
 def skin_openings(openings, exterior, base_dir=None) -> list:
@@ -2316,9 +2334,12 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             # a pressure vessel's cavity is closed on purpose
             r.bore = r.bore and r.id not in pressurized
     if d.get("skin") is not None and d.get("skin") != "solid":    # "solid": a part drawn whole (build)
-        t, shape = _skin(d["skin"], design_space, base_dir)
-        if "skin" in taken:
-            raise ValueError("region id 'skin' is taken; it names the design space's skin")
+        t, shape, rooms = _skin_and_rooms(d["skin"], design_space, base_dir)
+        names = [f"skin-opening-{i}" for i in range(len(rooms))]
+        for rid in ["skin", *names]:
+            if rid in taken:
+                raise ValueError(f"region id {rid!r} is taken; it names the design space's skin" + " or an opening in it" * (rid != "skin"))
+        keep_out += [Region(n, r, bore=False, cuts=False, opening=True) for n, r in zip(names, rooms) if r is not None]
         preserve.append(Region("skin", shape))
         shells.append(("skin", t))
     from .durability import durability_from_spec
