@@ -111,6 +111,15 @@ def test_what_the_study_draws_in_its_opening_may_stand_there_and_nothing_else():
         assert r[0]["ok"] is ok
 
 
+def test_a_vent_that_runs_over_an_edge_passes_where_it_ends_as_drawn():
+    """In by the floor and 3 mm up the side wall: what lies behind its mouth past the floor is the cavity, not a lost wall."""
+    vent = box((2, -1, -2), (14, 1, 1.6)) + box((10.4, -1, -2), (14, 1, 3))
+    right = CASE - vent
+    assert opened(right, drawn=vent, depth=1.7)["ok"]
+    blocked = opened(right + box((4, -0.3, 0), (6, 0.3, 1.5)), drawn=vent, depth=1.7)
+    assert not blocked["ok"] and blocked["into"] > 0.25
+
+
 def test_each_slot_of_a_row_is_read():
     row = [slot(8, 1.6).translate((0, y, 0)) for y in (-6, -2, 2, 6)]
     cut = lambda q: CASE - m3d.Manifold.batch_boolean(q, m3d.OpType.Add)              # noqa: E731

@@ -1334,7 +1334,6 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
     grids were most of its time."""
     import json
 
-    from .shapes import sweep
     kept = exterior.__dict__.setdefault("_skin_openings", {}) if hasattr(exterior, "__dict__") else {}
     try:
         key = (json.dumps(openings, sort_keys=True), str(base_dir), tuple(_file_times(openings, base_dir)))
@@ -1349,12 +1348,18 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
         sh = shape_from_spec(o["shape"], base_dir)
         if o.get("depth") is not None:
             d = _leg_direction(o.get("inward", "+z"), f"skin.openings[{j}].inward")
-            ap = drawn_aperture(exterior, sh, d, float(o["depth"]))
-            sh = ap if ap is not None else _beside_kept(exterior, sh, sweep(sh, d, float(o["depth"])), d, float(o["depth"]))
+            sh = opening_cut(exterior, sh, d, float(o["depth"]))[0]
         holes.append(sh)
     if key is not None:
         kept[key] = list(holes)
     return holes
+
+
+def opening_cut(exterior, opening, inward, depth: float):
+    """(the cut one opening makes through the skin, whether the exterior drew the port itself): see skin_openings."""
+    from .shapes import sweep
+    ap = drawn_aperture(exterior, opening, inward, depth)
+    return (ap, True) if ap is not None else (_beside_kept(exterior, opening, sweep(opening, inward, depth), inward, depth), False)
 
 
 def _beside_kept(exterior, opening, cut, inward, depth: float):

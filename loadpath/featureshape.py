@@ -41,7 +41,8 @@ used to set the limit: the six openings of Near-DAP read under 0.001 mm; the Pi 
 brief draws a box round what its maker made otherwise (corners rounded, 0.20 to 0.32 mm out; a sill 0.25 mm higher; slots that run
 on over the roof's edge), which is the brief's error. Its vents and sockets that turn a corner are where that rule above comes from.
 
-What it does not see: a hole of another shape behind an edge that is right, material past the opening's own depth, and, where no
+What it does not see: a vent over an edge that ends too far along the second wall (enclosure.exterior_check reads the outside there);
+a hole of another shape behind an edge that is right, material past the opening's own depth, and, where no
 exterior is given, a torn mouth.
 """
 from __future__ import annotations
@@ -207,9 +208,10 @@ def read(parts: dict, hole, solid, inward, accuracy: float | None, seen=True, dr
         meant = w.intersection(ring) if not w.is_empty else none
         if D is not None:
             own_shape = _cut(D, z)
-            behind = mouth.difference(own_shape)
-            if not own_shape.is_empty and _deepest(_many(_polys(behind)), own_shape)[0] > reach:
-                meant = meant.difference(behind)
+            on = h if own_shape.is_empty else own_shape         # past the opening's own end, what of it goes on through the skin
+            behind = mouth.difference(on)
+            if _deepest(_many(_polys(behind)), on)[0] > reach:
+                meant = meant.difference(behind.buffer(lim, quad_segs=4))     # a mouth whose ends bulge a little leaves no line of wall
             mouth = _many([mouth, own_shape])
         if begins is None and (not meant.is_empty or not made.is_empty):
             begins = z
@@ -300,7 +302,7 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
     import manifold3d as m3d
     from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
     from .sharp import exact_manifold
-    from .spec import _leg_direction, drawn_aperture
+    from .spec import _leg_direction, opening_cut
     E = _exterior(exterior)
     cuts, rows = [], []
     for o in given:
@@ -312,8 +314,8 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
             if b.volume() <= 0:
                 continue
             m = MeshShape(trimesh_from_manifold(b))
-            ap = drawn_aperture(E, m, d, depth) if E is not None else None
-            own.append((b, exact_manifold(ap if ap is not None else sweep(m, d, depth)), ap is not None))
+            c, drawn = opening_cut(E, m, d, depth) if E is not None else (sweep(m, d, depth), False)
+            own.append((b, exact_manifold(c), drawn))
         cuts.append((o, d, own))
     every = m3d.Manifold.batch_boolean([c for _o, _d, own in cuts for _b, c, _w in own], m3d.OpType.Add) if cuts else None
     skin = manifold_from_trimesh(E.mesh) - every if E is not None and every is not None else None
