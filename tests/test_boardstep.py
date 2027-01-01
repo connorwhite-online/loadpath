@@ -142,5 +142,33 @@ def test_lights_screens_slides_and_card_slots_of_a_step_board(tmp_path):
     assert np.allclose(np.ptp(ms["screen"].outline, 0), [28, 26], atol=0.02) and np.allclose(ms["screen"].centre, [42, 25, 4.0], atol=0.02)
 
 
+def test_what_a_kicad_board_has_to_press_and_to_see(tmp_path):
+    """Each thing by its footprint's name: where it stands, how high, and whether it works off the board's face or along it. y points down in the file."""
+    def fp(name, ref, at, box, value="", back=False, pads="", extra=""):
+        side = "B" if back else "F"
+        return (f'(footprint "{name}" (layer "{side}.Cu") (at {at}) (property "Reference" "{ref}") (property "Value" "{value}") {extra} '
+                f'(fp_rect (start {box[0]} {box[1]}) (end {box[2]} {box[3]}) (layer "{side}.Fab")) {pads})')
+    slot = " ".join(f'(pad "{i + 1}" smd rect (at {i - 3.5:g} -6) (size 0.6 1.2) (layers "F.Cu"))' for i in range(8)) + ' (pad "S" smd rect (at -6 5) (size 1 1) (layers "F.Cu"))'
+    rows = [fp("LED_SMD:LED_0603_1608Metric", "D1", "-10 0", (-0.8, -0.4, 0.8, 0.4), "RED"), fp("x:SK6812MINI", "D2", "-10 5", (-1.75, -1.75, 1.75, 1.75), back=True),
+            fp("Diode_SMD:D_SOD-123", "D3", "-5 0", (-1.4, -0.9, 1.4, 0.9)), fp("Package_TO_SOT_SMD:SOT-23-6", "U1", "-5 5", (-0.8, -1.5, 0.8, 1.5), "LED_Driver"),
+            fp("Button_Switch_SMD:SW_SPST_PTS810", "SW1", "0 0", (-2, -1.6, 2, 1.6)), fp("x:MSK-12C02", "SW2", "0 9.5", (-3.3, -1.4, 3.3, 1.4)),
+            fp("Button_Switch_SMD:SW_DIP_SPSTx02", "SW3", "6 0", (-2, -2, 2, 2)), fp("x:DM3AT-SF", "U2", "-14.5 -2", (-7, -7.5, 7, 7.5), pads=slot, extra='(property "Height" "1.8")'),
+            fp("x:DM3AT-SF", "J9", "27 2 90", (-7, -7.5, 7, 7.5), pads=slot), fp("Display:TFT_1.3in", "DS1", "12 -2", (-3, -3, 3, 3)), fp("Display:TFT_1.3in", "DS2", "10 0", (-6, -5, 6, 5))]
+    (tmp_path / "b.kicad_pcb").write_text('(kicad_pcb (general (thickness 1.6)) (gr_rect (start -20 -10) (end 35 10) (layer "Edge.Cuts"))\n' + "\n".join(rows) + ")")
+    from loadpath.kicad import read_board
+    b = read_board(tmp_path / "b.kicad_pcb")
+    ms = {m.id: m for m in boardstep.kicad_mouths(b)}
+    assert {k: (m.face, m.source.value) for k, m in ms.items()} == {
+        "D1": ("+z", "light"), "D2": ("-z", "light"), "SW1": ("+z", "switch"), "SW2": ("-y", "slide"), "U2": ("-x", "microsd"), "J9": ("+x", "microsd"), "DS2": ("+z", "screen")}
+    parts = {p["ref"]: p for p in b["parts"]}
+    for r, m in ms.items():
+        k, far = "xyz".index(m.face[1]), m.face[0] == "+"
+        lo, hi = (np.array([*f(parts[r]["plan"], axis=0), z]) for f, z in zip((np.min, np.max), parts[r]["z"]))
+        assert np.allclose(np.delete(m.centre, k), np.delete((lo + hi) / 2, k), atol=1e-3) and m.centre[k] == pytest.approx((hi if far else lo)[k])          # the part's own front, in the board's frame
+        assert np.allclose(np.ptp(m.outline, axis=0), np.delete(hi - lo, k), atol=1e-3)
+        assert ("taken to stand" in m.source.ref) == (parts[r]["heightFrom"] == "assumed")
+    assert ms["U2"].connector == "microsd" and ms["U2"].use == "reach" and ms["SW1"].use == "press" and ms["D1"].use == "look"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

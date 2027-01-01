@@ -1,6 +1,7 @@
 """An assembled board's STEP file as one part: its body with everything on it, and the ports, buttons, lights and screens its maker named.
 
-    find(line)        # a Part for a line whose file is a STEP, else None
+    find(line)               # a Part for a line whose file is a STEP, else None
+    kicad_mouths(board)      # the switches, lights, screens and card slots of a board as kicad.read_board gives it
 
 A maker's export of a board is a thousand small solids in one file, some of them not closed, chips drawn a solder joint above the copper, and
 no word on which of them a person has to reach. What a housing needs from it is one closed body and the mouth of each port:
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from dataclasses import replace
 from functools import lru_cache
 
@@ -31,7 +33,7 @@ import numpy as np
 
 from .partrecord import Figure, Mate, Mouth, Part
 
-__all__ = ["find", "read_board_step", "NAMES"]
+__all__ = ["find", "read_board_step", "kicad_mouths", "NAMES"]
 
 SOLDER = 0.5        # mm
 SPECK = 2.0         # mm^3
@@ -246,6 +248,65 @@ def _mouths(ports, lo, hi, n, file):
                          connector=kind if use == "plug" else None, use=use,
                          source=Figure(kind, "cad" if kind == "screen" else "code", f"its name in {file}: {nm}")))
     return out
+
+
+def kicad_mouths(board, file=None) -> list:
+    """The mouths of what a person presses or sees on a KiCad board, from `kicad.read_board`'s own parts, in its frame: switches, lights, screens, eyes, and
+    card slots it has no type for. What each is comes from its footprint's library and name, else its value. Each has its 3D model's section just behind its
+    front where the board has the model, else its drawn outline; how high it stands is as sure as the part's `heightFrom`. The sockets are kicad.py's own."""
+    import trimesh
+    from shapely.geometry import MultiPoint, Polygon
+
+    from .kicad import part_manifold
+    from .portopenings import mouth_from
+    file, out = file or os.path.basename(board["file"]), []
+    edge = np.asarray(board["outline"], float)
+    for p in board["parts"]:
+        if (p.get("connector") or {}).get("type") or p["family"] in ("ic", "mlcc", "resistor", "inductor", "electrolytic", "crystal", "module"):
+            continue
+        lib, _, name = p["footprint"].rpartition(":")
+        said = next((w for w in (name, p["value"]) if _kind(w)), None)
+        kind, use = _kind(said) if said else (None, None)
+        if kind is None and re.match(r"Button_Switch_|LED_|Display", lib) and not INSIDE.search(name):
+            said, kind, use = p["footprint"], *(("switch", "press") if lib.startswith("B") else ("light", "look") if lib.startswith("L") else ("screen", "look"))
+        plan = np.asarray(p["plan"], float)
+        size = np.ptp(plan, axis=0)
+        if kind is None or use == "plug" and kind != "microsd" or kind == "screen" and size.min() < SCREEN or p["family"] == "connector" and kind != "microsd":
+            continue
+        up, lo, hi = p["side"] == "top", plan.min(0), plan.max(0)
+        gaps = [(lo[k] - edge[:, k].min(), k, 0) for k in (0, 1)] + [(edge[:, k].max() - hi[k], k, 1) for k in (0, 1)]
+        gap, k, far = min(gaps)
+        way = p.get("connector") or {}
+        if use == "plug" and way.get("how") in ("contacts", "board edge", "brief") and way["out"][1] != "z":                  # a slot opens by its contacts, not to the nearest edge
+            gap, k, far = next(g for g in gaps if g[1:] == ("xyz".index(way["out"][1]), int(way["out"][0] == "+")))
+        if gap <= EDGE and (use == "plug" or SIDEWAYS.search(name) or gap < -0.2 and use == "press"):
+            face = ("+" if far else "-") + "xy"[k]
+        elif use == "plug":
+            continue                                             # a card slot in the middle of the board is worked with the case open
+        else:
+            face = "+z" if up else "-z"
+        source = Figure(kind, "cad" if kind == "screen" else "code", f"its name in {file}: {said}" + ("" if p["heightFrom"] != "assumed" else f"; it is taken to stand {p['height']:g} mm high"))
+        m = None
+        if p.get("_body") is not None:
+            r = part_manifold(p, leads=False).to_mesh()
+            try:
+                m = mouth_from(trimesh.Trimesh(np.asarray(r.vert_properties)[:, :3], np.asarray(r.tri_verts), process=False), face, p["ref"], use=use)
+            except ValueError:                                   # nothing of it just behind its front
+                pass
+        if m is None:
+            if face[1] == "z":
+                q = np.asarray((Polygon(plan).buffer(0) if len(plan) > 2 else MultiPoint(plan)).convex_hull.exterior.coords)[:-1]
+                mid = (q.min(0) + q.max(0)) / 2
+                c, q = [*mid, p["z"][1] if up else p["z"][0]], q - mid
+            else:
+                a, z = size[1 - k] / 2, (p["z"][1] - p["z"][0]) / 2
+                c = [0.0, 0.0, sum(p["z"]) / 2]
+                c[k], c[1 - k] = (hi if far else lo)[k], (lo[1 - k] + hi[1 - k]) / 2
+                q = np.array([[-a, -z], [a, -z], [a, z], [-a, z]])
+            m = Mouth(p["ref"], face, np.round(c, 4).tolist(), np.round(q, 4).tolist())
+        out.append(replace(m, connector="microsd" if kind == "microsd" else None, use="reach" if kind == "microsd" else use, source=source))
+    many = Counter(m.id for m in out)
+    return [m if many[m.id] == 1 else replace(m, id=f"{m.id}-{i + 1}") for i, m in enumerate(out)]
 
 
 def find(line, base_dir=None) -> Part | None:
