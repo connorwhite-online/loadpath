@@ -330,6 +330,29 @@ def test_a_height_it_cannot_know_is_asked_for():
     assert not b["heightsWanted"] and p["height"] == 20.2 and np.allclose(np.ptp(p["plan"], axis=0), [22, 20]) and np.allclose(np.mean(p["plan"], axis=0), [5, -2])
 
 
+def _smd(num, x, y, w=0.6, h=1.2):
+    return f'(pad "{num}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu"))'
+
+
+def test_which_way_a_connector_opens_by_its_contacts():
+    # contacts along the back (KiCad's -y, the board's +y), hold-downs toward the mouth
+    row = " ".join(_smd(k + 1, 0.5 * k - 1, -2, 0.3) for k in range(5))
+    hold = _smd("MP", -2.5, 1) + _smd("MP", 2.5, 1)
+    out = lambda *f: {p["ref"]: p.get("connector", {}) for p in _mini(*f)["parts"]}
+    c = out(_fp("x:HRS_FH34SRJ-5S", "J1", at="0 0", pads=row + hold, box=(-3, -2, 3, 2)),
+            # 1 mm inside the +y edge with its mouth inward: a battery's socket, not one that opens through the wall
+            _fp("x:BATT", "J2", at="-10 -7", pads=row + hold, box=(-3, -2, 3, 2)),
+            # JST's letters say a top entry, hold-downs or not
+            _fp("x:JST_BM05B-GHS-TBT", "J3", at="8 0", pads=row + hold, box=(-3, -2, 3, 2)),
+            # a screw terminal's row is near its middle: the edge it sits at decides
+            _fp("TerminalBlock:TerminalBlock_2P", "J4", at="10 -6", pads=_smd(1, -1, 0.4) + _smd(2, 1, 0.4), box=(-3, -3.8, 3, 3.8)))
+    assert (c["J1"]["out"], c["J1"]["how"]) == ("-y", "contacts") and abs(c["J1"]["mouth"][1] + 2) < 1e-6
+    assert (c["J2"]["out"], c["J2"]["how"]) == ("-y", "contacts")
+    assert c["J3"]["out"] == "+z" and (c["J4"]["out"], c["J4"]["how"]) == ("+y", "board edge")
+    b = _mini(_fp("x:ODD", "J9", pads=_smd(1, 0, 1), box=(-2, -2, 2, 2)))
+    assert any("give connectors.J9.out" in w for w in b["warnings"])
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

@@ -827,7 +827,7 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
         _facing(p, outer, t, edge_reach, conn_over.get(p["ref"]) or {})
         if p["connector"].get("how") == "guessed":
             warnings.append(f"{p['ref']} ({p['footprint']}): not at a board edge; facing {p['connector']['out']} "
-                            "guessed from its contacts and body (give connectors.{ref}.out)")
+                            f"guessed from its contacts and body (give connectors.{p['ref']}.out)")
         elif p["connector"].get("out") is None:
             warnings.append(f"{p['ref']}: which way it faces is unknown (give connectors.{p['ref']}.out)")
     # a screw needs its head's seat and its sleeve's ring clear of parts
@@ -1183,8 +1183,50 @@ def _axis_str(v):
     return np.round(v, 4).tolist()
 
 
+# mate from above wherever they sit, though their names do not say Vertical: coaxial antenna sockets, headers that do not say they lie down, and JST's
+# top entry (its part numbers start B or BM for a top entry, S or SM for a side entry: B2B-PH-K and S2B-PH-K, BM04B-SRSS-TB and SM04B-SRSS-TB)
+_FROM_ABOVE = (r"(?i)Vertical|TopEntry|Top_Entry|U[._]FL|IPEX|I-PEX|MHF\d?|W\.FL|(PinHeader|PinSocket)_(?!.*Horizontal)"
+               r"|(?<![A-Z0-9])BM?\d{1,2}B-[A-Z]{2}")
+
+
+def _contact_row(p):
+    """The way a side-entry connector opens by its solder pads, as a unit vector in plan, or None. A lead's or a flat cable's side-entry socket has its contacts
+    in one row along its back; its hold-down pads and its body lie toward the mouth. So the mouth is square to the row, on the side the hold-downs are,
+    else the side most of the body is, when the row sits well off the body's middle (by 0.4 of its half depth or more: a JST PH side entry 0.6, its top
+    entry and a screw terminal 0.25 or less, where the row says nothing). Checked on the side-entry sockets of evals/boards.py (Hirose FH34SRJ, a 0.5 mm
+    slider, JST PH, Molex 53261, a microSD, USB-C, micro-B)."""
+    a = math.radians(p["angle"])
+    R = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])          # the board's axes to the footprint's own
+    sig = np.array([R @ np.asarray(q["at"], float) for q in p["pads"] if re.match(r"^[A-Z]?\d+$", q["num"])]).reshape(-1, 2)
+    if len(sig) < 2:
+        return None
+    best = None
+    for k in (0, 1):
+        v = np.round(sig[:, k] / 0.15).astype(int)
+        for w in np.unique(v):
+            row = sig[np.abs(v - w) <= 1]
+            if len(np.unique(np.round(row[:, 1 - k], 2))) >= 2 and (best is None or len(row) > len(best[1])):
+                best = (k, row)
+    if best is None or len(best[1]) < 0.6 * len(sig):
+        return None
+    k, row = best
+    at = float(np.median(row[:, k]))
+    others = np.array([R @ np.asarray(q["at"], float) for q in p["pads"]])
+    others = others[np.abs(others[:, k] - at) > 0.3][:, k]
+    body = (np.asarray(p["plan"], float) @ R.T)[:, k]
+    lean = float(0.5 * (body.min() + body.max()) - at)
+    toward = float(np.mean(others) - at) if len(others) else 0.0
+    if abs(toward) <= 0.3:
+        toward = lean if abs(lean) > max(0.3, 0.2 * np.ptp(body)) else 0.0
+    if not toward:
+        return None
+    return R.T @ (np.eye(2)[k] * np.sign(toward))
+
+
 def _facing(p, outer, t, reach, over):
-    """Which way a connector faces, and where its mouth is."""
+    """Which way a connector faces, and where its mouth is. Its name, when it says it mates from above; the edge it stands out over; else its row of contacts
+    (`_contact_row`), also when an edge is near: a battery's socket 2 mm inside the edge opens to the battery, not out of the product. An edge within `reach`
+    decides only where the contacts say nothing, and what is left is a guess and says so."""
     plan = np.asarray(p["plan"], float)
     z0, z1 = p["z"]
     c = p.setdefault("connector", {})
@@ -1195,9 +1237,12 @@ def _facing(p, outer, t, reach, over):
     else:
         d, j = _seg_dist(plan, outer)
         outside = ~_inside(plan, outer)
-        if re.search(r"Vertical", p["footprint"]):
+        row = _contact_row(p)
+        if re.search(_FROM_ABOVE, p["footprint"].split(":")[-1]):
             # mates from above, wherever it sits
             out, how = np.array([0.0, 0.0, 1.0 if p["side"] == "top" else -1.0]), "vertical: off its face"
+        elif row is not None and not outside.any():
+            out, how = np.array([*_snap(row), 0.0]), "contacts"
         elif outside.any() or d.min() <= reach:
             # the edge it overhangs or sits at: the outward normal there
             k = int(np.argmax(np.where(outside, 1e9, 0) - d))
@@ -1209,7 +1254,7 @@ def _facing(p, outer, t, reach, over):
         else:
             sig = [q["at"] for q in p["pads"] if re.match(r"^\d+$", q["num"])]
             if sig:
-                v = plan.mean(axis=0) - np.mean(sig, axis=0)
+                v = 0.5 * (plan.min(axis=0) + plan.max(axis=0)) - np.mean(sig, axis=0)
                 if np.linalg.norm(v) > 0.2:
                     out, how = np.array([*_snap(v, 45.0), 0.0]), "guessed"
     if out is None:
