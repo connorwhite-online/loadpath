@@ -270,3 +270,31 @@ def test_an_eyes_hole_is_told_by_its_middle_not_its_size():
     b.mouths[1:] = named((-7, 5), kind="eye")
     r = po.match([b], form)
     assert [m["mouth"] for m in r["matched"]] == ["usb"] and len(r["idle"]) == 1
+
+
+def disc(d):
+    return np.array(Point(0, 0).buffer(d / 2).exterior.coords)[:-1].tolist()
+
+
+def grille(x, y, across, pitch=3.0, d=2.0):
+    """Cutters for a round field of holes through the top."""
+    n = int(across / pitch) + 1
+    at = [(i * pitch, j * pitch) for i in range(-n, n + 1) for j in range(-n, n + 1) if np.hypot(i, j) * pitch <= (across - d) / 2]
+    return [prism(Point(x + u, y + v).buffer(d / 2), 12, 20) for u, v in at]
+
+
+def test_a_fan_blows_through_its_grille_and_a_speaker_keeps_its_own():
+    fan = Part("fan", "fan", "fan", solid=trimesh.creation.box((30, 30, 10)).apply_translation((0, 0, 5)), mouths=[Mouth("air", "+z", [0, 0, 10], disc(28), use="air")])
+    cone = Part("speaker", "speaker", "speaker", solid=trimesh.creation.cylinder(radius=7, height=4).apply_translation((0, 0, 2)), mouths=[Mouth("cone", "+z", [0, 0, 4], disc(14), use="sound")])
+    form = SHELL
+    for c in grille(-14, 0, 29) + grille(18, 0, 14, 2.4, 1.6):
+        form = form - c
+    r = po.match([fan, cone], form)
+    assert {m["part"]: round(m["opening"].centre[0]) for m in r["matched"]} == {"fan": -14, "speaker": 18} and not r["idle"] and not r["proposed"]
+    small = SHELL                                                                      # a few air holes are not where a fan that size blows
+    for c in grille(18, 0, 14, 2.4, 1.6):
+        small = small - c
+    r = po.match([fan], small)
+    assert not r["matched"] and [o.kind for o in r["idle"]] == ["grille"]
+    plug = Part("usb", "usb", "connector", mouths=[Mouth("usb", "+z", [0, 0, 0], po.outline("usb-c")[0], "usb-c")])
+    assert not po.match([plug], small)["matched"]

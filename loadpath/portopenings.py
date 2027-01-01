@@ -670,7 +670,8 @@ STANDS, DEEP = 12.0, 6.0  # mm, for every other use; mm a mouth may lie behind t
 HIDDEN = 0.12           # share of its width a socket with no entry in the table may lose each side behind the wall: only its bore has to show
 LAMP = 3.0              # mm a side: a hole for a board's light, which its light pipe or lens goes in, is no wider than that round it
 SHINES = 15.0           # mm a light may lie behind the face it is seen through
-WEIGHT = {"plug": 1.0, "reach": 0.9, "press": 0.8, "look": 0.8, "sound": 0.6}
+WEIGHT = {"plug": 1.0, "reach": 0.9, "press": 0.8, "look": 0.8, "sound": 0.6, "air": 0.6}
+BLOWS = ("sound", "air")  # what comes out through many holes as well as through one
 
 
 def mouth_from(solid, face, id="mouth", *, at=None, use="plug", connector=None, deep=0.3):
@@ -756,7 +757,7 @@ def _fit(mouth, q, o):
     q, h = np.asarray(q, float), np.asarray(o.outline, float)
     size, hole = np.ptp(q, axis=0), np.ptp(h, axis=0)
     gap = (hole - size) / 2
-    if o.kind not in SHOWS or gap.max() > (LAMP if _lamp(mouth) else LOOSE) or o.kind == "grille" and mouth.use != "sound" or (gap < _least(mouth, size) - 1e-9).any():
+    if o.kind not in SHOWS or gap.max() > (LAMP if _lamp(mouth) else LOOSE) or o.kind == "grille" and mouth.use not in BLOWS or (gap < _least(mouth, size) - 1e-9).any():
         return None
     shape = _unlike(q.round(4).tobytes(), h.round(4).tobytes())
     cost = 1.5 * shape + 0.25 * abs(gap[0] - gap[1]) + max(gap.max() - FREE.get(mouth.use, CLOSE), 0.0) / 3
@@ -807,7 +808,7 @@ def _rows(mouths, holes):
     for o in holes:
         if o.group:
             by.setdefault(o.group, []).append(o)
-    mouths = [m for m in mouths if m.use != "sound"]
+    mouths = [m for m in mouths if m.use not in BLOWS]
     for run in (c for h in by.values() for c in _clusters(h)):
         need = max(3, (len(run) + 1) // 2)
         if len(run) < 3 or len(mouths) < need:
@@ -1063,7 +1064,7 @@ def _alike(mouths, holes):
     for run in (c for h in by.values() for c in _clusters(h)):
         one, n = replace(run[0], kind="opening"), 0
         for m in mouths if len(run) > 2 else ():
-            fits = [f for face, _, q in (_turned(m, R) for R in _turns()) if face == one.face and m.use != "sound" and (f := _fit(m, q, one))]
+            fits = [f for face, _, q in (_turned(m, R) for R in _turns()) if face == one.face and m.use not in BLOWS and (f := _fit(m, q, one))]
             n += any(not _weak(*f) for f in fits)
         if n >= len(run):
             out.append((run, n))
