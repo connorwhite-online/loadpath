@@ -538,7 +538,9 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     an accepted step against interior rays. Both corrections can sample
     quarter cells and subdivide them once. If all candidates fail,
     subcellRefit tries the same knots with quarter stations on each
-    axis. subcellMax covers this expanded grid. The usual fit statistics
+    axis. On this refit, projectedFraction marks a further step that
+    reduced jerk and lowered RMS, p99 and peak on both grids.
+    subcellMax covers the expanded grid. The usual fit statistics
     still describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
@@ -615,7 +617,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
                 break
             trial = place(candidate)
             if improve is not None or accepted or stats.get("subcellRefit"):
-                grade = polished_grade(trial, blend=improve is not None)
+                grade = polished_grade(trial, blend="leastSquaresFraction" in stats)
             else:
                 grade = turned.grade(trial, "A")
             if grade is None or not grade["pass"]:

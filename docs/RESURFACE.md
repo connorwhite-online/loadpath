@@ -448,6 +448,52 @@ pairs each on one logical CPU, median paired changes were −2.7% and
 as above). Neither run resolved a speed change. A rejected edge band
 can cost one extra solve.
 
+#### Polishing a quarter-cell refit
+
+A passing refit still has room to reduce typical error. The band solver
+balances jerk against squared excesses, so freezing every excess at its
+current value can block any smoother solution. After grading the refit,
+project the same net on the expanded grid. On each training grid, keep
+rays at or below p99 within that p99. Allow only rays already above it
+to trade error up to that grid's peak. Use the tighter bound at shared
+stations. This step takes no new samples.
+
+Start with the equal-cost projection below. If its direction cannot
+reduce jerk, search successive powers of two for the first jerk weight
+giving a smoother target, with the same bounds and solve budget as
+turn repair. Stop at minimum jerk along the segment and back off on
+failure. Require lower integrated squared third derivatives and lower
+RMS, p99 and peak on **both** grids. Repeat the 12–36 and 143 station
+walks in both directions and the whole-face A+ checks. On success
+`fit.projectedFraction` records the step. Otherwise retain the graded
+refit.
+
+Against `8262fa4f`, only the joined windshield changed. It took the
+full step on the same 13 × 21 net. The two training peaks decreased
+by less than 0.00000001 mm. Shifting each withheld midpoint group by
+1 mm separately failed validation without changing the fitted surface.
+
+| Reopened windshield | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered rays | 0.2217 → 0.2178 | 0.4672 → 0.4667 | 0.5603 → 0.5607 | 9 → 9 |
+| 50,000 benchmark rays | 0.2214 → 0.2175 | 0.4618 → 0.4616 | 0.5685 → 0.5690 | 31 → 30 |
+| 768 × 768 cell centres | 0.2212 → 0.2173 | 0.4611 → 0.4607 | 0.5924 → 0.5929 | 401 → 412 |
+| 200,000 random rays (PCG64 seed 23301, third window) | 0.2207 → 0.2168 | 0.4617 → 0.4613 | 0.5881 → 0.5886 | 152 → 153 |
+
+On the 768² grid, one ray came inside tolerance and 12 moved outside.
+Across the same five inspections the worst bump grew from 0.410° to
+0.434°. All four faces stayed A+ and all 270,336 walks passed. With
+48 lights, RMS stripe variation fell from 5.459 to 5.443 µrad/mm² and
+the boundary peak from 37.143 to 37.004 µrad/mm². Integrated squared
+third derivatives fell 0.60%.
+
+The extra solves and checks cost time. With shared compiled kernels,
+median windshield fit time rose from 363 to 606 ms and the five-window
+batch from 1.093 to 1.336 s. With separate packages and other local
+checks running, the batch took 1.199 → 1.495 s. In 20 alternating warm
+pairs each on one logical CPU, median paired batch increases were 21.8%
+and 28.3% (95% intervals 10.0–33.4% and 18.9–45.4%, resampling as above).
+
 ### Constraining the polish on individual rays
 
 ```sh

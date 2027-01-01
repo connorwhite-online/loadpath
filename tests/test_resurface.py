@@ -3553,6 +3553,61 @@ def test_panel_quarter_edges_expose_cancelling_curvatures():
         np.testing.assert_allclose(panelfit._quarter_reserve(scan, edges=True), np.sqrt(2/6))
 
 
+def test_panel_refit_limits_protect_both_tails_at_shared_stations():
+    from loadpath import panelfit
+
+    error = np.ones((31, 31))
+    error[::3, ::3] = 2
+    error[2::3, 2::3] = -3
+    error[0, 0], error[1, 1], error[1, 2] = -4, 8, 5
+    # Original p99 and peak are 2 and 4. Expanded p99 and peak are 3 and 8.
+    bound = panelfit._refit_limits(error).reshape(error.shape)
+    assert bound[0, 3] == 2 and bound[0, 0] == 4
+    assert bound[1, 0] == bound[2, 2] == 3 and bound[1, 2] == 8
+
+    # The expanded grid can also impose the tighter limit at a shared ray.
+    error[::3, ::3] = 1
+    error[:6:3, :6:3] = 6
+    bound = panelfit._refit_limits(error).reshape(error.shape)
+    assert bound[0, 6] == 3 and bound[0, 0] == 6
+
+
+def test_panel_refit_polish_lowers_jerk_and_both_grids_without_resampling():
+    from unittest.mock import Mock
+    from OCP.BRep import BRep_Tool
+    from loadpath import panelfit, surfacing as sf
+
+    x, y = np.linspace(-50, 50, 21), np.linspace(-35, 35, 21)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        return .005*(u*u + v*v) + .08*np.cos(3*np.pi*(u/50)) + .015*np.sin(4*np.pi*(v/35))
+
+    trials = panelfit._refair(x, y, scan(x, y), .1, ([0], [0]), polish=True, sample=scan)
+    original, fit, improve = next(row for row in trials if row[1].get("subcellRefit"))
+    sample = Mock(side_effect=AssertionError("quarter stations already sampled"))
+    projected, stats = improve(sample=sample, refine=True)
+    assert 0 < stats["projectedFraction"] <= 1 and "projectedFraction" not in fit
+    assert stats["poles"] == fit["poles"] and stats["subcellRefit"]
+    assert improve(select=lambda face, report: None) is None
+
+    def measure(face, report):
+        surface = sf.Surface.from_geom(BRep_Tool.Surface_s(face))
+        net = surface.poles[:, :, 2].ravel()
+        h = net - net.mean()
+        jerk = h @ (surface.energy("jerk", 100., 70.) @ h)
+        a, b = (np.sort(np.r_[t, panelfit._subcell_axis(t)]) for t in (x, y))
+        error = abs(surface((a + 50)/100, (b + 35)/70)[:, :, 2] - scan(a, b))
+        metrics = [jerk]
+        for grid in (error[::3, ::3], error):
+            metrics.extend([np.sqrt(np.mean(grid**2)), np.percentile(grid, 99), grid.max()])
+        np.testing.assert_allclose(metrics[1:4], [report[k] for k in ("rms", "p99", "max")])
+        np.testing.assert_allclose(error.max(), report["subcellMax"])
+        return np.array(metrics)
+
+    assert np.all(measure(projected, stats) < measure(original, fit))
+
+
 def test_panel_refit_keeps_the_interior_and_coarse_bands_after_an_edge_trial():
     from loadpath import panelfit
 

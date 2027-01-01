@@ -7,6 +7,8 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
+the quarter-cell projection against both training grids on a rippled
+crown and the joined windshield. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
 exact cancellations. Checked factored damping and selective ray sums
@@ -773,12 +775,39 @@ def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
         yield extend(bounds, (rows, fine_rows), (cols, fine_cols), fine)[0]
 
 
+def _clear_refit(evaluator):
+    """Check both directions. Short walks can expose a reversal missed by denser combs."""
+    from . import highlight
+    from .panel import _GRADE_GRIDS
+
+    low, high = _GRADE_GRIDS
+    walks = (np.linspace(0., 1., n) for n in range(low, high + 1))
+    return all(highlight._regular_span_combs(evaluator, (t, t), reverse=True) for t in walks)
+
+
+def _refit_limits(error):
+    """Keep each grid's inliers within p99 and its tail within the peak.
+
+    A band fit already trades jerk against the squared excesses. Freezing
+    each excess individually can leave no direction that reduces jerk.
+    Only the existing tail may redistribute its errors.
+    """
+    def bounds(r):
+        p99 = np.percentile(r, 99)
+        return np.where(r <= p99, p99, r.max())
+
+    miss = abs(error)
+    limit = bounds(miss)
+    limit[::3, ::3] = np.minimum(limit[::3, ::3], bounds(miss[::3, ::3]))
+    return limit.ravel()
+
+
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
-                  sample=None, refine=False, select=lambda face, fit: (face, fit)):
+                  sample=None, refine=False, select=lambda face, fit: (face, fit), refit_axes=None):
     """Seek a smoother net inside the error envelope of a graded blend.
 
     As in _fair, give jerk and residual equal cost at the starting net.
-    Protect the tail individually: a ray already beyond p99 must not
+    Protect a blend's tail individually: a ray already beyond p99 must not
     get worse, and every other ray must stay within p99. Scale each
     constraint to unit width to reuse the scalar height projection.
     If this direction cannot lower jerk, try suppressing any extra
@@ -790,6 +819,10 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     check quarter cells on ordinary steps. With refine, subdivide near
     peaks of the accepted step or excesses of a turn correction's blend.
     Keep the accepted step if these extra constraints cannot be met.
+
+    For a quarter-cell refit, project on its existing expanded grid.
+    Require lower jerk and lower RMS, p99 and peak on both grids.
+    Keep the original axes for the published fit statistics.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -804,7 +837,14 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     if not 0 < jerk < np.inf:
         return None
     error = (A @ blend @ B.T - z).ravel()
-    limit = np.maximum(stats["p99"] / tol, abs(error))
+    baseline = stats
+    if refit_axes is None:
+        limit = np.maximum(stats["p99"] / tol, abs(error))
+    else:
+        baseline = _height_fit(tol * z, tol, u, v, tol * blend)
+        limit = _refit_limits(error.reshape(z.shape))
+        if not np.all(limit > 0):
+            return None
     residual = error @ error
     weight = residual / jerk
     normal = np.kron(A.T @ A, B.T @ B)
@@ -832,7 +872,11 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     remaining = 0
     try:
         target, (free, modes) = project(weight)
-        if (target - c) @ Ec >= 0:
+        blocked_descent = (target - c) @ Ec >= 0
+        if blocked_descent and refit_axes is not None:
+            # Increase the jerk weight under the same ray constraints.
+            target, _, _ = _repair_target(project, weight, E, jerk)
+        elif blocked_descent:
             # No positive step can reduce jerk. If bracketing exposes an
             # extra turn on the blend, penalize its linearized leg angles
             # a + P (h - c), at equal initial cost to the height residual.
@@ -891,10 +935,18 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
                 fraction = minimum
                 continue
             return None
-        option = candidate(trial, stats)
+        option = candidate(trial, baseline)
         if option is not None and clear(option[0], stations):
             poles, fit = option
-            break
+            if refit_axes is None:
+                break
+            net = trial.reshape(blend.shape)
+            coarse = _height_fit(tol * z[::3, ::3], tol, *refit_axes, tol * net)
+            if (fit["max"] < stats["subcellMax"]
+                    and all(coarse[key] < stats[key] for key in ("rms", "p99", "max"))
+                    and _clear_refit(evaluator)):
+                info = dict(stats, **coarse, projectedFraction=float(fraction), subcellMax=fit["max"])
+                return select(layout.with_poles(poles).face(), info)
         blocked = trial if option is not None else None
         # Retry the jerk minimum before halving a rejected repair.
         fraction = minimum if fraction > minimum else fraction * .5
@@ -1032,8 +1084,7 @@ def _quarter_reserve(targets, *, edges=False):
 
 def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
     """Resolve interpolation inside the cells without adding control points."""
-    from . import classa, highlight
-    from .panel import _GRADE_GRIDS
+    from . import classa
 
     try:
         qx, qy = (np.sort(np.r_[a, _subcell_axis(a)]) for a in (x, y))
@@ -1062,18 +1113,16 @@ def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
         if not peak <= 1:
             continue
 
-        # A short walk can expose a reversal missed by a denser comb.
         patch = layout.with_poles(_height_poles(x, y, layout, tol * band, offset))
         ev = classa._BSplineFace.from_surface(patch, cache_grid=True)
-        low, high = _GRADE_GRIDS
-        walks = (np.linspace(0., 1., n) for n in range(low, high + 1))
-        if not all(highlight._regular_span_combs(ev, (t, t), reverse=True) for t in walks):
+        if not _clear_refit(ev):
             continue
         fit = _height_fit(tol * z, tol, u, v, tol * band)
         if fit["pass"]:
             fit.update(method="band", interpolationRms=float(reserve * tol),
                        subcellRefit=True, subcellMax=float(peak * tol))
-            yield patch.face(), fit, None
+            yield patch.face(), fit, partial(_polish_blend, qx, qy, targets, tol, layout, a, b,
+                                             band, offset, E, fit, refit_axes=(u, v))
 
 
 def _refair(x, y, z, tol, seams, *, polish=False, sample=None):
