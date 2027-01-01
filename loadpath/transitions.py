@@ -83,8 +83,20 @@ def _nearest(study, points):
 def _room(study, points):
     ok = np.min([s.sdf(points) for s in study.design_space], axis=0) < 0
     for r in study.keep_out:
-        ok &= r.shape.sdf(points) > 0
+        k = np.flatnonzero(ok)
+        ok[k] = ~_inside(r.shape, points[k])
     return ok
+
+
+def _inside(shape, points):
+    """Which points are in a keep-out. A mesh on its way in (`shapes.Sweep`) passes a point if it is met from there, looking back along
+    the way, within its length, or the point is in the part: as drawn, where the sweep's distance grid is up to 0.07 mm off and took most of
+    the time this reading needs on a product of many parts."""
+    mesh, off = shape._mesh_base() if hasattr(shape, "_mesh_base") else (None, None)
+    if mesh is None:
+        return shape.sdf(points) <= 0
+    far, within = _Rays(mesh.mesh)(points - off, np.tile(-shape.direction, (len(points), 1))) if len(points) else (np.zeros(0), np.zeros(0, bool))
+    return within | (far <= shape.length)
 
 
 def _edges(study, kept, face, part):
