@@ -242,13 +242,16 @@ def _read_points(mesh, node_xyz, enode, fill):
     if not len(cut):
         return node_xyz
     p = node_xyz[cut]
-    d = mesh_distance(mesh, p, signed=True)
+    # the triangles the distance searches, split to some 100,000 over the part (the same for its every grid, so they
+    # are split once): at the default 0.5 mm a robot turret's skin is 3 million, 0.8 GB and 14 s
+    edge = max(0.5, 2.0 * float(np.sqrt(mesh.area / 6e4)))
+    d = mesh_distance(mesh, p, edge=edge, signed=True)
     out = d > 0
     cut, p, d = cut[out], p[out], d[out]
     if not len(cut):
         return node_xyz
     e = 1e-4                    # mm: the distance's gradient, which points away from the nearest surface point
-    g = np.stack([mesh_distance(mesh, p + e * ax, signed=True) - d for ax in np.eye(3)], axis=1) / e
+    g = np.stack([mesh_distance(mesh, p + e * ax, edge=edge, signed=True) - d for ax in np.eye(3)], axis=1) / e
     at = node_xyz.copy()
     at[cut] = p - d[:, None] * g
     return at
