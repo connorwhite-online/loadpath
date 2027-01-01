@@ -287,7 +287,6 @@ def measure(board_id: str) -> dict:
                   "worstTall": round(max(0.0, *err, 0.0), 2), "uncut": {k: v for k, v, _ in ld if v > 2.5}}
 
     # connectors
-    from .. import kicad as K
     conn = []
     for ref, a in spec["connectors"].items():
         p = parts.get(ref)
