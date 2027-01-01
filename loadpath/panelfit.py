@@ -9,8 +9,9 @@ the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
-exact cancellations. Checked factored damping against ray-order sums
-throughout the joined Carrera fits. Compared in-place band excesses with NumPy
+exact cancellations. Checked factored damping and selective ray sums
+against full accumulation on the joined Carrera fits and irregular
+tensor supports. Compared in-place band excesses with NumPy
 at adjacent floats on both limits
 and throughout the Carrera line searches. Checked
 the reversal repair and step length on a two-span crown and the
@@ -247,6 +248,26 @@ def _band_fits(n):
             and n * n * np.dtype(float).itemsize <= sf._BASIS_CACHE_MAX_ENTRY)
 
 
+def _pair_products(u, v, pairs):
+    """Sum selected Gram entries from transposed axes in training ray order."""
+    nv = len(v)
+    sums = np.empty(len(pairs))
+    products = np.empty((u.shape[1], v.shape[1]))
+    other = np.empty_like(products)
+    flat = products.ravel()
+    for k, pair in enumerate(pairs):
+        row, col = divmod(int(pair), len(u) * nv)
+        a, b = divmod(row, nv)
+        c, d = divmod(col, nv)
+        # Round each weight first. Accumulate in C order, since sum()
+        # can regroup terms and change the damped matrix.
+        np.multiply.outer(u[a], v[b], out=products)
+        np.multiply.outer(u[c], v[d], out=other)
+        products *= other
+        sums[k] = np.add.accumulate(flat, out=flat)[-1]
+    return sums
+
+
 def _tensor_damping(U, V, E, axes, gram):
     """Form the damped base on the jerk support, if it covers all overlaps.
 
@@ -278,15 +299,34 @@ def _tensor_damping(U, V, E, axes, gram):
     m = U.shape[0] * V.shape[0]
     lower = np.maximum(i, j) * E.shape[0] + np.minimum(i, j)
 
-    def damp(products):
+    def damp(products, entries=slice(None)):
         # SciPy divides a sparse float matrix by multiplying by the reciprocal.
-        return E.data + np.sqrt(eps) * products * (1 / m)
+        return E.data[entries] + np.sqrt(eps) * products * (1 / m)
 
     base = damp(full * (1. - radius))
-    if not np.array_equal(base, damp(full * (1. + radius))):
-        _band_products(*axes, nv, np.ones(m), gram)
-        base = damp(gram.ravel()[lower])
-    return base, lower
+    uncertain = np.flatnonzero(base != damp(full * (1. + radius)))
+    if not len(uncertain):
+        return base, lower
+
+    # Store the two axes in the idle Gram workspace. Bound the two
+    # outer products together by the same memory budget as a Gram.
+    # Each pair appears at most twice, once in each triangle.
+    nu = U.shape[0] * U.shape[1]
+    size = nu + V.shape[0] * nv
+    weights = U.nnz * V.nnz
+    if (size <= gram.size and 2 * m * gram.itemsize <= sf._BASIS_CACHE_MAX_ENTRY
+            and len(uncertain) * m < 2 * weights):
+        pairs, inverse = np.unique(lower[uncertain], return_inverse=True)
+        # Replay only if this visits fewer ray/pair combinations
+        # than the number of nonzero weights in the full expansion.
+        if len(pairs) * m < weights:
+            work = gram.ravel()
+            x = U.T.toarray(out=work[:nu].reshape(U.shape[::-1]))
+            y = V.T.toarray(out=work[nu:size].reshape(V.shape[::-1]))
+            base[uncertain] = damp(_pair_products(x, y, pairs)[inverse], uncertain)
+            return base, lower
+    _band_products(*axes, nv, np.ones(m), gram)
+    return damp(gram.ravel()[lower]), lower
 
 
 def _band_system(J, E):

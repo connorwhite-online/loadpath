@@ -1320,6 +1320,36 @@ In 20 more pairs, one decode, five exports and routine checks took
 only the system builder with the same compiled kernels. The setup
 saving was clear but the full batch interval included zero.
 
+#### Recomputing only uncertain damping entries
+
+If the two bounds round differently, identify the corresponding pole
+pairs. Both triangles share the same ray sum, even if adding the jerk
+term cancels it on only one side. Form each of the two tensor weights
+before multiplying them and accumulate the products in training-ray
+order. Use the full sum if the dense axes do not fit the Gram workspace,
+the two outer products together exceed its memory budget, or visiting
+every ray for each pair would take at least as many visits as there
+are nonzero tensor weights.
+
+Against `aef714f9` on the same joined polish command, five fits that
+formerly needed full sums required just 6, 16, 4, 8 and 20 distinct
+pairs. The two temporary grids held 2,401 doubles each. The other
+three fits needed no replay. All 295 Newton matrices, right-hand sides
+and steps and 1,075 trial excess vectors matched exactly. So did the
+five STEP data sections and nine PNGs. On readback, all four intended
+windows stayed A+ and the wiper control still failed distance. Positions
+and normals matched on 768 × 768 cell centres and 200,000 independent
+random rays per window (PCG64 seed 23201).
+
+In 80 alternating warm pairs on one logical CPU with one BLAS thread,
+median CPU time for setup across the eight fits fell from 12.67 to
+10.09 ms. The median within-pair saving was 20.9% (95% interval 15.8%
+to 24.2%, resampling adjacent pairs of opposite order). The complete
+fits including setup took 191.97 → 192.79 ms (paired change +2.8%,
+interval −3.4% to +6.3%). With shared compiled kernels, one decode,
+five exports and routine checks took 1.247 → 1.272 s over 20 pairs
+(+0.3%, interval −7.9% to +13.8%). Only setup showed a clear saving.
+
 ### Reusing geometry on STEP readback
 
 For one unchanged STEP shell, keep the topology, part size and face

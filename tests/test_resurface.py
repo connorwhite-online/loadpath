@@ -3264,6 +3264,38 @@ def test_panel_band_tensor_damping_skips_only_unambiguous_ray_sums():
         np.testing.assert_array_equal((E + damping).toarray(), K.toarray())
 
 
+def test_panel_band_replays_only_uncertain_pairs_with_shared_ray_sums():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    rng = np.random.default_rng(87)
+    a, b = (rng.uniform(.1, .9, size=shape) for shape in ((17, 6), (13, 5)))
+    a[1::3, 0] = b[2::4, 1] = 0.  # gaps in each direction
+    U, V = sparse.csr_matrix(a), sparse.csr_matrix(b)
+    J = sparse.kron(U, V, format="csr")
+    m, n = J.shape
+    damping = np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
+    E = sparse.csr_matrix(np.ones((n, n)) + n*np.eye(n))
+    # A shared sum can cancel on one side only. Also cover a diagonal
+    # and an off-diagonal whose two weights differ along both axes.
+    E[0, 1] = -damping[0, 1]
+    E[1, 0] = E[6, 6] = E[0, 7] = 0.
+    with patch.object(panelfit, "_pair_products", wraps=panelfit._pair_products) as replay:
+        system = panelfit._band_system((U, V), E)
+        if hasattr(panelfit._band_products, "py_func"):
+            replay.assert_called_once()
+            np.testing.assert_array_equal(replay.call_args.args[-1], [n, 6*n + 6, 7*n])
+    K = E + damping
+    for excess in (np.zeros(m), rng.normal(size=m), np.zeros(m)):
+        active = J[excess != 0]
+        matrix, rhs = system(excess)
+        expected = K + active.T @ active
+        assert matrix.nnz == expected.nnz
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(rhs, J.T @ excess)
+
+
 def test_panel_band_rejects_a_different_jerk_matrix_stride():
     from scipy import sparse
     from loadpath import panelfit
