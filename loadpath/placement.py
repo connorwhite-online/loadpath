@@ -1857,7 +1857,9 @@ class _Rim:
             return np.sqrt(np.maximum(self.tree.squared_distance(*self.mesh, np.ascontiguousarray(p))[0], 0.0))
         except ImportError:
             import trimesh
-            return trimesh.proximity.closest_point(trimesh.Trimesh(*self.mesh, process=False), p)[1]
+            m, p = trimesh.Trimesh(*self.mesh, process=False), np.asarray(p, float).reshape(-1, 3)
+            # (a few at a time: trimesh refuses a question with more than 50 million faces to look at)
+            return np.concatenate([np.zeros(0)] + [trimesh.proximity.closest_point(m, p[i:i + 2000])[1] for i in range(0, len(p), 2000)])
 
     def room(self, pts, e):
         out = np.full(len(pts), -np.inf)
