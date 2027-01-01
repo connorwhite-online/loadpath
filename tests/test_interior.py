@@ -274,6 +274,7 @@ def as_said(monkeypatch):
 
 
 def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not(as_said):
+    pytest.importorskip("igl")                            # what shows a part shut in (waysin._no_play); without it the row says so
     r = row(grade(ridged("snap", 1.0)), "assembly", "cap")
     assert r["verdict"] == "pass" and "past its snaps" in r["why"], r
     assert row(grade(ridged("screw", 1.0)), "assembly", "cap")["verdict"] == "fail"
@@ -359,6 +360,7 @@ def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_pat
 
 
 def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path, as_said):
+    pytest.importorskip("igl")
     # the sensor puck's lid, six 6.82 x 1.2 mm hooks: it was failed for "no way out with nothing bent"
     from loadpath.interior import _joint
     said = lambda split: (tmp_path / "enclosure.json").write_text(json.dumps({"split": split})) and _joint(str(tmp_path))  # noqa: E731

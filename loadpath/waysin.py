@@ -318,6 +318,13 @@ def _shut_in(r: _Reading, x, others) -> str | None:
     return _no_opening(r, x, others) or _no_play(r, x, others)
 
 
+def _unshown() -> str:
+    """What a row says where no way out was found and none was shown impossible: a missing package is named, or it reads as a fact about the part."""
+    from importlib.util import find_spec
+    return "which does not show there is none" + ("" if find_spec("igl") else
+                                                  " (the proof that would needs libigl: pip install \"loadpath[exterior]\")")
+
+
 def _no_opening(r: _Reading, x, others) -> str | None:
     from scipy import ndimage
     pad = 3
@@ -516,7 +523,7 @@ def assembly(r: _Reading, travel) -> dict:
         why = shut(x, [o for o in left if o != x] + [keep])
         rows.append(_row(x, None, "fail" if why else "unmeasured", f"no way out: {why}" if why else
                          "no way out found with nothing bent (three slides and a pull, or tilts up to 45 degrees), "
-                         "which does not show there is none: give the way in (`insertFrom`)", unit="moves",
+                         f"{_unshown()}: give the way in (`insertFrom`)", unit="moves",
                          fix="open the part, split it, or give the way in (`insertFrom`)", fit="in", part=bare.get(x, x), case="drawn"))
     for g, (on, why) in said.items():
         others, tried = [on] + [o for o in load[on] if o != g], []
@@ -581,7 +588,7 @@ def _out_row(subject, part, way, room, verb, seated, **more):
     if room["play"] < -TOUCH:
         return _row(subject, len(way), "unmeasured", f"no way out found that touches nothing. The nearest ({legs}) runs "
                     f"{-room['play']:.2f} mm into {' and '.join(room['by'])} along {room['axis']}; slides, tilts and both at once were "
-                    "tried, which does not show there is none: open the way there or give another (`insertFrom`)", at=room["at"], **more)
+                    f"tried, {_unshown()}: open the way there or give another (`insertFrom`)", at=room["at"], **more)
     if any(isinstance(w, dict) and "turn" in w for w in way):
         return _row(subject, len(way), "unmeasured", f"{verb} as drawn ({legs}), but with {tight} where the worst sizes take "
                     f"{room['need']:.2f}; another way round may hold: give it (`insertFrom`) or open the part there", at=room["at"], **more)
