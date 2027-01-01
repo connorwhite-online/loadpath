@@ -292,6 +292,34 @@ def test_zebra_stripe_angles_bound_projection_scratch_and_keep_the_branch_cut():
             assert np.shares_memory(angles, call.kwargs["out"])
 
 
+def test_zebra_scan_shares_side_projections_without_flipping_grazing_rays():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    rays = np.random.default_rng(17).normal(size=(65, 3))
+    rays[30:35] = [(-1., -0., -0.), (1., 0., -0.), (-0., -1., 0.),
+                   (0., 1., -1e-20), (0., -1., 1e-20)]
+    rays.setflags(write=False)
+    lights = list(Q._scan_lights([35., 90., 0., 125., 35., 89.9999999], 10.5))
+    for strip in (rays, rays.T.copy().T):
+        def render(batch):
+            return Q._scan_images(batch, [(slice(0, 13), strip)], (5, 13), 1, 10.5, .31)
+
+        # Interleave both side directions across a projection block and its
+        # tail. Fractional stripes expose a sign change at the atan2 cut.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*strip.itemsize):
+            expected = [render([light])[0] for light in lights]
+            with patch.object(np, "arctan2", wraps=np.arctan2) as atan:
+                actual = render(lights)
+        np.testing.assert_array_equal(actual, expected)
+        for block in (slice(0, 32), slice(32, 65)):
+            chunk = strip[block]
+            sides = [c.args[1] for c in atan.call_args_list if len(c.args[1]) == len(chunk)]
+            assert len(sides) == len(lights)
+            assert len({s.ctypes.data for s in sides}) == 2
+            assert {s.tobytes() for s in sides} == {(chunk @ axis).tobytes() for _, axis in lights}
+
+
 def test_zebra_scan_shares_reflections_across_lights_and_strips():
     from unittest.mock import patch
     from loadpath import surfacing

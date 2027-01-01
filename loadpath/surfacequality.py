@@ -44,7 +44,9 @@ catch a phantom ridge or a lump before anyone looks:
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
   strip directions against a tilted mirror and independent STEP
-  tangents in both top and oblique views. `zebra_scan_sweep` slides
+  tangents in both top and oblique views. Compared shared side
+  projections with independent lights on grazing rays and the six
+  reopened windows in both views. `zebra_scan_sweep` slides
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
@@ -1330,9 +1332,21 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     return _scan_images(lights, blocks, shape, area, stripes, phase)
 
 
+def _scan_light_groups(lights):
+    if len(lights) == 1:  # Streaming frames shade one light at a time.
+        return ((0,),)
+    # _scan_lights uses either +Z or -Z for the side axis. Group by
+    # orientation so even interleaved lights need just one live projection.
+    groups = {}
+    for i, (_, side) in enumerate(lights):
+        groups.setdefault(side[2], []).append(i)
+    return groups.values()
+
+
 def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
     """Share a strip across all lights and views, resolving it before moving on."""
     lights = list(lights)
+    groups = _scan_light_groups(lights)
     # A single view supplies reflected rays directly. A camera batch
     # supplies normals to reflect once per camera and sample offset.
     cameras = (None,) if bases is None else bases
@@ -1347,8 +1361,14 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
         region = cols if images is None else slice(0, cols.stop - cols.start)
         for basis, buffers in zip(cameras, targets):
             rays = vectors if basis is None else _scan_reflect(vectors, basis)
-            for buffer, light in zip(buffers, lights):
-                _scan_strip(buffer, region, rays, light, stripes, phase)
+            for indices in groups:
+                # Keep the dot product for each sign to preserve signed
+                # zeros at the atan2 cut. Resolve into the original order.
+                side = lights[indices[0]][1]
+                projected = rays @ side if len(indices) > 1 else None
+                for i in indices:
+                    _scan_strip(buffers[i], region, rays, lights[i], stripes, phase, projected)
+                del projected
         del rays, vectors  # Release the strip before sampling the next one.
         if images is None:
             continue
@@ -2161,8 +2181,10 @@ def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
     return gray
 
 
-def _scan_strip(image, cols, rays, light, stripes, phase=0.):
-    _scan_samples(image, cols, _scan_shades(_stripe_angles(rays, light), stripes, phase))
+def _scan_strip(image, cols, rays, light, stripes, phase=0., projected=None):
+    # Unlike a cached scan, release the angles before indexing the gray table.
+    values = _scan_values(_stripe_angles(rays, light, projected), stripes, phase)
+    _scan_samples(image, cols, _scan_gray(values))
 
 
 def _scan_shades(angles, stripes, phase):
@@ -2930,24 +2952,26 @@ def _stripe_block_size(itemsize):
     return max(2, _BASIS_CACHE_MAX_ENTRY // (4 * itemsize))
 
 
-def _project_stripe_angles(rays, axes, out):
+def _project_stripe_angles(rays, axes, out, projected=None):
     up, side = axes
     np.matmul(rays, up, out=out)
-    np.arctan2(out, rays @ side, out=out)
+    np.arctan2(out, rays @ side if projected is None else projected, out=out)
 
 
-def _stripe_angles(refl, axes):
+def _stripe_angles(refl, axes, projected=None):
+    """Return per-ray angles, optionally reusing the strip's side projection."""
     from .surfacing import _probe_blocks
 
     up, side = axes
     step = _stripe_block_size(refl.itemsize)
     if len(refl) <= step:
         angles = refl @ up
-        return np.arctan2(angles, refl @ side, out=angles)
+        return np.arctan2(angles, refl @ side if projected is None else projected, out=angles)
 
     angles = np.empty(len(refl), dtype=np.result_type(refl, up, side))
     for block in _probe_blocks(len(refl), step):
-        _project_stripe_angles(refl[block], axes, angles[block])
+        part = None if projected is None else projected[block]
+        _project_stripe_angles(refl[block], axes, angles[block], part)
     return angles
 
 

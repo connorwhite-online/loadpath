@@ -9377,6 +9377,20 @@ before and after. Streaming 72 angles at 64 × 40 and 144 stripes
 took 10.38 → 7.07 ms per face against `28e4239b` (median wall time,
 16 alternating pairs per face on one logical CPU, including ray setup).
 
+In a batch, every light uses one of two side axes in camera coordinates.
+Each strip now projects its rays once per side and view. Keeping the
+two dot products separate preserves signed zeros at grazing incidence.
+Lights can alternate sides and still return images in the requested order.
+
+On the reopened Carrera windshield, a 12-light scan (0° through 165°
+in 15° steps, 145 stripes, 640 × 320, four rotated samples per pixel)
+took 106.08 → 91.82 ms including ray setup. A tilted view with normals
+already in `ZebraGrid` took 71.83 → 66.31 ms. These are median wall
+times over 24 alternating warm pairs against `56286edc` on one logical
+CPU. Across six reopened windows all 720 comparison images matched
+byte for byte, including interleaved lights, crops and tilted views.
+Streaming one image at a time does not share projections across lights.
+
 To see how the same part of the surface reflects light as you turn the
 camera, store the analytic normals once. Each image keeps the same UV
 samples, even at grazing incidence. Angles run from camera right toward
