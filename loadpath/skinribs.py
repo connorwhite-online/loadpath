@@ -24,9 +24,10 @@ So the design here is what an engineer draws, placed and sized by the loads:
 
 `Interior` holds the product on the wall model's grid (wallfem.py), `size`
 finds the heights and the wall by the method of moving asymptotes: least
-material with every load case under its stress limit (and, where
-`gap_share` is given, no point of the wall using more than that share of
-the room between it and the part beside it; it is reported either way). Rib height is its own penalty (half
+material with every load case under its stress limit, and no point of the
+wall using more than `gap_share` of the room between it and the part beside
+it (all of it: a wall can be strong enough and still press on a battery or a
+board; inf sets no such limit). Rib height is its own penalty (half
 the height is an eighth of the stiffness for half the weight), so ribs end
 up tall or gone, with no density in between.
 
@@ -448,7 +449,9 @@ class Interior:
     def _bodies(self):
         """The room between the wall and each part inside (its body where it
         sits, not its way in), and which mount carries it: a part moves with
-        its mount, so what counts is how far the wall moves against it."""
+        its mount, so what counts is how far the wall moves against it. A plug's socket is left out: a metal shell made
+        to take a plug's pushes, which a rim bending over it does not match (3 N where a puck's lid is pressed shut with
+        72, of the 20 its plug is pulled out with; kept off it, the lid took 2 g more on 4.5). Assumed of every socket."""
         from .shapes import shape_from_spec
 
         raw = self.study.raw if isinstance(self.study.raw, dict) else {}
@@ -456,7 +459,7 @@ class Interior:
         self.owner = np.full(self.depth.shape, -1, np.int16)
         self.carriers = [k for k in self.mounts]
         for k in raw.get("keepOut") or []:
-            if not (k.get("body") and k.get("insertFrom")):
+            if not (k.get("body") and k.get("insertFrom")) or k.get("connector"):
                 continue
             d = self._on(shape_from_spec(k["shape"], self.study.base_dir), 12.0)
             mid = f"mount-{k['id']}"
@@ -1158,7 +1161,7 @@ def ties(it: Interior, axes) -> np.ndarray:
 
 
 def size(it: Interior, wall: float | None = None, wall_max: float | None = None, start: float = 1.0,
-         iterations: int = 40, move: float = 0.15, gap_share: float = np.inf, on_progress=None, z0=None,
+         iterations: int = 40, move: float = 0.15, gap_share: float = 1.0, on_progress=None, z0=None,
          factor=None, symmetry=()):
     """Least material with every case's stress under the limit and no wall point using more than
     `gap_share` of the room between it and the part beside it (inf: no such limit)."""
@@ -1489,7 +1492,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
-             gap_share: float = np.inf, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
+             gap_share: float = 1.0, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
     """The plain design an engineer starts from: one wall, a square grid of ribs of one height, the mounts on
     their own feet or with webs under them; the lightest over pitch, height and wall that meets the limits `size` meets, read
     by the same model; where none does, the strongest, with `short` how far over it is. `known` keeps what
@@ -1713,6 +1716,10 @@ def reasons(it: Interior, make: dict, r: dict, use) -> list:
             by = make["wallFrom"] if least else "the wall is one thickness: " + it.names[int(z[:, :6].max(1).argmax())] + " sets it"
         rows.append({"zone": name, "setBy": by or ("the mounts as drawn" if name == "mounts" else it.names[c]),
                      "worstCase": it.names[c], "used": round(float(z[c, i]), 3)})
+    c = int(np.argmax(r["gap"]))
+    if r["gap"][c] > 0:
+        rows.append({"zone": "room to the parts", "setBy": "what the wall may bend before it meets one", "worstCase": it.names[c],
+                     "used": round(float(r["gap"][c]), 3)})
     return rows
 
 

@@ -608,3 +608,17 @@ def test_the_largest_piece_comes_back_solid():
     cube = lambda s, x: m3d.Manifold.cube((s, s, s), True).translate((x, 0, 0))                          # noqa: E731
     mesh, lost = main_piece(cube(10.0, 0) - cube(2.0, 0) + cube(1.0, 20) + cube(1.0, 30))
     assert mesh.is_watertight and mesh.body_count == 1 and abs(mesh.volume - 1000) < 1e-6 and abs(lost - 10) < 1e-6
+
+
+def test_a_wall_strong_enough_still_keeps_out_of_the_part_beside_it():
+    """Strength alone lets a thin floor press on a battery; a plug's metal socket is made to be leaned on."""
+    raw = _tray()
+    raw["preserve"][0]["shape"] = {"type": "box", "min": [-29, -6, 5.2], "max": [-20, 6, 6.4]}
+    raw["keepOut"] = [{"id": "cell", "body": True, "bore": False, "insertFrom": "+z",
+                       "shape": {"type": "box", "min": [-14, -12, 1.5], "max": [20, 12, 6]}}]
+    raw["loadCases"] = [{"name": "thumb", "loads": [{"shape": {"type": "box", "min": [-4, -4, -0.5], "max": [4, 4, 1.0]}, "force": [0, 0, 32.0]}]}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    free, kept = (baseline(it, pitches=(9.0,), walls=(1.0, 2.0), steps=2, gap_share=g) for g in (np.inf, 1.0))
+    assert max(free["gap"]) > 1.1 and max(kept["gap"]) <= 1.0 and kept["mass"] > free["mass"]
+    raw["keepOut"][0]["connector"] = {"type": "usb-c"}
+    assert baseline(Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4), pitches=(9.0,), walls=(1.0, 2.0), steps=2)["mass"] == pytest.approx(free["mass"])
