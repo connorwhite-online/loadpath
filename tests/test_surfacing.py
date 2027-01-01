@@ -1162,6 +1162,40 @@ def test_scattered_projection_reuses_the_last_active_rows_and_releases_a_neighbo
         np.testing.assert_allclose(rms, error, rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_rebuilds_signed_contacts_when_the_metric_changes():
+    eye, seed = np.eye(3), []
+    t = 1 - np.sqrt(np.finfo(float).eps)
+
+    def project(free, scale=1., coupling=0.):
+        scans = []
+
+        def evaluate(h):
+            scans.append(h)
+            return h
+
+        modes = eye.copy()
+        modes[:, 0] = [scale, 0., scale * coupling]
+        h, rms = S._project_heights(np.array(free), np.zeros(3), 1., evaluate,
+                                    eye.__getitem__, modes, seed=seed)
+        np.testing.assert_allclose(rms, np.linalg.norm(h) / np.sqrt(3), rtol=0, atol=1e-14)
+        return h, len(scans)
+
+    project([3., -2., 0.])
+    # Changing h[0] by d also moves h[2] by coupling * d. The
+    # predicted pair suffices after rebuilding its signed rows.
+    h, scans = project([2.5, -2., 0.], 2., .25)
+    np.testing.assert_allclose(h, [t, -t, .25 * (t - 2.5)], rtol=0, atol=1e-14)
+    assert scans == 2
+    # Stronger coupling adds a contact. With zero coupling, pinning
+    # that third height is feasible but suboptimal. Then switch sides.
+    np.testing.assert_allclose(project([3., -2., 0.], 1., 1.)[0], [t, -t, -t], rtol=0, atol=1e-14)
+    np.testing.assert_allclose(project([3., -2., 0.])[0], [t, -t, 0.], rtol=0, atol=1e-14)
+    np.testing.assert_allclose(project([-3., 2., 0.])[0], [-t, t, 0.], rtol=0, atol=1e-14)
+    assert set(seed) == {(0, -1), (1, 1)}
+    project([0., 0., 0.])
+    assert not seed
+
+
 def test_scattered_projection_refreshes_active_rhs_after_appending_a_sample():
     eye, free, active = np.eye(4), np.zeros(4), []
     z = np.array([4., -3., 2.])

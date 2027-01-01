@@ -568,6 +568,44 @@ order), positions and normals matched exactly. Windshield p99 was
 0.4610 mm with 155 rays over 0.5 mm. The adaptive and four fixed
 inspections stayed A+ and all 270,336 walks passed.
 
+#### Predicting binding rays across jerk weights
+
+The quarter-cell refit keeps the same ray bounds while changing the
+jerk weight. Carry only the binding sample indices and their sides to
+the next weight. Rebuild the signed rows in the new fit metric, then
+use a triangular solve to predict which multipliers turn negative.
+Drop those contacts together as a prediction. Factor the survivors
+afresh, require nonnegative multipliers and check every training ray.
+Released rays can return on either side. If the prediction or a later
+pivot fails, retry the same weight from the free net.
+
+Against `490ab508` on the joined polish command, the three windshield
+projections at 1×, 8× and 16× the initial weight scanned the 145² grid
+61, 28 and 20 times, down from 61, 94 and 110. All three ended on the
+same signed contacts as fresh QR at every pivot. The largest control
+height difference was below 6 × 10⁻¹⁴ tolerance units. All five STEP
+data sections and nine PNGs matched byte for byte. Reopened positions
+and normals matched on the 768² grid and on 200,000 fresh sites per
+window (PCG64 seed 23901 in benchmark order). All 270,336 windshield
+walks passed. The four intended windows kept A+ and the wiper control
+still failed distance.
+
+Replaying the three projections took 134.68 → 64.16 ms median CPU
+time over 80 alternating warm pairs on one logical CPU with one BLAS
+thread (54.3% less within pairs, 95% interval 48.8–58.0% less,
+resampling adjacent pairs of opposite order). A poor prediction can
+cost an extra factorization and a restart. In 900 small generated
+solves, 63 of 727 predictions needed a restart. All solutions agreed
+with bounded least squares within 1.1 × 10⁻¹⁴ in those tests.
+
+With shared compiled dependencies and no concurrent benchmark, the
+windshield fit took 564 → 441 ms in 24 warm pairs (median paired
+change −18.5%, 95% interval −31.8% to −8.8%). The five windows with
+one decode, STEP export and routine checks took 1.351 → 1.203 s
+(−6.0%, interval −13.3% to −0.5%). With separate packages and other
+checks on other cores, 20 pairs gave 1.975 → 2.051 s per batch
+(+0.4%, interval −20.3% to +35.5%). That run resolved no batch gain.
+
 ### Constraining the polish on individual rays
 
 ```sh

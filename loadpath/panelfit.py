@@ -8,8 +8,9 @@ Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the quarter-cell projection against both training grids on a rippled
-crown and the joined windshield. Compared both jerk weight searches
-with successive doublings on a quadratic fit. Checked
+crown and the joined windshield. Compared reusing signed contacts
+against fresh solves at each windshield refit weight. Compared both
+jerk weight searches with successive doublings on a quadratic fit. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
 exact cancellations. Checked factored damping and selective ray sums
@@ -954,9 +955,20 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         modes = solve_triangular(R, np.eye(n))
         return free, modes
 
+    # Refit weights change the free net and metric but keep the ray
+    # bounds fixed. Never carry the previous QR across this change.
+    seed = [] if refit_axes is not None else None
+
     def project(weight):
         free, modes = system(weight)
-        target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
+        args = free, z.ravel() / limit, 1., evaluate, row, modes
+        try:
+            target, _ = sf._project_heights(*args, seed=seed)
+        except (ValueError, np.linalg.LinAlgError):
+            if not seed:
+                raise
+            seed.clear()
+            target, _ = sf._project_heights(*args, seed=seed)
         return target, (free, modes)
 
     penalty = None

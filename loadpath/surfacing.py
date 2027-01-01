@@ -54,6 +54,8 @@ does:
   adjacent contacts and on the six Carrera windows through STEP.
   Checked competing releases against fresh QR on coupled samples
   and the joined Carrera windshield's quarter-cell projections.
+  Checked contact predictions across weight changes on a coupled
+  height fit and against fresh projections on the joined windshield.
   Bounded residuals checked against prescribed minimum-norm solutions,
   sparse Carrera samples and the same six reopened windows.
   Predicting fully binding residuals checked on opposite contacts
@@ -2817,7 +2819,7 @@ _ProjectionStep = namedtuple("_ProjectionStep", "key ids rows rhs weights factor
 _ActiveHeights = namedtuple("_ActiveHeights", "ids signs rows factors")
 
 
-def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=None):
+def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=None, seed=None):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d.
@@ -2825,6 +2827,10 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     Pass an empty list for either active (the last binding system) or
     path (a bounded prefix of pivots). Keep h0, peak and modes fixed.
     Only append samples between calls and recheck every trial.
+
+    For changing weights on the same samples, pass a seed list instead.
+    It keeps only sample indices and signs. Retry with an empty list
+    if the proposed contacts cannot be resolved.
     """
     from scipy.linalg import qr_delete, qr_insert
     from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
@@ -2834,6 +2840,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     start = err = evaluate(h0) - z
     h = h0
     ids, rows = [], []
+    track_signs = active is not None or seed is not None
     # The active rows are independent. Keep their right hand sides
     # and multipliers in the same order through insertions and drops.
     rhs = np.empty(min(len(z), len(h0)))
@@ -2943,6 +2950,23 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         ids, signs, rows, factors = active[0]
         h, err, i = solve_contacts(active[0])
         ids, signs, rows = ids.copy(), signs.copy(), rows.copy()
+    elif seed and abs(err[i]) > peak:
+        # A changed metric changes every signed row. Predict which
+        # contacts survive by dropping negative multipliers together.
+        # This is only a proposal. Refactor the survivors, check the
+        # dual again and let any released sample re-enter below.
+        signed = [side * (row(j) @ modes) for j, side in seed]
+        r = np.linalg.qr(np.asarray(signed).T, mode="r")
+        values = np.array([side * start[j] - target for j, side in seed])
+        candidate, _ = multipliers(r, values)
+        for (j, side), a, w in zip(seed, signed, candidate, strict=True):
+            if w >= 0:
+                ids.append(j)
+                signs.append(side)
+                rows.append(a)
+        if ids:
+            factors = np.linalg.qr(np.asarray(rows).T)
+            h, err, i = solve_contacts(_ActiveHeights(ids, signs, rows, factors))
 
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
@@ -2976,7 +3000,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             factors = resume.factors
             resume = None
         ids.append(i)
-        if active is not None:
+        if track_signs:
             signs.append(sign)
         rows.append(sign * (row(i) @ modes))
         n = len(ids)
@@ -3013,7 +3037,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
                             n -= 1
                             rhs[:n] = reduced
                             del ids[drop], rows[drop]
-                            if active is not None:
+                            if track_signs:
                                 del signs[drop]
                             if path is not None:
                                 # qr_delete can return views retaining the
@@ -3063,7 +3087,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             weights[drop:n-1] = weights[drop+1:n]
             rhs[drop:n-1] = rhs[drop+1:n]
             del ids[drop], rows[drop]
-            if active is not None:
+            if track_signs:
                 del signs[drop]
         else:
             break
@@ -3077,6 +3101,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         raise ValueError("could not resolve max_deviation with this panel net")
     if active is not None and ids:
         active[:] = [_ActiveHeights(ids, signs, rows, factors)]
+    if seed is not None:
+        seed[:] = zip(ids, signs, strict=True)
     return h, np.sqrt(np.mean(err**2))
 
 
