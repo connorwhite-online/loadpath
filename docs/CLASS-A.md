@@ -12058,6 +12058,23 @@ On 2,000 uneven synthetic grids with noise and cutoffs near the winning
 score, only 5.6% fewer windows needed scans. Maintaining the extra
 bounds cost more than it saved there (10.9% more CPU over 40 pairs).
 
+#### Finding the residual turn range
+
+Both the Horner screen and the exact score need the minimum and
+maximum residual turn, including zero at the left endpoint. Track
+alternate stations independently and combine the two ranges at the
+end. This halves the length of each chain of comparisons without
+reordering the sums for turn or offset.
+
+Against `7a6145e7`, all 132 Class A reports on six reopened Carrera
+windows matched apart from elapsed time. The complete 513 × 513
+windshield check took 126.7 → 119.4 ms and 140.3 → 133.6 ms in two
+runs with opposite starting orders. Each time is a median over 24
+warm pairs on one logical CPU. The median paired savings were 5.1%
+and 4.8%. The default six-window check showed no clear timing change.
+On 65 crosswise windshield sections at 65,537 stations, both versions
+still found one section above 1°, peaking at 1.120°.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

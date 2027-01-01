@@ -7284,6 +7284,19 @@ def test_bump_cancels_itself_and_form_does_not(base):
     assert s[at] == pytest.approx(7, abs=2)
 
 
+def test_bump_swing_range_matches_serial_extrema_on_every_subwindow():
+    # Scratch outside the current window can still hold a larger swing
+    # from a previous trend. Exercise either parity and an odd final peak.
+    swing = np.array([99., -0., 2., -3., -1., 4., -5., 0., -99.])
+    for start in range(len(swing)):
+        low = high = 0.
+        for stop in range(start + 1, len(swing) + 1):
+            x = swing[stop - 1]
+            low, high = min(low, x), max(high, x)
+            actual = C._swing_range(swing, start, stop)
+            assert np.asarray(actual).tobytes() == np.asarray([low, high]).tobytes()
+
+
 def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     # With unit spacing the three nonzero curvatures sum to zero.
     # Across the six-interval window the endpoint trend vanishes.

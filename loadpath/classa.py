@@ -157,6 +157,8 @@ The Bernstein bounds for windows sharing either endpoint are checked
 against individual window scores, near ties and the joined Carrera grids.
 The Horner screen is checked against expanded cubic integrals on
 uneven sections, nearly tied scores and the joined Carrera grids.
+Paired residual extrema are checked against a serial scan on uneven
+windows and against the original bump search on six reopened Carrera faces.
 Early bump rejection during polish is checked against full adaptive
 reports on near-edge lobes and the guarded Carrera windshield trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6740,6 +6742,22 @@ def _open_rows(K, seg, eps):
     return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
 
 
+@njit(cache=True, inline="always")
+def _swing_range(swing, start, stop):
+    """Residual extrema including the implicit zero at the left endpoint."""
+    # Two independent comparisons cut the dependency chain in half.
+    # Seed both with +0 as in the serial scan, including on ties at -0.
+    lo0 = hi0 = lo1 = hi1 = 0.0
+    i = start
+    while i + 1 < stop:
+        lo0, hi0 = min(lo0, swing[i]), max(hi0, swing[i])
+        lo1, hi1 = min(lo1, swing[i+1]), max(hi1, swing[i+1])
+        i += 2
+    if i < stop:
+        lo0, hi0 = min(lo0, swing[i]), max(hi0, swing[i])
+    return min(lo0, lo1), max(hi0, hi1)
+
+
 @njit(cache=True)
 def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
@@ -6892,9 +6910,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
                         swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
-                    low = high = 0.0
-                    for i in range(a + 1, b + 1):
-                        low, high = min(low, swing[i]), max(high, swing[i])
+                    low, high = _swing_range(swing, a + 1, b + 1)
                     margin = 2 * guard * (scale + max(-low, high))
                     prior[j, 0], prior[j, 1], prior[j, 2] = w, reverse, c4
                     prior[j, 3], prior[j, 4] = low - net - margin, high - net + margin
@@ -6911,9 +6927,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
                                                         + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
                 # The offset penalty can only reduce the swing. Keep
                 # the first winner on ties, even below the grade limit.
-                low = high = 0.0
-                for i in range(a + 1, b + 1):
-                    low, high = min(low, swing[i]), max(high, swing[i])
+                low, high = _swing_range(swing, a + 1, b + 1)
                 span = 0.0
                 if safe:
                     margin = guard * (scale + max(-low, high))
