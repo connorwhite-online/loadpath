@@ -274,7 +274,10 @@ class _Scene:
                 comps.append({**c, **({"shape": _shape_spec(c["shape"], base_dir)} if isinstance(c.get("shape"), str) else {})})
                 continue
             import trimesh
-            comps += [{**x, "shape": _shape(trimesh.load(x["shape"]["path"], force="mesh"))} for x in kicad.enclosure_components(c, base_dir, tmp)[0]]
+            # (what the brief says of the board beside `kicad` stays: an opening it looks out of was dropped on the way, kicad._COMPONENT_KEYS)
+            said = {k: v for k, v in c.items() if k not in ("kicad", "shape", "size", "center")}
+            comps += [{**(said if x["id"] == c["id"] else {}), **x, "shape": _shape(trimesh.load(x["shape"]["path"], force="mesh"))}
+                      for x in kicad.enclosure_components(c, base_dir, tmp)[0]]
             if c["id"] == self.id:
                 self.record = kicad.load_board(c, base_dir)
                 self.copper = read_copper(self.record["file"], self.record["origin"])
@@ -353,6 +356,8 @@ class _Scene:
             al = (self.byid.get(it["comp"]) or {}).get("alignTo") if it["comp"] else None
             it["opening"] = (al or {}).get("opening")
             it["points"] = _points(it["mesh"])
+            p = it["part"]
+            it["assumed"] = {"height": p.get("heightFrom") == "assumed", "plan": p.get("heightFrom") == "assumed" and p.get("planFrom") in ("courtyard", "pads")}
         if rec is not None:
             self.bare = _tri(kicad.board_manifold(rec, with_parts=False))
             self.outline, self.cutouts, self.thick = _poly(rec["outline"]), [_poly(c) for c in rec["cutouts"]], rec["thickness"]
@@ -877,6 +882,17 @@ def _name(sc, ref):
     return f"{ref} ({v})" if v and v != ref and len(v) < 32 else ref
 
 
+def _question(sc, ref, way, rest):
+    """A part whose size nobody gave: what is in its way is asked, not advised on. way: along the board's normal, its height counts;
+    across it, its plan, which is assumed only where the footprint draws no body."""
+    it = sc.items[ref]
+    if not it["assumed"]["height" if way == "up" else "plan"]:
+        return None
+    p = it["part"]
+    what = f"{p['height']:g} mm is assumed for its height" + (", and its courtyard for its body" if it["assumed"]["plan"] else "")
+    return {"kind": "question", "ref": ref, "ask": f"How large is {_name(sc, ref)}{' (' + p['part'] + ')' if p.get('part') else ''}? The board file does not say: {what}. {rest}"}
+
+
 def _too_tall(sc, ref, at, room, need, out, skip):
     """The board fits without this part and not with it: where else on the board it would go in, and what the form would need."""
     it = sc.items[ref]
@@ -898,6 +914,11 @@ def _too_tall(sc, ref, at, room, need, out, skip):
     f = {"kind": "part", "ref": ref, "why": f"{_name(sc, ref)} ({it['part'].get('height', 0):.1f} mm tall) does not go in where it is: it is "
          f"{need - min(worst):.1f} mm short of its {need:.2f} mm clearance to {meets}"
          + (f", {short[way]:.1f} mm too far {way}" if way else "") + ". Without it the board has its place."}
+    ask = _question(sc, ref, "up" if way == up else "across", "As assumed it does not go in"
+                    + (f"; it does if it stands no more than {it['part']['height'] - short[way]:.1f} mm" if way == up and way in short else "") + ".")
+    if ask is not None:
+        out["questions"].append(ask)
+        return
     case = {}
     if way is not None:
         k, sg = _DIRS[way]
@@ -1088,6 +1109,13 @@ def _smaller(sc, base, room, need, out):
         row = {"way": way, "first": first, "next": rest[1] or "the board itself", "gain": round(gain, 2), "spare": round(spare, 2)}
         if gain <= least or spare >= gain:
             row["left"] = "less than the walls' own error" if gain <= least else "the form has more than that to spare already"
+            out["looked"].append(row)
+            continue
+        along_normal = abs(float((base["R"][:, 2]) @ _unit(way))) > 0.7
+        ask = _question(sc, first, "up" if along_normal else "across", f"As assumed it alone sets how far the {way} side is out, by {gain:.1f} mm more than {row['next']}.")
+        if ask is not None:
+            row["left"] = "its size is only assumed: asked"
+            out["questions"].append(ask)
             out["looked"].append(row)
             continue
         out["looked"].append(row)
@@ -1285,17 +1313,27 @@ def _screws(sc, base, out):
     plans = {r: _poly(it["part"]["plan"]) for r, it in sc.items.items()}
     at = {(round(h["at"][0], 4), round(h["at"][1], 4)): k for k, h in sc.holes.items()}
 
+    by = []
+
     def trouble(h, xy):
+        by.clear()
         got, why = _hole_mount(c, {**mt, "holes": [{**h, "at": list(xy)}]}, lay, groups, {}, shapes, sc.exterior, sc.skin)
         if got is None:
             return why
         ring = _screw_ring(h)
         near = [(p.distance(Point(xy)), r) for r, p in plans.items() if p.distance(Point(xy)) < ring - 1e-6]
-        return f"{min(near)[1]} is {min(near)[0]:.1f} mm from its middle, inside the {ring:.1f} mm its head and sleeve take" if near else None
+        if not near:
+            return None
+        by[:] = [r for _, r in near]
+        return f"{min(near)[1]} is {min(near)[0]:.1f} mm from its middle, inside the {ring:.1f} mm its head and sleeve take"
     for h in mt["holes"]:
         k = at.get((round(h["at"][0], 4), round(h["at"][1], 4)), h.get("ref"))
         why = trouble(h, h["at"])
         if why is None:
+            continue
+        ask = [q for r in by if (q := _question(sc, r, "across", f"As assumed it is inside the {_screw_ring(h):.1f} mm round screw hole {k} that a screw's head and sleeve take."))]
+        if ask and len(ask) == len(by):
+            out["questions"] += ask
             continue
         f = {"kind": "hole", "ref": k, "why": f"screw hole {k} cannot be used: {why}"}
         ring = _screw_ring(h)
@@ -1334,7 +1372,7 @@ def advise(brief: dict, base_dir=None, *, board: str | None = None, fixed=(), on
     brief: an enclosure brief (`loadpath schema enclosure`). board: the component asked about, where there are several. fixed: refs that
     may not move (a footprint locked in KiCad never does).
 
-    Returns {board, fits, suggestions: [{kind, ref, why, move {by, from, to, turn?, over?} in the board's frame, gain {fits?, form?, port?,
+    Returns {board, fits, questions: [what only the board's designer knows, {ref, ask}], suggestions: [{kind, ref, why, move {by, from, to, turn?, over?} in the board's frame, gain {fits?, form?, port?,
     cable?, screw?}, board: what stands in the way}], case: [the other way round], notMoved: [found, and nothing to suggest, with why],
     looked: [read and left alone], tries, seconds, say}. Nothing is written."""
     t0 = time.time()
@@ -1342,7 +1380,7 @@ def advise(brief: dict, base_dir=None, *, board: str | None = None, fixed=(), on
         raise ValueError("board advice: an enclosure brief with its exterior and its components is needed")
     with tempfile.TemporaryDirectory(prefix="loadpath-boardadvice-") as tmp:
         sc = _Scene(brief, base_dir, board, fixed, tmp, on_progress)
-        out = {"board": sc.id, "file": os.path.basename(sc.record["file"]) if sc.record else None, "findings": [], "case": [], "looked": []}
+        out = {"board": sc.id, "file": os.path.basename(sc.record["file"]) if sc.record else None, "findings": [], "case": [], "looked": [], "questions": []}
         log = (lambda m: on_progress({"stage": "board-advice", "message": m})) if on_progress else (lambda m: None)
         need = sc.margin()
         log("placing the board as it is")
@@ -1400,13 +1438,7 @@ def _why_not(sc, need, out, log):
         if not core["ok"]:
             out["also"] = core["why"]                    # another part has no place either: not this board's doing
         room = sc.room(core["layout"])
-        rows = []
-        for r in loose:
-            q = sc.items[r]["points"] @ core["R"].T + core["T"]
-            s = _shortfall(room, q, need)
-            if s > _SLACK:
-                rows.append((s, r))
-        rows.sort(reverse=True)
+        core["T"], rows = _least_short(sc, core, room, need, loose)
         if not rows:
             out["unmeasured"] = "the bare board has a place, and no one part of it reads as in the way there"
             return core
@@ -1431,6 +1463,41 @@ def _why_not(sc, need, out, log):
             return t
     _form_too_small(sc, out, "the bare board has no place either")
     return core
+
+
+def _least_short(sc, at, room, need, loose):
+    """Where the bare board can slide to (it was put in with nothing on it, so it lies anywhere in its play) for the fewest of its
+    parts to be short of room, and by the least: (T, [(mm short, ref)] worst first)."""
+    R, T = at["R"], np.array(at["T"], float)
+    core = np.vstack([sc.barePoints, *(it["points"] for r, it in sc.items.items() if r not in loose)]) @ R.T
+    pts = {r: (sc.items[r]["points"] @ R.T) for r in loose}
+    play = {w: min(_travel(room, core + T, _unit(w), need, 4.0)[0], 4.0) for w in _DIRS}
+    far = float(np.linalg.norm([max(play["+" + a], play["-" + a]) for a in "xyz"]))
+    near = {}
+    for r, p in pts.items():
+        v = room(p + T)
+        if v.min() < need + far:
+            near[r] = p[v < need + far]                       # the rest cannot come short within the play
+
+    def read(t):
+        rows = sorted(((s, r) for r, p in near.items() if (s := _shortfall(room, p + t, need)) > _SLACK), reverse=True)
+        return rows, (len(rows), round(sum(s for s, _ in rows), 2), round(float(np.linalg.norm(t - T)), 2))
+    best = (T, *read(T))
+    for step in (1.0, 0.25):                                  # down each axis in turn, in quarters of the play and then finer
+        for _ in range(3):
+            was = best[2]
+            for k, a in enumerate("xyz"):
+                lo, hi = -play["-" + a] - (best[0][k] - T[k]), play["+" + a] - (best[0][k] - T[k])
+                for d in np.linspace(lo, hi, 9) * step:
+                    t = best[0] + d * np.eye(3)[k]
+                    if abs(d) < 0.02 or room(core + t).min() < min(need, float(room(core + T).min())) - _SLACK:
+                        continue
+                    rows, key = read(t)
+                    if key < best[2]:
+                        best = (t, rows, key)
+            if best[2] == was or not best[1]:
+                break
+    return best[0], best[1]
 
 
 def _form_too_small(sc, out, why):
@@ -1535,6 +1602,8 @@ def say(out) -> str:
                  + (f" But {f['cables']}." if f.get("cables") else ""))
     for f in out["notMoved"]:
         L.append(f"Found, not moved: {f['why']} {'It is fixed.' if f.get('fixed') else f.get('none', '')}".replace("..", "."))
+    for q in out["questions"]:
+        L.append("Asked: " + q["ask"])
     for c in out["case"]:
         L.append("Or the case: " + c["say"] + ".")
     if out.get("unmeasured"):
