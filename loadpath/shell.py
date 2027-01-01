@@ -308,7 +308,9 @@ def _factor(K):
         import pypardiso
     except ImportError:
         from scipy.sparse.linalg import splu
-        return splu(K.tocsc(), permc_spec="MMD_AT_PLUS_A").solve, lambda: None
+        # (K is symmetric and positive: pivoting off the diagonal undoes the ordering, 10 million entries against 1.5 and 11.5 s
+        # against 0.5 for a cup of 1700 nodes)
+        return splu(K.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True)).solve, lambda: None
     from .nonlinear import mkl_threads, on_mkl_thread
     A = sp.csr_matrix(K)
     solver = pypardiso.PyPardisoSolver()
