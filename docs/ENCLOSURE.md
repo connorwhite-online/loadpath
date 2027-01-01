@@ -91,6 +91,15 @@ swelling is reduced (`growthAsked`, with a warning). Clearance is never
 given up. A part that still does not fit is refused by name, with what it
 meets and the missing distance (`blocked[id].short`).
 
+**When one after another leaves a part out**, all of them are fitted at once
+(`jointfit.py`): which way each is turned and which side of which other it
+lies are chosen together on boxes that cover the parts, then the solids are
+moved to their clearances. What comes out has to pass what any layout does,
+`against` and `near` included. If nothing does, the parts are put in again one
+after another, in other orders. Where cables, an antenna, heat or a centre of
+mass have a say it is the other way about: other orders first, and all at once
+only if those leave a part out too.
+
 **When no quarter turn fits**, the turns the form itself gives are tried
 (`formturns.py`): the part flat to the form's own large faces, square to the
 edges where they meet, then along the cavity's long way, then the nearest of

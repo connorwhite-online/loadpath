@@ -437,3 +437,76 @@ def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
     cell = {**cell, "maxTemp": 41.0}
     kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
     assert kept[0] > 25.0
+
+
+def _one_by_one_fails(monkeypatch):
+    """The parts are not to be put in again one after another: the tries `_search_again` makes fail the test."""
+    def again(*a, **k):
+        raise AssertionError("put in again one after another")
+    monkeypatch.setattr(placement, "_search_again", again)
+
+
+def _pair(**kw):
+    """Two blocks 28 mm long for 58 mm of room: one after another the first splits the room."""
+    return [{"id": k, "size": [28, 34, 14], "mass": 0.03, "rotate": "none", **(kw.get(k) or {})} for k in "ab"]
+
+
+def test_parts_that_split_each_others_room_are_fitted_at_once(monkeypatch):
+    """The two blocks go in together, one of them against the side it is asked to be on and the other near it, with the
+    clearance both keep; no try one after another is needed."""
+    _one_by_one_fails(monkeypatch)
+    lay = _place(_box((60, 40, 20)), _pair(a={"against": "+z"}, b={"near": ["a"]}), margin=0.3)["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 2e-3
+    assert lay["a"]["centre"][2] == pytest.approx(9.0 - 0.3 - 7.0, abs=0.03)
+    for c in lay.values():
+        assert np.all(np.abs(c["centre"]) + [14, 17, 7] <= np.array([29, 19, 9]) - 0.3 + 2e-3)
+
+
+def test_what_stands_in_the_form_is_kept_off_when_all_are_fitted_at_once(monkeypatch):
+    """The same two beside a bar along one wall of a deeper form: both keep their clearance off it too, with `near` asked."""
+    _one_by_one_fails(monkeypatch)
+    bar = _solid(_box((58, 5, 18), (0, 19.5, 0)))
+    lay = _place(_box((60, 46, 20)), _pair(b={"near": ["a"]}), margin=0.3, fixed=[("bar", bar)])["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 2e-3
+    for c in lay.values():
+        assert c["centre"][1] + 17.0 <= 17.0 - 0.3 + 2e-3 and c["centre"][1] - 17.0 >= -22.0 + 0.3 - 2e-3
+
+
+def test_a_layout_found_at_once_still_has_to_be_reached(monkeypatch):
+    """Where one of the blocks can get only to the right half, no layout with it on the left is taken, and where it can get
+    nowhere the tries one after another have the last word."""
+    seen = []
+    monkeypatch.setattr(placement, "_search_again", lambda fill, order, states, blocked, *a, **k: seen.append(1) or (states, blocked))
+
+    def right(gid, sdf, bounds, placed):
+        return gid != "b" or bounds[0][0] > 0.0
+    lay = _place(_box((60, 40, 20)), _pair(), margin=0.3, access=right)["components"]
+    assert lay["b"]["centre"][0] > 14.0 and lay["a"]["centre"][0] < -14.0 and not seen
+    r = placement.place(_solid(_box((60, 40, 20))), _pair(), skin=1.0, margin=0.3, pitch=1.0,
+                        access=lambda gid, sdf, bounds, placed: not placed)
+    assert list(r["blocked"]) and seen == [1]
+
+
+def test_what_a_rule_holds_stays_where_it_is_when_the_rest_are_fitted_at_once():
+    """`jointfit.layouts`: a block held in the middle leaves two their place each side of it and a third none, and three
+    blocks end to end in room for two have no layout at all."""
+    from loadpath import jointfit
+    form = trimesh_from_manifold(_box((62, 40, 20)))
+    ext = MeshShape(form)
+    V = np.asarray(form.vertices)
+
+    def ask(sizes, held):
+        gs = []
+        for i, s in enumerate(sizes):
+            k = f"p{i}"
+            gs.append(placement._Group(k, [k], {k: trimesh_from_manifold(_box(s))}, {k: 0.01}, [(k, {})], placement._R24, 0.3))
+        got = []
+        jointfit.layouts(gs, held, [], [], lambda p: -(ext.sdf(p) + 1.0), 1.0, [], V, np.zeros(3), 20.0, lambda: 20.0,
+                         lambda poses: got.append(poses) or True)
+        return got[0] if got else None
+    at = {"p0": (np.eye(3), np.array([1.0, 0.0, 0.0]), np.zeros(3))}
+    got = ask([(10, 34, 16), (20, 34, 16), (22, 34, 16)], at)
+    assert np.allclose(got["p0"][1], [1.0, 0.0, 0.0])
+    x = {k: float(t[0]) for k, (_, t) in got.items()}
+    assert (x["p1"] - 1.0) * (x["p2"] - 1.0) < 0 and abs(x["p1"] - 1.0) >= 15.3 - 0.02 and abs(x["p2"] - 1.0) >= 16.3 - 0.02
+    assert ask([(28, 34, 16)] * 3, {}) is None
