@@ -1387,9 +1387,9 @@ def _beside_kept(exterior, opening, cut, inward, depth: float):
         met = (np.abs(face.exact_sdf(air.triangles_center)) < 1e-3) & (n @ a > -np.sqrt(0.5))
         out = (air.area_faces[met, None] * (n[met] - (n[met] @ a)[:, None] * a)).sum(axis=0)
         if np.linalg.norm(out) > 1e-3:
-            # 0.02 mm over the opening's end and its sides, or films as thin as the files' rounding are cut between them
+            # 0.02 mm past the sweep on every side, or films as thin as the files' rounding are cut between them
             stay, w = sweep(MeshShape(air), -out, depth), np.cross(a, out / np.linalg.norm(out))
-            for v in (-a, w, -w):
+            for v in (-a, a, w, -w):
                 stay = sweep(stay, v, 0.02)
             kept += exact_manifold(stay)
     if kept.volume() <= 0:
