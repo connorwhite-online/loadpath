@@ -49,7 +49,9 @@ catch a phantom ridge or a lump before anyone looks:
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
   Checked packed sweep phases against direct shading around every
-  byte boundary and on the six reopened Carrera windows.
+  byte boundary and on the six reopened Carrera windows. Checked
+  indexing by groups of eight against direct offsets on those panels,
+  partial groups and both sides of the index width changes.
   Compared compiled scan sweeps with direct shading on a rational
   saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
@@ -1593,16 +1595,31 @@ def _scan_guard(frames):
     return guard
 
 
+@lru_cache(maxsize=1)
+def _scan_ranks():
+    # For each byte mask, count the set bits before each sample.
+    # Column eight gives the total number stored for this group.
+    bits = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1, bitorder="little")
+    ranks = np.zeros((256, 9), np.uint8)
+    np.cumsum(bits, axis=1, out=ranks[:, 1:])
+    return ranks
+
+
 def _scan_pack(source, bins, guard):
-    # Retain a direct offset into the exact phases for guarded samples.
-    # Other offsets are never read by any frame in this period.
-    positions = np.flatnonzero(guard.take(bins, mode="clip"))
-    dtype = np.min_scalar_type(positions.size)
-    if bins.size * dtype.itemsize + positions.size * source.itemsize >= source.nbytes:
+    keep = guard.take(bins, mode="clip")
+    positions = np.flatnonzero(keep)
+    # Store a mask and a starting offset per eight samples. Padding
+    # bits in the last mask are zero, so only real samples contribute.
+    masks = np.packbits(keep, bitorder="little")
+    width = np.min_scalar_type(positions.size)
+    dtype = np.dtype([("mask", np.uint8), ("start", width)])
+    if masks.size * dtype.itemsize + positions.size * source.itemsize >= source.nbytes:
         return source
-    offsets = np.empty(bins.size, dtype)
-    offsets[positions] = np.arange(positions.size, dtype=dtype)
-    return offsets, source[positions]
+    index = np.empty(masks.size, dtype)
+    index["mask"] = masks
+    index["start"][0] = 0
+    np.cumsum(_scan_ranks()[masks[:-1], 8], dtype=width, out=index["start"][1:])
+    return index, source[positions]
 
 
 def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
@@ -1613,15 +1630,21 @@ def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
         bins = None
         if index and source.size >= _SCAN_MIN_SAMPLES:
             bins = _scan_bins(source if stripes is None else stripes * source)
-        if bins is not None:
-            size = max(size, bins.size)
-            # Only a fixed sweep that has reached the frame-specific
-            # table size can discard phases. Keep earlier strips intact.
-            if frames is not None and samples < _STRIPE_BINS <= samples + bins.size:
-                guard = _scan_guard(frames)
+        if bins is None:
+            patterns.append((cols, source, None))
+            continue
+        size = max(size, bins.size)
+        # Once the sweep qualifies for frame-specific tables, they
+        # apply to every indexed strip, including earlier subpixels.
+        if frames is not None and samples < _STRIPE_BINS <= samples + bins.size:
+            guard = _scan_guard(frames)
             if guard is not None:
-                source = _scan_pack(source, bins, guard)
-            samples += bins.size
+                for i, (part, values, ids) in enumerate(patterns):
+                    if ids is not None:
+                        patterns[i] = (part, _scan_pack(values, ids, guard), ids)
+        if guard is not None:
+            source = _scan_pack(source, bins, guard)
+        samples += bins.size
         patterns.append((cols, source, bins))
     return patterns, size, samples
 
@@ -2090,8 +2113,10 @@ def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
         return gray
     full = uncertain.size == gray.size
     if isinstance(pattern, tuple):
-        offsets, exact = pattern
-        source = exact[offsets[uncertain]]
+        index, exact = pattern
+        group, bit = uncertain >> 3, uncertain & 7
+        offsets = index["start"][group] + _scan_ranks()[index["mask"][group], bit]
+        source = exact[offsets]
     else:
         source = pattern if full else pattern[uncertain]
     values = _scan_values(source, stripes, phase)

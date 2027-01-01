@@ -9290,16 +9290,24 @@ If memory limits the resolution of a sweep, pass `compact=True` to
 `zebra_scan_sweep` or `grid.sweep`. This adds work to find which samples
 might change gray level within their table bin at any requested phase.
 Only those samples need the original float64 phase on a packed strip.
-Packing starts at the strip that brings the scan to 65,536 indexed
-samples. Sweeps of 165 frames or more skip packing to bound setup work.
-Each strip keeps its original phases if packing would take as much space.
-Grid normals stay intact. Consume one frame at a time to avoid storing
-the output sequence.
+Once the sweep reaches 65,536 indexed samples, all indexed strips
+qualify for packing, including earlier subpixel offsets. Each group
+of eight samples shares a one-byte mask and the starting index of
+its exact phases. Counting the marked bits before a sample gives its
+offset in that group. Sweeps of 165 frames or more skip packing to
+bound setup work. Each strip keeps its original phases if packing
+would take as much space. Grid normals stay intact. Consume one frame
+at a time to avoid storing the output sequence.
 
 On the reopened Carrera windshield, a 24-frame sweep at 1920 × 1080
-retained 37.0 MiB of traced allocations with packing and 79.9 MiB by
-default. All 24 grayscale frames matched byte for byte at a 35° light
-angle, 90.5 stripes and four rotated samples per pixel.
+with a 35° light, 90.5 stripes and four rotated samples per pixel
+retained 23.3 MiB of phase and index arrays, down from 36.2 MiB with
+one offset per sample at `d4ae2f30`. The extra lookup cost time.
+Median setup and playback together took 701 ms, up from 684 ms in
+ten alternating warm pairs on one CPU with the NumPy lookup.
+All 288 frames across that sweep and three smaller views of six STEP
+windows matched the earlier compact sweeps and direct shading byte
+for byte.
 
 To follow a feature in a tilted view, keep the camera and light fixed
 while a stripe edge passes over it. With the grid and camera above, use
