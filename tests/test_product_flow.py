@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loadpath.evals import flow  # noqa: E402
+from loadpath.product import describe  # noqa: E402
 
 LIST = """| Part | Qty | Note |
 |---|---|---|
@@ -59,6 +60,8 @@ def test_one_run_answers_what_it_is_asked_and_names_each_broken_join(small):
     r = flow.flow("small", str(tmp / "out"))
     said = {k: [x["what"] for x in s["lacked"]] for k, s in r["steps"].items()}
     assert len(said["list"]) == 3 and all(any(w in x for x in said["list"]) for w in ("x M2 screw", "Ribbon cable", "x Case button"))
+    rep = json.loads((tmp / "out" / "small" / "product" / "product.json").read_text())
+    assert [x["name"] for x in rep["lines"] if x.get("notDesigned")] == ["Case button"] and "not designed here: draw them yourself: Case button" in describe(rep)
     assert len(said["parts"]) == 1 and "motor" in said["parts"][0].lower()
     assert any("pouch-cell" in x for x in said["wiring"]), said
     assert said["placement"][0] == "pouch-cell-2 not placed: no room: 0.4 mm short" and said["placement"][1].startswith("board: 0.12 mm of room along x")

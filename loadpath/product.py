@@ -380,6 +380,17 @@ def _turned(p, row) -> None:
 _HOUSING = r"(back|bottom|base|underside|lid|top|cover|front|case|housing|enclosure|shell|halves)"
 
 
+# words of a printed line that is a half of the housing, and of one that goes with it or on it
+OWN = {"case", "lid", "base", "body", "cover", "shell", "housing", "enclosure", "front", "back", "top", "bottom"}
+APART = {"mounts", "button", "buttons", "key", "keys", "pipe", "ring", "pad", "pads", "mount", "bracket", "speaker", "gasket", "veneer", "keypad", "diffuser"}
+
+
+def _housing(name) -> bool:
+    """Whether a printed line is a half of the housing itself and not a button, a light pipe or a mount that goes with it."""
+    w = set(re.sub(r"[\W_]+", " ", str(name).lower()).split())
+    return bool(w & OWN) and not w & APART
+
+
 def _closing_screws(lines) -> tuple:
     """((size, "back" side or None, line) of the machine screws the list says close the housing, or None; the lines of other machine screws). A wood
     screw and a screw for something else are not asked to hold the halves: nothing on the list says where they go."""
@@ -995,6 +1006,9 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         way = {"choose": say.answers["list.way"]} if "list.way" in say.answers else {}
         res = lib.resolve(lines, base_dir=base_dir, providers=_providers(lines, base_dir, notes), **way)
     rows = _line_rows(lines)
+    for r in rows:                                           # only the two halves are designed: a button or a holder on the list is said, or a case with open holes reads as finished (#281)
+        if r["role"] == "printed" and not _housing(r["says"] or r["name"]):
+            r["notDesigned"] = True
     _whole_list(say, res)
     parts = _bodies(say, res, rows, use, material, process, float(mesh.area) * (skin or 0.0) * 1e-6)              # plastic at about 1 g/cm^3, as interiorlayout.Costs
     parts, stacks = _stacked(say, parts, rows, lines, mesh)
@@ -1246,7 +1260,7 @@ def describe(report: dict) -> str:
         elif r.get("left") == "not placed":                                     # said with its reason under Assumed
             apart += 1
         else:
-            quiet.setdefault(r.get("left") or says.get(r["role"], "not known"), []).append(r["name"])
+            quiet.setdefault(r.get("left") or ("printed too, and not designed here: draw them yourself" if r.get("notDesigned") else says.get(r["role"], "not known")), []).append(r["name"])
     more = [f"; wait for an answer below: {waits}"] * bool(waits) + [f"; need no place, see Assumed: {apart}"] * bool(apart)
     out.append(f"The list, {len(report['lines'])} lines; go inside: {len(placed)}" + "".join(more))
     out += placed

@@ -43,8 +43,6 @@ from .. import wiringneeds
 PRODUCTS = ("neardap", "tinywatch", "omi", "multisensor")
 STEPS = ("list", "parts", "openings", "brief", "boards", "wiring", "placement", "holding", "closing", "design", "score")
 AREAS = ("parts list", "boards and wiring", "placement", "interiors", "surfaces")
-OWN = {"case", "lid", "base", "body", "cover", "shell", "housing", "enclosure", "front", "back", "top", "bottom"}       # words of a printed line that is the housing itself
-APART = {"mounts", "button", "buttons", "key", "keys", "pipe", "ring", "pad", "pads", "mount", "bracket", "speaker", "gasket", "veneer", "keypad", "diffuser"}
 SEAM = ("halves", "seam", "the lip", "snap", "cover", "screws")
 
 
@@ -113,12 +111,6 @@ def ask(c: dict, out: str) -> tuple[dict | None, dict]:
         took += more
 
 
-def _housing(name: str) -> bool:
-    """Whether a printed line is a half of the housing itself and not a button, a light pipe or a mount that goes with it."""
-    w = set("".join(c if c.isalnum() else " " for c in name.lower()).split())
-    return bool(w & OWN) and not w & APART
-
-
 def read_list(rep: dict, asked: dict) -> dict:
     """Steps list, parts, openings and brief, from what `loadpath product` wrote."""
     lines, placed = rep["lines"], {p["id"]: p for p in rep["parts"]}
@@ -131,7 +123,7 @@ def read_list(rep: dict, asked: dict) -> dict:
                 s["list"]["lacked"].append(lack("parts list", f"{n}: a fastener on the list does not reach the brief"))
         elif x["role"] == "cable" and not x.get("wire"):
             s["list"]["lacked"].append(lack("parts list", f"{n}: a cable on the list does not reach the brief; nothing lays it"))
-        elif x["role"] == "printed" and not _housing(x.get("says") or x["name"]):
+        elif x["role"] == "printed" and x.get("notDesigned"):
             s["list"]["lacked"].append(lack("interiors", f"{n}: a printed part that is not a half of the housing; nothing designs it"))
     gone = [x for x in lines if x["role"] == "place" and not x["became"] and x.get("left") != "not placed" and not x.get("within")]      # "not placed": known to need no room
     s["parts"] = {"handedOn": {"parts": [{k: p.get(k) for k in ("id", "kind", "size")} for p in rep["parts"]]},
