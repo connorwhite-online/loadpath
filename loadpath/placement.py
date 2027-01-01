@@ -1977,11 +1977,15 @@ def _ease(room, pts, t, need: float, B, reach: float):
         q = pts[i] + t
         J = np.column_stack([(room(q + 0.01 * b) - room(q - 0.01 * b)) / 0.02 for b in B])
         off = (t - t0) @ B.T
-        lp = linprog(np.r_[np.zeros(k), -1.0], A_ub=np.column_stack([-J, np.ones(len(i))]), b_ub=r[i],
-                     bounds=[(max(-trust, -reach - o), min(trust, reach - o)) for o in off] + [(None, need + 0.02)])
+        # (each slide as its way forth less its way back: the shortest of all the moves that make as much room, as in
+        # `_ease_all`. A part short of room one way went 0.5 mm along the other two as well, for nothing)
+        lim = [(max(-trust, -reach - o), min(trust, reach - o)) for o in off]
+        lp = linprog(np.r_[np.full(2 * k, 1e-3), -1.0], A_ub=np.column_stack([-J, J, np.ones(len(i))]), b_ub=r[i],
+                     bounds=[(max(a, 0.0), max(z, 0.0)) for a, z in lim] + [(max(-z, 0.0), max(-a, 0.0)) for a, z in lim]
+                     + [(None, need + 0.02)])
         if lp.status != 0:
             break
-        t1 = t + lp.x[:k] @ B
+        t1 = t + (lp.x[:k] - lp.x[k:2 * k]) @ B
         r1 = room(pts + t1)
         if float(r1.min()) > w + 1e-4:
             gain = float(r1.min()) - w

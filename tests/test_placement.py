@@ -539,3 +539,8 @@ def test_each_part_keeps_the_clearance_it_asked_for_whichever_went_in_first():
     """The cell goes in first; the motor was put 0.99 mm from it, its own 0.5 kept."""
     lay = _cell_beside_motor(16, 0.7)
     assert lay["motor"]["roomToParts"]["cell"] >= 1.79, lay["motor"]["roomToParts"]
+
+
+def test_a_part_is_moved_only_the_way_that_makes_room():
+    t, w = placement._ease(lambda p: p[:, 2], np.zeros((1, 3)), np.zeros(3), 0.3, np.eye(3), 1.0)
+    assert w >= 0.3 and np.abs(t[:2]).max() < 1e-6, t
