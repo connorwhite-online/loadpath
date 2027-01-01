@@ -445,7 +445,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             continue
         plan = plans.get(k["id"]) or {}
         if plan.get("tape"):                     # the design's own, where the brief says nothing
-            c = {"held": "tape", **c}
+            c = {"held": plan["tape"].get("by", "tape"), **c}
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
@@ -1533,11 +1533,12 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     short += [{"measure": m["id"], "subject": None, "why": "not measured"} for m in ms if m["id"] in MUST and m["verdict"] == "unmeasured"]
     un = [m["id"] for m in ms if m["verdict"] == "unmeasured"]
     judged = sum(m["judged"] for m in ms)
-    return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un,
+    return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un and fit["verdict"] in ("pass", "marginal"),
             "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
             "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
-                        + (f"; not measured: {', '.join(un)}" if un else "")),
+                        + (f"; not measured: {', '.join(un)}" if un else "")
+                        + (f"; fit not decided: {'; '.join(fit['needs'])}" if fit["needs"] else "")),
             "passed": judged - len(fails), "judged": judged, "accuracy": {"value": acc[0], "from": acc[1]},
             "columns": h, "measures": ms, "sources": {k: SOURCES[k] for k in SOURCES if any(k in m["sources"] for m in ms)},
             "pictures": pics}

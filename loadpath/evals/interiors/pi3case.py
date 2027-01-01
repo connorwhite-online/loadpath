@@ -19,7 +19,7 @@ The outside is the hull of the hood, so the plate's 2 mm rim and shallow foot li
 """
 from __future__ import annotations
 
-from . import box, minus, source, union
+from . import box, minus, mouth, source, union
 
 BOARD = (27.95, -42.2, 4.0)     # the drawing's corner (HDMI side, card end) and the board's underside, from the posts
 TOP = 1.4
@@ -50,19 +50,24 @@ def build():
     hood, plate = (trimesh.load(source("flylab-pi3-case-" + k), force="mesh") for k in ("top", "bottom"))
     hood.vertices = hood.vertices * [1, -1, -1] + [-145.0, 144.65, 21.6]        # printed roof down; turned over onto the plate
     out = hood.convex_hull
-    side = lambda y0, y1, z0, z1: box([29.5, y0, z0], [34.0, y1, z1])
-    end = lambda x0, x1, z0: box([x0, 41.0, z0], [x1, 46.0, 23.0])
-    roof = lambda x0, x1, y0, y1: box([x0, y0, 19.0], [x1, y1, 23.0])
-    mic = trimesh.creation.cylinder(3.25, 4.5, sections=48)
-    mic.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], [1, 0, 0])).apply_translation([31.75, 11.4, 8.9])
-    holes = {"power": (side(-38.1, -25.1, 2.75, 11.25), "-x"), "hdmi": (side(-19.1, -1.8, 5.6, 12.6), "-x"), "sound": (mic, "-x"),
-             "card": (box([-7.1, -47.0, 2.3], [6.6, -42.5, 4.5]), "+y"),
-             "usb-a": (union([end(-26.1, -12.0, 6.4), roof(-26.1, -12.0, 27.4, 46.0)]), "-y"),
-             "usb-b": (union([end(-8.1, 6.0, 6.4), roof(-8.1, 6.0, 27.4, 46.0)]), "-y"),
-             "ethernet": (box([9.4, 41.0, 5.4], [26.0, 46.0, 19.6]), "-y"),
-             **{f"air-{k}": (roof(-14.0, 14.0, y, y + 2.5), "-z") for k, y in enumerate((-37.8, -22.3, -6.8, 8.7))},
-             **{f"air-{s}{k}": (roof(*x, y, y + 2.5), "-z") for s, x in (("l", (-29.0, -6.0)), ("r", (6.0, 29.0)))
-                for k, y in enumerate((-30.05, -14.55, 0.95, 16.45))}}
+    both = union([hood, plate])
+    side = lambda y0, y1, z0, z1: mouth(both, "x", 31.5, (y0, z0), (y1, z1), 29.0, 34.0)
+    end = lambda x0, x1, z0, z1: mouth(both, "y", 44.3, (x0, z0), (x1, z1), 41.0, 46.0)
+    roof = lambda x0, x1, y0, y1: mouth(both, "z", 20.6, (x0, y0), (x1, y1), 19.6, 23.0)
+
+    def usb(x0, x1):                                                    # through the end wall and on over the sockets
+        return union([end(x0 - 1, x1 + 1, 4.0, 22.0), roof(x0 - 1, x1 + 1, 26.0, 46.0)])
+
+    def slot(s, y):                                                     # the outer slots run on down the side walls
+        a, b = sorted((s * 5.0, s * 33.0))
+        c, d = sorted((s * 29.0, s * 34.0))
+        return union([roof(a, b, y - 1, y + 3.5), mouth(both, "x", s * 31.5, (y - 1, 17.0), (y + 3.5, 23.0), c, d)])
+    holes = {"power": (side(-39.0, -24.0, 2.0, 12.0), "-x"), "hdmi": (side(-20.0, -1.0, 5.0, 13.0), "-x"),
+             "sound": (side(7.0, 16.0, 5.0, 13.0), "-x"),
+             "card": (mouth(both, "y", -44.0, (-8.0, 1.5), (7.5, 5.5), -47.0, -42.5), "+y"),
+             "usb-a": (usb(-26.1, -12.0), "-y"), "usb-b": (usb(-8.1, 6.0), "-y"), "ethernet": (end(8.0, 27.0, 4.5, 19.6), "-y"),
+             **{f"air-{k}": (roof(-15.0, 15.0, y - 1, y + 3.5), "-z") for k, y in enumerate((-37.8, -22.3, -6.8, 8.7))},
+             **{f"air-{n}{k}": (slot(s, y), "-z") for n, s in (("l", -1), ("r", 1)) for k, y in enumerate((-30.05, -14.55, 0.95, 16.45))}}
     openings = [{"id": k, "shape": k + ".stl", "inward": way} for k, (_m, way) in holes.items()]
     ports = [k for k in holes if not k.startswith("air")]
     screws = [_hole(*q) for q in ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5))]

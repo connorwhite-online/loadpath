@@ -156,6 +156,21 @@ def test_what_a_part_at_its_opening_carries_is_read_short_there_not_deep_inside(
     assert miss["part"] == "magnet" and miss["at"][2] > 5.0 and miss["short"] > 1.0
 
 
+def test_a_light_pipe_goes_all_the_way_into_a_hole_that_just_takes_it():
+    """0.02 mm a side, a hair less at the facets: it stopped where it first fitted, short of the outside."""
+    import trimesh
+    rod = lambda r, lo, hi, n: trimesh.creation.cylinder(r, segment=[[0, 0, lo], [0, 0, hi]], sections=n)
+    eye = MeshShape(rod(0.8, -7.0, -4.8, 96))
+    ext = MeshShape(trimesh.boolean.difference([trimesh.creation.box((24, 24, 12)), eye.mesh], engine="manifold"))
+    light = MeshShape(trimesh.boolean.union([rod(0.78, 0.0, 2.0, 96), trimesh.creation.box((6, 6, 1), trimesh.transformations.translation_matrix([0, 0, 2.5]))],
+                                            engine="manifold"))
+    comps = [{"id": "light", "shape": light, "mass": 0.001, "rotate": "none", "margin": 0.02, "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}}]
+    placement._faces_exact(eye)
+    placement._faces_exact(ext, 2.0)
+    r = placement.place(ext, comps, skin=1.0, pitch=0.3, openings=[{"id": "eye", "shape": eye, "inward": "+z", "depth": 1.2}])
+    assert not r["blocked"] and r["best"]["components"]["light"]["bounds"][0][2] == pytest.approx(-6.0, abs=0.01)
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
@@ -198,6 +213,18 @@ def test_a_part_whose_sockets_look_out_is_not_placed_outside():
     r = placement.place(ext, board, skin=1.0, margin=0.3, pitch=1.0,
                         openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 1.2}])
     assert "board" in r["blocked"]
+
+
+def test_a_part_goes_where_its_socket_meets_its_hole():
+    """Asked only that the hole lie in the box round the part, a computer went 7 mm off the nine holes its sockets belong in."""
+    port = _box((3, 8, 4), (-19.5, 8, 5))
+    ext = _solid(_box((40, 30, 20)) - port)
+    comps = [{"id": "board", "size": [30, 20, 2], "mass": 0.01, "rotate": "none", "through": ["port"]},
+             {"id": "socket", "size": [6, 7, 3], "center": [-14, 6, 2.5], "installedOn": "board"}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.2, pitch=0.5,
+                        openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 2.0}])
+    lo, hi = np.asarray(r["best"]["components"]["socket"]["bounds"])
+    assert np.allclose(0.5 * (lo + hi)[1:], [8, 5], atol=0.35) and lo[0] < -18.0
 
 
 def test_a_lens_with_little_room_in_its_round_hole_fits():
@@ -244,6 +271,23 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]
 
 
+def test_a_deep_hole_keeps_its_lining_beside_a_socket_that_takes_its_own():
+    import trimesh
+
+    from loadpath.placement import _Rim
+    from loadpath.shapes import MeshShape, sweep
+    box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
+    socket, hole = box([-1, 4, 4], [1.0, 9, 8]), box([-1, 10.5, 4], [3.0, 13, 8])
+    ext = MeshShape(trimesh.boolean.difference([box([0, 0, 0], [20, 20, 12]), socket, hole], engine="manifold"))
+    ops = {k: {"shape": MeshShape(m), "region": sweep(MeshShape(m), (1.0, 0, 0), 1.2)} for k, m in (("socket", socket), ("hole", hole))}
+    rim = _Rim(ext, 1.0, ops)
+    lining, own = [1.6, 10.0, 6.0], [1.4, 6.0, 6.0]                   # half a wall from the hole; behind the socket's edge
+    bead, = rim.bead(ext)
+    assert bead.is_watertight and not bead.contains([lining])[0] and bead.contains([own])[0]
+    room = rim.room(np.array([lining, own]), ext.sdf(np.array([lining, own])))
+    assert room[0] < -0.4 and room[1] > 0.3
+
+
 def test_openings_are_read_once_until_their_file_changes(tmp_path):
     import os
 
@@ -260,3 +304,88 @@ def test_openings_are_read_once_until_their_file_changes(tmp_path):
     trimesh.creation.box((4, 2, 2)).export(f)
     os.utime(f, ns=(1, 1))
     assert abs(skin_openings(ops, ext, str(tmp_path))[0].bounds()[1][0] - 2.0) < 1e-6
+
+
+def test_a_box_is_asked_in_its_six_turns_and_not_in_twenty_four(monkeypatch):
+    """Turns with the same cells fit in the same places, and widening the search asks for more of the same positions:
+    one search of the grid for each turn that differs."""
+    import scipy.fft
+    asked, real = [], scipy.fft.irfftn
+    monkeypatch.setattr(scipy.fft, "irfftn", lambda *a, **k: asked.append(1) or real(*a, **k))
+    tried = []
+
+    def access(*a):
+        tried.append(1)
+        return len(tried) > 20
+    lay = _place(_box((60, 40, 20)), [{"id": "slab", "size": [30, 16, 6], "mass": 0.03, "rotate": "any"}], margin=0.5,
+                 access=access)
+    # refused by its way in again and again, so asked for more positions twice
+    assert len(tried) > 20 and len(asked) <= 6
+    assert np.allclose(sorted(np.ptp(lay["components"]["slab"]["bounds"], axis=0)), [6, 16, 30])
+
+
+def test_the_overlap_of_a_part_with_the_grid_is_counted_at_every_place_it_has():
+    rng = np.random.default_rng(0)
+    field, part = rng.random((23, 17, 11)) < 0.3, rng.random((5, 8, 11)) < 0.5
+    got = placement._Overlap(field).of(part)
+    assert got.shape == (19, 10, 1)
+    for k in np.ndindex(got.shape):
+        want = (field[tuple(slice(i, i + n) for i, n in zip(k, part.shape))] & part).sum()
+        assert got[k] == pytest.approx(want, abs=1e-6)
+
+
+def test_parts_that_split_each_others_room_are_put_in_again():
+    """Two blocks 28 mm long in 58 mm of room: the first goes to the middle and leaves 15 mm each side of it, so the
+    second had no place and was left out. Put in again each against what is there, both are in with their clearance;
+    a third that no room is left for is still named, and the two stay."""
+    a, b = ({"id": k, "size": [28, 34, 14], "mass": 0.03, "rotate": "none"} for k in "ab")
+    lay = _place(_box((60, 40, 20)), [a, b], margin=0.3)["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 0.03
+    r = placement.place(_solid(_box((60, 40, 20))), [a, b, {**a, "id": "c"}], skin=1.0, margin=0.3, pitch=1.0)
+    assert len(r["blocked"]) == 1 and len(r["best"]["components"]) == 2
+
+
+def test_parts_already_in_move_up_for_one_that_is_short_of_room():
+    """Three blocks in a row with 0.2 mm to spare in all, the middle one 0.5 mm off where it has to be: none can move
+    to its clearance alone, all of them together can."""
+    ext = _solid(_box((60, 40, 20)))
+    parts, at = {}, {"a": -19.4, "b": 0.5, "c": 19.4}
+    for k in at:
+        m = trimesh_from_manifold(_box((18.8, 30, 12)))
+        parts[k] = placement._Group(k, [k], {k: m}, {k: 0.01}, [(k, {})], [np.eye(3)], 0.35)
+        placement._faces_exact(parts[k].shapes()[0])
+    placement._faces_exact(ext, 2.0)
+    G = placement._Grid(*ext.bounds(), 0.8)
+    got = placement._ease_all({k: (np.eye(3), np.array([x, 0.0, 0.0])) for k, x in at.items()}, parts,
+                              {k: np.eye(3) for k in at}, dict.fromkeys(at), G, ext, 1.0, {}, [], {})
+    x = {k: float(t[0]) for k, (_, t) in got.items()}
+    assert x["b"] - x["a"] >= 18.8 + 0.345 and x["c"] - x["b"] >= 18.8 + 0.345
+    assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345
+
+
+def _through_the_roof(mouth, straight=True):
+    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first."""
+    def access(gid, sdf, bounds, placed):
+        lo, hi = bounds
+        over = [max(hi[a] - mouth, 0.0) + min(lo[a] + mouth, 0.0) for a in (0, 1)]
+        return [{"toward": ("-" if v > 0 else "+") + "xy"[a], "length": abs(v)} for a, v in enumerate(over) if abs(v) > 1e-6] + ["+z"]
+    if straight:
+        access.straight = lambda gid, pts, sdf, bounds, placed, d, need: bool(
+            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - need)
+    return access
+
+
+def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
+    """A hot part at one end of a long box pushes the cell to the far end, under the roof's rim. It came in through
+    the opening: there it goes straight in and can be stopped on every side (#196)."""
+    hot = {"id": "amp", "size": [6, 16, 3], "mass": 0.01, "rotate": "none", "against": "-x", "watts": 1.0}
+    cell = {"id": "cell", "size": [14, 20, 6], "mass": 0.04, "rotate": "none", "maxTemp": 35.0}
+    ext = _box((80, 40, 20))
+    was = _place(ext, [hot, cell], access=_through_the_roof(18.0, False))["components"]["cell"]["centre"]
+    assert was[0] > 25.0
+    now = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
+    assert abs(now[0]) + 7.0 <= 18.0 and abs(now[2]) > 5.0       # in the clear of the opening, still on a wall
+    # 1 W in the search's 0.1 W/mK is 13 K at the far end and 20 K here: a limit only the far end keeps is worth the slide
+    cell = {**cell, "maxTemp": 41.0}
+    kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
+    assert kept[0] > 25.0

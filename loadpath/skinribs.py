@@ -184,6 +184,7 @@ class Interior:
         mat = study.material
         self.material = mat
         self.limit = mat.strength / (study.goal.safety_factor * STRESS_ALLOWANCE)
+        self.most = tallest_rib(width, self.limit, mat.E, mat.nu)
         self.h = float(cell or max(1.5 * wall, 1.8))
         self._sdfs = {}
         self.sub, self.w = sub, self.h / sub
@@ -215,7 +216,14 @@ class Interior:
         P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
         depth = -np.asarray(ext.sdf(P))
         inside = depth > -self.w
-        self.depth = depth.reshape(shape)
+        self.depth = depth.reshape(shape).copy()
+
+        ops = raw.get("openings")
+        self.openings = skin_openings(ops, ext, study.base_dir) if ops else []
+        self.outside = self._filled(ops)
+        if self.outside is not ext:
+            _exact(self.outside, wall + self.most + 2.0)
+            self.depth.reshape(-1)[inside] = self.under(P[inside])
 
         def on(shape_, pad=2.0):
             """shape_'s sdf where it matters: at points inside the exterior and its padded bounds."""
@@ -226,14 +234,12 @@ class Interior:
                 d[q] = shape_.sdf(P[q])
             return d.reshape(shape)
 
-        ops = raw.get("openings")
         self.region = np.full(shape, 1e3)                   # distance inside the half's own side of the parting face
         if ext is not half:
             q = np.nonzero(inside)[0]
             d = -half.sdf(P[q])
             # only the parting face counts here: where the surface is the nearer, the depth already says so
-            self.region.reshape(-1)[q] = np.where(np.abs(d - self.depth.ravel()[q]) < 0.02 * self.w, 1e3, d)
-        self.openings = skin_openings(ops, ext, study.base_dir) if ops else []
+            self.region.reshape(-1)[q] = np.where(np.abs(d - depth[q]) < 0.02 * self.w, 1e3, d)
         self._on = on
         # an opening is drawn through the skin the study named: a thicker wall has to stay open there too, or
         # a film is left across the port. `cut` runs a wall further in than the cut itself
@@ -247,6 +253,10 @@ class Interior:
             beside.append(o.get("depth") is not None and self._takes_skin(sh, drawn, skin_))
             if beside[-1]:
                 d = np.minimum(on(drawn), np.maximum(d, skin_ - self.depth))
+            if o.get("depth") is None:
+                # what comes off the skin (below) is no deeper than the skin: drawn on into the room behind it, a bead's
+                # kept every web 5 mm clear of a room sensor's slotted wall, and the hood they tie to it stood loose
+                d = np.maximum(d, self.depth - skin_)
             cut = np.minimum(cut, d)
             if o.get("depth") is None:
                 self.through = np.minimum(self.through, d)
@@ -280,7 +290,7 @@ class Interior:
         # an opening with no depth is no way through, only what comes off the skin itself (the bead round a port, where
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
-        self.skin_only = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
+        self.skin_only = [(sh, self._under(sh, skin_)) for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
         self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None]
         self.port = np.full(shape, 1e3)
         for o in self.ports:
@@ -321,7 +331,7 @@ class Interior:
         self.mount = np.minimum.reduce(list(self.mounts.values())) if self.mounts else np.full(shape, 1e3)
         self.grad = np.stack(np.gradient(self.depth, self.w), -1)
         self.grad /= np.maximum(np.linalg.norm(self.grad, axis=-1, keepdims=True), 1e-9)
-        self.caps, self.most = {}, tallest_rib(width, self.limit, mat.E, mat.nu)
+        self.caps = {}
         self._shadows()
         self.control, self.holding, self.laid = control, {}, None
         self.band = contact_band(study, study.pitch or 0.5 * self.w)
@@ -339,6 +349,37 @@ class Interior:
         D = -np.asarray(self.ext.sdf(P)) if len(P) else np.zeros(0)
         return bool(((D > 0.1) & (D < skin - 0.1)).any())
 
+    def _filled(self, ops):
+        """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
+        between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
+        round the slots cut through it and the web on it (a room sensor's cover). The exterior itself where it is drawn whole."""
+        from .shapes import MeshShape, main_piece
+        from .sharp import exact_manifold
+        from .spec import _leg_direction
+        import manifold3d as m3d
+        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None]
+        if not cut:
+            return self.ext
+        whole = exact_manifold(self.ext)
+        mesh = main_piece(whole)[0]
+        T, C, N, A = mesh.triangles, mesh.triangles_center, mesh.face_normals, mesh.area_faces
+        fill = []
+        for o, q in cut:
+            lo, hi = (np.asarray(b, float) for b in q.bounds())
+            by = np.nonzero(((T.max(1) > lo - 0.2) & (T.min(1) < hi + 0.2)).all(1))[0]
+            side = by[np.abs(N[by] @ np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)) < 0.5]
+            # its walls are there: more of them than a wall's own square (its silhouette is read to a tenth of a millimetre)
+            if len(side) and A[side[np.abs(np.asarray(q.sdf(C[side]))) < 0.15]].sum() > self.wall0 ** 2:
+                for b in exact_manifold(q).decompose():
+                    box = np.array(b.bounding_box()).reshape(2, 3)
+                    c, size = box.mean(0), np.maximum(np.ptp(box, axis=0), 1e-6)
+                    fill.append(b.translate(tuple(-c)).scale(tuple((size + 0.2) / size)).translate(tuple(c)))
+        return MeshShape(main_piece(m3d.Manifold.batch_boolean([whole] + fill, m3d.OpType.Add))[0]) if fill else self.ext
+
+    def under(self, P):
+        """How deep points lie under the outside, mm."""
+        return -np.asarray(self.outside.sdf(P))
+
     def _under(self, shape, skin: float, step: float = 0.3) -> list:
         """What of `shape` lies deeper than the skin, as solids: its own faces, and the skin's inner face."""
         import trimesh
@@ -348,7 +389,7 @@ class Interior:
         from .sharp import exact_manifold
         lo, hi = (np.asarray(b, float) for b in shape.bounds())
         lo = lo - 3 * step
-        V, F, _ = narrowband_mc(lambda P: skin + np.asarray(self.ext.sdf(P)), lo,
+        V, F, _ = narrowband_mc(lambda P: skin - self.under(P), lo,
                                 np.ceil((hi - lo) / step).astype(int) + 4, step, lipschitz=1.5)
         if not len(F):
             return []
@@ -714,7 +755,7 @@ class Interior:
                 if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
                     near = web
                 elif abs(near - at) > 0.2 * size:
-                    near = self.beside(a, float(at))
+                    near = self.beside(a, float(at), self.webs[mid])
                     if any(abs(c - near) < step for c in held):
                         near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
@@ -732,26 +773,31 @@ class Interior:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
         return out
 
-    def beside(self, a, c):
+    def beside(self, a, c, web=None):
         """The place nearest c, within a rib's width, where a plane across `a` is least shaved: a part's room that
-        runs along it and takes one of its faces but not the other leaves a sliver too thin to make."""
+        runs along it and takes one of its faces but not the other leaves a sliver too thin to make. For a `web` (how high it
+        stands, a grid) an opening it crosses counts too: behind a row of slots it stands on a slat."""
         from scipy.ndimage import map_coordinates
         P = np.stack(np.meshgrid(*[self.ax[i] if i != a else [0.0] for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
 
         def shaved(c):
             on = []
+            high = self.most
             for f in (-0.5, 0.5):
                 P[:, a] = c + f * self.width
                 at = ((P - self.lo) / self.w - 0.5).T
-                k, d, m = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount))
-                on.append((k, (d > 0) & (d < self.wall0 + self.most) & (m > 0)))
-            (k0, r0), (k1, r1) = on
-            return int((r0 & r1 & ((k0 > self.clearance) != (k1 > self.clearance))).sum())
+                k, d, m, o = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount, self.cut))
+                if web is not None:
+                    high = map_coordinates(web, at, order=1, mode="nearest")
+                on.append((k, (d > 0) & (d < self.wall0 + high) & (m > 0), web is not None and (o < 0) & (high > 0)))
+            (k0, r0, o0), (k1, r1, o1) = on
+            return int((r0 & r1 & (((k0 > self.clearance) != (k1 > self.clearance)) | o0 | o1)).sum())
         reach = self.width + self.clearance
         shift = sorted(np.linspace(-reach, reach, 21), key=abs)
         n = [shaved(c + d) for d in shift]
         # a round part shaves every plane somewhere: a plane moves only for a place that spares it most of that
-        return c if min(n) > 0.5 * n[0] else float(c + shift[int(np.argmin(n))])
+        # (a web's slots are in its way wherever it stands on them, and any it can miss is worth the step)
+        return c if min(n) > (0.5 if web is None else 0.9) * n[0] else float(c + shift[int(np.argmin(n))])
 
     def opened(self, planes):
         """`planes`, with every pocket its ribs would shut opened: a ball of the exit's size has to get out of
@@ -1157,13 +1203,14 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import trimesh
 
     from .narrowband import narrowband_mc
-    from .shapes import MeshShape, Sweep, closed_in_file, manifold_from_trimesh, trimesh_from_manifold
+    from .shapes import MeshShape, Sweep, closed_in_file, main_piece, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
     st, wall, b = it.study, ribs.wall, ribs.width
     r = 0.25 * wall if fillet is None else fillet
     ext = it.ext
     _exact(ext, wall + it.reach.max() + 2.0)
+    _exact(it.outside, wall + it.reach.max() + 2.0)
     mounts = [m.shape for m in st.preserve if m.id != "skin"]
     from scipy.ndimage import map_coordinates
 
@@ -1200,7 +1247,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
-        f = -np.asarray(ext.sdf(P)) + lattice(it.lift, P) - wall
+        f = it.under(P) + lattice(it.lift, P) - wall
         rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
@@ -1252,7 +1299,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
     def field(P):
         """> 0 in the room, < 0 in the part."""
-        D = -np.asarray(ext.sdf(P))
+        D = it.under(P)
         f = D + lattice(it.lift, P) - wall
         if it.slope:
             # the core slides off the walls beside the pull as well: they thicken by the draft toward the floor,
@@ -1265,6 +1312,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # as the wall is thick, thinned it over the last of them. It counts from inside the port
         hung = lattice(it.lift, P)
         skin = np.maximum(f - hung * (1.0 - np.clip((-lattice(np.minimum(it.cut, 9.0), P) - pitch) / it.w, 0.0, 1.0)), opened(P))
+        # what comes off the skin alone is read as drawn, and on into the room behind it: off the cells, which stop where
+        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off
+        if it.skin_only:
+            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0))
         f = np.maximum(f, opened(P))
         g = np.full(len(P), 1e3)
         for a, c, z, cs, held in active:
@@ -1373,20 +1424,18 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed() - joined(it.skin_only) - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
+    skin_only = joined([sh for sh, _ in it.skin_only]) - joined([q for _, deep in it.skin_only for q in deep])
+    part = half - meshed() - skin_only - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
         cuts = joined([k.shape for k in st.keep_out if k.cuts and not k.bore]).simplify(1e-3)
         part = part + ((joined(mounts) ^ exact_manifold(ext)) - cuts)
     part = part - joined(it.ports) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
-    # pockets shut inside come out of decompose as pieces of negative volume; without them the part is solid
-    # there, as it should be: powder or a core could not leave
-    pieces = part.decompose()
-    main = max(pieces, key=lambda q: q.volume())
-    mesh = trimesh_from_manifold(main)
+    # the part is solid where a pocket would be shut inside, as it should be: powder or a core could not leave
+    mesh, lost = main_piece(part)
     # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
-    return closed_in_file(mesh) or mesh, sum(abs(q.volume()) for q in pieces if q is not main)
+    return closed_in_file(mesh) or mesh, lost
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
@@ -1654,6 +1703,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                 break                                       # the same solid again reads the same
             last = same
         else:
+            if it.model is None:
+                it.prepare(it.planes)
             r = size(it, wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
         it.holding = r.get("holding", it.holding)
@@ -1672,8 +1723,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
                              + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
         study_ = it.landed(r["floor"])
-        if design == "baseline":
-            it.model = it.bases = it.laid = None            # the tetrahedra take most of a machine: the model makes room
+        it.model = it.bases = it.laid = None                # the tetrahedra take most of a machine: the model makes room
         _release_memory()
         tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3

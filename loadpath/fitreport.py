@@ -37,12 +37,24 @@ def tag(measure: dict, printed, ids) -> None:
             r.update(fit=q, part=part, case=case)
 
 
+def _seat_of(way: dict, seams: list):
+    """The answer to a made part's way in that is nowhere tighter than its own seat: what the closing read of that seat at the worst sizes,
+    against each part the way names, along the same axis. None where one was not read: then the way is known only as drawn."""
+    room, order = way.get("room") or {}, ("fail", "unmeasured", "warn", "pass")
+    got = [next((r for r in seams if r.get("along") == room.get("along") and {r["part"], r.get("with")} == {way["part"], o}), None)
+           for o in room.get("by", ())]
+    return {**way, "case": "worst", "verdict": min((r["verdict"] for r in got), key=order.index)} if got and all(got) else None
+
+
 def block(measures, printed, groups, components) -> dict:
     """The `fit` block, from tagged rows. `groups`: the components that move on their own; `components`: id -> its product entry."""
     rows: dict = {}
+    seams = [r for m in measures for r in m["rows"] if r.get("fit") == "closes" and r.get("along") and r.get("case") == "worst"]
     for m in measures:
         for r in m["rows"]:
             if r.get("fit"):
+                if r["fit"] == "in" and r.get("case") == "drawn" and r["verdict"] == "pass":
+                    r = _seat_of(r, seams) or r
                 for i in {r["part"], r.get("with", r["part"])}:             # two parts that close on each other: both have the answer
                     rows.setdefault((i, r["fit"]), []).append(r)
     parts, needs = {}, []

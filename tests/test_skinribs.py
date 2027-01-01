@@ -342,6 +342,56 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
 
 
+def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
+    """The skin follows an opening's own walls too; where a part needs that room it is taken off. A ridge 0.2 mm high
+    stood along its foot inside a pendant's cover: the grid the room was traced on stopped at the skin, short of the cut."""
+    import trimesh
+    body = trimesh.creation.box(bounds=[[-30, -18, 0], [30, 18, 14]])
+    hole = trimesh.creation.cylinder(radius=5.0, segment=[[18, 0, -1], [18, 0, 1.2]], sections=128)
+    inner = trimesh.creation.cylinder(radius=5.0, segment=[[18, 0, 1.19], [18, 0, 15]], sections=128)
+    bead = trimesh.creation.annulus(r_min=4.5, r_max=7.0, height=1.8, sections=128)
+    bead.apply_translation([18, 0, 1.2 + 0.9])
+    trimesh.boolean.difference([body, hole, inner], engine="manifold").export(tmp_path / "ext.stl")
+    bead.export(tmp_path / "bead.stl")
+    raw = _tray()
+    raw["designSpace"] = {"type": "mesh", "path": str(tmp_path / "ext.stl")}
+    raw["skin"]["openings"].append({"shape": {"type": "mesh", "path": str(tmp_path / "bead.stl")}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    a, r = (q.ravel() for q in np.meshgrid(np.linspace(0, 2 * np.pi, 60), np.arange(5.1, 6.9, 0.1)))
+    P = np.c_[18 + r * np.cos(a), r * np.sin(a), np.full(len(a), 2.8)]
+    z = mesh.ray.intersects_location(P, np.tile([0, 0, -1.0], (len(P), 1)), multiple_hits=False)[0][:, 2]
+    assert len(z) == len(P) and np.abs(z - 1.2).max() < 0.04
+
+
+def test_a_web_reaches_the_wall_behind_slots():
+    """The webs that tie a room sensor's hood to its slotted wall: what comes off the skin there (an opening with no
+    depth) was cut 5 mm into the room behind it and took them, and one stood half behind a slot."""
+    raw = _tray()
+    raw["skin"]["openings"] += [{"shape": {"type": "box", "min": [-9, -9, 1.2], "max": [9, 9, 4.6]}},
+                                {"shape": {"type": "box", "min": [-5.2, -5, -1], "max": [-3.4, 5, 1]}, "inward": "+z", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    webs = [c for a, c in it.crossed(it.layout(pitch=9.0), None) if (a, round(c, 3)) in it.holding and a == 0]
+    assert min(webs) - 0.6 > -3.7, webs                               # beside the slot, not across it
+    part, _ = solid(it, Ribs(1.2, 1.2, [(0, c) for c in webs], [0.0] * len(webs)), pitch=0.4)
+    assert part.contains([[c, 0.0, z] for c in webs for z in (2.0, 3.0, 4.0)]).all()
+
+
+def test_a_slat_between_drawn_slots_is_as_deep_as_the_wall():
+    """Slots the exterior is already drawn with are no outside: 0.6 mm from one at every depth, a slat came out two
+    walls thick."""
+    raw = _tray()
+    slots = [{"type": "box", "min": [c - 0.9, -5, -1], "max": [c + 0.9, 5, 1.3]} for c in (-3.0, 0.0, 3.0)]
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], *slots]}
+    raw["skin"]["openings"] += [{"shape": {"type": "union", "shapes": slots}, "inward": "+z", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    z = np.array([0.3, 0.9, 1.5, 2.5])
+    assert np.allclose(it.under(np.c_[np.full(4, 1.5), np.zeros(4), z]), z, atol=0.03)
+    part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)
+    assert part.contains([[1.5, 3.0, 1.0], [1.5, 3.0, 1.5]]).tolist() == [True, False]
+
+
 def test_a_hard_floor_pushes_where_the_shell_is_stiff():
     raw = _tray()
     raw["loadCases"][0]["loads"].append({"shape": {"type": "box", "min": [-31, -19, -0.5], "max": [31, 19, 1.0]},
@@ -509,3 +559,13 @@ def test_a_half_has_no_wall_of_the_other_halfs_groove():
     assert not part[np.broadcast_to((x > -18) & (x < -14.5) & (z < 8.5), part.shape)
                     & (np.abs(it.ax[1])[None, :, None] < 12)].any()
     assert part[np.broadcast_to((x > -20) & (x < -19.2) & (z > 8.2) & (z < 19), part.shape) & (np.abs(it.ax[1])[None, :, None] < 14)].all()
+
+
+def test_the_largest_piece_comes_back_solid():
+    """As `decompose` splits it: flakes left behind and counted, a pocket shut inside filled."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import main_piece
+    cube = lambda s, x: m3d.Manifold.cube((s, s, s), True).translate((x, 0, 0))                          # noqa: E731
+    mesh, lost = main_piece(cube(10.0, 0) - cube(2.0, 0) + cube(1.0, 20) + cube(1.0, 30))
+    assert mesh.is_watertight and mesh.body_count == 1 and abs(mesh.volume - 1000) < 1e-6 and abs(lost - 10) < 1e-6

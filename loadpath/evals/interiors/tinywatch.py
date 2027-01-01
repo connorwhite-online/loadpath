@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import board_body, box, minus, outer, solids, source, union
+from . import board_body, box, minus, mouth, outer, solids, source, union
 
 
 def window_fill(front, gap=0.15, thick=1.8):
@@ -48,10 +48,8 @@ def build():
     display = window_fill(front)
     for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload); the board sits 0.25 mm to the left
         m.apply_translation([0.35 if k == "button-right" else -0.1, 0, 0])
-    port = box([-20.0, -6.3, -7.0], [-16.4, 3.3, -2.4])
-    hole = lambda sx, y: box(sorted_lo(sx, y), sorted_hi(sx, y))
-    sorted_lo = lambda sx, y: [16.4 if sx > 0 else -20.0, y - 2.1, -6.7]
-    sorted_hi = lambda sx, y: [20.0 if sx > 0 else -16.4, y + 2.1, -2.6]
+    port = mouth(front, "x", -18.0, (-7.5, -7.5), (4.5, -1.8), -20.0, -16.4)
+    hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 16.4, sx * 20.0)))
     holes = {"hole-right": hole(1, 8.03), "hole-left": hole(-1, 8.03), "hole-low": hole(-1, -10.37)}
     cuts = [window, port, *holes.values()]
     ext = minus(outer([front, back], cuts), *cuts)

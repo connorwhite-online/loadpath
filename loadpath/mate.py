@@ -226,14 +226,18 @@ def carry_to_face(grid, active, origin, pitch, faces):
     return out
 
 
-def rolled_rim(pts, shape, step, faces, r, dk):
+def rolled_rim(pts, shape, step, faces, r, dk, solid, pitch):
     """How far each point of a fine grid stands past the surface the contact
     may have (-inf away from the faces): over a face up to a step past it
     (the exact cut ends it there), at the face's edge on its plane, and over
     the next `r` mm round it rolled off with that radius. Past that the bound
     rises again at 45 degrees and lets go. Only at a face a keep-out ends
     (`dk`: the signed distance to them): one the design space ends is flat
-    already, and may run on flat beside the body."""
+    already, and may run on flat beside the body. And not round material the
+    design itself has beside the body, a cell (`pitch`) or more past the
+    face's plane (`solid`: the points the field fills): the round cuts up to
+    `r` under that plane, so it lets go that far from there. Without this a
+    robot arm's struts, rising past its motor, were cut off in mid-air."""
     from .edtops import edt
 
     reach = 4.0 * r
@@ -250,8 +254,12 @@ def rolled_rim(pts, shape, step, faces, r, dk):
         room = np.minimum(edt(over.reshape(shape)).ravel()[near] * step, step)
         k = out < reach
         near, out, room = near[k], out[k], room[k]
-        past[near] = np.maximum(past[near], h[near] + r - np.sqrt(np.clip(r * r - out * out, 0.0, None)) - room
-                                - np.clip(out - r, 0.0, None))
+        cut = h[near] + r - np.sqrt(np.clip(r * r - out * out, 0.0, None)) - room - np.clip(out - r, 0.0, None)
+        beside = np.zeros(len(pts), bool)
+        beside[near] = (h[near] > pitch) & (out > 0) & (dk[near] > 0) & solid[near]
+        if beside.any():
+            cut = np.minimum(cut, edt(~beside.reshape(shape)).ravel()[near] * step - (r + pitch))
+        past[near] = np.maximum(past[near], cut)
     return past
 
 

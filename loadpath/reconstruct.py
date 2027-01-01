@@ -1427,7 +1427,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 # the field cannot hold it): past it the
                 # body rounds off itself, and material run on there wrapped it
                 # in a torn lip.
-                past = rolled_rim(sdfs.pts, fine.shape, step, mates, max(float(o.blend), 2.0 * step), d)
+                past = rolled_rim(sdfs.pts, fine.shape, step, mates, max(float(o.blend), 2.0 * step), d,
+                                  fine.ravel() > o.level, domain.pitch)
                 over = np.isfinite(past)
                 keep = np.where(over, 1.0, keep)
             fade = np.maximum(fade, keep)

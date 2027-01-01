@@ -56,6 +56,15 @@ def test_only_the_skin_is_read_where_the_exterior_has_a_pocket_drawn_deeper_than
     assert bodies.outline(shell, slot, _cut(block, slot), "+y", 2.0)["worst"] < 0.03
 
 
+def test_a_snap_pocket_is_found_beside_its_report_from_any_folder(tmp_path):
+    (tmp_path / "cad").mkdir()
+    _box(8, 4, 3).export(tmp_path / "cad" / "room.stl")
+    enc = {"split": {"cut": {"normal": "+z"}, "snaps": {"sites": [{"id": "snap-1", "hookOn": "cover", "at": [0, 0, 5]}]},
+                     "snapsGeometry": [{"id": "snap-1", "room": {"type": "mesh", "path": "cad/room.stl"}}]}}
+    (home, p), = bodies._pockets(enc, {"base": None, "cover": None}, str(tmp_path))
+    assert (home, p["inward"], p["at"]) == ("base", "-z", 5) and p["tool"].volume == pytest.approx(96)
+
+
 def test_corners_say_how_square_a_port_is():
     assert bodies.corners(_slot(9, 3.2), "+y") < 0.02
     assert bodies.corners(_box(12, 5, 5), "+y") == pytest.approx(2.5 * (np.sqrt(2) - 1), abs=0.02)

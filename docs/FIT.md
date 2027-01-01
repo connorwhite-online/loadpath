@@ -44,8 +44,8 @@ questions says so with `fit` (the question), `part` and `case` (`worst` or `draw
 
 An answer is `pass`, `marginal` (known, and some of the products made will not fit: a row that warns, with the `share` where it can be given),
 `undecided` or `fail`. `verdict` is `fail` if any answer is, else `undecided`, else `marginal`, else `pass`. A question read only as drawn or as
-declared is `undecided` until a check reads it at its worst. The block does not decide the score's own `ok` yet; it will when the pieces of
-[#239](https://github.com/connorwhite-online/loadpath/issues/239) are in. `n/a` is only for a question that cannot apply (a battery has no
+declared is `undecided` until a check reads it at its worst. The score's own `ok`
+needs a `verdict` of `pass` or `marginal`, so a product with an undecided fit is not ok, and the summary says what is not decided. `n/a` is only for a question that cannot apply (a battery has no
 opening) and its row says why.
 
 New optional fields of the product file, so that a fit can be asked about. All are mm in the closed product's frame:
@@ -91,25 +91,26 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 35 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+`python -m loadpath.evals.fits` puts 37 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
 snapped one (PETG by FDM), and a board wired to a cell, every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241),
 the closing of [#242](https://github.com/connorwhite-online/loadpath/issues/242) and the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/issues/244) in (before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
 | question | faults | caught | marginal | undecided | missed |
 |---|---|---|---|---|---|
-| `in` | 4 | 1 | 0 | 3 | 0 |
+| `in` | 6 | 4 | 1 | 1 | 0 |
 | `seats` | 5 | 5 | 0 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
 | `room` | 8 | 8 | 0 | 0 | 0 |
 | `closes` | 12 | 12 | 0 | 0 | 0 |
-| all | 35 | 32 | 0 | 3 | 0 |
+| all | 37 | 35 | 1 | 1 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. Its first count was 11 of 17 caught, 6 passed.
 
 **Ways in** are read at the worst sizes since [#240](https://github.com/connorwhite-online/loadpath/issues/240). A way 0.1 to 1 mm narrower than they take never passes
-(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. The three faults undecided above are of that last kind:
-no way was found, and none was shown to be impossible. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
+(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. It fails as shut in only where
+that is proved, by the widest flat disc the part holds against every opening, or by going through every pose it can reach. The fault undecided above, a ledge 0.1 mm smaller than its
+board all round, is finer than the 0.11 mm that last search allows for. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
 undecided, and TinyWATCH's back warns. The reading takes about a second on Omi, the multisensor and the NearDAP, 45 s on TinyWATCH and about 7 minutes on the Ubo Pod.
 
 **Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published
@@ -123,9 +124,19 @@ still `undecided`: its clamping screws are not in the file, and M8 in 12.6 mm of
 at a time from the drawn pose, meets a neighbour near the end of five joints (the last 1 to 5 degrees of shoulder and lift, 7 of the elbow, 10 of the gripper, a 0.3 mm graze
 at -115 degrees of wrist roll) and comes within 0.2 mm on the sixth; in the drawn pose its servos stand up to 0.2 mm into their pockets. The limits in the file are wider than the parts.
 
-False alarms: none on the good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
-Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
-largest does not. Undecided there: 6, 8 and 14 answers.
+False alarms: none on the good assemblies. On three makers' products (72 answers; 28 were undecided at the first count, 4 are now) four answers fail, for three reasons, and all stand:
+
+| product | answers | fail | undecided |
+|---|---|---|---|
+| room multisensor | 13 | 1: its USB-C socket sits 1.3 mm behind the wall | 3 |
+| TinyWATCH S3 | 26 | 3: its USB-C socket sits 1.9 mm behind the wall; its back has 0.20 mm of room in all, which counts for both halves | 1 |
+| Omi | 33 | 0 | 0 |
+
+A thin USB-C plug works in both openings, the largest one USB-IF allows does not. The back is explained under closing, below. Nobody has measured a
+built one of these three against the reading, so "stands" means the drawing cannot meet the limit, not that a user has seen it fail.
+
+A second set of 11 faults in another assembly (a PETG box by FDM) is kept out of the repo, and the checks' authors have not seen it: 11 caught, 0 undecided, 0 passed
+(2026-12-31, at 9eb034bb; 10 and 1 before the shut-in proof). It is there to show that the checks do not only know the faults they were written against.
 
 Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, the multisensor speaker's 4 and Ubo's cover's 4. All are marginal,
 none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to

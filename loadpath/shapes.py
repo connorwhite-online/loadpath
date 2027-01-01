@@ -430,7 +430,7 @@ class MeshShape(Shape):
         return grid
 
     def _build_grid(self):
-        from scipy import ndimage
+        from .edtops import edt
         from .verify import voxelize
 
         # a study names its skin once per region cut from it, each read from the file as its own shape: the tool
@@ -449,7 +449,7 @@ class MeshShape(Shape):
         pad = max(4, int(np.ceil(self._out / pitch)) + 2)
         solid = np.pad(solid, pad)
         origin = origin - pad * pitch
-        dist = (ndimage.distance_transform_edt(~solid) - ndimage.distance_transform_edt(solid)) * pitch
+        dist = (edt(~solid) - edt(solid)) * pitch
         dist -= 0.5 * pitch * np.sign(dist)   # EDT is centre to centre; the surface is between
         if self._band:
             dist = self._exact_band(dist, origin, pitch, self._band)
@@ -519,7 +519,7 @@ class MeshShape(Shape):
         from . import trilerp
         dist, origin, pitch = self._ready_grid()
         p = np.asarray(p, float).reshape(-1, 3)
-        if trilerp.many(p, dist):
+        if trilerp.many(p, dist, 1):
             return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
         coords = ((p - origin) / pitch - 0.5).T
         inside_grid = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
@@ -1068,6 +1068,72 @@ _SWEEP_FLAT = 1e-3
 # float32 at its window (6 crossing faces); 1e-4 cleared it, 0.0005 mm3 moved
 _SLIVER = 1e-4
 _SWEEP_PRISMS = 20_000
+_SWEPT = weakref.WeakKeyDictionary()      # each sweep's solid, once: every shell drawn round a part asks for it
+
+
+def _swept_patches(V, F, d, L):
+    """(solids, faces left): the faces `F`, all facing along `d`, swept by `L` patch by patch as solids: the patch where it ends, itself
+    turned over where it starts, and a wall along its rim. A patch that lies over itself seen along `d` is no solid that way:
+    it is halved until none does, and what is down to one face comes back. It does not where its rims, seen
+    so, neither cross nor touch and only one of them runs round outside: how many layers lie over a point is how many rims go
+    round it, holes counted off. A Raspberry Pi's sockets as their makers draw them, 410,000 triangles, took 15 minutes one prism at a time."""
+    import manifold3d as m3d
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    Q = np.asarray(V @ np.linalg.svd(np.asarray(d, float)[None])[2].T)    # along the motion, and two axes across it
+    solids, group, alone = [], np.zeros(len(F), np.int64), []
+    while len(F):
+        E = np.stack([F, np.roll(F, -1, axis=1)], -1).reshape(-1, 2)      # a -> b, three a face in turn
+        of = np.repeat(np.arange(len(F)), 3)
+        key, back = E[:, 0] * len(V) + E[:, 1], E[:, 1] * len(V) + E[:, 0]
+        order = np.argsort(key)
+        at = order[np.minimum(np.searchsorted(key[order], back), len(key) - 1)]
+        met = (key[at] == back) & (group[of] == group[of[at]])            # the face over this edge is in the patch too
+        k, label = connected_components(coo_matrix((np.ones(met.sum()), (of[met], of[at[met]])), shape=(len(F),) * 2), directed=False)
+        rim = np.flatnonzero(~met)
+        rim = rim[np.argsort(label[of[rim]], kind="stable")]
+        faces = np.split(np.argsort(label, kind="stable"), np.cumsum(np.bincount(label))[:-1])
+        rims = np.split(rim, np.cumsum(np.bincount(label[of[rim]], minlength=k))[:-1])
+        again, half = [], []
+        for f, r in zip(faces, rims):
+            if len(f) == 1:
+                alone.append(F[f])
+                continue
+            ids, T = np.unique(F[f], return_inverse=True)
+            T, W, n = T.reshape(-1, 3), np.searchsorted(ids, E[r]), len(ids)
+            if _one_layer(W, Q[ids][:, 1:]):
+                a, b = W.T
+                m = m3d.Manifold(m3d.Mesh64(np.vstack([V[ids], V[ids] + L]), np.vstack(
+                    [T[:, ::-1], T + n, np.c_[b + n, a + n, a], np.c_[b + n, a, b]]).astype(np.uint64)))
+                if m.status() == m3d.Error.NoError and not m.is_empty():
+                    solids.append(m)
+                    continue
+            c = Q[F[f]].mean(1)
+            c = c[:, np.argmax(np.ptp(c, axis=0))]
+            again.append(f)
+            half.append(2 * len(half) + (np.argsort(np.argsort(c)) >= len(f) // 2))
+        F, group = (F[np.concatenate(again)], np.concatenate(half)) if again else (F[:0], group[:0])
+    return solids, np.concatenate(alone) if alone else F
+
+
+def _one_layer(W, view):
+    """Whether the rims (segments a -> b of the points `view`) are one outer loop and holes, and meet only where one segment runs into the next."""
+    from shapely import MultiLineString
+    after = dict(zip(W[:, 0].tolist(), W[:, 1].tolist()))
+    if len(after) < len(W):                                               # it touches itself at a corner
+        return False
+    loops = []
+    while after:
+        a, b = after.popitem()
+        loop = [a, b]
+        while loop[-1] in after:
+            loop.append(after.pop(loop[-1]))
+        loops.append(view[loop])
+    area = np.array([np.sum(q[:-1, 0] * q[1:, 1] - q[1:, 0] * q[:-1, 1]) for q in (p - p[0] for p in loops)])
+    if (area * np.sign(area.sum()) > 0).sum() != 1:
+        return False
+    return bool(MultiLineString(loops).is_simple)
 
 
 class Sweep(Shape):
@@ -1108,7 +1174,7 @@ class Sweep(Shape):
         shifted copies point by point instead took 14 GB and minutes in the
         delivered mesh's isosurface (a board's two-leg path on the touch
         microphone)."""
-        from scipy import ndimage
+        from .edtops import edt
         m, off = self._mesh_base()
         dist, origin, pitch = m._ready_grid()
         # a small part swept a long way (a USB-C plug's way out across a
@@ -1141,7 +1207,7 @@ class Sweep(Shape):
             c = np.concatenate([np.zeros_like(c[:1]), c], axis=0)
             idx = np.arange(solid.shape[0])
             swept = (c[idx + 1] - c[np.maximum(idx - n, 0)]) > 0
-            d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
+            d = (edt(~swept) - edt(swept)) * pitch
             d -= 0.5 * pitch * np.sign(d)
             self._grid = (self._levelled(d, value, 0, n, 1, pitch), org, pitch)
             self._frame = Q
@@ -1167,7 +1233,7 @@ class Sweep(Shape):
         else:
             hi_i, lo_i = np.minimum(idx + n + 1, N), idx
         swept = (np.take(c, hi_i, axis=k) - np.take(c, lo_i, axis=k)) > 0
-        d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
+        d = (edt(~swept) - edt(swept)) * pitch
         d -= 0.5 * pitch * np.sign(d)
         self._grid = (self._levelled(d, value, k, n, sg, pitch), org, pitch)
 
@@ -1197,6 +1263,8 @@ class Sweep(Shape):
                         self._build_grid()
             dist, origin, pitch = self._grid
             p = p.reshape(-1, 3)
+            if self._frame is None and trilerp.many(p, dist, 1):
+                return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
             coords = (((p @ self._frame.T if self._frame is not None else p) - origin) / pitch - 0.5).T
             inside = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
             out = trilerp.sample(dist, coords)
@@ -1215,6 +1283,11 @@ class Sweep(Shape):
         return np.minimum(lo, lo + end), np.maximum(hi, hi + end)
 
     def to_manifold(self):
+        if self not in _SWEPT:
+            _SWEPT[self] = self._swept()
+        return _SWEPT[self]
+
+    def _swept(self):
         import manifold3d as m3d
         base = self.base.to_manifold()
         if _convex(self.base):
@@ -1224,7 +1297,8 @@ class Sweep(Shape):
                     for a, b in zip(self.offsets[:-1], self.offsets[1:])]
             return m3d.Manifold.batch_boolean(mans, m3d.OpType.Add) if len(mans) > 1 else mans[0]
         mesh = base.to_mesh()
-        tri = np.asarray(mesh.vert_properties, float)[:, :3][np.asarray(mesh.tri_verts, np.int64)]
+        V, F = np.asarray(mesh.vert_properties, float)[:, :3], np.asarray(mesh.tri_verts, np.int64)
+        tri = V[F]
         # exact for any solid: where it starts, where it ends, and the prism
         # each boundary triangle facing the motion sweeps. A point of the
         # sweep in neither copy lies on a segment along the motion that
@@ -1240,14 +1314,16 @@ class Sweep(Shape):
         # its faces cross the wall's and the union folds (132 crossing faces
         # at a scanner's USB-C opening). A triangle whose prism is thinner
         # than _SWEEP_FLAT mm adds nothing the two copies do not.
-        front = tri[n @ self.direction > max(_SWEEP_FLAT / max(self.length, 1e-9), 1e-9)
-                    * np.linalg.norm(n, axis=1).clip(1e-30)]
-        mans = [base, base.translate(tuple(L))]
-        for i in range(0, len(front), _SWEEP_PRISMS):
+        front = F[n @ self.direction > max(_SWEEP_FLAT / max(self.length, 1e-9), 1e-9)
+                  * np.linalg.norm(n, axis=1).clip(1e-30)]
+        whole, loose = _swept_patches(V, front, self.direction, L)
+        mans = [base, base.translate(tuple(L))] + whole
+        loose = V[loose]
+        for i in range(0, max(len(loose), 1), _SWEEP_PRISMS):
             # in batches, so a dense mesh's union stays within memory
-            prisms = [m3d.Manifold.hull_points(np.vstack([t, t + L])) for t in front[i:i + _SWEEP_PRISMS]]
+            prisms = [m3d.Manifold.hull_points(np.vstack([t, t + L])) for t in loose[i:i + _SWEEP_PRISMS]]
             mans = [m3d.Manifold.batch_boolean(mans + prisms, m3d.OpType.Add)]
-        out = m3d.Manifold.batch_boolean(mans, m3d.OpType.Add) if len(mans) > 1 else mans[0]
+        out = mans[0]
         # the prisms' joins leave slivers an STL's float32 folds through each
         # other (13 crossing faces on a swept USB-C port): collapse edges
         # under _SLIVER (0.1 um), which moves no surface
@@ -1762,6 +1838,27 @@ def trimesh_from_manifold(man):
     verts = np.asarray(mesh.vert_properties, float)[:, :3]
     faces = np.asarray(mesh.tri_verts, np.int64)
     return trimesh.Trimesh(verts, faces, process=False)
+
+
+def main_piece(man):
+    """The largest piece of a manifold as a trimesh, and the volume (mm^3) of all it leaves behind. A pocket shut inside is a
+    piece of negative volume, so the largest comes back solid there. `decompose` copies every vertex for each piece: a room
+    sensor's cover of 397,000 triangles with its flakes took over 10 GB and minutes, and takes a second here."""
+    import trimesh
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
+    mesh = trimesh_from_manifold(man)
+    V, F = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    if not len(F):
+        return mesh, 0.0
+    link = sparse.coo_matrix((np.ones(2 * len(F)), (F[:, [0, 1]].ravel(), F[:, [1, 2]].ravel())), shape=(len(V),) * 2)
+    lab = connected_components(link, directed=False)[1][F[:, 0]]
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    vol = np.bincount(lab, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0)
+    k = int(vol.argmax())
+    used, inv = np.unique(F[lab == k], return_inverse=True)
+    return trimesh.Trimesh(V[used], inv.reshape(-1, 3), process=False), float(np.abs(np.delete(vol, k)).sum())
 
 
 def closed_in_file(mesh):

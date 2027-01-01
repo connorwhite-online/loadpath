@@ -16,7 +16,8 @@ pixels along it: a designer put the joint there, so the halves part there too,
 in a groove as wide as the picture shows. `round` is the corner radius as a share of the short side (1 for a slot).
 A mark with `holes` is the area of a grille: its slots are read from the picture. Small openings nobody marked are read too, unless the brief says `"holes": false`. `unseen` lists openings the
 product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
-face's two axes in x, y, z order), is cut as told and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
+face's two axes in x, y, z order), is cut as told (wider where the part that stands in it would not go in with
+the process's tolerance) and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
 passed on as it stands.
 
 What happens: the picture becomes a surfaced exterior (`oneview`), each mark becomes an opening through the skin, `loadpath enclosure`
@@ -84,7 +85,7 @@ def _shown(brief, base, marks):
 
     from .interiorfits import side_gap
 
-    by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "told", "follows"} & set(m)}, brief.get("skin", 1.6)
+    by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "follows"} & set(m)}, brief.get("skin", 1.6)
     for c in brief["components"]:
         to = c.get("alignTo") or {}
         o, deep = by.get(to.get("opening")), to.get("recess", 0.3)
@@ -107,6 +108,11 @@ def _round(o, c, shape, gap):
     """Opening `o` as `shape`, the outline of the part `c` standing in it, with `gap` round it; left as read where the part is well inside it."""
     lo, hi = np.array(shape.bounds[:2]), np.array(shape.bounds[2:])
     slack = (np.array(o["size"]) - (hi - lo)) / 2 - gap
+    if o.get("told"):                                            # no picture shows it: it keeps its form, and opens to the fit the process can hold
+        if slack.min() < -0.005:
+            o["opened"] = {"part": c["id"], "gapMm": round(gap, 2), "told": list(o["size"])}
+            o["size"] = [round(v - 2 * float(slack.min()), 3) for v in o["size"]]
+        return
     if slack.min() >= 0 and slack.max() > 3 * o["sigma"]:
         return
     rim = np.array(shape.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
@@ -339,6 +345,16 @@ def _groove(fit, body, image, pixels, read):
                                                            "depthIs": "assumed equal to the width"}}
 
 
+def _cut_at(seam, edge):
+    """Cut the body at one `edge` of its groove, not in the groove's middle: there the wall stands further out by the groove's depth on one side, and
+    what joins the halves has that room. In the middle a pendant had no place for a snap; at the edge it has two. (0.002 mm off the edge, so that
+    the cut and the groove's side are not one face.)"""
+    ax = "xyz".index(seam["axis"])
+    seam["cutAt"] = edge
+    for p in seam["points"]:
+        p[ax] = seam["groove"][edge] + (0.002 if edge == "to" else -0.002)
+
+
 def _ringed(body, ax, lo, hi, deep):
     """`body` with a groove all round it, square to axis `ax`."""
     import trimesh
@@ -463,6 +479,8 @@ def exterior_from_picture(brief, base, out):
         ring, read = seam_split(fit, body, brief["seam"])
         body, drawn = _groove(fit, body, image, brief["seam"], read)
         seam = {"seam": {**read, **ring, **drawn}}
+        if drawn:
+            _cut_at(seam["seam"], "to")
     openings = cut_openings(body, brief, found, out)
     _write_body(fit, body, out)
     return fit, openings, {**fit.report(), "openings": found, **seam}
@@ -476,11 +494,12 @@ def _json(path):
         return None
 
 
-def _wait(proc, layout, brief, t0, gives=False):
+def _wait(proc, layout, brief, t0, gives=False, said=None):
     """Wait for `proc`, unless its layout finds nothing that holds the halves together. A screw needs a hole in the outside, which `enclosure`
     leaves to a designer. The underside is never in the picture, so a hole there goes against nothing the picture shows: then the run is
     stopped before the long part and the screws to ask for are returned. With `gives` it is also stopped when a part has no place ("blocked"),
-    for the outside to give where the picture leaves it open. A brief that says anything about `screws` is left as it is."""
+    for the outside to give where the picture leaves it open; its log (`said`) tells first, with the words on how much bigger the form would have to
+    be, minutes before the closure is worked out round what was placed. A brief that says anything about `screws` is left as it is."""
     import signal
 
     free = "screws" not in (brief.get("split") or {"screws": 0})
@@ -490,6 +509,14 @@ def _wait(proc, layout, brief, t0, gives=False):
             proc.wait(2)
         except subprocess.TimeoutExpired:
             pass
+        if look and gives and said and os.path.exists(said):
+            with open(said) as fh:
+                refused = '"stage": "growth"' in fh.read()
+            if refused:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait()
+                return "blocked"
         if not look or not os.path.exists(layout) or os.path.getmtime(layout) < t0:
             continue
         try:
@@ -518,6 +545,8 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
     brief, t0, clock = _json(brief_path), time.time(), {}
     fit, openings, ext = exterior_from_picture(brief, base, out)
     clock["exterior"] = time.time() - t0
+    for o in (o for o in ext["openings"] if o.get("opened")):
+        log(f"{o['id']}: opened from {o['opened']['told']} to {o['size']} mm, for {o['opened']['part']} to go in as {brief.get('process')} makes it")
     log(f"exterior {np.round(ext['sizeMm'], 1).tolist()} mm in {clock['exterior']:.0f} s")
     with open(os.path.join(out, "exterior.json"), "w") as fh:
         json.dump(ext, fh, indent=1, default=float)
@@ -544,8 +573,16 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
         while True:
             with open(os.path.join(out, "enclosure.log"), "w") as fh:
                 proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives)
+                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives, os.path.join(out, "enclosure.log"))
                 code = proc.returncode
+            if isinstance(screws, dict) and (ext.get("seam") or {}).get("cutAt") == "to":
+                _cut_at(ext["seam"], "from")
+                inner["split"]["seam"] = {"points": ext["seam"]["points"]}
+                log("nothing holds the halves together cut at the groove's upper edge; now at its lower one")
+                for p, what in ((path, inner), (os.path.join(out, "exterior.json"), ext)):
+                    with open(p, "w") as fh:
+                        json.dump(what, fh, indent=1, default=float)
+                continue
             if isinstance(screws, dict):
                 ext["screws"] = screws
                 log(f"nothing else holds the halves together: {screws['why']}")
@@ -624,7 +661,7 @@ def _edges(out, prod, stl, enc):
             continue
         home = "base" if at[s["id"]]["hookOn"] == "cover" else "cover"
         if home in halves:
-            m = shape_from_spec(s["room"]).to_manifold().to_mesh()
+            m = shape_from_spec(s["room"], prod).to_manifold().to_mesh()
             into = ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]
             found += rims(halves[home], [], [{"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "inward": into,
                                               "at": at[s["id"]]["at"]["xyz".index(n[-1])]}])["rims"]

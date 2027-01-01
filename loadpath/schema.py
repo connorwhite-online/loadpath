@@ -2235,7 +2235,9 @@ STUDY_SCHEMA = {
                          "shape": {"$ref": "#/$defs/shape"},
                          "inward": {"type": "string", "pattern": "^[+-]?[xyz]$",
                                     "description": "the way into the part (default +z)"},
-                         "depth": {**_POS, "description": "mm the opening is swept inward (a skin and a bit)"}},
+                         "depth": {**_POS, "description": "mm the opening is swept inward (a skin and a bit)"},
+                         "rim": {"type": "boolean", "description": "no way through: only the skin's bead round an opening is "
+                                                                   "taken off here, and nothing keeps clear of it"}},
                          "required": ["shape"], "additionalProperties": False},
                          "description": "where the exterior opens into the interior (an underside a flap "
                                         "closes, a port): no skin inside them. The exterior's solid ends at an "
@@ -3752,7 +3754,8 @@ ENCLOSURE_SCHEMA = {
                                                                 "Default auto when it has size or any placement "
                                                                 "rule, given otherwise"},
             "rotate": {"anyOf": [{"enum": ["any", "none", "x", "y", "z"]}, {"type": "array"}],
-                       "description": "quarter turns it may take: any (24), about one axis (4), none"},
+                       "description": "quarter turns it may take: any (24), about one axis (4), none. Where none of them fits, "
+                                      "the turns the form itself gives, within the same limit"},
             "against": {**_AXIS, "description": "pushed to that side of the cavity (a battery on the floor)"},
             "alignTo": {"type": "object", "properties": {
                 "opening": {"type": "string"}, "face": _AXIS,
@@ -3831,7 +3834,12 @@ ENCLOSURE_SCHEMA = {
             "centerWeight": {"type": "number", "minimum": 0, "description": "mm of cost per mm from the cavity's middle "
                                                                             "(default 0: balance and even gaps place it)"},
             "assemblyAware": {"type": "boolean", "description": "keep only positions each part can still be "
-                                                                "assembled into (default true)"}},
+                                                                "assembled into (default true)"},
+            "growth": {"anyOf": [{"type": "boolean"}, _POS],
+                       "description": "when a part has no place: work out the least mm the exterior would have to grow "
+                                      "along x, y, z and evenly for everything to fit, checked in that form "
+                                      "(placement.growth; the exterior stays as it is). Default true, for about 2 minutes "
+                                      "at most; a number: that many seconds; false: not"}},
             "additionalProperties": False},
         "loads": {"type": "object", "properties": {
             "use": {"type": "object", "properties": {

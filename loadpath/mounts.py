@@ -2132,6 +2132,104 @@ def _land(job, view, part, drop) -> dict | None:
             "solid": man.transform(np.hstack([view.R.T, np.zeros((3, 1))]))}
 
 
+def _side_pad(job, view, part) -> dict | None:
+    """A pad on the side wall behind a flat face that stands along it (a coin motor on its edge, 0.5 to 0.9 mm off a
+    pendant's round wall): the wall's own curve met the motor on one line, and it swung about that. The pad is all of that
+    face its half has wall behind and nothing else in front of, flat, the fit's play off the part. None further off than two
+    walls (assumed: past that it is a post), or where the process sinks over it or cannot draw it (moulding)."""
+    import manifold3d as m3d
+    import shapely
+    import shapely.geometry as sg
+    from scipy.ndimage import binary_opening, label
+    from shapely.ops import unary_union
+    if job.process == "moulding":
+        return None
+    best, h = None, 0.2
+    # each flat by itself: a motor's leads leave it on a step, a second flat that faces the same way
+    F = np.round(part.mesh.face_normals, 2)
+    F = np.column_stack([F, np.round((part.mesh.triangles_center * F).sum(axis=1), 1)])
+    for key in np.unique(F[np.abs(F[:, :3] @ view.up) < 0.1], axis=0):
+        n = key[:3] / np.linalg.norm(key[:3])
+        u = np.cross(view.up, n)
+        u /= np.linalg.norm(u)
+        R = np.stack([u, np.cross(n, u), n])                     # local = R world
+        T = part.mesh.triangles[(F == key).all(axis=1)] @ R.T
+        level = float(T[:, :, 2].max())
+        face = unary_union([sg.Polygon(t[:, :2]) for t in T])
+        if face.area < (3 * job.t) ** 2:
+            continue
+        a, b, c, d = face.bounds
+        G = np.stack(np.meshgrid(np.arange(a, c + h, h), np.arange(b, d + h, h), indexing="ij"), -1)
+        q = G.reshape(-1, 2)
+        gap = job.gap(part, n, float(np.ptp(part.mesh.vertices @ n)))
+        ts = np.arange(0.0, 2.0 * job.skin + 0.05, 0.1)
+        W = np.column_stack([np.repeat(q, len(ts), axis=0), level + np.tile(ts, len(q))]) @ R
+        wall = (view.read(view.solid, view.local(W)) < 0.0).reshape(len(q), -1)
+        far = np.where(wall.any(axis=1), ts[np.argmax(wall, axis=1)], np.inf)
+        near = (view.read(view.others(part.id), view.local(W)) < CLEAR).reshape(len(q), -1) & (ts[None, :] <= far[:, None])
+        on = shapely.contains_xy(face, q[:, 0], q[:, 1]) & np.isfinite(far) & (far >= gap["drawn"]) & ~near.any(axis=1)
+        on &= ~view.shell.loses(W).reshape(len(q), -1)[:, ts <= gap["drawn"] + 0.1].any(axis=1)
+        w = max(int(math.ceil(0.5 * job.t / h)), 1)              # no narrower than the process forms
+        ball = np.hypot(*np.mgrid[-w:w + 1, -w:w + 1]) <= w
+        tag, _n = label(binary_opening(np.pad(on.reshape(G.shape[:2]), w), ball)[w:-w, w:-w])
+        size = np.bincount(tag.ravel())
+        size[0] = 0
+        if size.any() and (best is None or size.max() > best[0]):
+            cells = tag == size.argmax()
+            best = (size.max(), G[cells], R, level, float(far.reshape(cells.shape)[cells].max()), gap)
+    if best is None:
+        return None
+    _s, at, R, level, deep, gap = best
+    e, g = 0.5 * h, gap["drawn"]
+    # (each cell a hair wide of its own, or rounding leaves slits between them)
+    area = unary_union([sg.box(x - e, y - e, x + e, y + e).buffer(1e-3) for x, y in at]).buffer(-e).buffer(e).simplify(0.1 * h)
+    if area.geom_type != "Polygon":
+        return None
+    ring = np.asarray(sg.polygon.orient(area, 1.0).exterior.coords)[:-1]
+    man = m3d.Manifold.extrude(m3d.CrossSection([ring]), deep - g + 0.3).translate((0.0, 0.0, level + g))
+    rim = np.vstack([np.column_stack([at, np.full(len(at), level + z)]) for z in (g, 0.5 * (g + deep), deep)]) @ R
+    L = view.local(rim)
+    lo, hi = L.min(axis=0), L.max(axis=0)
+    w, c = 0.5 * float(hi[0] - lo[0]), at - at.mean(axis=0)
+    return {"part": part.id, "shell": view.shell.id, "kind": "pad", "p": 0.5 * (lo + hi)[:2], "n": np.array([1.0, 0.0]),
+            "poly": np.array([[-w, lo[2]], [w, lo[2]], [w, hi[2]], [-w, hi[2]]]), "width": float(hi[1] - lo[1]), "t": 2 * w, "w": 2 * w,
+            "H": deep - g, "gap": gap, "pts": rim, "checks": [], "face": {"cells": at, "R": R, "level": level, "h": h},
+            "contacts": [{"p": np.append(at[int(np.argmax(c @ np.array([x, y])))], level) @ R, "d": R[2], "what": "stop",
+                          "half": (0.5 * job.t,) * 3} for x in (-1, 1) for y in (-1, 1)],
+            "solid": man.transform(np.hstack([R.T, np.zeros((3, 1))]))}
+
+
+THIN_TAPE = (0.3, 0.69)             # mm, MPa: 3M VHB 5909, foam tape for small electronics: overlap shear and straight pull, both 690 kPa
+#                                     https://multimedia.3m.com/mws/media/2366672O/3m-vhb-tape-5909.pdf (read 2026-12-31)
+
+
+def _stuck_on(job, part, pad) -> dict | None:
+    """What fills the play in front of a `_side_pad` and holds the part to it, as a `bond`: thin tape where that play is
+    no wider and it is strong enough, else epoxy (stock.py's strength on this plastic and a steel can; assumed to fill
+    0.3 mm as it does its 0.15), else None. It carries every drop alone, with the goal's safety: the pull, and the peel of
+    a load that passes beside it, as bending over the area. (The stops round it stand clear of it and are not counted.
+    A pendant's motor of 0.4 g asks 0.87 MPa of 11 mm2: tape has 0.69.)"""
+    from .stock import adhesive, stock_material
+    glue = None
+    try:
+        glue = adhesive("epoxy", str(job.material), stock_material("304"))
+    except (KeyError, ValueError):
+        pass                                             # (no published strength on this plastic)
+    at, R, level, h = (pad["face"][k] for k in ("cells", "R", "level", "h"))
+    mid, com, area = at.mean(axis=0), R @ np.asarray(part.com, float), len(at) * h * h
+    c, arm = at - mid, np.append(com[:2] - mid, com[2] - level - pad["gap"]["drawn"])
+    I = c.T @ c * h * h + np.eye(2) * area * h * h / 12
+    worst = 0.0
+    for name, g in part.g.items():
+        F = R @ _vec(name) * part.mass * 9.81 * g * job.sf
+        M = np.cross(arm, F)                             # about the pad's middle
+        pull = max(-F[2], 0.0) / area + float((np.abs(c) + 0.5 * h).max(axis=0) @ np.abs(np.linalg.solve(I, np.array([-M[1], M[0]]))))
+        worst = max(worst, pull, float(np.hypot(*F[:2])) / area)
+    by = "tape" if pad["gap"]["drawn"] <= THIN_TAPE[0] + 1e-6 and worst <= THIN_TAPE[1] else \
+        "glue" if glue and worst <= min(glue["strength"], glue["tension"]) else None
+    return by and {"by": by, "d": R[2], "gap": pad["gap"]["drawn"], "area": area, "stress": worst / job.sf, "points": [q["p"] for q in pad["contacts"]]}
+
+
 def _pocket(job, view, part, bond) -> dict | None:
     """The one rim round a part glued to the wall it goes in toward: its own outline, the fit's gap wider, a wall thick,
     standing on that wall. The glue carries the part, so the rim only says where it goes and keeps it there while the
@@ -2488,6 +2586,21 @@ def _place(job, parts, shells, drop):
             # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
             p.taped, said = True, []
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
+        elif (r["unbalanced"] or r["open"]) and p.kind == "motor" and not p.held and not p.taped and not home_of[p.id].front:
+            pad = _side_pad(job, job.views[home_of[p.id].id], p)
+            if pad:
+                was, now = p.contacts, []
+                # stuck to it where that holds: beside a pendant's cell nothing printed fits on its other side, and between
+                # stops a millimetre apart it rocked 1.4 mm
+                pad["bond"] = _stuck_on(job, p, pad)
+                p.taped = bool(pad["bond"])
+                r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
+                if (len(r2["open"]), sum(r2["unbalanced"].values())) < (len(r["open"]), sum(r["unbalanced"].values())):
+                    r, said = r2, now
+                    feats.append(pad)
+                    job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
+                else:
+                    p.contacts, p.taped = was, False
         if (r["unbalanced"] or r["open"]) and not p.held and not p.taped and p.kind != "motor" and p.kind not in CELLS \
                 and _under(job, p, feats, shells, drop, add, [c for _f, c in p.contacts]):
             mine, said = [f for f in feats if f["part"] == p.id], []
@@ -2672,11 +2785,11 @@ def _report(job, part, feats, drop, why, home, warnings):
         cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
                for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
-            extra.setdefault(name, []).append({"by": f"held:{by}", "gap": bond["gap"], "area": round(bond["area"], 1)})
+            extra.setdefault(name, []).append({"by": f"held:{bond.get('by', by)}", "gap": bond["gap"], "area": round(bond["area"], 1)})
         if by != part.held:
             N = part.mass * 9.81 * drop.get(_axis_name(-bond["d"]), _KNOCK_G)
-            tape = {"on": _axis_name(bond["d"]), "area": round(bond["area"], 1), "thickness": bond["gap"],
-                    "kPaPulled": round(1000 * N / bond["area"], 1)}
+            tape = {**({"by": bond["by"]} if "by" in bond else {}), "on": _axis_name(bond["d"]), "area": round(bond["area"], 1), "thickness": bond["gap"],
+                    "kPaPulled": round(1000 * (bond["stress"] if "stress" in bond else N / bond["area"]), 1)}
     elif part.held:
         # what the brief says holds it pulls back on the face it sits on
         seats = [c for _, c in cs if c["what"] == "seat"] or [c for _, c in cs]
@@ -2981,11 +3094,13 @@ def rooms(items: list, material, process, build, out_dir: str, ways: dict | None
         for cid, mesh in zip(it["members"], it["meshes"]):
             ext = float(np.max(np.ptp(mesh.vertices, axis=0)))
             g = play(holes, build, float(it.get("tol") or PART_TOL), ext, 2)["drawn"]
-            if it.get("fit") and it["fit"][0].get("worst") is not None and cid == it["id"]:
+            if it.get("fit") and it["fit"][0].get("worst") is not None:
                 # drawn wider by the process's bias, as the stops are, or a fillet that runs up to the room
-                # stands nearer the part than its stops do and takes their play
+                # stands nearer the part than its stops do and takes their play. What is fixed to a part moves
+                # with it: nearer it than the part's own stops takes their play too
                 bias = joint_tolerance(holes, build, np.array([0.0, 0.0, 1.0]), ext)["bias"]
-                g = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
+                seat = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
+                g = seat if cid == it["id"] else max(g, seat)
             m = _grown(mesh, g)
             path = os.path.join(out_dir, "cad", f"room-{cid}.stl")
             _save(m, path)

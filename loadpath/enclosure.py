@@ -285,7 +285,7 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
     if rim is not None and any(rec.get("intoRim") for rec in lay["components"].values()):
         for i, m in enumerate(rim.bead(exterior)):
             p = _write_mesh(m, os.path.join(cad, f"bead-{i}.stl"))
-            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": True})
         return out
     for cid, rec in lay["components"].items():
         r = rec.get("intoRim")
@@ -305,7 +305,7 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
             # precision would weld into holes
             m = m.to_manifold().simplify(0.2 * c)
         p = _write_mesh(trimesh_from_manifold(m), os.path.join(cad, f"{cid}-relief.stl"))
-        out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+        out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": True})
     return out
 
 
@@ -498,6 +498,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if bad:
         raise ValueError("enclosure brief: " + "; ".join(
             f"{x.get('path', '')}: {x.get('message', '')}".strip(": ") for x in bad))
+    split = brief.get("split") or {}
+    screws = split.get("screws")
+    if isinstance(split.get("normal"), str) and split["normal"] != "auto" and isinstance(screws, dict) and screws.get("from"):
+        from .shells import _axis, _name
+        k, sg = _axis(split["normal"])
+        if _axis(screws["from"]) != (k, -sg):
+            raise ValueError(f"split.normal {_name(k, sg)} is the way the cover comes off, so split.screws.from is the other "
+                             f"half's face, {_name(k, -sg)}, not {screws['from']}; or leave split.normal out")
     milling = _cup_milling(brief)
     # a connector load that can't say which way its plug comes out used to
     # fail only after placement and assembly (half an hour on a product)
@@ -611,17 +619,29 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         return {"max": v, **({"cells": 600_000, "minStep": 2.0, "tries": ((False, 0.0), (True, 0.0))} if quick else {})}
     rank = {gid: i for i, gid in enumerate(order)}
 
-    def access(gid, sdf, bounds, placed, turning=False):
-        """Can this part still get to this position, past the skin, the
-        fixed geometry and the parts that go in before it?"""
+    def in_the_way(gid, sdf, bounds, placed, grown=None):
+        earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
+        walls = [skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids]
+        if grown is not None:
+            walls = [lambda p, f=f: f(grown.back(p)) for f in walls]
+        return _Obstacles(walls, [(sdf, bounds), *placed.values()], earlier)
+
+    def access(gid, sdf, bounds, placed, turning=False, grown=None):
+        """The way this part still gets to this position, past the skin, the
+        fixed geometry and the parts that go in before it, or None. (grown:
+        in the form lengthened so, formgrowth.Grown)"""
         if byid[gid].get("external") or (byid[gid].get("fixed") and byid[gid].get("insertFrom")):
             return True
-        earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
-        obstacles = _Obstacles([skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids],
-                               [(sdf, bounds), *placed.values()], earlier)
+        obstacles = in_the_way(gid, sdf, bounds, placed, grown)
         hint = byid[gid].get("insertFrom") if isinstance(byid[gid].get("insertFrom"), str) else None
-        return _way_in(sdf, bounds, None, obstacles, (lo, hi), float(byid[gid].get("pathTolerance", tol)),
-                       hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"] is not None
+        return _way_in(sdf, bounds, None, obstacles, (lo, hi if grown is None else hi + grown.far(hi)),
+                       float(byid[gid].get("pathTolerance", tol)), hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"]
+
+    def straight(gid, pts, sdf, bounds, placed, d, need):
+        """Whether the part's points keep `need` mm of room straight out along d."""
+        from .handoff import _path_check
+        room = in_the_way(gid, sdf, bounds, placed).solid
+        return _path_check(pts, _Pen(lambda p: room(p) - need), [(d, None)], lo, hi, 0.0)[0]
 
     # a split exterior (shells.py) is assembled with its cover off: its own
     # pass finds the paths into the base and sets insertFrom
@@ -649,12 +669,15 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     aware = pl_opts.get("assemblyAware", True) and not split
 
     def lay_out(turning, seats="worst"):
+        def reach(*a):
+            return access(*a, turning=turning)
+        reach.straight = straight
         return place(exterior, comps, skin=t_skin, openings=op_place, fixed=fixed + parts_out, rules=pl_opts,
                      judge=judge,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
                      margin=pl_opts.get("margin"), on_progress=on_progress,
                      material=b.get("material", "pa12"), process=b.get("process"), seats=seats,
-                     access=(lambda *a: access(*a, turning=turning)) if aware else None)
+                     access=reach if aware else None)
 
     # straight ways in first: a layout every part slides into is the one
     # to have. Only when some part has no place it can slide into are
@@ -677,6 +700,11 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                 again = last
         if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
             pr = again
+    growth = {}
+    if pr["blocked"] and pl_opts.get("growth", True):
+        from .formgrowth import enclosure_growth
+        growth = enclosure_growth(pr, exterior, comps, pl_opts, b, op_place, fixed + parts_out, t_skin,
+                                  (lambda g: lambda *a: access(*a, turning=True, grown=g)) if aware else None, on_progress)
     if pr["best"] is None:
         raise ValueError(f"enclosure: no layout fits every component; blocked: {pr['blocked']}")
 
@@ -692,7 +720,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         cid = cn["component"]
         if cid in byid and root(cid) in pr["blocked"]:
             why = pr["blocked"][root(cid)]["reason"]
-            raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})")
+            raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})"
+                             + (f". {growth['say']}" if growth else ""))
 
     rest = _axis_vec(b.get("rest", "-z"))
 
@@ -748,6 +777,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                         "only. The exterior needs an opening (or a split), or the part moves")
     for k, v in pr["blocked"].items():
         warnings.append(f"{k}: no place found inside the exterior ({v['reason']})")
+    warnings += [growth["say"]] if growth else []
 
     # what the layout reserved for a cell to grow is the brief's from here
     # on: kept clear of plastic, and what the interior report grades by
@@ -1157,6 +1187,18 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             if abs(d_) > OPENING_OFF:
                 warnings.append(f"{k}: sits {abs(d_):.2f} mm off the middle of opening {port['opening']} in {a_}: "
                                 "something in the way holds it off")
+        if v.get("askew") and v["group"] == k:
+            q, how = v["askew"], (mounts.get(k) or {}).get("type")
+            say = f"{k}: it fits only turned {q['degrees']:g} degrees about {q['about']}"
+            if how == "ribs":
+                # mounts.py stands every seat and press square to the way the shell opens
+                say += (f". A shell that opens along {q['about']} meets its faces square; opened any other way"
+                        if isinstance(q["about"], str) else ". Whichever way the shell opens") + \
+                    ", its ribs meet its faces on a slant, bear on an edge, and are sized as if those faces were level: " \
+                    "give it a mount of its own"
+            elif how != "holes":
+                say += ". What holds it was drawn for a part square to the product: check that it bears on its faces"
+            warnings.append(say)
         if v.get("growthAsked", 0.0) > v.get("growth", 0.0) + 1e-3:
             warnings.append(f"{k}: {v.get('growth', 0.0):.2f} mm left for the cell to swell, {v['growthAsked']:.2f} "
                             "wanted: the exterior has no more. Ask the cell's maker how far it grows, or give it "
@@ -1170,7 +1212,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                             "centerOfMass": lay["centerOfMass"], "mass": lay["mass"], "pitch": pr["pitch"],
                             **{k_: lay[k_] for k_ in ("balance", "spare") if lay.get(k_)},
                             **({"tooTight": tight_parts} if tight_parts else {}),
-                            "layoutsTried": tried, "blocked": pr["blocked"], "seconds": pr["seconds"]},
+                            "layoutsTried": tried, "blocked": pr["blocked"],
+                            **({"growth": growth} if growth else {}), "seconds": pr["seconds"]},
               "assembly": {"order": order, "components": {k: {kk: vv for kk, vv in v.items() if kk != "legs"}
                                                           for k, v in paths.items()},
                            "steps": _steps(order, byid, root, paths, lay)},
@@ -1270,6 +1313,8 @@ class _GridShape:
     def sdf(self, p):
         from . import trilerp
         p = np.asarray(p, float).reshape(-1, 3)
+        if trilerp.many(p, self.g, 1):
+            return trilerp.grid_sdf(self.g, p, self.o, self.h, 0.0, self.lo, self.hi, 1.0)
         c = ((p - self.o) / self.h).T
         inside = np.all((c >= 0) & (c <= (np.asarray(self.g.shape)[:, None] - 1)), axis=0)
         out = np.empty(len(p))
@@ -1907,7 +1952,8 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
             tp = tapes.pop(st.get("component"), None)
             if tp:
                 # (before the part: nobody reaches under it once it is in)
-                out.append({"component": st["component"], "half": half, "text": f"In the {half}: Put double-sided tape, "
+                what = "epoxy, " if tp.get("by") == "glue" else "double-sided tape, "
+                out.append({"component": st["component"], "half": half, "text": f"In the {half}: Put {what}"
                             f"{tp['thickness']:g} mm thick and {tp['area']:.0f} mm², where {st['component']} will sit on its {tp['on']} side."})
             out.append({**st, "half": half, "text": f"In the {half}: " + st["text"]})
         for c in mine:
@@ -2295,6 +2341,7 @@ def _signed_distance(mesh, pts, chunk: int = 20_000) -> np.ndarray:
 def _localize(study: dict, out_dir: str) -> None:
     """Mesh paths relative to the study's folder: the placed parts are in
     cad/ already; anything else is copied there."""
+    import filecmp
     import shutil
     root = os.path.realpath(out_dir)
     cad = os.path.join(root, "cad")
@@ -2306,7 +2353,12 @@ def _localize(study: dict, out_dir: str) -> None:
                 src = os.path.realpath(os.path.join(root, v["path"]))
                 if os.path.commonpath([root, src]) != root:
                     os.makedirs(cad, exist_ok=True)
-                    dst = os.path.join(cad, os.path.basename(src))
+                    # a file of that name may be a placed part, or the same outside as an earlier run in this folder had it:
+                    # designed on again, a pendant kept its old groove
+                    stem, ext_ = os.path.splitext(os.path.basename(src))
+                    dst, k = os.path.join(cad, stem + ext_), 1
+                    while os.path.exists(dst) and not filecmp.cmp(src, dst, shallow=False):
+                        dst, k = os.path.join(cad, f"{stem}-{k}{ext_}"), k + 1
                     if not os.path.exists(dst):
                         shutil.copyfile(src, dst)
                     src = dst
@@ -2584,7 +2636,7 @@ def _retention_check(r: dict, halves: dict, out_dir: str) -> dict:
         if isinstance(ins, str):
             ways[k["id"]] = [-_axis_vec(ins)]
     holding = (r["report"].get("holding") or (r["report"].get("split") or {}).get("holding") or {}).get("parts") or {}
-    held.update({b: "tape" for b, v in holding.items() if v.get("tape")})
+    held.update({b: v["tape"].get("by", "tape") for b, v in holding.items() if v.get("tape")})
     got = nudge_check(bodies, held=held, ways=ways)
     # a foam pad fills the gap to what is behind it (mounts.py lists it with
     # the parts to buy): no body here, so the way it stops is taken as held

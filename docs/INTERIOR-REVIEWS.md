@@ -154,3 +154,26 @@ the lip's top was ragged by 0.1 mm (cut flat since 492639df), and the wall droop
 
 The score, 82 of 88: five misses are the light, which has 0.08 mm round it in its hole, as the maker drew it. The sixth, a lumpy
 wall on the cover, is wrong: the wall there is flat to 0.02 mm, and what it flags is the line where a flat seat meets the dome.
+
+## 2026-12-31, late: the first one to show (1239ae96)
+
+**The Raspberry Pi 3 case is a drawn part.** By eye, before its score: one even 1.5 mm wall with a round inside every corner, six
+small ribs that carry the board and locate it, four posts from the cover that keep it down, six snaps in the lip, no screws.
+Every edge is crisp, and nothing on it does no work.
+
+![both halves, from two sides](images/interiors/pi3case-31dec-halves.png)
+
+| | housing | parts | closes | weakest load |
+|---|---|---|---|---|
+| the maker's | 30.2 cm³ | 2, and 4 screws | the plate slides into the hood | not read |
+| loadpath's, PETG | 24.1 cm³ | 2 | six snaps | 5.5 of 1.5 |
+
+It is not printed. The wall is the brief's and more than the loads ask for, and the snap bars bridge a 2.1 mm slit that wants a little
+support. The run said 58 of 59: a snap bar 1.0 mm square was read as 0.6 mm, because a grid cell past its free corner counted as
+material (fixed in 74489e12; the same parts read 59 of 59).
+
+**The board case** held 53 of 54 at 6.0 cm³ for the maker's 8.1. Its brief had cut the button and pin holes twice as deep as the wall, and
+each got a needless tube. Drawn right, the board gets twelve side ribs that leave no place for a snap (#166).
+
+**The Raspberry Pi computer** went 7 mm off its nine socket holes, because any place with the holes somewhere in the computer's bounding box
+was as good as any other. It now goes where its maker put it (7fdd59b0), and one rib is all that holds it (#166).

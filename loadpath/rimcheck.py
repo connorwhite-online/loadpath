@@ -9,6 +9,10 @@ share of the outline that is not. A plain step costs nothing.
 A pocket's sides are read too: just inside its drawn faces (OFF) nothing may stand. Cut on a coarse grid, a puck's six pockets had
 material over 5 to 8% of their faces while their edges read as little as 1%; cut as drawn, 0.0%.
 
+A hole drawn deeper than the wall (`depth`) has a lining, and that has to stand all the way round: where the material beside the outline ends
+short of the hole's drawn floor, that length is not as drawn, step or no step. On 2026-12-31 the room made for a board case's USB port had
+taken half the lining of the two button holes beside it. Its ends were clean steps, so the edge alone read 0%; now both read 50 to 60%.
+
 Checked on 2026-12-31 by eye against close-ups. Drawn edges read 0: every opening of the makers' room sensor and pendant, and of our pendant.
 A puck whose base the general optimizer had filled read 3% at its port and 5 to 28% at its six pockets. One false alarm is known: TinyWATCH's own
 USB port reads 11%, because its slot runs through a wall that curves away, where thickness changes on a clean edge too.
@@ -75,6 +79,12 @@ def _wander(v):
     return 0.1 * sum(max(0, c - n - 2) for c in np.bincount(lab)[1:])        # a step is off level for just the window that sees it
 
 
+def _short(part, P, into, start, depth):
+    """Millimetres of the outline where the hole's lining ends above the floor the hole is drawn to."""
+    top, thick = (_read(part, P, into, start, depth + 1.0, t) for t in (False, True))
+    return 0.1 * int((np.nan_to_num(top + thick, nan=0.0) < depth - DETAIL).sum())
+
+
 def _left(part, tool, axis, sign, at):
     """The share of a pocket's drawn faces, below the joint, with material standing OFF inside them."""
     import trimesh
@@ -85,7 +95,8 @@ def _left(part, tool, axis, sign, at):
 
 
 def rims(part, openings, pockets=(), skin=1.6) -> dict:
-    """`part`: the delivered halves as one mesh, or one half. `openings`: [{"id", "tool": mesh, "inward": "-z", "at": level of the outside}];
+    """`part`: the delivered halves as one mesh, or one half. `openings`: [{"id", "tool": mesh, "inward": "-z", "at": level of the outside,
+    "depth": mm from there to the floor the hole is drawn to, where it is drawn deeper than the wall}];
     `pockets`: [{"id", "tool": mesh, "inward", "at": level of the joint}]. Returns {"ok", "rims": [{"id", "ragged", "ok"}], "worst"}."""
     rows = []
     for kind, some in (("opening", openings), ("pocket", pockets)):
@@ -108,7 +119,7 @@ def rims(part, openings, pockets=(), skin=1.6) -> dict:
                     top = _read(part, P, into, before, deep_, False)
                     bad += max(_wander(top), _wander(np.minimum(top + np.nan_to_num(v, nan=0.0), deep_)))
                 else:
-                    bad += _wander(v)
+                    bad += max(_wander(v), _short(part, P, into, before, o["depth"]) if o.get("depth") else 0.0)
             share = bad / (0.1 * size)
             if kind == "pocket":
                 share = max(share, _left(part, o["tool"], ax, sign, o["at"]))

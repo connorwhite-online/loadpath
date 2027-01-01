@@ -312,7 +312,7 @@ def _pair(r, x, o, X, O, bend) -> list[dict]:
             bad = bad or (f"{b.id}: {why}; give `accuracy` (+- mm)" if a is None else None)
             links.append(link)
         if bad:
-            rows.append(_row(name, None, "unmeasured", bad, case="worst", **more))
+            rows.append(_row(name, None, "unmeasured", bad, case="worst", along="xyz"[k], **more))
             continue
         links[0]["nominal"] = sum(ends)
         q = _judge(name, "entry", links)
@@ -321,7 +321,7 @@ def _pair(r, x, o, X, O, bend) -> list[dict]:
             v = "warn"                                          # drawn touching both ways, and a screw pulls it tight along there
         rows.append(_row(name, sum(ends), v, f"{sum(ends):.2f} mm of room in all, " + (
             f"{q['left']:.2f} at worst" if v == "pass" else f"{_few(q['short'])} of pairs jam ({'; '.join(dict.fromkeys(z['source'] for z in links))})"),
-            limit={"min": round(sum(ends) + q["add"], 3)}, fix=f"{q['add']:.2f} mm more room between them", case="worst", share=q["short"], **more))
+            limit={"min": round(sum(ends) + q["add"], 3)}, fix=f"{q['add']:.2f} mm more room between them", case="worst", along="xyz"[k], share=q["short"], **more))
     if len(rows) == 1 and v0 == "pass":
         rows.append(_row(f"{x.id} in {o.id}, entry", None, "pass", f"nothing of one has the other within {REACH:g} mm both ways across: no lip to jam",
                          case="worst", **more))

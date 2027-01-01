@@ -80,6 +80,7 @@ The last column is of 2026-12-31 with corners, rims and chamfers read side by si
 | 2026-12-31 | sensor puck, redrawn with a real USB-C, main 20abc182, 27 min on GitHub | 8 of 11 | Rounded port, four clean snap pockets, ribs hold the base (1.99 of 1.5; cover 3.45). The battery can slide 1.8 mm up to the board, the socket's faces leave the board no play across, 0.48 mm of wall beside the port |
 | 2026-12-31 | room sensor, main 20abc182, 146 min on GitHub | 7 of 11 | Every part placed and held, outside within 0.2 mm where seen. Nothing locks the halves; ribs did not hold the cover's port (1.19 of 1.5), so the general optimizer drew it, lumpy, in two hours |
 | 2026-12-31 | omi, main 6853b2cf, 28 min | 7 of 11 | Three of four magnets had a place, and not the charger's; nothing locks the halves; the cell is loose. Since then the magnets keep the charger's pattern and all nine parts are placed |
+| 2026-12-31 | omi, main 7266347c, 23 min | 10 of 11 | All nine parts placed and held, two snaps, 6.83 of 1.5 on the weaker half, clean openings. Interior 59 of 65: the parts fill the height to 0.04 mm where printed nylon needs 0.36, the halves have 0.11 mm of room where they meet, 24% of the upper half's inner wall is uneven, one narrow slot, one toothed edge |
 
 The rows before `8 of 11` were scored out of nine, before `detail` and `edges`. The puck of those rows had a square port and a box for a socket, our own
 drawing's fault; `edges` fails all six of its snap pockets and the port. It has since been redrawn with a real USB-C receptacle.

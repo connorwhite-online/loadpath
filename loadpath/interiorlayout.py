@@ -9,7 +9,7 @@ White Paper: Guide to the Design of Lithium Polymer Batteries, 02-2019,
 checked 2026-12-31). That growth is reserved on the side away from the face
 the cell is held by, and kept clear of other parts.
 
-**Where a part goes when no rule says** (`Costs`). Three lengths, each one a
+**Where a part goes when no rule says** (`Costs`). Four lengths, each one a
 lever arm the interior has to carry in a landing, so they add without
 weights of their own:
 
@@ -24,6 +24,14 @@ weights of their own:
           the exterior's centre, k the exterior's radius of gyration. A
           landing's share that goes into spin is e^2 / (k^2 + e^2), so a
           small offset is nearly free and a large one is not.
+
+  open    a part slid sideways on its way in is open that way: nothing
+          printed can stand in the room it came through, so what stops it
+          sliding back is at least the length of that slide away, or reaches
+          that far. Its lever arm is the slide's length, times the part's
+          share, as for carry. It is asked once a layout is found
+          (placement._straighten): the part's best place with a straight way
+          in against the place the search gave it.
 
 Assumed: parts with no mass given count 2 g/cm^3 (between a cell and a
 populated board) for the ranking only. Checked in tests/test_placement.py on
@@ -72,7 +80,7 @@ def _runs(blocked: np.ndarray, h: float) -> list:
         for i in range(n - 1, -1, -1):
             run = np.where(B[i], 0.0, run + 1.0).astype(np.float32)
             hi[i] = run
-        out.append([np.moveaxis(lo, 0, a) * h - 0.5 * h, np.moveaxis(hi, 0, a) * h - 0.5 * h])
+        out.append([np.ascontiguousarray(np.moveaxis(v, 0, a) * h - 0.5 * h) for v in (lo, hi)])
     return out
 
 
@@ -90,7 +98,7 @@ def _face_points(V: np.ndarray, a: int, s: int, f: float = 0.6) -> np.ndarray:
 
 
 class Costs:
-    """The three lengths above, for many positions at once (on the grid) and
+    """The lengths above, for many positions at once (on the grid) and
     for one (between solids)."""
 
     def __init__(self, exterior, skin: float, groups, given_mass: float, given_com, centre, spin: bool = True):
@@ -111,12 +119,17 @@ class Costs:
         self.k = max(k, 1e-6)
         self.parts = max(sum(self.mass.values()) + given_mass, 1e-12)
         self.total = self.parts + shell
+        area = {g.id: float(sum(g.meshes[m].area for m in g.members)) for g in groups}
+        self.surface = {k: a / max(sum(area.values()), 1e-9) for k, a in area.items()}
         self.given = given_mass * (np.asarray(given_com, float) - self.centre) if given_mass else np.zeros(3)
         self.on = bool(spin)
 
     def share(self, g) -> float:
         # never quite nothing: a 1 g motor still sits in the middle of its room
         return max(self.mass[g.id] / self.parts, 0.02)
+
+    def open_side(self, g, slide: float) -> float:
+        return self.share(g) * float(slide)
 
     def spin(self, moment: np.ndarray) -> np.ndarray:
         """moment: sum of m (centre - exterior's centre), (..., 3)."""
@@ -135,19 +148,40 @@ class Costs:
         held: axes something else already sets."""
         n = np.asarray(wall_runs[0][0].shape)
         gaps_w, gaps_a = np.zeros((len(T), 3, 2)), np.zeros((len(T), 3, 2))
+        step, cells = (n[1] * n[2], n[2], 1), {}
+
+        def cell(b, v):
+            """Along axis b, how far into the grid's cells the point v mm off each of T lies. The points of the
+            part's six faces share five of each axis between them."""
+            if (b, v) not in cells:
+                cells[b, v] = np.clip(np.floor((T[:, b] + v - lo0[b]) / h).astype(np.intp), 0, n[b] - 1) * step[b]
+            return cells[b, v]
         for a in range(3):
             if a in held and not carry:
                 continue
             for s in (0, 1):
                 w, r = [], []
                 for q in _face_points(V, a, s):
-                    ix = np.clip(np.floor((T + q - lo0) / h).astype(int), 0, n - 1)
-                    ix = (ix[:, 0], ix[:, 1], ix[:, 2])
-                    w.append(wall_runs[a][s][ix])
-                    r.append(all_runs[a][s][ix])
+                    ix = cell(0, q[0]) + cell(1, q[1]) + cell(2, q[2])
+                    w.append(wall_runs[a][s].reshape(-1)[ix])
+                    r.append(all_runs[a][s].reshape(-1)[ix])
                 gaps_w[:, a, s] = np.mean(w, axis=0)
                 gaps_a[:, a, s] = np.min(r, axis=0)
         return self.of_gaps(g, gaps_w, gaps_a, held, carry)
+
+    @staticmethod
+    def closed(room, h, thin) -> np.ndarray:
+        """0 to 1 at each cell: how far the gap there is shut to every part still to come. room: mm past the clearance
+        to the nearest thing; thin: the thinnest of them. A gap is shut by as much as it falls short of that."""
+        return np.clip(1.0 - (np.abs(room) - 0.5 * h) / max(float(thin), h), 0.0, 1.0)
+
+    def open(self, g, over, A) -> np.ndarray:
+        """For the group's cells A at every place in the grid: the share of its surface that looks on open room, times
+        the share of all the parts' surface that is its own, in lengths of the exterior's radius of gyration. What is
+        least here leaves the room there is in one piece. over(cells): the sum of `closed` under them, per place."""
+        from scipy import ndimage
+        S = A & ~ndimage.binary_erosion(A)
+        return self.k * self.surface[g.id] * (1.0 - over(S) / max(int(S.sum()), 1))
 
     def of_gaps(self, g, wall, allg, held, carry):
         c = np.zeros(len(wall))

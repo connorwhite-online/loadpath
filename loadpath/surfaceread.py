@@ -175,6 +175,25 @@ def _level(exterior, tool, axis, sign):
     return float(P[0, axis] + sign * np.median(d[np.isfinite(d)])) if np.isfinite(d).any() else None
 
 
+def _depth(exterior, tool, axis, sign, at, skin):
+    """How deep the exterior is drawn hollow at an opening, or None: no deeper than the wall (placement._Rim's rule), or right through."""
+    import numpy as np
+    from shapely.geometry import Polygon
+
+    from .rimcheck import _outline
+    from .transitions import _Rays
+
+    flat = [k for k in range(3) if k != axis]
+    loops = _outline(tool, axis, at + sign * 0.5 * skin)
+    P = np.full((len(loops), 3), float(at))
+    for p, loop in zip(P, loops):
+        p[flat] = Polygon(loop[:, flat]).representative_point().coords[0]
+    if not len(P):
+        return None
+    d = _Rays(exterior)(P, np.tile(np.eye(3)[axis] * sign, (len(P), 1)))[0].min()
+    return float(d) if skin + 0.5 < d <= sign * (tool.bounds[1 if sign > 0 else 0][axis] - at) + 0.1 else None
+
+
 def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=None) -> dict:
     """The surface block of a product: `halves`, {name: (study, mesh), or None where it was not delivered}, each read as `read` does; the rims of its `openings`
     ([{"id", "tool": mesh, "inward"}]) on the halves put together, for a port may cross the split; and the pockets of the snaps in its
@@ -193,8 +212,9 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=
     def port(o):
         if not isinstance(o["inward"], str):             # (a slanted way in)
             raise ValueError("it does not point along an axis")
-        at = _level(exterior, o["tool"], "xyz".index(o["inward"][1]), 1.0 if o["inward"][0] == "+" else -1.0)
-        got = _rims(whole, [{**o, "at": at}], skin=skin) if at is not None else ([], False)
+        way = "xyz".index(o["inward"][1]), 1.0 if o["inward"][0] == "+" else -1.0
+        at = _level(exterior, o["tool"], *way)
+        got = _rims(whole, [{**o, "at": at, "depth": _depth(exterior, o["tool"], *way, at, skin)}], skin=skin) if at is not None else ([], False)
         if not got[1]:
             raise ValueError("no outline of it was found on the exterior")
         return got

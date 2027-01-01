@@ -58,3 +58,12 @@ def test_the_plainest_faults_are_caught():
     r = fits.run(["tray", "no rib on +y", "board 0.3 over its gap", "port 1.5 aside"])
     assert not r["good"][0]["falseAlarms"], r["good"]
     assert all(f["result"] == "caught" for f in r["faults"]), r["faults"]
+
+
+@pytest.mark.parametrize("along, other, verdict, said", [("x", "tub", "warn", "marginal"), ("x", "tub", "fail", "fail"), ("x", "tub", "pass", "pass"),
+                                                         ("y", "tub", "pass", "undecided"), ("x", "ring", "pass", "undecided")])
+def test_a_way_no_tighter_than_its_seat_is_as_good_as_the_reading_of_that_seat(along, other, verdict, said):
+    way = {"subject": "lid", "verdict": "pass", "fit": "in", "part": "lid", "case": "drawn", "why": "", "room": {"along": "x", "by": ["tub"]}}
+    seat = {"subject": "s", "verdict": verdict, "fit": "closes", "part": other, "with": "lid", "case": "worst", "why": "", "along": along}
+    b = block([{"id": "assembly", "rows": [way]}, {"id": "seams", "rows": [seat]}], ["tub", "lid"], [], {})
+    assert b["parts"]["lid"]["in"] == said

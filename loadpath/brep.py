@@ -20,18 +20,27 @@ the booleans, so no OpenCascade boolean ever has to cut a smooth surface:
    become Bezier curves of the patch degree (5 by default);
 4. faces: organic triangles pair up into quads, one patch each (the odd
    ones out split into three quads), its sides those curves and its inside
-   interpolating points pulled onto the mesh along the patch normal; each
+   fitted to points pulled onto the mesh along the patch normal and held
+   to the surface's normal along every shared side, so two patches meet in
+   one tangent plane (gpatch.py); each
    connected exact region is one face on its surface, bounded by its seams;
 5. sew, make the solid.
 
 The caller (step.export_step, surface="smooth") checks the result (valid,
 volume against the mesh) and falls back to facets if it is not right.
+Six optimized parts of 23,000 to 61,000 triangles (a bell crank, a gripper
+finger, a sensor mount, a hook, an arm link, a motor mount) were the check:
+where patches only shared their sides they met at 3.3 degrees in the middle
+of the bell crank's joints and under 0.1 on 0.1% of their length; now 97% of
+it. What is left is where the mesh itself has a crease under CREASE.
 The closest-point grid's samples are checked on a known lattice,
 a collapsed edge and the Carrera assembly against the array calculation.
 """
 from __future__ import annotations
 
 import numpy as np
+
+from . import gpatch
 
 __all__ = ["coarsen", "label", "smooth_brep", "surfaces"]
 
@@ -42,8 +51,11 @@ CREASE = 40.0        # degrees: organic faces meeting sharper than this are sepa
 SEW = 0.01           # mm: sewing tolerance (exact faces' seams sit within TOL of the patches')
 ASPECT = 0.1         # least 2*area / longest edge^2 of a patch (equilateral 0.87)
 LEAN = 0.5           # least cosine between a patch's plane and the surface normal at its corners
+BULGE = 0.5 * np.tan(0.5 * np.arccos(LEAN))   # how far an arc whose ends lean that much rises over its chord
 REFINE = 0.07        # mm: a patch or edge missing the mesh by more is split
 REFINE_ROUNDS = 8
+SIDE = 100            # times a side counts against a spoke in how the surface turns at its midpoint: it is already laid
+FLAT = 160.0         # degrees: widest corner of a patch
 MIN_SPLIT = 0.3      # mm: shortest edge that splits
 ISLAND = 1.0         # mm^2: label regions smaller than this, inside one other region, join it
 TURN = 0.5           # least cosine between a coarsened face's normal and its old one
@@ -193,7 +205,7 @@ def _lattice_frame(tri, s):
     return capacity, (tri, sides, o, u, w, L, Hh, xo, nx, ny, m)
 
 
-def _closest(mesh, P, edge=0.5, k=16):
+def _closest(mesh, P, edge=0.5, k=16, index=False):
     """Closest points on a mesh to P and the normals there, exact: a
     uniform grid of `edge` mm cells, each triangle filed in the cells its
     `_reps` fall in (a sliver in the cells along it, not in its bounding
@@ -204,7 +216,7 @@ def _closest(mesh, P, edge=0.5, k=16):
     boolean's or a CAD flat's slivers split as a quadtree, (length /
     edge)^2 triangles each, 6.8 million and a gigabyte on an optimized
     lid, and the nearest centroids missed the closest triangle by up to
-    0.07 mm.) `k` is no longer used."""
+    0.07 mm.) `k` is no longer used. With `index`, the triangles too."""
     from . import closestjit
 
     cache = getattr(mesh, "_loadpath_closest", None)
@@ -230,7 +242,7 @@ def _closest(mesh, P, edge=0.5, k=16):
     elif len(todo):
         o2, b2 = _closest_cand(P[todo], tri, np.broadcast_to(np.arange(len(tri)), (len(todo), len(tri))))
         out[todo], best[todo] = o2, b2
-    return out, nrm[best]
+    return (out, nrm[best], best) if index else (out, nrm[best])
 
 
 def _closest_cand(P, tri, cand):
@@ -280,6 +292,26 @@ def _shape_surfaces(shape, out):
         for s in (shape.outer, shape.inner, shape.clip):
             if s is not None:
                 _shape_surfaces(s, out)
+    return out
+
+
+def drawn_cylinders(study):
+    """Every cylinder drawn in the study's kept and kept-out regions, however
+    deep in a union or a cut. A plan's exact leaves hold only the regions
+    that are exact shapes whole: screw holes less an imported pad's mesh
+    reach the part as that mesh's facets, and nothing said they were round
+    (the step-import tutorial's four M3 holes)."""
+    from .shapes import Boolean, Cylinder, Union
+
+    out, todo = [], [r.shape for r in (*study.preserve, *study.keep_out)]
+    while todo:
+        q = todo.pop()
+        if isinstance(q, Cylinder):
+            out.append(q)
+        elif isinstance(q, Boolean):
+            todo += q.parts
+        elif isinstance(q, Union):
+            todo += q.shapes
     return out
 
 
@@ -512,6 +544,12 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
         q0, l0 = shape(Told)
         q1, l1 = shape(Tnew)
         organic = ((q1 > ASPECT) | (q1 >= q0)) & ((l1 > LEAN) | (l1 >= l0))
+        # nor one cutting through the material, from one face of a thin wall
+        # to the other: its corners can all lean right
+        i = np.flatnonzero(organic & (lb >= O))
+        if len(i):
+            c = _across(mesh, Tnew[i])
+            organic[i] = (c < 1.0) | (c <= _across(mesh, Told[i]))
         bend = (l1 > LEAN) | (l1 >= l0)             # a bore's triangle: under ~60 degrees of arc
         return np.where(lb >= O, organic, np.where(curved[np.minimum(lb, len(curved) - 1)], bend, True))
 
@@ -533,6 +571,21 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
     return W, vid, Fc, lb
 
 
+def _across(mesh, T):
+    """How far each triangle cuts through the material instead of lying on the
+    surface, 1 at the most a patch follows: the surface nearest the middle
+    of it or of a side leans off it by LEAN, or is as far off as an arc
+    whose ends lean that much rises."""
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    P = np.concatenate([0.5 * (T + np.roll(T, -1, axis=1)), T.mean(axis=1)[:, None]], axis=1)
+    q, m = _closest(mesh, P.reshape(-1, 3))
+    d = np.linalg.norm(q - P.reshape(-1, 3), axis=1).reshape(-1, 4).max(axis=1)
+    lean = np.einsum("kcj,kj->kc", m.reshape(-1, 4, 3), n).min(axis=1)
+    long = np.linalg.norm(T - np.roll(T, -1, axis=1), axis=2).max(axis=1)
+    return np.maximum((1.0 - lean) / (1.0 - LEAN), d / np.maximum(BULGE * long, 1e-300))
+
+
 def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
     """Even out the patch layout: each vertex inside one region moves halfway
     to its neighbours' average, back onto its surface (the organic mesh, or
@@ -545,6 +598,7 @@ def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
     E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
     W = W.copy()
     for _ in range(rounds):
+        was = W.copy()
         S = np.zeros_like(W)
         c = np.zeros(n)
         np.add.at(S, E[:, 0], W[E[:, 1]])
@@ -562,6 +616,11 @@ def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
             e = free & (one == k)
             if e.any():
                 W[e] = _onto(sf, T[e])
+        if org is not None:                     # not where it pulls a triangle through the material
+            i = np.flatnonzero(lb >= O)
+            c = _across(org, W[F[i]])
+            back = i[(c >= 1.0) & (c > _across(org, was[F[i]]))]
+            W[F[back].ravel()] = was[F[back].ravel()]
     return W
 
 
@@ -611,9 +670,10 @@ def _fit(P, tol):
     return GeomAPI_PointsToBSpline(arr, 2, 5, GeomAbs_C2, tol).Curve()
 
 
-def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
+def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=()):
     """The part as an OpenCascade solid: exact faces on the plan's planes,
-    cylinders and spheres, smooth B-spline patches elsewhere. Returns
+    cylinders and spheres and on the `drawn` shapes' cylinders, smooth
+    B-spline patches elsewhere. Returns
     (solid, report). Raises if the construction fails."""
     import time
 
@@ -637,6 +697,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
 
     t0 = time.time()
     surfs = surfaces(plan) if plan is not None else []
+    for q in drawn:                                 # their walls: an end is only where a hole was drawn to
+        surfs += [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
     lab = label(mesh, surfs)
     keys = {}
     geo = {}
@@ -674,6 +736,18 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
         from trimesh.ray.ray_triangle import RayMeshIntersector
 
     rays = RayMeshIntersector(org_mesh)
+    G1 = N - 1 == gpatch.D                          # patches held to one normal along every shared side
+    cn = gpatch.corner_normals(V, np.asarray(mesh.faces, np.int64), lab) if G1 else None
+
+    def normal_at(P):
+        """The surface's normals at points on it, smooth across facets and
+        one-sided at creases (the side the closest triangle is on)."""
+        import trimesh.triangles as tt
+
+        q, _, i = _closest(org_mesh, P, index=True)
+        b = np.clip(tt.points_to_barycentric(org_mesh.triangles[i], q), 0, 1)
+        b[~np.isfinite(b).all(axis=1)] = 1 / 3
+        return gpatch.unit(np.einsum("nc,nck->nk", b, cn[i]))
 
     def pull(P, nrm, reach=None):
         """Points onto the organic surface along the patch normal (the nearer
@@ -704,12 +778,18 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             out[idx[ok]] = cp[ok]
         return out
 
+    def evenly(P, n):
+        """Polylines (m, k, 3) at n even steps of length each."""
+        m, k = P.shape[:2]
+        d = np.concatenate([np.zeros((m, 1)), np.cumsum(np.linalg.norm(np.diff(P, axis=1), axis=2), axis=1)], axis=1)
+        t = d[:, -1:] * np.linspace(0, 1, n)
+        i = np.clip((d[:, :, None] <= t[:, None]).sum(axis=1) - 1, 0, k - 2)
+        r = np.arange(m)[:, None]
+        w = np.clip((t - d[r, i]) / np.maximum(d[r, i + 1] - d[r, i], 1e-300), 0, 1)[..., None]
+        return P[r, i] * (1 - w) + P[r, i + 1] * w
+
     def resample(P, n):
-        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-        if d[-1] <= 0:
-            return np.repeat(P[:1], n, axis=0)
-        t = np.linspace(0, d[-1], n)
-        return np.stack([np.interp(t, d, P[:, k]) for k in range(3)], axis=1)
+        return evenly(np.asarray(P, float)[None], n)[0]
 
     def drape(P, nrm, rounds=4):
         """Polylines (m, n, 3) between pairs of surface points onto the
@@ -724,8 +804,118 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
         for k in range(rounds + 1):
             P[:, 1:-1] = pull(P[:, 1:-1].reshape(-1, 3), R, reach).reshape(m, n - 2, 3)
             if k < rounds:
-                P = np.stack([resample(x, n) for x in P])
+                P = evenly(P, n)
         return P
+
+    turned = [np.zeros(0)]                          # degrees each patch keeps off the shared normals
+
+    def casteljau(C):
+        """Poles of the two halves (t <= 1/2, t >= 1/2) of a Bezier curve."""
+        L, R = [C[0]], [C[-1]]
+        W = C.copy()
+        for _ in range(N - 1):
+            W = 0.5 * (W[:-1] + W[1:])
+            L.append(W[0])
+            R.append(W[-1])
+        return np.array(L), np.array(R[::-1])
+
+    def net(poly, fl_edge, poles, along):
+        """Curves and normals of the organic net (gpatch): `poles` and, on
+        edges inside one smooth region, `along` filled in; both sides of an
+        edge then hold to the same tangent planes."""
+        reg = {}                                    # one normal per coarse vertex and region
+        t, k = np.nonzero(flab[:, None] >= O + np.zeros((1, 3), int))
+        v = F[t, k]
+        c = CV[F[t]].mean(axis=1)
+        # one-sided: read a little way into the triangle, on its own surface
+        nn = normal_at(CV[v] + 0.02 * (c - CV[v]))
+        key = v.astype(np.int64) * (int(flab.max()) + 1) + flab[t]
+        uk, inv = np.unique(key, return_inverse=True)
+        s = np.stack([np.bincount(inv, nn[:, j]) for j in range(3)], axis=1)
+        rn = gpatch.unit(s)
+        reg = {(int(q // (int(flab.max()) + 1)), int(q % (int(flab.max()) + 1))): j for j, q in enumerate(uk)}
+        es = [e for e in poly if fl_edge[e]]
+        la = {(int(a), int(b)): (int(flab[i]), int(flab[j])) for (a, b), i, j in zip(CE, cf0, cf1)}
+        n = 2 * gpatch.K - 1
+        P = np.empty((len(es), n, 3))
+        size = np.array([len(poly[e]) for e in es])
+        for k in np.unique(size):                  # those drawn with as many points, at once
+            i = np.flatnonzero(size == k)
+            P[i] = evenly(np.stack([poly[es[j]] for j in i]).astype(float), n)
+        seam = np.array([la[e][0] != la[e][1] for e in es])
+        # where two seam edges run on through a vertex, one direction for both
+        ends = {}
+        for i in np.flatnonzero(seam):
+            ends.setdefault(es[i][0], []).append((i, 0, P[i, 1] - P[i, 0]))
+            ends.setdefault(es[i][1], []).append((i, 1, P[i, -2] - P[i, -1]))
+        T = np.full((len(es), 2, 3), np.nan)
+        for q, x in ends.items():
+            if len(x) == 2:
+                d0, d1 = (gpatch.unit(y[2]) for y in x)
+                if d0 @ d1 < -np.cos(np.radians(CREASE)):
+                    d = gpatch.unit(d0 - d1)
+                    for y in x:
+                        T[y[0], y[1]] = d
+                    for lb in {b for y in x for b in la[es[y[0]]]}:
+                        j = reg.get((q, lb))
+                        if j is not None:
+                            rn[j] = gpatch.unit(rn[j] - (rn[j] @ d) * d)
+        E = np.full((len(es), 2, 3), np.nan)
+        for i, e in enumerate(es):
+            if not seam[i]:
+                E[i] = rn[reg[(e[0], la[e][0])]], rn[reg[(e[1], la[e][0])]]
+        C = gpatch.net_curves(P, E[:, 0], E[:, 1], T[:, 0], T[:, 1])
+        ins = np.flatnonzero(~seam)
+        if len(ins):
+            Q = np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, n)), C[ins])
+            S = normal_at(Q.reshape(-1, 3)).reshape(len(ins), n, 3)
+            S[:, 0], S[:, -1] = E[ins, 0], E[ins, 1]
+            # a crease counts towards the curvature on both its sides, and
+            # keeps its own shape
+            two = [(i, k) for i in np.flatnonzero(seam) for k in (0, 1) if (es[i][0], la[es[i]][k]) in reg]
+            node = np.array([[reg[(q, la[es[i]][k])] for q in es[i]] for i, k in [(i, 0) for i in ins] + two])
+            Ca = np.concatenate([C[ins], C[[i for i, _ in two]]])
+            W = gpatch.corner_shape(node, rn, Ca, np.concatenate([S, np.full((len(two), n, 3), np.nan)]))
+            C[ins], end = gpatch.settle(C[ins], node[:len(ins)], rn, W)
+            for i, x in zip(ins, gpatch.along(C[ins], S, end)):
+                along[es[i]] = x
+        poles.update(zip(es, C))
+
+    def spoke_net(lines, odd, poles, along):
+        """The three curves from the middle of an odd triangle to its
+        sides' midpoints, centre to side, and the normals along them."""
+        n = 2 * gpatch.K - 1
+        P = evenly(lines, n)
+        n0 = np.repeat(normal_at(P[::3, 0]), 3, axis=0)
+        n1 = normal_at(P[:, -1] + 0.02 * (P[:, 0] - P[:, -1]))
+        mid = gpatch.slope([0.5])[0]
+        for i, e in enumerate(e for o in odd for e in o[3]):
+            if e in along:
+                n1[i] = along[e][gpatch.K - 1]
+            else:
+                d = gpatch.unit(mid @ poles[e])
+                n1[i] = gpatch.unit(n1[i] - (n1[i] @ d) * d)
+        C = gpatch.net_curves(P, n0, n1)
+        # each spoke's own two nodes: the centre, shared by three, and the
+        # side's midpoint, where the side says how the surface turns along it
+        m = len(P)
+        node = np.stack([np.arange(m) // 3, m // 3 + np.arange(m)], axis=1)
+        nn = np.concatenate([n0[::3], n1])
+        Q = np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, n)), C)
+        S = normal_at(Q.reshape(-1, 3)).reshape(len(P), n, 3)
+        S[:, 0], S[:, -1] = n0, n1
+        halves, hn, hnode = [], [], []
+        for i, e in enumerate(e for o in odd for e in o[3]):
+            for c, x in zip(casteljau(poles[e]), (slice(0, gpatch.K), slice(gpatch.K - 1, None))):
+                first = x.start == 0
+                halves.append(c)
+                hnode.append((-1, m // 3 + i) if first else (m // 3 + i, -1))
+                hn.append(along[e][x] if e in along else np.full((gpatch.K, 3), np.nan))
+        both = lambda a, b: np.concatenate([a, b])
+        W = gpatch.corner_shape(both(node, hnode), nn, both(C, halves), both(S[:, ::2], hn),
+                                np.r_[np.ones(m), np.full(len(halves), SIDE)])
+        C, end = gpatch.settle(C, node, nn, W)
+        return C, gpatch.along(C, S, end)
 
     def build(attempt, refine=False):
         """Edges and faces from the coarse layout: (sewing, counts), or
@@ -779,9 +969,16 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
         Bi = np.linalg.inv(Bm)                          # points at even parameters -> poles
         Bint = np.linalg.inv(Bm[1:-1, 1:-1])
 
+        poles, along, leave = {}, {}, None
+        if G1:
+            net(poly, fl_edge, poles, along)
+            leave = {}
+            for (a, b), c in poles.items():
+                leave[a, b], leave[b, a] = c[1] - c[0], c[-2] - c[-1]
+
         # organic triangles pair up into quads (one patch for two triangles);
         # the rest split into three quads each
-        pair = _pairs(CV, F, flab, O)
+        pair = _pairs(CV, F, flab, O, leave)
         single = np.ones(len(F), bool)
         single[[i for i, j in pair]] = False
         single[[j for i, j in pair]] = False
@@ -791,7 +988,15 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
                 a, b = int(F[i, k]), int(F[i, (k + 1) % 3])
                 split[(min(a, b), max(a, b))] = True
 
-        poles = {}
+
+        def shared(a, b, part=None):
+            """The normals along coarse edge a -> b (part "h": its half at a),
+            None on a crease."""
+            n = along.get((min(a, b), max(a, b)))
+            if n is None:
+                return None
+            n = n if a < b else n[::-1]
+            return n[:gpatch.K] if part else n[::2]
 
         def curve(a, b):
             """Poles of coarse edge (a, b), from a to b."""
@@ -799,16 +1004,6 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             if e not in poles:
                 poles[e] = Bi @ resample(poly[e], N)
             return poles[e] if a < b else poles[e][::-1]
-
-        def casteljau(C):
-            """Poles of the two halves (t <= 1/2, t >= 1/2) of a Bezier curve."""
-            L, R = [C[0]], [C[-1]]
-            W = C.copy()
-            for _ in range(D):
-                W = 0.5 * (W[:-1] + W[1:])
-                L.append(W[0])
-                R.append(W[-1])
-            return np.array(L), np.array(R[::-1])
 
         def half(a, b):
             """Poles from corner a to the midpoint of edge (a, b)."""
@@ -833,8 +1028,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
         def coons(bottom, top, left, right):
             """Points of the Coons blend of a patch's four sides (poles: bottom,
             top along u; left, right along v; corners shared) at even parameters."""
-            sb, st_, sl, sr = (Bm @ x for x in (bottom, top, left, right))
-            U, W = np.meshgrid(u, u, indexing="ij")
+            sb, st_, sl, sr = (Bs @ x for x in (bottom, top, left, right))
+            U, W = np.meshgrid(us, us, indexing="ij")
             X = ((1 - W)[..., None] * sb[:, None] + W[..., None] * st_[:, None]
                  + (1 - U)[..., None] * sl[None] + U[..., None] * sr[None]
                  - ((1 - U) * (1 - W))[..., None] * sb[0] - (U * (1 - W))[..., None] * sb[-1]
@@ -871,7 +1066,9 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             return edge_cache[key]
 
         sew = BRepBuilderAPI_Sewing(SEW)
-        u = np.linspace(0, 1, N)
+        M = 9 if G1 else N                               # points per side a patch is fitted to
+        us = np.linspace(0, 1, M)
+        Bs = gpatch.bern(us, D)
         nq = 0
         def side(a, b):
             """[(edge, reversed?)] along coarse edge a -> b."""
@@ -960,6 +1157,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             # that doubles back on itself): smooth patches there instead,
             # flat on its plane, and build again
             return None, demote
+        held = []                                    # the normals its sides carry
         todo, owner = [], []                         # (sides, normal) of every patch, its triangles
         # pairs: one patch over the quad a, c, b, d (shared edge a-b, c and d the far corners)
         for i, j in pair:
@@ -971,6 +1169,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             n /= max(np.linalg.norm(n), 1e-300)
             # corners 00 = a, 10 = c, 01 = d, 11 = b
             todo.append(((curve(a, c), curve(d, b), curve(a, d), curve(c, b)), n))
+            held.append((shared(a, c), shared(d, b), shared(a, d), shared(c, b)))
             owner.append((i, j))
             nq += 1
         # odd triangles: three patches each, centroid to edge midpoints;
@@ -983,33 +1182,43 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             odd.append((i, f, H, Mid, np.mean([*CV[f], *Mid.values()], axis=0)))
         if odd:
             Gc = pull(np.stack([o[4] for o in odd]), cfn[[o[0] for o in odd]],
-                      np.array([np.ptp(CV[o[1]], axis=0).max() for o in odd]) + TOL)
+                      np.array([0.5 * np.ptp(CV[o[1]], axis=0).max() for o in odd]) + TOL)
             t = np.linspace(0, 1, 13)[:, None]
             lines = np.stack([Gc[q] * (1 - t) + M * t for q, o in enumerate(odd) for M in o[3].values()])
             lines = drape(lines, np.repeat(cfn[[o[0] for o in odd]], 3, axis=0))
+            if G1:
+                spokes, spoke_n = spoke_net(lines, odd, poles, along)
         for q, (i, f, H, Mid, _) in enumerate(odd):
             n = cfn[i]
-            spoke = {e: Bi @ resample(lines[3 * q + r], N) for r, e in enumerate(Mid)}
+            spoke = {e: spokes[3 * q + r] if G1 else Bi @ resample(lines[3 * q + r], N) for r, e in enumerate(Mid)}
+            sn = {e: spoke_n[3 * q + r][::-2] for r, e in enumerate(Mid)} if G1 else {}
             for k in range(3):
                 c, j, i2 = f[k], f[(k + 1) % 3], f[(k + 2) % 3]
                 e1, e2 = (min(c, j), max(c, j)), (min(c, i2), max(c, i2))
                 # corners 00 = c, 10 = M(c, j), 01 = M(c, i), 11 = G
                 todo.append(((H[(c, j)], spoke[e2][::-1], H[(c, i2)], spoke[e1][::-1]), n))
+                held.append((shared(c, j, "h"), sn.get(e2), shared(c, i2, "h"), sn.get(e1)))
                 owner.append((i,))
                 nq += 1
         # every patch's inside onto the surface in one go
         if todo:
             X = np.stack([coons(*sd) for sd, _ in todo])
             inner = X[:, 1:-1, 1:-1].reshape(-1, 3)
-            nrm = np.repeat(np.stack([n for _, n in todo]), (N - 2) ** 2, axis=0)
+            nrm = np.repeat(np.stack([n for _, n in todo]), (M - 2) ** 2, axis=0)
             # a point of the inside is never further off the surface than
             # its patch is across: a hit further than that is another sheet
             size = np.linalg.norm(X[:, 0, 0] - X[:, -1, -1], axis=1) + np.linalg.norm(X[:, 0, -1] - X[:, -1, 0], axis=1)
-            reach = np.repeat(0.5 * size, (N - 2) ** 2)
-            X[:, 1:-1, 1:-1] = pull(inner, nrm, reach).reshape(len(todo), N - 2, N - 2, 3)
-            Cs = [poles_of(*sd, x) for (sd, _), x in zip(todo, X)]
+            reach = np.repeat(0.5 * size, (M - 2) ** 2)
+            X[:, 1:-1, 1:-1] = pull(inner, nrm, reach).reshape(len(todo), M - 2, M - 2, 3)
+            if G1:
+                off = np.full((gpatch.K, 3), np.nan)
+                Cs, ang = gpatch.fill(np.array([sd for sd, _ in todo]),
+                                      np.array([[off if h is None else h for h in hs] for hs in held]), X, 0.5 * REFINE)
+                turned[0] = ang.max(axis=1)
+            else:
+                Cs = [poles_of(*sd, x) for (sd, _), x in zip(todo, X)]
             if refine:
-                split = deviant(Cs, owner, edge_cache, poly)
+                split = deviant(Cs, owner, edge_cache, poly, leave, cfn)
                 if split:
                     return "split", (split, poly)
             for C in Cs:
@@ -1107,7 +1316,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
 
     worst = [0.0]
 
-    def deviant(Cs, owner, edges, poly):
+    def deviant(Cs, owner, edges, poly, leave=None, cfn=None):
         """Coarse edges to split: those whose curve misses the mesh by more
         than REFINE, and the longest edge of each triangle under a patch that
         does. Edges shorter than MIN_SPLIT stay."""
@@ -1131,8 +1340,19 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
             dl = mesh_distance(mesh, np.concatenate([poly[e] for e in pe]), cap=2.0)
             cut = np.cumsum([len(poly[e]) for e in pe])[:-1]
             out |= {e for e, d in zip(pe, np.split(dl, cut)) if d.max() > REFINE}
-        for C_owner, d in zip(owner, dp):
-            if d > REFINE:
+        over = dp > REFINE
+        if leave:
+            # a crease running straight on through a triangle's corner leaves
+            # the patch there no direction of its own: cut through the corner
+            for t in {i for o in owner if len(o) == 1 for i in o}:
+                f = [int(x) for x in F[t]]
+                for k in range(3):
+                    a, b, c = f[k], f[(k + 1) % 3], f[(k + 2) % 3]
+                    x, y = gpatch.unit(leave[a, b]), gpatch.unit(leave[a, c])
+                    if x @ y < np.cos(np.radians(FLAT)) or np.cross(x, y) @ cfn[t] < 0:
+                        out.add((min(b, c), max(b, c)))
+        for C_owner, d in zip(owner, over):
+            if d:
                 for t in C_owner:
                     f = [int(x) for x in F[t]]
                     es = [(min(f[k], f[(k + 1) % 3]), max(f[k], f[(k + 1) % 3])) for k in range(3)]
@@ -1320,7 +1540,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=3, progress=None):
     nq, n_region, n_fallback, why = got
     solid = _forward(solid)
     t3 = time.time()
-    rep = {"patches": nq, "degree": N - 1, "exactFaces": n_region, "refinedEdges": refined, "exactDemoted": demoted, "exactFallbacks": n_fallback, "reasons": why[:5],
+    rep = {"patches": nq, "degree": N - 1, **({"offNormal": [round(float(np.percentile(turned[0], q)), 3) for q in (50, 95, 100)]} if len(turned[0]) else {}), "exactFaces": n_region, "refinedEdges": refined, "exactDemoted": demoted, "exactFallbacks": n_fallback, "reasons": why[:5],
            "triangles": int((flab >= O).sum()), "exactTriangles": int((flab < O).sum()),
            "exactSurfaces": len({int(x) for x in np.unique(lab) if x < O}),
            "smoothRegions": len({int(x) for x in np.unique(lab) if x >= O}),
@@ -1391,10 +1611,12 @@ def _forward(solid, tries=20):
     return out
 
 
-def _pairs(V, F, lab, O, cos_min=0.5, angle_max=160.0):
+def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     """Organic triangles matched in pairs across an edge inside one region,
     best-shaped quads first: [(i, j)]. A pair must be convex, with corner
-    angles under `angle_max` degrees and the two normals within ~60 degrees."""
+    angles under `angle_max` degrees and the two normals within ~60 degrees.
+    `leave`: the direction each edge's curve leaves its first vertex in, for
+    those that are curves (else the chord's)."""
     E, _, f0, f1 = _edge_faces(F)
     ok = (lab[f0] == lab[f1]) & (lab[f0] >= O)
     E, f0, f1 = E[ok], f0[ok], f1[ok]
@@ -1406,6 +1628,11 @@ def _pairs(V, F, lab, O, cos_min=0.5, angle_max=160.0):
     Q = np.stack([V[a], V[c], V[b], V[d]], axis=1)          # around the quad
     p = np.roll(Q, 1, axis=1) - Q
     q = np.roll(Q, -1, axis=1) - Q
+    if leave:
+        R = np.stack([a, c, b, d], axis=1)
+        for w, W in ((p, np.roll(R, 1, axis=1)), (q, np.roll(R, -1, axis=1))):
+            for i, j in np.ndindex(R.shape):
+                w[i, j] = leave.get((int(R[i, j]), int(W[i, j])), w[i, j])
     cosang = np.einsum("ikj,ikj->ik", p, q) / np.maximum(np.linalg.norm(p, axis=2) * np.linalg.norm(q, axis=2), 1e-300)
     ang = np.degrees(np.arccos(np.clip(cosang, -1, 1)))
     nn = n[f0] + n[f1]
