@@ -2961,6 +2961,43 @@ def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
     assert fit.fit["rmsDeviation"] <= .17
 
 
+def test_surface_step_keeps_exact_uv_sides_after_compact_export():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_Controller
+    from loadpath import classa, step
+
+    x, y = np.mgrid[-20.:20.:7j, -10.:10.:7j]
+    panel = S.Surface(np.stack((x, y, np.cos(x/6)*np.sin(y/4)), axis=-1), 5, 5)
+    STEPControl_Controller.Init_s()
+    mode = "write.surfacecurve.mode"
+    original = Interface_Static.IVal_s(mode)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "panel.step")
+            step.write_step(panel.face(), path, pcurves=False)
+            with open(path) as f:
+                assert "PCURVE(" not in f.read()
+            for full in (True, False):
+                Interface_Static.SetIVal_s(mode, 0)
+                S.write_step(panel, path, full_precision=full)
+                assert Interface_Static.IVal_s(mode) == 0
+                face, = classa._topology(step.read_step(path))[0]
+                geom = BRep_Tool.Surface_s(face)
+                assert classa._uv_rectangle(face, *geom.Bounds())
+                if full:
+                    np.testing.assert_array_equal(S.Surface.from_geom(geom).poles, panel.poles)
+
+            with patch("OCP.STEPControl.STEPControl_Writer") as writer:
+                writer.return_value.Transfer.return_value = None
+                with np.testing.assert_raises_regex(RuntimeError, "could not transfer"):
+                    S.write_step(panel, path)
+            assert Interface_Static.IVal_s(mode) == 0
+    finally:
+        Interface_Static.SetIVal_s(mode, original)
+
+
 def test_panel_limit_between_samples_survives_step():
     from loadpath import classa, step
     from loadpath.panelerror import triangle_peak

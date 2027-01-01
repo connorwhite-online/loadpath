@@ -117,7 +117,8 @@ does:
 - `face`, `sew_solid`, `mesh`, `write_step`, `sdf`: the result as a
   face, a closed solid, a trimesh, a STEP file a CAD user can open, and a
   signed distance function for loadpath's field pipelines (an exact skin
-  in, a field model's cuts and halves on it).
+  in, a field model's cuts and halves on it). STEP trim curves checked
+  on a quintic panel and the Carrera windows after compact exports.
 
 `booleans` (fuse, cut, common) joins and trims the results on copies, checks
 the outcome and reports instead of raising; `softedge.soften` rounds chosen
@@ -4258,12 +4259,13 @@ def _write_full_precision_step(transfer, path):
 
 
 def write_step(shapes, path, names=None, *, full_precision=False):
-    """Write OpenCascade shapes (or Surfaces) to one STEP file. Use
+    """Write OpenCascade shapes (or Surfaces) with their UV trim curves. Use
     `full_precision=True` for 17 significant digits when rounding control
     points would disturb a curvature comb on readback."""
     from OCP.BRep import BRep_Builder
     from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Controller, STEPControl_Writer
     from OCP.TopoDS import TopoDS_Compound
     if not isinstance(shapes, (list, tuple)):
         shapes = [shapes]
@@ -4272,9 +4274,20 @@ def write_step(shapes, path, names=None, *, full_precision=False):
     b.MakeCompound(comp)
     for s in shapes:
         b.Add(comp, s.face() if isinstance(s, Surface) else s)
-    w = STEPControl_Writer()
-    if w.Transfer(comp, STEPControl_AsIs) != IFSelect_RetDone:
-        raise RuntimeError(f"write_step: could not transfer shapes for {path}")
+    # Compact STEP exports can leave pcurves disabled process-wide.
+    # Reprojecting a 3D edge on import can lose even an exact UV side.
+    STEPControl_Controller.Init_s()
+    mode = "write.surfacecurve.mode"
+    previous = Interface_Static.IVal_s(mode)
+    if previous != 1 and not Interface_Static.SetIVal_s(mode, 1):
+        raise RuntimeError("write_step: could not enable STEP surface curves")
+    try:
+        w = STEPControl_Writer()
+        if w.Transfer(comp, STEPControl_AsIs) != IFSelect_RetDone:
+            raise RuntimeError(f"write_step: could not transfer shapes for {path}")
+    finally:
+        if previous != 1:
+            Interface_Static.SetIVal_s(mode, previous)
     if full_precision:
         _write_full_precision_step(w, path)
     elif w.Write(str(path)) != IFSelect_RetDone:
