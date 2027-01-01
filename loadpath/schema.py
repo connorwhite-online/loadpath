@@ -89,6 +89,25 @@ _SHAPES = {
         "required": ["type", "center", "r"],
         "additionalProperties": False,
     },
+    "streams": {
+        "type": "object",
+        "description": "A body shaped by the flows through it: each stream is a centreline (spline through "
+                       "`path`, straight along its first and last segment) with a round section growing from "
+                       "rEnd at the ends to rMid between; streams join with a curvature-continuous blend. Each "
+                       "end is cut flat, where a port or plenum sits.",
+        "properties": {"type": {"const": "streams"},
+                       "streams": {"type": "array", "minItems": 1, "items": {
+                           "type": "object",
+                           "properties": {"path": {"type": "array", "items": _VEC3, "minItems": 2},
+                                          "rEnd": _POS, "rMid": _POS,
+                                          "sharp": {"type": "number", "exclusiveMinimum": 0,
+                                                    "description": "section profile exponent (default 0.5: narrows "
+                                                                   "steadily into each end)"}},
+                           "required": ["path", "rEnd"], "additionalProperties": False}},
+                       "blend": {"type": "number", "minimum": 0, "description": "mm, reach of the join (default 6)"}},
+        "required": ["type", "streams"],
+        "additionalProperties": False,
+    },
     "heightfield": {
         "type": "object",
         "description": "One side of a surface given as heights over a plane: the points whose n.x is below "
@@ -199,7 +218,7 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "hull": "hull", "sphere": "sphere",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "hull": "hull", "sphere": "sphere", "streams": "streams",
                 "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {

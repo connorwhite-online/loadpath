@@ -650,6 +650,65 @@
       ],
       "additionalProperties": false
     },
+    "streams": {
+      "type": "object",
+      "description": "A body shaped by the flows through it: each stream is a centreline (spline through `path`, straight along its first and last segment) with a round section growing from rEnd at the ends to rMid between; streams join with a curvature-continuous blend. Each end is cut flat, where a port or plenum sits.",
+      "properties": {
+        "type": {
+          "const": "streams"
+        },
+        "streams": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "[x, y, z]"
+                },
+                "minItems": 2
+              },
+              "rEnd": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "rMid": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "sharp": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "section profile exponent (default 0.5: narrows steadily into each end)"
+              }
+            },
+            "required": [
+              "path",
+              "rEnd"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "blend": {
+          "type": "number",
+          "minimum": 0,
+          "description": "mm, reach of the join (default 6)"
+        }
+      },
+      "required": [
+        "type",
+        "streams"
+      ],
+      "additionalProperties": false
+    },
     "heightfield": {
       "type": "object",
       "description": "One side of a surface given as heights over a plane: the points whose n.x is below (or above) h(u, v), h on a square grid in the plane's axes, bilinear between samples. A stepped or curved parting surface (loadpath split writes these).",
@@ -984,6 +1043,9 @@
           "$ref": "#/$defs/sphere"
         },
         {
+          "$ref": "#/$defs/streams"
+        },
+        {
           "$ref": "#/$defs/heightfield"
         },
         {
@@ -1020,6 +1082,7 @@
           "cone": "#/$defs/cone",
           "hull": "#/$defs/hull",
           "sphere": "#/$defs/sphere",
+          "streams": "#/$defs/streams",
           "mesh": "#/$defs/mesh",
           "brep": "#/$defs/brep",
           "faces": "#/$defs/faces",
