@@ -7357,6 +7357,19 @@ def test_nested_bump_can_win_inside_a_losing_window(samples, score):
     assert C._bump(k, s, 1., best=short) == (short, 0)
 
 
+def test_bump_screen_keeps_a_winner_one_float_above_the_cutoff():
+    # A symmetric bump on a linear trend. In exact arithmetic the swing
+    # is one and the offset vanishes. Horner rounds the upper bound below
+    # the score from the expanded integral on the six-interval window.
+    s = np.arange(9.)
+    k = 3.5 - s / 8
+    k[3:6] += [-1., 2., -1.]
+    score, at = C._bump(k, s, 1.)
+    assert at == 4 and score == pytest.approx(1., abs=1e-14)
+    assert C._bump(k, s, 1., best=np.nextafter(score, 0.)) == (score, at)
+    assert C._bump(k, s, 1., best=score) == (score, 0)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)

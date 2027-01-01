@@ -155,6 +155,8 @@ Scanning inwards from both edges is checked against row order on
 Carrera fits and on tied peaks in different trimmed stretches.
 The Bernstein bound for nested windows is checked against individual
 window scores, including near ties and a change of the winning centre.
+The Horner screen is checked against expanded cubic integrals on
+uneven sections, nearly tied scores and the joined Carrera grids.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
@@ -6849,6 +6851,27 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     hi = higher + max(0., d3 / 4, jump)
                     if 2 * (min(-lo, hi) + guard * scale) - abs(net) <= best:
                         continue
+                # Screen the remaining windows with the same integral in
+                # Horner form. Keep t in [0, 1] up to rounding, with a
+                # normal reciprocal. The four coefficients have the same
+                # absolute sum bound as the expanded basis. Allow twice
+                # the padding since a shorter window can reuse both
+                # these extrema and an interior swing as its endpoint.
+                if safe and fp.tiny <= w <= 1. / fp.tiny:
+                    inv = 1. / w
+                    c2 = w * da / 2
+                    c4 = (k[a] - k[b]) / 2 + w * (da + db) / 4
+                    for i in range(a + 1, b + 1):
+                        t = (s[i] - s[a]) * inv
+                        swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
+                    low = high = 0.0
+                    for i in range(a + 1, b + 1):
+                        low, high = min(low, swing[i]), max(high, swing[i])
+                    margin = 2 * guard * (scale + max(-low, high))
+                    if 2 * (min(-low, high) + margin) - abs(net) <= best:
+                        span, cubic, lower, higher = w, c3, low - margin, high + margin
+                        continue
+                # A possible winner needs the original rounding, even on ties.
                 # Evaluate the turn left by the cubic at independent
                 # stations so the compiler can vectorize this pass.
                 for i in range(a + 1, b + 1):

@@ -11844,6 +11844,27 @@ comes early. With rows reversed the replay took 234 → 243 ms, and the
 All scores and markers matched in both orders. All 18 window and
 five joined STEP data sections matched.
 
+#### Screening the integrated cubic in Horner form
+
+For a window still in contention, write the integrated trend as
+`w t (k[a] + t (w da/2 + t (c(w) + t d)))`, where
+`d = (k[a] - k[b])/2 + w (da + db)/4`. Compute the reciprocal of
+`w` once. This gives the same quartic with fewer operations but can
+round differently. Use it only to rule out losers. Double the roundoff
+allowance above because a shorter window can depend on both the stored
+extrema and a stored swing at its endpoint. Recompute every possible
+winner in the original order, including cases within the allowance.
+
+Against `54a41bb9`, this ruled out 176,121 of the 179,081 remaining
+windows on the 132 joined Carrera grids. A separate replay checked
+all 14,674,465 station estimates against the expanded integral. Every
+score and marker matched. Median CPU time fell from 144 to 101 ms
+(29.1% less by median paired change over 60 alternating warm pairs).
+The full five-window batch showed no clear timing change. A second
+pass costs time when many scores are close. On 2,000 synthetic grids
+with uneven spacing, noise and cutoffs near the winning score, 63%
+of screened windows needed both passes and CPU time rose 7.0%.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
