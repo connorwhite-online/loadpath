@@ -35,6 +35,7 @@ import numpy as np
 
 TOL = 0.015        # mm: how near a triangle's corners are to a surface it lies on: a round given as 40 facets is 0.009 mm inside its circle
 BOW = 0.02         # mm: a flat of a mesh is one facet of something round where a round through it would bow out by less than this
+RISE = 0.1         # mm: how far a rib's facets, as the room's grid cut them, may stand inside the profile it was drawn at
 COARSE = 0.05      # mm: how far a drawn round's own facets may stand inside it
 SIMPLE = 1e-3      # mm: what the room's grid cut a flat or a round into is joined up again within this
 
@@ -415,9 +416,25 @@ def _stretches(mesh, on, angle):
     return np.split(o, np.flatnonzero(np.diff(c[o])) + 1) if len(o) else []
 
 
-def _bow(mesh, f, one):
+def _pieces(F, on):
+    """[triangles] of each stretch of those `on`, joined corner to corner."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    i = np.flatnonzero(on)
+    if not len(i):
+        return []
+    v, inv = np.unique(F[i], return_inverse=True)
+    inv = inv.reshape(-1, 3)
+    _, c = connected_components(sp.coo_matrix((np.ones(2 * len(i)), (inv[:, :2].ravel(), inv[:, 1:].ravel())), shape=(len(v),) * 2), directed=False)
+    c = c[inv[:, 0]]
+    o = np.argsort(c, kind="stable")
+    return np.split(i[o], np.flatnonzero(np.diff(c[o])) + 1)
+
+
+def _bow(V, F, f, one):
     """mm the middles of the triangles `f` and of their sides lie off the surface, at most: a chord's own rise, or a bulge between points."""
-    T = np.asarray(mesh.vertices)[np.asarray(mesh.faces)[f]]
+    T = V[F[f]]
     return float(one.dist(np.r_[T.mean(1), 0.5 * (T[:, 0] + T[:, 1]), 0.5 * (T[:, 1] + T[:, 2]), 0.5 * (T[:, 2] + T[:, 0])]).max())
 
 
@@ -453,7 +470,7 @@ def turned(mesh, wall=0.0, least=1.0):
             d = np.cross(m, k) / np.linalg.norm(np.cross(m, k))
             t = m / np.linalg.norm(m)
             one = Ball(d, t, np.cross(d, t), centre, r, role="outside")
-            one.bow = _bow(mesh, f, one)
+            one.bow = _bow(V, F, f, one)
             one.within = max(TOL, min(one.bow, COARSE) + 5e-3)
             out.append((one, "outside"))
             if wall and (ri := one.r - wall * np.sign((np.einsum("ij,ij->i", one.normal(C[f]), N[f]) * A[f]).sum())) > 0.05:
@@ -500,7 +517,7 @@ def turned(mesh, wall=0.0, least=1.0):
         if h is None:
             continue
         one = Carried(d, t, n, h, c=p, role="outside")
-        bow, own = _bow(mesh, f, one), np.bincount(F[f].ravel(), minlength=len(V))[v] == uses[v]
+        bow, own = _bow(V, F, f, one), np.bincount(F[f].ravel(), minlength=len(V))[v] == uses[v]
         # (a corner it shares with something cut out of it is on a facet, not on the round)
         if one.dist(V[v[own]]).max(initial=0.0) > 4e-3 or max(bow, one.dist(V[v]).max()) > COARSE:
             continue
@@ -534,17 +551,103 @@ def _in_order(G):
     return np.array(o)
 
 
-def sweeps(mesh, lab, least=0.3):
+def ridges(surfs, report) -> list:
+    """[(axis, where on it, tallest, way up, level of the wall, b, r)]: each rib of the report on each flat wall it can stand on, `b` wide,
+    with fillets of `r`, as skinribs.solid draws them."""
+    wall, b = float(report.get("wall") or 0.0), float(report.get("ribWidth") or 0.0)
+    out = {}
+    for q, what in surfs:
+        if what == "wall" and q.kind == "plane":
+            for a, c, h in report.get("ribPlanes") or []:
+                if h >= 0.05 and abs(q.n[a]) < 1e-6:
+                    for n in (q.n, -q.n):
+                        out.setdefault((int(a), round(c, 5), *np.round(n, 6), round(float(n @ q.p), 5)), (int(a), float(c), float(h), n, float(n @ q.p), b, 0.25 * wall))
+    return list(out.values())
+
+
+def _ridge(b, high, r, step=0.03):
+    """A rib's profile as skinribs.solid draws it, points (across, up from the wall) in order: `b` wide, `high` over the wall."""
+    from .skinribs import _blend
+
+    def field(s, z):
+        return _blend(z, -_blend(0.5 * b - np.abs(s), high - z, 0.35 * b), 2 * r)
+    # (from a point under it each ray meets it once)
+    t = np.linspace(-1, 1, 2401) * np.arctan(0.5 * b + 2 * r)
+    lo, up = np.zeros(len(t)), np.full(len(t), (high + 1.5) / np.cos(t).min())
+    for _ in range(50):
+        d = 0.5 * (lo + up)
+        part = field(d * np.sin(t), d * np.cos(t) - 1.0) < 0
+        lo, up = np.where(part, d, lo), np.where(part, up, d)
+    Q = np.c_[lo * np.sin(t), lo * np.cos(t) - 1.0]
+    u = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+    Q = np.c_[tuple(np.interp(np.linspace(0, u[-1], int(u[-1] / step) + 2), u, x) for x in Q.T)]
+    on = 0.5 * b + 2 * r + np.arange(0.45, 0.01, -step)          # (a cell of the grid on, along the wall)
+    on = np.c_[on, 0.0 * on]
+    return np.r_[on * [-1.0, 1.0], Q, on[::-1]]
+
+
+def _on_ridges(V, F, N, A, left, held, ribs, least):
+    """[Carried]: the ribs' own fillets and tops, at the profile they were drawn at. `V`, `left` and `held` are brought up to date.
+    The height is the one the corners along its middle have: a rib is as tall as its strength needs there, the report has the tallest."""
+    out = []
+    for a, c, tall, n, level, b, r in ribs:
+        ax = np.abs(np.cross(np.eye(3)[a], n))
+        i = np.flatnonzero(left)
+        s, z = V[:, a] - c, V @ n - level
+        near = (np.abs(s) < 0.5 * b + 2 * r + 0.4) & (z > -0.03) & (z < tall + 0.03)
+        i = i[near[F[i]].all(1) & (np.abs(N[i] @ ax) < 0.02)]
+        mid = np.unique(F[i])
+        mid = mid[np.abs(s[mid]) < 0.15 * b]
+        if A[i].sum() < least or not len(mid):
+            continue
+        k, many = np.unique(np.round(z[mid] / 0.01), return_counts=True)
+        done = []
+        for h in k[np.argsort(-many, kind="stable")][:4] * 0.01:
+            if h < 0.05 or any(abs(h - x) < 0.015 for x in done):
+                continue
+            done.append(h)
+            on = np.abs(z[mid] - h) < 0.01
+            h = float(np.median(z[mid][on]))
+            Q = _ridge(b, tall if abs(h - tall) < TOL else h, r)
+            if (one := _curve(Q + [c, level], np.ones(len(Q)), 1e-3, flat=0)) is None:
+                continue
+            shape = Carried(ax, np.eye(3)[a], n, one, span=(0.0, 0.0))
+            i = i[left[i]]
+            v = np.unique(F[i])
+            ok = np.zeros(len(V), bool)
+            ok[v] = shape.dist(V[v]) <= np.where(held[v], TOL, 2 * TOL)
+            on = np.zeros(len(F), bool)
+            on[g := i[ok[F[i]].all(1)]] = True
+            on[g] = np.abs(np.einsum("ij,ij->i", shape.normal(V[F[g]].mean(1)), N[g])) > shape.lean
+            for g in _pieces(F, on):
+                if A[g].sum() < least:
+                    continue
+                v = np.unique(F[g])
+                y = V[v] @ ax
+                shape.span = (y.min(), y.max())
+                if (bow := _bow(V, F, g, shape)) > RISE:
+                    continue
+                piece = Carried(ax, shape.t, n, one, span=shape.span)
+                piece.bow = bow
+                V[v[~held[v]]] = piece.onto(V[v[~held[v]]])
+                held[v] = True
+                left[g] = False
+                out.append(piece)
+    return out
+
+
+def sweeps(mesh, lab, ribs=(), least=0.3):
     """(the mesh with the points of its straight fillets and low ribs on one smooth profile each, [Carried]): of the triangles no
-    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z. A point shared with anything else
-    stays. Where two profiles meet in one stretch (a rib's foot on a wall, then on a mount) the larger is taken first, then what is
+    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z: the `ribs` (`ridges`) at the profile they
+    were drawn at, then what is left on a calm curve through its own points. A point shared with anything else stays. Where two profiles meet in one stretch (a rib's foot on a wall, then on a mount) the larger is taken first, then what is
     left; a triangle on none stays a facet."""
     import trimesh
 
     V, F = np.asarray(mesh.vertices, float).copy(), np.asarray(mesh.faces, np.int64)
     N, A = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces)
-    left, out, held = lab == 0, [], np.zeros(len(V), bool)
+    left, held = lab == 0, np.zeros(len(V), bool)
     held[F[~left]] = True
+    out = _on_ridges(V, F, N, A, left, held, ribs, least)
     for a in (0, 1, 2) * 3:
         ax = np.eye(3)[a]
         for f in _stretches(mesh, left & (np.abs(N[:, a]) < 0.01), 35.0):
@@ -572,7 +675,7 @@ def sweeps(mesh, lab, least=0.3):
             z = V[v] @ ax
             one = Carried(ax, t, n, h, span=(z.min(), z.max()))
             # its own facets may stand inside the curve (the grid puts six points round a rib's top), the corners may not
-            one.bow = _bow(mesh, g, one)
+            one.bow = _bow(V, F, g, one)
             turn = np.einsum("ij,ij->i", one.normal(V[F[g]].mean(1)), N[g])
             g = g[np.abs(turn) > one.lean] if one.bow <= COARSE else g[:0]
             if A[g].sum() < least:
@@ -632,7 +735,7 @@ def _profile(Q, T, area, held):
     return None
 
 
-def solid(mesh, surfs, notes=None, curved=True):
+def solid(mesh, surfs, notes=None, curved=True, ribs=()):
     """(OpenCascade solid, the mesh it was built on, mm moved, [the curved surfaces used]): the closed `mesh` with one face on each stretch of `surfs`, its
     other triangles planar faces. Raises RuntimeError where that is not a valid solid of the mesh's volume."""
     from . import step
@@ -641,7 +744,7 @@ def solid(mesh, surfs, notes=None, curved=True):
 
     notes = [] if notes is None else notes
     at, lab, moved = put(mesh, surfs)
-    at, swept = sweeps(at, lab) if curved else (at, [])
+    at, swept = sweeps(at, lab, ribs) if curved else (at, [])
     try:
         man = manifold_from_trimesh(at)
     except ValueError:                                       # (moved points shut a sliver: the mesh as it came)
@@ -692,7 +795,7 @@ def kinds(shape, surfs):
     return out
 
 
-def _try(mesh, surfs, curved) -> dict:
+def _try(mesh, surfs, curved, ribs=()) -> dict:
     """What `write` reports of the solid on `surfs`, with its "shape", or with the "why" there is none."""
     from .sharp import mesh_distance
     from .step import _count as count
@@ -700,7 +803,7 @@ def _try(mesh, surfs, curved) -> dict:
 
     out = {}
     try:
-        shape, _, moved, used = solid(mesh, surfs, notes := [], curved)
+        shape, _, moved, used = solid(mesh, surfs, notes := [], curved, ribs)
         if not shape_valid(shape) or count(shape, "solid") != 1:
             raise RuntimeError("not one valid solid")
     except RuntimeError as exc:
@@ -740,9 +843,10 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
     out = {"ok": False, "path": None, "meshVolume": round(float(mesh.volume), 3)}
     mesh = mesh.copy()
     mesh.merge_vertices()
-    every = [s for s, _ in surfaces(study, report)]
+    made = surfaces(study, report)
+    every, ribs = [s for s, _ in made], ridges(made, report)
     for curved in (True, False):                             # (where the curved faces make no right solid: flats and bores alone)
-        got = _try(mesh, every if curved else [s for s in every if not hasattr(s, "onto")], curved)
+        got = _try(mesh, every if curved else [s for s in every if not hasattr(s, "onto")], curved, ribs)
         shape = got.pop("shape", None)
         if "why" not in got:
             wrote = write_step(shape, path, name=name, verify=True)
