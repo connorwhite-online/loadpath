@@ -45,6 +45,30 @@ def test_plane_seeds_rescore_a_partly_claimed_bin_in_facet_order():
     assert rest == [[3], [2, 5], [0], [6]]
 
 
+def test_plane_seeds_recheck_claimed_blocks_and_sum_small_facets_at_the_limit():
+    from loadpath.flatfaces import LEAST, _seeds
+
+    # Each of the first two planes supplies four quarter shares. The
+    # last plane needs the exact sum even when its bin is still queued.
+    normals = np.tile([0., 0., 1.], (32, 1))
+    centres = np.zeros_like(normals)
+    centres[:, 2] = np.arange(32) // 8
+    for shortfall in (0., np.spacing(LEAST)):
+        area = np.zeros(32)
+        area[:4] = area[8:12] = LEAST / 4
+        area[16:24] = LEAST / 8
+        area[16] -= shortfall
+        free = area > 0
+        found = []
+        for group in _seeds(normals, area, centres, free, 4.):
+            found.append(group.tolist())
+            free[group] = False
+        expected = [list(range(4)), list(range(8, 12))]
+        if not shortfall:
+            expected.append(list(range(16, 24)))
+        assert found == expected
+
+
 def test_indexed_flat_candidates_keep_strict_angle_and_band_tests():
     from loadpath.flatfaces import BAND, TILT, _plane_index
 

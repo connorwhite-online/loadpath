@@ -79,6 +79,11 @@ def _seeds(N, A, C, free, scale):
     queue = [(-area[j], j) for j in np.flatnonzero(area >= 0.1 * LEAST)]
     heapq.heapify(queue)
     large = list(i[A[i] >= LEAST])
+    # Once the large facets are gone, look for a block with enough
+    # smaller ones. Balance block size and number of blocks at about
+    # sqrt(n). A power of two makes each share of LEAST exact.
+    needed = 1 << (len(A).bit_length() // 2)
+    start = 0
     while queue:
         _, j = heapq.heappop(queue)
         group = groups[ends[j]:ends[j+1]]
@@ -97,8 +102,17 @@ def _seeds(N, A, C, free, scale):
         # One unclaimed large facet proves enough total area remains.
         while large and not free[large[-1]]:
             large.pop()
-        if not large and A[free].sum() < LEAST:
-            return
+        if not large:
+            # Claims only remove facets. Recheck a successful block,
+            # retire a failed one and keep the original sum as fallback.
+            while start < len(A):
+                block = slice(start, start + 2 * needed)
+                if np.count_nonzero(free[block] & (A[block] >= LEAST / needed)) >= needed:
+                    break
+                start = block.stop
+            else:
+                if A[free].sum() < LEAST:
+                    return
         yield k
 
 
