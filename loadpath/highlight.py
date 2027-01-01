@@ -131,8 +131,8 @@ Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
 Higher-order quadrature for newly affected sections is checked against
 quintic bending integrals, rippled scans and dense STEP sections.
-The bending per projected cell is checked against tangent cross products
-and the reopened Carrera windshield under strip lights.
+The bending per projected cell and its transverse strip width are checked
+against projected tangents and the reopened Carrera windshield under strip lights.
 The two directional bending terms were checked against the full nine
 derivatives on rectangular nets and STEP readback on six Carrera windows.
 Reusing the first height correction across triangle witnesses was checked
@@ -534,13 +534,13 @@ def _normal_equations(basis, residual, jet, delta, r):
     return J.T @ J, J.T @ (J @ delta - r)
 
 
-def _smooth_sections(basis, jet, delta, weights, coverage):
+def _smooth_sections(basis, jet, delta, weights, section_weights):
     """A local turn correction can move a bump to a neighbouring section.
     Fair the full span along each affected axis in the proposal only.
     The third height derivative has units of curvature per length, like
     the variation residual. Backtracking still uses the original loss.
     """
-    scale = weights * np.sqrt(coverage)
+    scale = weights * np.sqrt(section_weights)
     orders = ((3, 0), (0, 3))
     pure = [fairfit._DERIVS.index(order) for order in orders]
 
@@ -1022,8 +1022,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     try adding reversals revealed by bracketing a confirmation.
     Count these extra walks toward smoothing only where both directions
     reveal excess turns by bracketing alone. If this increases the
-    smoothing share, smooth the bending per projected cell using six
-    Gauss points per span and require descent on the original rule too.
+    smoothing share, weight the bending per projected cell by the
+    surface width perpendicular to its walk. Use six Gauss points per
+    span and require descent on the original rule too.
     Retain the first retry if the second increases the peak angle on
     the finest nested comb.
     Use remaining steps on the original combined loss,
@@ -2914,7 +2915,15 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             # Freeze that ratio so flattening the slope earns no credit.
             area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
             weights = residual.weights * (area if new_sections else np.sqrt(area))
-            smooth, rhs = _smooth_sections(basis, jet, c - centre, weights, coverage)
+            section_weights = coverage
+            if new_sections:
+                # A wider strip carries the bend farther across the face.
+                # Project the transverse tangent perpendicular to each
+                # walk. Its length is the cell area divided by walk speed.
+                # Apply this width to the residual, before squaring.
+                speed = np.sqrt(1 + jet[:, :2]**2)
+                section_weights = coverage * (area / speed)**2
+            smooth, rhs = _smooth_sections(basis, jet, c - centre, weights, section_weights)
             H += smooth
             g += rhs
         if hold_corners:

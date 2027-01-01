@@ -9090,14 +9090,16 @@ integrates exactly before area weighting. The full nonlinear loss
 still needs numerical integration. Require curvature variation to
 decrease under both the original three-point rule and the finer one.
 
-On that finer retry, smooth the bending carried by each projected
-cell. A steep cell covers more surface than a flat one. Let A be the
-ratio of surface area to projected area at the initial projection.
-For the U contribution to the proposal, integrate `(A h_uuu)²` over
-the projected scan, with the same rule for V. The ordinary proposal
-uses `A (h_uuu)²`. Keep A fixed during the solve so reducing the
-slope alone earns no credit. Both proposals still backtrack on the
-original curvature variation loss.
+On that finer retry, consider how far a bend extends across each
+walk. Let A be the ratio of surface area to projected area, and
+S the walk speed per unit projected length. The perpendicular
+component of the other tangent has length W = A/S. A slope along
+the walk alone leaves W at one. A transverse slope can make W larger.
+For U walks, integrate `(A W h_uuu)²` over the projected scan and
+use the V speed and derivative for V walks. This gives wider strips
+extra weight in the proposal. The ordinary proposal uses `A (h_uuu)²`.
+Freeze both factors at the projection so flattening the slope alone
+earns no credit. Backtrack on the original curvature variation loss.
 
 Weight each excess turn by the width of its surface strip at the
 extremum. The angular excursion already includes arc length. Divide
@@ -9357,6 +9359,25 @@ upper bound fell from 0.499950 to 0.499931 mm. Resolving the bound
 to 0.00000001 mm gave 0.49993045 and 0.49992967 mm, respectively.
 Median time for six fits was 869 and 866 ms on one CPU, excluding
 STEP and grading. Each version won 20 of 40 alternating warm pairs.
+
+Against `a501d95e`, weighting by transverse strip width changed only
+the two-axis windshield in the same 18 fits. On the reopened STEP
+face the peak stripe variation across 32 lights fell from 17.07 to
+16.23 µrad/mm². Across 180 lights on the perimeter it fell from
+17.58 to 16.69, with both peaks on the right edge at 116°. Shifting
+the lights by half a step gave 17.58 to 16.69 on the perimeter too.
+The gain was local. Only 12 of 32 field peaks fell and overall RMS
+rose from 3.7018 to 3.7111 µrad/mm².
+
+The largest bump on 534 square grids fell from 0.728° to 0.723°
+while the default rose from 0.377° to 0.386°. Checking both worst
+offset cuts in both directions with OpenCascade D2 at 1,048,577
+stations gave 0.717° to 0.716°. Withheld RMS rose from 0.202964 to
+0.203021 mm. The triangle upper bound at 0.00000001 mm precision
+fell from 0.49992967 to 0.49991070 mm. These are open faces.
+Across 40 alternating warm pairs with one BLAS thread, median fit
+time went from 494 to 510 ms for the windshield and 776 to 773 ms
+for all six, excluding STEP and grading. Only 18 of 40 sets ran faster.
 
 ## Refining the guarded angular fit
 

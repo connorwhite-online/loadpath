@@ -6171,6 +6171,19 @@ def test_comb_repair_resolves_new_sections_and_keeps_original_descent_check():
             area = np.linalg.norm(normal, axis=1, keepdims=True)
             factor = area if solve_call is extra else np.sqrt(area)
             np.testing.assert_allclose(terms.args[3], weights * factor, rtol=1e-13, atol=0)
+            coverage = solve_call.kwargs["turn_penalty"][1]
+            if solve_call is ordinary:
+                np.testing.assert_array_equal(terms.args[4], coverage)
+            else:
+                # Remove the component of the other tangent parallel to
+                # the walk. Its remaining length is the physical width.
+                u, v = np.c_[one, dx, zero], np.c_[zero, dz, one]
+                widths = []
+                for walk, cross in ((u, v), (v, u)):
+                    along = (walk * cross).sum(axis=1) / (walk * walk).sum(axis=1)
+                    widths.append(np.linalg.norm(cross - along[:, None] * walk, axis=1))
+                expected = np.column_stack(widths)**2 * coverage
+                np.testing.assert_allclose(terms.args[4], expected, rtol=1e-13, atol=0)
         # Even a passing comb cannot admit a rise on the original rule.
         regular.return_value = True
         start = extra.args[0]
