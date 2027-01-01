@@ -1045,7 +1045,8 @@ def _clearance(r: _Reading, travel) -> dict:
                              jam=round(jam, 4), closes=round(shut, 3),
                              fix=f"open the seat to {need + shut:.2f} mm of play, or take the slack with a compliant rib",
                              **({"assumed": r.assumed[g]} if r.assumed[g] else {})))
-    return _measure("clearance", "Room round each component for tolerances and swelling", rows,
+    from .madeclearance import made_rows
+    return _measure("clearance", "Room round each part for tolerances and swelling", rows + made_rows(r),
                     ("fit", "process", "component", "pouch"))
 
 

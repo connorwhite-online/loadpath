@@ -270,6 +270,14 @@ def _play(X, O, d, skip) -> tuple:
     return max(hi - deep, 0.0), at
 
 
+def _goes(r, x, o, X, O, d, bend) -> tuple:
+    """`_play` of one made part in another, read once: madeclearance.py asks for the same ones."""
+    got = r.__dict__.setdefault("_going", {})
+    if (x.id, o.id, d) not in got:
+        got[x.id, o.id, d] = _play(X, O, d, bend)
+    return got[x.id, o.id, d]
+
+
 def _link(r, b, size, axis, round_it):
     """(accuracy, where from, chain link) of one part across `axis`. Only the part `round_it` closes on the
     other by its process's hole bias: that is measured on holes, and nothing is published for an outside."""
@@ -315,7 +323,7 @@ def _pair(r, x, o, X, O, bend) -> list[dict]:
     for k in range(3):
         if k == "xyz".index(off["way"][1]):
             continue
-        ends, at = zip(*(_play(X, O, s + "xyz"[k], bend) for s in "-+"))
+        ends, at = zip(*(_goes(r, x, o, X, O, s + "xyz"[k], bend) for s in "-+"))
         if not all(map(math.isfinite, ends)):
             continue
         name = f"{x.id} in {o.id} along {'xyz'[k]}"
@@ -975,7 +983,7 @@ def closing_rows(r) -> list[dict]:
         return []
     if getattr(r, "_closing", None) is not None:
         return r._closing
-    solids = {b.id: _solid(b.mesh) for b in r.parts}
+    solids = r._solids = {b.id: _solid(b.mesh) for b in r.parts}
     rows = [_row(f"{i}: closes", None, "unmeasured", "its mesh does not close, so what it shares cannot be read", fix=None,
                  fit="closes", part=i, case="drawn") for i, k in solids.items() if k is None]
     if rows:
