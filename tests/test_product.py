@@ -49,7 +49,7 @@ def world(tmp_path, monkeypatch):
     def go(parts=(), lines=(), matched=(), proposed=(), idle=(), missing=(), lib=None, **k):
         reader = SimpleNamespace(read_bom=lambda src, base_dir=None: list(lines),
                                  resolve=lambda ls, base_dir=None, providers=None: {"parts": list(parts), "lines": ls, "assumed": [], "missing": list(missing)})
-        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)})
+        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)}, **(lib or {}))
         monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": ports, "devboards": getattr(go, "lib", None)}.get)
         k = {"use": "worn", "material": "pa12", "process": "sls", **k}
         return product.make_brief(str(tmp_path / "form.stl"), [], str(tmp_path / "out"), **k)
