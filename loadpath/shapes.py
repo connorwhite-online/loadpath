@@ -1941,7 +1941,7 @@ def closed_in_file(mesh):
         return trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight
     for tol in (0.0, 0.01, 0.03):
         try:
-            m = trimesh_from_manifold(manifold_from_trimesh(mesh).simplify(tol)) if tol else mesh
+            m = _thinned(mesh, tol) if tol else mesh
         except ValueError:                           # torn, not a sliver
             return None
         if sound(m):
@@ -1950,6 +1950,15 @@ def closed_in_file(mesh):
         if m is not None and sound(m):
             return m
     return None
+
+
+def _thinned(mesh, tol):
+    """`mesh` simplified to `tol`, still one piece if it was: a film thinner than that goes, and what hung by nothing but the film
+    (36 crumbs of 0.001 mm^3 along the front frame of a Raspberry Pi computer) goes with it."""
+    man = manifold_from_trimesh(mesh)
+    whole, lost = main_piece(man)
+    out = man.simplify(tol)
+    return trimesh_from_manifold(out) if lost else main_piece(out)[0]
 
 
 def _parted(mesh, by=0.005):

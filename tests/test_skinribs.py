@@ -600,6 +600,22 @@ def test_a_half_has_no_wall_of_the_other_halfs_groove():
     assert part[np.broadcast_to((x > -20) & (x < -19.2) & (z > 8.2) & (z < 19), part.shape) & (np.abs(it.ax[1])[None, :, None] < 14)].all()
 
 
+def test_a_crumb_that_hung_by_a_film_goes_with_the_film():
+    """0.005 mm of film between a block and a crumb beside it: simplifying took the film and left the crumb a body of its own."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import _thinned, trimesh_from_manifold
+
+    def box(lo, hi):
+        return m3d.Manifold.cube(tuple(np.subtract(hi, lo))).translate(tuple(lo))
+    part = box((0, 0, 0), (10, 10, 10)) + box((10.06, 4, 4), (10.2, 6, 4.2)) + box((9, 4, 4.1), (10.1, 6, 4.105))
+    assert trimesh_from_manifold(part.simplify(0.01)).body_count == 2
+    out = _thinned(trimesh_from_manifold(part), 0.01)
+    assert out.body_count == 1 and out.volume == pytest.approx(1000.0, abs=0.01)
+    two = trimesh_from_manifold(part + box((20, 0, 0), (21, 1, 1)))              # two pieces stay two
+    assert _thinned(two, 0.01).volume > 1000.9
+
+
 def test_the_largest_piece_comes_back_solid():
     """As `decompose` splits it: flakes left behind and counted, a pocket shut inside filled."""
     import manifold3d as m3d
