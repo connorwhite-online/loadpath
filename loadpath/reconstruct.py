@@ -1117,6 +1117,25 @@ def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     return du.reshape(shape)
 
 
+CUT_CARRY = 2.0      # cells past a keep-out's face the body runs on before the exact cut; 0: off
+
+
+def _cut_carried(grid, domain: Domain, keep_out, reach=None):
+    """`grid` with the cells a keep-out leaves out (their centre is in it) given what the nearest design cell holds, CUT_CARRY cells deep.
+    Left void, the body ends on those cells' staircase, up to a cell short of the keep-out's wall, and the exact cut finds nothing to cut:
+    the counterbores of an imported bolt face came out torn open (issue #217)."""
+    reach = CUT_CARRY if reach is None else reach
+    active = domain.full_grid(np.ones(domain.mesh.n_elem)) > 0
+    idx = np.argwhere(~active)
+    inside = np.zeros(grid.shape, bool)
+    inside[tuple(idx.T)] = _min_sdf(keep_out, domain.origin + (idx + 0.5) * domain.pitch) <= 0
+    far, at = edt(~active, return_indices=True)
+    take = inside & (far <= reach)
+    out = grid.copy()
+    out[take] = grid[tuple(at)][take]
+    return out
+
+
 def _drawn_carried(grid, domain: Domain, preserve):
     idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
     centers = domain.origin + (idx + 0.5) * domain.pitch
@@ -1168,6 +1187,8 @@ def _drawn_carried(grid, domain: Domain, preserve):
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
     grid = domain.full_grid(xphys)
+    if keep_out and CUT_CARRY and o.fillet and getattr(o, "soft_cut", True):
+        grid = _cut_carried(grid, domain, keep_out)
     if preserve and o.fillet and o.blend > 0 and DRAWN_CARRY:
         grid = _drawn_carried(grid, domain, preserve)
     pad = 3
