@@ -402,8 +402,14 @@ class _View:
         self.s0, self.s1 = float(c[:, 2].min()), float(c[:, 2].max())
         self.sweep = {}
         self.solid = job.space.volume(shell.solid)
+        # what is cut out of the half where a part stands in an opening. A board that goes in through its front has its
+        # ledges in that opening, off the wall left beside it: only what they stand on has to be outside the cut
+        self.cut = None
+        for a in shell.cuts:
+            w = job.space.volume(a.sdf)
+            self.cut = w if self.cut is None else np.minimum(self.cut, w)
         self.wall_avoid = None
-        for a, own in [(a, 0.0) for a in shell.avoid] + [(a, CLEAR) for a in [*shell.ports, *shell.cuts]]:
+        for a, own in [(a, 0.0) for a in shell.avoid] + [(a, CLEAR) for a in [*shell.ports, *(() if shell.front else shell.cuts)]]:
             w = job.space.volume(a.sdf) + own
             self.wall_avoid = w if self.wall_avoid is None else np.minimum(self.wall_avoid, w)
 
@@ -752,7 +758,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         # its top meets first (a stop hung from that floor, 2.3 mm short of the wall, #203)
         r = np.arange(0.0, 8.01, 0.1)
         at = [np.column_stack([p + r[:, None] * n + k_ * t * tan, np.full(len(r), sa - 0.5 * t)]) for k_ in (-0.45, 0.0, 0.45)]
-        hit = np.all([view.read(view.solid, q) < 0.0 for q in at], axis=0)
+        hit = np.all([(view.read(view.solid, q) < 0.0) & (view.read(view.cut, q) > 0.0) for q in at], axis=0)
         if not hit.any():
             return None, "no wall under it"
         beside = float(r[int(np.argmax(hit))])
@@ -2824,7 +2830,11 @@ def _report(job, part, feats, drop, why, home, warnings):
         seats = [c for _, c in cs if c["what"] == "seat"] or [c for _, c in cs]
         for c in list(seats):
             cs.append((None, {"p": c["p"], "d": -c["d"], "what": "held"}))
+        # a screw that pulls a board into the other half keeps it there, not in this one: that takes a ledge under it
+        out = [-v.up for v in job.views.values() if v.shell.front and part.id in v.shell.home and part.pulls]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
+            if any(_vec(name) @ u > 0.7 for u in out):
+                continue
             if name not in extra and not any(f is not None and float(c["d"] @ _vec(name)) > 0.6 for f, c in cs):
                 extra[name] = [{"by": f"held:{part.held}", "gap": 0.0}]
     left, peak = {}, {id(f): 0.0 for f in feats}

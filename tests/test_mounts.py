@@ -577,6 +577,32 @@ def test_a_front_boards_ledge_stands_on_the_side_wall_not_the_floor_over_it():
     assert 9 + r.max() > 15 - 1.2 + 0.4 and np.ptp(f["poly"][np.isclose(r, r.max()), 1]) > 4.0
 
 
+def _watch_front(part, **shell):
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 30, 10], True) - m3d.Manifold.cube([34, 24, 6], True).translate([0, 0, 5])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -4.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True, **shell)
+    return mounts.hold(ext, [part], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+
+
+def test_a_front_boards_ledges_stand_in_the_window_it_came_in_by():
+    """A watch's display fills its window, whose cut runs down past the board: kept out of it, the board had no ledge."""
+    from loadpath.shapes import MeshShape
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board")
+    r = _watch_front(board, cuts=[MeshShape(_box([-13.5, -10.5, -2.0], [13.5, 10.5, 6]))])
+    assert sum(q.get("count", 0) for q in r["parts"]["board"]["stops"]["-z"] if q["by"] == "seat") >= 4, r["warnings"]
+
+
+def test_a_screw_into_the_other_half_does_not_hold_a_board_in_this_one():
+    from loadpath.shapes import MeshShape
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board", held="screws",
+                        pulls=[np.array([-9.0, 0, -1.4]), np.array([9.0, 0, -1.4])])
+    r = _watch_front(board, avoid=[MeshShape(_box([-25, -20, -9], [25, 20, 9]))])
+    assert r["parts"]["board"]["open"] == ["-z"] and any("-z" in w for w in r["warnings"])
+
+
 def _drilled(nut):
     """A 44 x 30 x 1.6 mm board with four M2 holes, or four nuts on its underside."""
     import manifold3d as m3d
