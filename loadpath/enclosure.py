@@ -2692,6 +2692,18 @@ def _delivered(design_dir: str, name: str):
     return (p if os.path.exists(p) else None), (json.load(open(rp)) if os.path.exists(rp) else None)
 
 
+def worst_case(cases) -> dict | None:
+    """{name, safetyFactor, peakAt, acrossLayers} of the load case nearest its limit, in the material or between its layers."""
+    rows = [(float(c[k]), i, k, c) for i, c in enumerate(cases or []) if isinstance(c, dict)
+            for k in ("safetyFactor", "interlayerSafetyFactor") if c.get(k) is not None]
+    if not rows:
+        return None
+    sf, _, k, c = min(rows, key=lambda q: q[:2])
+    at = c.get("peakAt") if k == "safetyFactor" else c.get("interlayerAt")
+    return {"name": c.get("name"), "safetyFactor": sf, "peakAt": None if at is None else [round(float(x), 1) for x in at],
+            "acrossLayers": k != "safetyFactor"}
+
+
 def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_progress=None) -> dict:
     """The delivered part read as a designer and an engineer would: the
     exterior untouched (exterior_check, on the meshes), and every load case
@@ -2766,10 +2778,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         out["verify"] = {k: vr[k] for k in ("safetyFactor", "keepOutIntrusion", "outsideDesignSpace",
                                             "preserveMissing", "bodies", "bucklingFactor", "thermal", "cases",
                                             "cutCells", "analysisPitch") if k in vr}
-        smin = vr.get("safetyFactor")
+        smin, read = vr.get("safetyFactor"), vr.get("cases")
         if tets:
             out["verify"].update(safetyFactor=rep["safetyFactor"], reading="tetrahedra", buckling="not read")
-            smin = rep["safetyFactor"]
+            smin, read = rep["safetyFactor"], rep.get("cases")
         elif smin is not None:
             # a part `run` read on tetrahedra is judged on them here too: they average the stress over the material's
             # own length, a cut cell gives the peak on the surface (a lid's snap root read 1.47 there and 1.29 here)
@@ -2778,7 +2790,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
             conf = own.get("confirm") or {}
             if conf.get("method") == "tet" and conf.get("safetyFactor") is not None:
                 out["verify"].update(gridSafetyFactor=smin, safetyFactor=conf["safetyFactor"], reading="tetrahedra")
-                smin = conf["safetyFactor"]
+                smin, read = conf["safetyFactor"], conf.get("cases")
+        # which load, and where: a bare number left a dev board's base at 1.33 of 1.5 to be run again to find out
+        if (c := worst_case(read)) is not None:
+            out["verify"]["worst"] = c
         if sf is not None and smin is not None:
             ok = ok and float(smin) >= 0.98 * float(sf)
         if vr.get("keepOutIntrusion", 0.0) > 1.0:

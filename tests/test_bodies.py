@@ -114,3 +114,10 @@ def test_a_drawn_region_that_cannot_be_read_is_unread_and_the_row_goes_on(monkey
     from loadpath import drawncheck
     monkeypatch.setattr(drawncheck, "drawn_check", lambda *_: (_ for _ in ()).throw(GEOSException("TopologyException: free hole")))
     assert bodies._regions(None, None, "base") == [{"id": "drawn regions", "error": "TopologyException: free hole"}]
+
+
+def test_the_worst_load_is_named_with_its_place_and_layers():
+    from loadpath.enclosure import worst_case
+    rows = [{"name": "drop", "safetyFactor": 2.0, "peakAt": [1.04, 2, 3]}, {"name": "pull", "safetyFactor": 3.0, "interlayerSafetyFactor": 1.33, "interlayerAt": [4, 5, 6], "peakAt": [0, 0, 0]}]
+    assert worst_case(rows) == {"name": "pull", "safetyFactor": 1.33, "peakAt": [4.0, 5.0, 6.0], "acrossLayers": True}
+    assert worst_case(rows[:1])["peakAt"] == [1.0, 2.0, 3.0] and worst_case([]) is None and worst_case(None) is None

@@ -1745,8 +1745,8 @@ def _confirm(study, mesh, size: float) -> dict:
                  [q["travel"] / q["maxTravel"] for q in c.get("clearances") or [] if q["travel"] is not None])
              for c in r["cases"]]
     return {"use": np.maximum(use, moved), "safetyFactor": goal / max(use), "moved": max(moved), "elements": r["elements"],
-            "cases": [{k: c[k] for k in ("name", "safetyFactor", "peakStress", "peakAt", "maxDisplacement", "clearances")
-                       if c.get(k) is not None} for c in r["cases"]]}
+            "cases": [{k: c[k] for k in ("name", "safetyFactor", "interlayerSafetyFactor", "peakStress", "peakAt", "interlayerAt", "maxDisplacement",
+                                         "clearances") if c.get(k) is not None} for c in r["cases"]]}
 
 
 def reasons(it: Interior, make: dict, r: dict, use) -> list:
@@ -1966,7 +1966,10 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
         if r["ok"]:
             made[kind] = (r, os.path.join(folder, r["stl"]))
         else:
-            why.append(f"{kind}: safety factor {r['safetyFactor']:.2f} of {r['goal']:g} on tetrahedra")
+            from .enclosure import worst_case
+            c = worst_case(r.get("cases"))
+            why.append(f"{kind}: safety factor {r['safetyFactor']:.2f} of {r['goal']:g} on tetrahedra at {r['mass']:.2f} g"
+                       + (f" ({c['name']}{' across the layers' * c['acrossLayers']}, at {c['peakAt']})" if c else ""))
     if not made:
         raise ValueError("ribs on an even wall do not hold these loads: " + "; ".join(why))
     kind = min(made, key=lambda k: made[k][0]["mass"])

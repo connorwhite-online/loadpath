@@ -425,17 +425,21 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     if missing and g["wiring"]["verdict"] == "pass":
         g["wiring"] = _gate([], missing)
 
+    def where(c):
+        q = (c.get("verify") or {}).get("worst") or {}
+        return f" ({q['name']}{' across the layers' * bool(q.get('acrossLayers'))}, at {q.get('peakAt')})" if q.get("name") else ""
     rows, unread, row["safety"] = [], list(missing), {}
     for h in parts:
         c, goal = halves.get(h, {}), (raw[h].get("goal") or {}).get("safetyFactor")
         sf, own = (c.get("verify") or {}).get("safetyFactor"), (c.get("designReport") or {}).get("passes")
         row["safety"][h] = {"read": sf, "goal": goal, "ownTargets": own}
         if goal is not None and sf is not None:
-            rows.append((sf >= goal, f"{h}: safety factor {sf:.2f} of {goal:g}"))
+            rows.append((sf >= goal, f"{h}: safety factor {sf:.2f} of {goal:g}{where(c)}"))
         elif own is not None and any(raw[h].get(k) for k in ("switch", "feel", "cooling")):
             rows.append((bool(own), f"{h}: its press, grip or cooling targets"))
         else:
             unread.append(f"{h}'s safety factor")
+        row["safety"][h]["searched"] = c.get("notRibs")
         if goal is not None and any(raw[h].get(k) for k in ("switch", "feel", "cooling")) and own is not None:
             rows.append((bool(own), f"{h}: its press, grip or cooling targets"))
     g["strength"] = _gate(rows, unread)
@@ -522,6 +526,8 @@ def table(rows) -> str:
                 lines += [f"- {i}. {k}: {w}" for w in x["fails"][:8]] + ([f"- {i}. {k}: and {len(x['fails']) - 8} more"] if len(x["fails"]) > 8 else [])
                 lines += [f"- {i}. {k}: unmeasured: {'; '.join(x['unmeasured'][:8])}"
                           + (f"; and {len(x['unmeasured']) - 8} more" if len(x["unmeasured"]) > 8 else "")] if x["unmeasured"] else []
+            lines += [f"- said, not failed: {h} was made by the general search, because {s['searched']}"
+                      for h, s in (r.get("safety") or {}).items() if s.get("searched")]
             lines += [f"- said, not failed: {o['id']} is a USB-C port the exterior draws with corners, {o['cornersMm']:.2f} mm off round ends"
                       for o in (r.get("detail") or {}).get("outlines", []) if o.get("drawnBy") == "the exterior" and o["cornersMm"] > TOLERANCE]
     return "\n".join(lines)

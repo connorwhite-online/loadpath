@@ -237,14 +237,15 @@ def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monke
             fh.write(kind)
         made.append(kind)
         return {"ok": ok, "mass": mass, "ribHeight": high, "atLeastWall": True, "stl": "x.stl", "study": "tray", "wall": 1.2, "ribWidth": 1.2,
-                "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5}
+                "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5, "cases": [{"name": "rest", "safetyFactor": 9.0, "peakAt": [0, 0, 0]},
+                                                                           {"name": "pull", "safetyFactor": 1.2, "peakAt": [1, 2, 3]}]}
     monkeypatch.setattr(skinribs, "write", write)
     for sized, kind in ((9.0, "sized"), (11.0, "baseline")):
         out.update(baseline=(True, 10.0), sized=(True, sized))
         assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["design"] == kind
         assert (tmp_path / "design" / "tray.stl").read_text() == kind
     out.update(baseline=(False, 10.0), sized=(False, 9.0))
-    with pytest.raises(ValueError, match="baseline: safety factor 1.20 of 1.5"):
+    with pytest.raises(ValueError, match=r"baseline: safety factor 1.20 of 1.5 .*pull, at \[1.0, 2.0, 3.0\]"):
         design("s.json", str(tmp_path / "none"), str(tmp_path / "conventional"))
     assert not (tmp_path / "none" / "tray.stl").exists()
     # a wall at the process's least that holds with no rib leaves nothing to size
