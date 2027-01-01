@@ -20,7 +20,7 @@ import re
 
 import numpy as np
 
-from ...interiors import _manifold, box, minus, outer, solids, sound, union
+from ...interiors import _manifold, box, minus, mouth, outer, solids, sound, union
 
 _ASM = ("https://raw.githubusercontent.com/Foundation-Devices/passport-assembly/21c8763968f106c6c611c1c20d8914c71051750f/"
         "Mechanical%20Design%20Files/")
@@ -175,7 +175,7 @@ def build():
     plugs = {("window" if p.area > 900 else f"key-{i}"): slab(p, 3.9, 8.0)
              for i, p in enumerate(sorted(polys, key=lambda p: -p.area)) if p.bounds[1] > -48 and p.bounds[3] < 45}
     plugs["lens"] = trimesh.creation.cylinder(2.35, segment=[[0, 36.86, -17.5], [0, 36.86, -13.0]], sections=48)
-    plugs["card"] = box([-6.0, 47.5, -0.9], [6.0, 53.0, 0.4])
+    plugs["card"] = mouth(union([front, rear, cover]), "y", 50.0, (-9.0, -3.0), (9.0, 3.0), 47.5, 53.0)
     ext = minus(outer([front, rear, cover], list(plugs.values())), *plugs.values())
     comps = {"main": main, "camera": camera, **cells, "holder-north": north, "holder-south": south}
     mass = {"main": 0.025, "camera": 0.002, "cell-left": 0.0115, "cell-right": 0.0115, "holder-north": 0.003, "holder-south": 0.003}
