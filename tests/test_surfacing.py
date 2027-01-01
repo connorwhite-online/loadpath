@@ -4058,7 +4058,10 @@ def test_ordinary_repair_penalizes_only_turns_beyond_the_allowance():
             patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
         args = surface, (1., 1.), (t, t), np.eye(x.size)
         assert highlight._bracket_penalty(*args) is None
-        rows, angles = highlight._bracket_penalty(*args, excess=True)
+        coverage = np.zeros(2)
+        rows, angles = highlight._bracket_penalty(*args, excess=True, coverage=coverage)
+    # Two excess turns on one of six sections, counted once in each walk.
+    np.testing.assert_array_equal(coverage, [2 / 6, 0.])
     assert rows.shape == (len(angles), x.size)
     assert [call.args[-2:] for call in leg.call_args_list] == [(3, 4), (4, 5)] * 2
 

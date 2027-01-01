@@ -122,7 +122,8 @@ on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
 The retry for a visible bump targets excess reversals of the original
-projection. Checked against ordinary curvature repair on the windshield.
+projection. Directional smoothing of that retry was checked on both
+axes of rippled scans and the six reopened Carrera windows.
 Polish rollback is checked against shorter fits of the reopened Carrera
 windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
@@ -456,6 +457,21 @@ def _normal_equations(basis, residual, jet, delta, r):
         return basis.normal_equations(_partials(residual, jet), delta, r)
     J = _linearise(residual, jet, basis)
     return J.T @ J, J.T @ (J @ delta - r)
+
+
+def _smooth_sections(basis, jet, delta, weights, coverage):
+    """A local turn correction can move a bump to a neighbouring section.
+    Fair the full span along each affected axis in the proposal only.
+    The third height derivative has units of curvature per length, like
+    the variation residual. Backtracking still uses the original loss.
+    """
+    scale = weights * np.sqrt(coverage)
+    pure = [fairfit._DERIVS.index((3, 0)), fairfit._DERIVS.index((0, 3))]
+
+    def directional(values):
+        return values[:, pure] * scale
+
+    return _normal_equations(basis, directional, jet, delta, directional(jet).ravel())
 
 
 def _balanced_rim_equations(basis, loss, jet, delta, r):
@@ -892,8 +908,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     Otherwise spend one step reducing curvature variation alone to remove
     extra comb turns. If a visible bump remains, spend one available
     step retrying from the projection with a penalty on excess turns.
-    The retry must pass the default bump and turn checks and introduce
-    no new or larger visible bump on the finest nested comb.
+    Smooth each affected direction in proportion to the share of
+    sections with excess reversals, summed over the forward and
+    reverse walks. The retry must pass the default bump and turn
+    checks and introduce no new or larger visible bump on the
+    finest nested comb.
     Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
     of curvature variation below its starting value. Shorten polishing
@@ -1324,13 +1343,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             graph = net[:, :, [x, y, axis]]
                             graph[:, :, 2] = start
                             walks = (np.linspace(0, 1, _MIDPOINT_GRID),)*2
+                            coverage = np.zeros(2)
                             penalty = _bracket_penalty(S.Surface(graph, 5, 5), lengths, walks,
-                                                       transform, excess=True)
+                                                       transform, excess=True, coverage=coverage)
                         if penalty is not None:
                             remaining -= 1
                             bound = check
                             retry = _refine(start, project, basis, curvature, origin, Ts, transform,
-                                            1, None, certify, screen=regular, turn_penalty=penalty)
+                                            1, None, certify, screen=regular, turn_penalty=(penalty, coverage))
                             if retry is not start:
                                 face = trial_face(retry)
                                 after, = classa.face_metrics(face)
@@ -1805,10 +1825,13 @@ def _walk_lengths(speed_rows, t, step):
     return speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
 
 
-def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False):
+def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False,
+                     coverage=None):
     """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
+    If supplied, coverage receives the two axes' affected fractions,
+    summed over the forward and reverse walks.
     """
     from . import classa
 
@@ -1856,6 +1879,11 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                     tables = _axes(z.shape, span, axes, None, knots=knots)
                 along = [a[::step] for a in tables[axis][:3]]
                 across = [a[r] for a in tables[1-axis][:2]]
+                # Each direction of travel measures the share of the
+                # span with excess turns. Count a section once per walk,
+                # even when several legs need corrections.
+                if coverage is not None:
+                    coverage[axis] += 1
                 # Bracket corrections exclude the leg to the boundary.
                 # On an ordinary walk, leave the allowed turns free and
                 # penalize each extra reversal from either direction.
@@ -1870,6 +1898,8 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                     angles.append(value/unit)
                     rows.append((row.T if axis else row).ravel()/unit)
     if rows:
+        if coverage is not None:
+            coverage /= shape[::-1]
         return np.vstack(rows) @ transform, np.asarray(angles)
 
 
@@ -2677,7 +2707,11 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     for _ in range(count):
         H, g = equations(basis, residual, jet, c - centre, r)
         if turn_penalty is not None:
-            _penalize_turns(H, g, turn_penalty, r @ r, c - centre)
+            penalty, coverage = turn_penalty
+            _penalize_turns(H, g, penalty, r @ r, c - centre)
+            smooth, rhs = _smooth_sections(basis, jet, c - centre, residual.weights, coverage)
+            H += smooth
+            g += rhs
         if hold_corners:
             w, V = np.linalg.eigh(space.T @ H @ space)
             V = space @ V

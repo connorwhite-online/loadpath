@@ -9136,6 +9136,26 @@ rose from 21.99 to 23.69 µrad/mm². Median wall time for six two-axis
 fits rose from 444 to 661 ms in 16 alternating warm pairs on one CPU
 with one BLAS thread, excluding STEP and grading.
 
+The retry now smooths the whole span along a direction with excess
+turns. Weight the squared third height derivative by the fraction of
+affected sections, summed over the two walks. Count a section once
+per walk even if it has several excess turns. This changes the proposed
+step only. Backtracking and the independent checks stay the same.
+
+Against `b5b90f37`, again with four steps, only the two-axis windshield
+changed. All six open faces graded A+ after STEP readback at default,
+129, 143, 193 and 257 stations. The windshield bump at 143 fell from
+1.777° to 0.672°. Across every integer grid size from 33 through 257,
+142 of 225 flagged a wiggle before and zero after. At 1,025 stations
+the bump still exceeded 1° (1.885° → 1.043°). Peak variation over
+the same 32 lights fell from 23.69 to 18.41 µrad/mm² while RMS rose
+from 3.6923 to 3.6926. Relative screen energy rose 7.6% on 16-point
+Gauss quadrature per span. Withheld maximum error fell from 0.46221
+to 0.46204 mm and the triangle upper bound rose from 0.499926 to
+0.499929 mm (rounded up). Median wall time for the six two-axis fits
+fell from 1,250 to 1,141 ms over 16 alternating warm pairs on one CPU
+with one BLAS thread, excluding STEP and grading.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

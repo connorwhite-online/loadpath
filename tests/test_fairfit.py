@@ -5990,6 +5990,25 @@ def _comb_repair_scan():
     return points, samples, triangles, opts
 
 
+def test_comb_repair_smooths_only_the_affected_directions():
+    from loadpath import highlight
+
+    # Assemble the two physical third derivatives directly on an unequal grid.
+    poles, lengths = (7, 8), (60., 80.)
+    nodes, weights = highlight._quadrature(poles, 3)
+    dense = highlight._matrix(poles, lengths, nodes)
+    tensor = highlight._TensorBasis(poles, lengths, nodes, None)
+    c, delta = np.random.default_rng(162).normal(size=(2, np.prod(poles)))
+    for coverage in ([0., .5], [.25, 1.]):
+        J = np.vstack([np.sqrt(w) * weights * dense[:, i] for w, i in zip(coverage, (5, 8))])
+        expected = J.T @ J
+        for basis in (dense, tensor):
+            H, g = highlight._smooth_sections(basis, basis @ c, delta, weights, coverage)
+            np.testing.assert_allclose(H, expected, rtol=0, atol=1e-13 * abs(expected).max())
+            rhs = expected @ (delta - c)
+            np.testing.assert_allclose(g, rhs, rtol=0, atol=1e-13 * abs(rhs).max())
+
+
 def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
     from unittest.mock import patch
     from loadpath import classa, highlight, panelerror
@@ -7883,6 +7902,7 @@ if __name__ == "__main__":
               test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
               test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations,
               test_comb_repair_polish_checks_visible_bumps_even_with_one_turn,
+              test_comb_repair_smooths_only_the_affected_directions,
               test_comb_repair_retries_a_visible_bump_within_the_step_budget,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
