@@ -481,13 +481,11 @@ class Interior:
     # ---- what the mounts stand off
 
     def _shadows(self):
-        """Room between a mount and the wall it is nearest: where a web may
-        run the whole way. `reach` is how high a rib may be at each point."""
+        """`reach`: how high a rib may be at each point; its webs add theirs (`_cells`)."""
         self.reach = np.full(self.depth.shape, self.most)
-        self.webs = {}                  # per mount: how high a web that carries it stands
-        self.standing, self.tied, self.rooted = {}, {}, set()
+        self.hung = {}                  # what a tie holds: a piece of a mount, by its distance
+        self.tied, self.rooted = {}, set()
         for mid, d in self.mounts.items():
-            self._webbed(mid, d)
             # one that runs into the wall itself, every piece of it, needs a web only where a load says so (into it by
             # less than a cell counts: a lip's and its snaps' roots go 0.3 mm in, and each snap of a Raspberry Pi case
             # got a buttress no load asked for. One held by too little is found on the solid, `hanging`)
@@ -496,40 +494,81 @@ class Interior:
             if n and len(np.setdiff1d(grey_dilation(lab, size=(3, 3, 3))[meets], [0])) == n:
                 self.rooted.add(mid)
 
-    def _webbed(self, mid, d, piece: bool = False):
-        """The web that would carry the mount (or the piece of one) at distance d: its height, under `mid`. The way
-        it runs to the wall (axis). A `piece` that hangs has to reach it: out of the open parting face is no way."""
-        on = d < 0
-        if not on.any():
-            return None
+    def _way(self, on, axes, at=slice(None)):
+        """The shortest way from what is `on` (lattice, or its slice `at`) straight to the wall along one of `axes`, as (length,
+        axis, sign). One that does not get there for most of its face is none: out of the open parting face, say."""
+        depth, keep, region = (q[at] for q in (self.depth, self.keep, self.region))
         best = None
-        for a in range(3):
+        for k, a in enumerate(axes):
             for s in (-1, 1):
-                m = np.moveaxis(on, a, 0)
-                m = m[::s]
-                sh = np.maximum.accumulate(m, axis=0)[::s]
-                sh = np.moveaxis(sh, 0, a) & ~on & (self.depth > 0) & (self.region > 0)
-                blocked = (sh & (self.keep < 0)).sum() / max(sh.sum(), 1)
-                # the length to the wall: volume of the shadow over the mount's face
-                face = on.any(axis=a).sum()
-                length = sh.sum() / face * self.w + 1e3 * (blocked > 0.5)
-                if piece:
-                    length += 1e3 * ((sh & (self.depth < self.wall0)).any(axis=a).sum() < 0.5 * face)
+                back, flip = ((slice(None),) * k + (slice(None, None, q),) for q in (-s, s))
+                past = np.maximum.accumulate(on[flip], axis=k)[flip] & (depth > 0) & (region > 0)
+                sh = past & ~on
+                # where the last of it stands, and on from there
+                last = past & ~np.roll(np.maximum.accumulate(on[back], axis=k)[back], -s, axis=k)
+                face = on.any(axis=k).sum()
+                length = sh.sum() / face * self.w + 1e3 * ((sh & (keep < 0)).sum() > 0.5 * sh.sum())
+                length += 1e3 * ((last & (depth < self.wall0)).any(axis=k).sum() < 0.5 * face)
                 if best is None or length < best[0]:
-                    best = (length, sh, a, s)
-        self.standing[mid] = round(float(best[0]), 2)
-        # to the mount's far side, and falling away beside it at 45 degrees: a web that ended square would
-        # leave a notch at its foot (the first puck broke there, 0.76 of 1.5 on tetrahedra)
-        full = float(self.depth[best[1] | on].max())
-        # how far beside the mount and the room under it, from the mount's own distance: counted in cells it
-        # came out in steps of half a millimetre, and the web's edge with it
-        away = np.moveaxis(d, best[2], 0)[::best[3]]
-        away = np.moveaxis(np.minimum.accumulate(away, axis=0)[::best[3]], 0, best[2])
-        # (read cell by cell, a sloped stop's edge falls between two of them in turn: the web's own came out in teeth
-        # of a cell, 0.5 mm on a puck's cover, #214)
-        self.webs[mid] = gaussian_filter(np.maximum(full - np.maximum(away, 0.0), 0.0), 1.0).astype(np.float32)
-        self.reach = np.maximum(self.reach, self.webs[mid])
-        return best[2]
+                    best = (length, a, s)
+        return best
+
+    def _under_top(self, a, sign, top):
+        """How high over the wall a web stands whose top is `top` (up from the wall `sign` along axis `a`), by point."""
+        up = (-sign * self.ax[a]).reshape([-1 if i == a else 1 for i in range(3)])
+        over = top - up
+        return np.where(over > -2 * self.w, np.maximum(self.depth - self.wall0 + over, 0.0), 0.0).astype(np.float32)
+
+    def lines(self, plane, ids=None):
+        """The tops of the webs in `plane` (that hold `ids`): [(axis and way to the wall, the axis along it, places, how far
+        up)]. Each piece of a mount the plane crosses gets its own: to the wall by the shortest way, as tall as that
+        piece, and down to the wall at 45 degrees either side in straight lines (ended square, a web leaves a notch at its foot: the
+        first puck broke there, 0.76 of 1.5 on tetrahedra; measured as depth under the outside, off the mount's tallest
+        piece, it swooped round the outside's corners and stood 12 mm tall behind a 6 mm stop). Straight from one to the
+        next where the dip between them is less than half the lower one's height (assumed: as deep as the mounts happen to
+        stand apart, such dips looked like steps along a puck's ribs)."""
+        a, c = plane
+        ids = self.holding.get((a, round(c, 3)), ()) if ids is None else ids
+        slab = np.nonzero(np.abs(self.ax[a] - c) <= max(0.5 * self.width, 0.51 * self.w))[0]
+        at = (slice(None),) * a + (int(np.argmin(np.abs(self.ax[a] - c))),)
+        axes = [i for i in range(3) if i != a]
+        ways = {}
+        for k in ids:
+            d = np.take(self.hung[k] if k in self.hung else self.mounts[k], slab, a).min(a)
+            # (a snap's arm past the parting line is none of this half's: webs as tall as it bound it to the floor)
+            pieces, n = label((d < 0) & (self.region[at] > 0), np.ones((3, 3)))
+            for q in range(1, n + 1):
+                on = pieces == q
+                _, b, sign = self._way(on, axes, at)
+                u = axes[1 - axes.index(b)]
+                up = (-sign * self.ax[b]).reshape((-1, 1) if b < u else (1, -1))
+                t = np.where(on, up - d, -np.inf).max(axes.index(b))
+                x = np.nonzero(np.isfinite(t))[0]
+                ways.setdefault((b, sign), []).append((t[x, None] - np.abs(self.ax[u][x, None] - self.ax[u])).max(0))
+        out = []
+        for (b, sign), ts in ways.items():
+            u = axes[1 - axes.index(b)]
+            t = np.maximum.reduce(ts)
+            D = self.depth[at]
+            D = D if b > u else D.T                                     # along u, then to the wall
+            wall = np.where(D > self.wall0, -sign * self.ax[b], np.inf).min(1)
+            tall = t - wall
+            peaks = np.nonzero((tall > 0) & (t >= np.r_[t[0], t[:-1]] - 1e-6) & (t >= np.r_[t[1:], t[-1]] - 1e-6))[0]
+            filled = True
+            while filled:                                               # until no dip is left: lines meet at a peak too
+                filled = False
+                for x, y in zip(peaks[:-1], peaks[1:]):
+                    if y > x + 1 and tall[x:y + 1].min() > 0.5 * min(tall[x], tall[y]):
+                        line = np.interp(np.arange(x, y + 1), [x, y], t[[x, y]])
+                        t[x:y + 1] = np.maximum(t[x:y + 1], line)
+                for k in range(1, len(peaks) - 1):
+                    x, m, y = peaks[k - 1:k + 2]
+                    if tall[x:y + 1].min() > 0.5 * min(tall[x], tall[y]) and t[m] < np.interp(m, [x, y], t[[x, y]]) - 1e-6:
+                        peaks, filled = np.delete(peaks, k), True
+                        break
+                tall = t - wall
+            out.append((b, sign, u, self.ax[u], t))
+        return out
 
     def tie(self, loose):
         """A web of its own for each piece of a mount that hangs by too little (`hanging`'s rows): the two webs a mount
@@ -538,9 +577,10 @@ class Interior:
         for k, q in enumerate(loose):
             lo, hi = np.array(q["box"])
             by = np.max(np.broadcast_arrays(*(np.maximum(lo[i] - P[i], P[i] - hi[i]) for i in range(3))), axis=0)
-            way = self._webbed(key := f"{q['id']}@{k}", np.maximum(self.mounts[q["id"]], by - self.w), piece=True)
-            across = [i for i in range(3) if i not in (self.pull, way)]
-            if way is not None:
+            d = np.maximum(self.mounts[q["id"]], by - self.w)
+            if (d < 0).any():
+                self.hung[key := f"{q['id']}@{k}"] = d
+                across = [i for i in range(3) if i not in (self.pull, self._way(d < 0, range(3))[1])]
                 a = max(across, key=lambda i: hi[i] - lo[i])
                 self.tied[key] = (a, float(0.5 * (lo[a] + hi[a])))
 
@@ -553,6 +593,9 @@ class Interior:
             at = [slice(None)] * 3
             at[a] = k
             rib[tuple(at)] = True
+            web = self.web((a, c))
+            if web is not None:
+                self.reach[tuple(at)] = np.maximum(self.reach[tuple(at)], web[tuple(at)])
         rib &= (self.keep > self.clearance - self.w) & (self.depth < self.wall0 * 1.6 + self.reach)
         can = (self.depth > near) & \
             ((self.cut > near) & (((self.depth < self.wall0 * 1.6) & (self.spare > near)) |
@@ -784,28 +827,30 @@ class Interior:
         step = self.apart + self.width if self.apart else 0.0
         spans = []
         for mid in self.mounts:
-            if mid not in self.webs or every is None and mid in self.rooted:
+            if not (self.mounts[mid] < 0).any() or every is None and mid in self.rooted:
                 continue
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
             a = max((i for i in range(3) if i != self.pull), key=lambda i: hi[i] - lo[i])
-            spans.append((hi[a] - lo[a], mid, a, lo, hi))
-        for size, mid, a, lo, hi in sorted(spans, key=lambda s: s[0]) if step else spans:
+            spans.append((hi[a] - lo[a], mid, a, lo, hi, self.ax[a][np.unique(idx[:, a])]))
+        for size, mid, a, lo, hi, there in sorted(spans, key=lambda s: s[0]) if step else spans:
             ends = (0.2, 0.8) if size > 4 * self.width else (0.5,)
             if len(ends) == 2 and 0.6 * size < step:
                 # its two webs go out to its ends, or become one where even those are too near each other
                 in_ = 0.5 * self.width / size
                 ends = (in_, 1.0 - in_) if size - self.width >= step else (0.5,)
             for f in ends:
-                at = lo[a] + f * size
-                held = [c for b, c in out if b == a and (b, round(c, 3)) in self.holding]
-                near = min((c for b, c in out if b == a), key=lambda c: abs(c - at), default=np.inf)
+                # where a piece of it stands: 0.2 in from the end of a puck's battery stops there was none to hold
+                at = there[np.argmin(np.abs(there - lo[a] - f * size))]
+                met = [c for b, c in out if b == a and np.abs(there - c).min() < 0.5 * self.width]
+                held = [c for c in met if (a, round(c, 3)) in self.holding]
+                near = min(met, key=lambda c: abs(c - at), default=np.inf)
                 web = min(held, key=lambda c: abs(c - at), default=np.inf)
                 if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
                     near = web
                 elif abs(near - at) > 0.2 * size:
-                    near = self.beside(a, float(at), self.webs[mid])
-                    if any(abs(c - near) < step for c in held):
+                    near = self.beside(a, float(at), self.web((a, float(at)), [mid]))
+                    if np.abs(there - near).min() >= 0.5 * self.width or any(abs(c - near) < step for c in held):
                         near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
@@ -816,7 +861,7 @@ class Interior:
             out = [(b, q) for b, q in out if b != a or abs(q - c) >= step or (b, round(q, 3)) in self.holding and q != c] + [(a, c)]
         out = self.opened(out)
         if every:
-            for _, mid, _, lo, hi in spans:
+            for _, mid, _, lo, hi, _ in spans:
                 for b, c in out:
                     if b != self.pull and lo[b] < c < hi[b]:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
@@ -906,34 +951,34 @@ class Interior:
         """The most the rib in `plane` may stand off the wall, its webs apart (`opened`)."""
         return self.caps.get((plane[0], round(plane[1], 3)), self.most)
 
-    def web(self, plane):
+    def web(self, plane, ids=None):
         """How high the webs in `plane` stand, on the lattice; None where it holds no mount."""
-        ids = self.holding.get((plane[0], round(plane[1], 3)))
-        return None if not ids else np.maximum.reduce([self.webs[k] for k in ids])
+        tops = self.lines(plane, ids)
+        return np.maximum.reduce([self._under_top(b, sign, t.reshape([-1 if i == u else 1 for i in range(3)]))
+                                  for b, sign, u, _, t in tops]) if tops else None
 
     def basis(self, planes):
         """Per plane, the sub-cells its rib can fill and the weights of its control points there."""
         D, R, K = self.at(self.depth), self.at(self.reach), self.at(self.keep)
         M, C = self.at(self.mount), self.at(np.minimum(self.cut, self.region))
-        carry = np.maximum.reduce(list(self.webs.values()), initial=0.0) if self.webs else np.zeros(self.depth.shape)
-        carry = self.at(np.broadcast_to(carry, self.depth.shape))
         P = self.model.points()
         wide, G = self.breadth(P), self.at(self.grad)
         out = []
         for a, c in planes:
             share = np.clip(0.5 + (0.5 * wide - np.abs(P[..., a] - c)) / self.w, 0.0, 1.0)
             share = np.minimum(share, wide / self.w)
-            share = share * np.clip(0.5 - self.leaning(G[..., a], carry) / self.w, 0.0, 1.0)
+            W = self.web((a, c))
+            W = np.zeros(D.shape) if W is None else self.at(W)
+            share = share * np.clip(0.5 - self.leaning(G[..., a], W) / self.w, 0.0, 1.0)
             share = share * np.clip(0.5 + (np.minimum(K - self.clearance, C)) / self.w, 0, 1) * (D > 0) * (D < self.wall0 * 1.6 + R)
             share = np.where(M < 0, 0.0, share)
             idx = np.nonzero(share.ravel() > 0)[0]
-            W = self.web((a, c))
             q = P.reshape(-1, 3)[idx]
             cs = self.controls(a)
             col, wt = _spline(q, a, cs)
             out.append({"idx": idx, "share": share.ravel()[idx], "depth": D.ravel()[idx],
                         "reach": np.minimum(R.ravel()[idx], max(self.cap((a, c)), 1e-3)) if self.exit else R.ravel()[idx],
-                        "web": np.zeros(len(idx)) if W is None else self.at(W).ravel()[idx],
+                        "web": W.ravel()[idx],
                         "col": col, "wt": wt, "n": len(cs[0]) * len(cs[1]), "shape": (len(cs[0]), len(cs[1]))})
         return out
 
@@ -1268,25 +1313,25 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def lattice(a, P, order=1):
         c = ((P - it.lo) / it.w - 0.5).T
         return map_coordinates(a, c, order=order, mode="nearest")
-    active = [(a, c, z, it.controls(a), it.web((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
+    active = [(a, c, z, it.controls(a), it.lines((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
 
-    def tops(P, f, a, c, z, cs, held, reach, carry):
+    def tops(P, f, a, c, z, cs, held, reach):
         """How far points P stand over the top of the rib in one plane (> 0: over it)."""
         if np.ndim(z) == 0:
             H = np.full(len(P), float(z))
         else:
             col, wt = _spline(P, a, cs)
             H, _ = _standing((z.ravel()[col] * wt).sum(1) * (np.minimum(reach, max(it.cap((a, c)), 1e-3)) if it.exit else reach), b)
-        if held is not None:
-            web = lattice(held, P)
+        web = np.zeros(len(P))
+        if held:
+            # its top as it is drawn, not off the cells: read there, it wavered where the outside turns a corner
+            web = np.maximum.reduce([web] + [f - (-sign * P[:, k] - np.interp(P[:, u], x, t)) for k, sign, u, x, t in held])
             H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
         top = f - H
         # (where a rib has no height it is out of the fillet's reach: half a millimetre off, each left a stripe 0.03 mm high
         # across a floor with no rib on it)
         top = np.where(H < 0.05, np.maximum(top, max(0.5, 2 * r)), top)
-        return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), carry))
-
-    most = np.maximum.reduce(list(it.webs.values())) if it.webs else np.zeros(it.depth.shape)
+        return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), web))
 
     def leaf(a, c, z, cs, held):
         """How deep a point lies (> 0) in what of this rib its own width does not fit into: the leaf left standing
@@ -1299,7 +1344,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
         f = it.under(P) + lattice(it.lift, P) - wall
-        rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
+        rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P)) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
         past = lattice(np.minimum(it.region, 9.0), P) < 0
@@ -1362,7 +1407,6 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             up = it.side * ((it.box[1] if it.side > 0 else it.box[0])[it.pull] - P[:, it.pull])
             f = f - it.slope * np.maximum(up, 0.0) * (1.0 - np.abs(lattice(it.grad[..., it.pull], P)))
         reach = lattice(it.reach, P)
-        carry = lattice(most, P)
         # a thicker wall stays open at the ports, and is as thick beside one as anywhere: `lift`, read off cells as wide
         # as the wall is thick, thinned it over the last of them. It counts from inside the port
         hung = lattice(it.lift, P)
@@ -1379,7 +1423,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             if not len(near):
                 continue
             side = np.abs(P[near, a] - c) - 0.5 * it.breadth(P[near])
-            top = tops(P[near], f[near], a, c, z, cs, held, reach[near], carry[near])
+            top = tops(P[near], f[near], a, c, z, cs, held, reach[near])
             top = np.maximum(top, leaves[a, c](P[near]))
             if exact:
                 # a rib that such a room takes part of the width of ends there: what it left was a fin beside the pocket

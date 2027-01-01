@@ -200,7 +200,7 @@ def test_ribs_shut_no_pocket():
 
     def opened(raw, planes, most):
         it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4, exit=4.0)
-        it.holding, it.webs, it.most = {}, {}, most
+        it.holding, it.most = {}, most
         left = it.opened(planes)
         return left, [round(it.cap(p), 2) for p in left]
     # up to the rim they shut it, low ones leave room over them; the plane in the middle alone shuts nothing
@@ -583,21 +583,22 @@ def test_a_mount_on_a_thread_is_found_before_the_solve():
 
 
 def test_a_mount_that_hangs_gets_a_web_of_its_own():
-    """Two stops of one mount beside two walls, each on a 0.4 mm thread: `hanging` finds what the mount's own webs left
-    hanging, and `tie` runs a web from each such stop to the wall it stands by."""
+    """Two stops of one mount beside two walls, each on a 0.6 mm thread: it touches the wall, so it is tried without webs;
+    `hanging` finds both, and `tie` runs a web from each to the wall it stands by. Webs for the whole mount reach both too."""
     raw = _tray()
     raw["keepOut"] = []
     raw["preserve"] = [{"id": "mount-part", "shape": {"type": "union", "shapes": [
-        {"type": "box", "min": [-25.8, -2, 7], "max": [-23.6, 2, 10]}, {"type": "box", "min": [-29, -0.2, 8], "max": [-25, 0.2, 9]},
-        {"type": "box", "min": [8, 11.6, 7], "max": [12, 13.8, 10]}, {"type": "box", "min": [9.8, 13, 8], "max": [10.2, 17, 9]}]}}]
+        {"type": "box", "min": [-25.8, -2, 7], "max": [-23.6, 2, 10]}, {"type": "box", "min": [-29, -0.3, 8], "max": [-25, 0.3, 9]},
+        {"type": "box", "min": [8, 11.6, 7], "max": [12, 13.8, 10]}, {"type": "box", "min": [9.7, 13, 8], "max": [10.3, 17, 9]}]}}]
     study = study_from_dict(raw)
     it = Interior(study, 1.2, 1.2, cell=2.4)
 
-    def left():
-        it.prepare(it.crossed([]))
+    def left(every=None):
+        it.prepare(it.crossed([], every))
         return skinribs.hanging(study, solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0], 1.2)
+    assert not left(every=False)
     loose = left()
-    assert loose
+    assert len(loose) == 2
     it.tie(loose)
     assert len(it.tied) == len(loose) and not left()
 
@@ -658,3 +659,24 @@ def test_a_wall_strong_enough_still_keeps_out_of_the_part_beside_it():
     assert max(free["gap"]) > 1.1 and max(kept["gap"]) <= 1.0 and kept["mass"] > free["mass"]
     raw["keepOut"][0]["connector"] = {"type": "usb-c"}
     assert baseline(Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4), pitches=(9.0,), walls=(1.0, 2.0), steps=2)["mass"] == pytest.approx(free["mass"])
+
+
+def test_a_web_is_as_tall_as_its_own_piece_with_straight_edges():
+    """Two posts of one mount, 8 and 4 mm tall, and a snap's arm up past the parting line: a web took the tallest
+    piece's height everywhere, so a puck's ribs stood over their short stops, stepped and swooped; and one bound a
+    room sensor's snaps to the floor."""
+    d = _tray()
+    d["preserve"][0]["shape"] = {"type": "union", "shapes": [
+        {"type": "box", "min": [-16, -6, 0.2], "max": [-14, 6, 8]}, {"type": "box", "min": [14, -6, 0.2], "max": [16, 6, 4]}]}
+    d["keepOut"] = []
+    d["preserve"].append({"id": "snap-1-hook", "shape": {"type": "box", "min": [-29, -6, 11.4], "max": [-27, 6, 20]}})
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    (b, sign, u, x, t), = it.lines((1, 0.0), ["mount-part"])
+    assert (b, sign, u) == (2, -1, 0)                                    # down to the floor, along x
+    for at, high in ((-15, 8), (15, 4), (-11, 5), (18, 2)):              # 45 degrees from each post's edge
+        assert np.interp(at, x, t) == pytest.approx(high, abs=it.w)
+    slope = np.diff(t) / np.diff(x)
+    assert set(np.round(slope[np.abs(slope - np.round(slope)) < 1e-3]).astype(int)) == {-1, 0, 1}
+    assert (np.abs(slope - np.round(slope)) > 1e-3).sum() <= 8           # the corners between them, a cell each
+    (b, sign, *_), = it.lines((1, 0.0), ["snap-1-hook"])
+    assert (b, sign) == (0, -1)                                          # into the wall beside it
