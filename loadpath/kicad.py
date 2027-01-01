@@ -1405,6 +1405,23 @@ def board_manifold(board, with_parts=True, skip=()):
     return man
 
 
+def ports(board, refs=None, frame=None) -> list:
+    """Where wires and plugs meet the board: each connector's mouth and the way it opens, as an enclosure component's `ports` ({id, at, direction}), read
+    off the board so that nobody copies a coordinate by hand. refs: these only, in this order; frame: a 4 x 4 that carries the board's own frame (its
+    outline's middle, z 0 at its underside) to the one the component is drawn in. One whose way out is not known is an error, not left out."""
+    from .handoff import _axis_vec
+    T = np.eye(4) if frame is None else np.asarray(frame, float)
+    have = {p["ref"]: p["connector"] for p in board["parts"] if p.get("connector")}
+    out = []
+    for r in refs if refs is not None else sorted(have):
+        c = have.get(r)
+        if c is None or c.get("out") is None:
+            raise ValueError(f"{r}: " + ("not a connector on this board" if c is None else f"which way it faces is unknown (give connectors.{r}.out)"))
+        out.append({"id": r, "at": np.round(T[:3, :3] @ np.asarray(c["mouth"], float) + T[:3, 3], 3).tolist(),
+                    "direction": _axis_str(_snap(T[:3, :3] @ np.asarray(_axis_vec(c["out"]), float)))})
+    return out
+
+
 def _write_stl(man, path):
     import trimesh
     m = man.to_mesh()

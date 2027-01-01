@@ -8,6 +8,9 @@ pipe in their holes in the front, and the speaker box's feet 0.4 mm (its gasket)
 As built: board trapped between the front's corner posts and the back's rim, speaker box screwed to the board, air sensor
 between two ribs in the back and shut in by the wall plate, front snapped to back.
 
+From the maker's .kicad_pcb, which the STEP agrees with (`board_file`): where the board's connectors open. Its body stays the STEP's, which has the radar
+boards and the motion sensor's lens the board file cannot hold.
+
 Assumed: air sensor 55.2 x 25.6 x 21.2 mm, 36 g (Sensirion SEN66, no open CAD: a box); board with modules 38 g, speaker box
 9 g; a 200 g drop. The air slots of a side (21 to 28, 2 mm wide) are one opening each; the back's six wall screw holes are left out.
 """
@@ -34,6 +37,24 @@ def slots(case, axis, sign, depth=1.1):
             m.apply_translation(n * (face + sign - k))
             out.append(m)
     return union(out)
+
+
+def board_file(place, usb, eye):
+    """Where a wire meets the board, off the maker's own board file, in the case's frame: J1 (air sensor's cable, JST GH). The file is used only if it is
+    the board the STEP shows here: its USB-C mouth on the STEP's socket and its motion sensor on the eye's axis, seen from the front, both within 0.3 mm (0.01 and 0.004 read)."""
+    from ... import kicad
+    b = kicad.read_board(source("esphome-multisensor-kicad"), use_models=False)
+    frame = np.eye(4)                          # KiCad exports a STEP in the page's place, y up, z 0 at the laminate's underside (1.51 thick, without copper)
+    frame[:3, 3] = [b["origin"][0], -b["origin"][1], 0.5 * (1.51 - b["thickness"])]
+    frame = place @ frame
+    at = lambda p: (frame[:3, :3] @ [*p, 0.0] + frame[:3, 3])[:2]
+    pir = at(next(p["at"] for p in b["parts"] if p["ref"] == "U15"))
+    lo, hi = usb.bounds
+    port = np.array(kicad.ports(b, ["J2"], frame)[0]["at"])[:2]
+    off = {"USB-C": np.linalg.norm(port - [0.5 * (lo[0] + hi[0]), lo[1]]), "motion sensor": np.linalg.norm(pir - eye.bounds.mean(axis=0)[:2])}
+    if max(off.values()) > 0.3:
+        raise ValueError(f"the board file is not the board in the STEP: {off}")
+    return kicad.ports(b, ["J1"], frame)
 
 
 def build():
@@ -73,7 +94,7 @@ def build():
                      *({"id": k, "shape": k + ".stl", "inward": ("-" if sign > 0 else "+") + "xy"[axis]} for k, (axis, sign) in sides.items())],
         "components": [
             {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1,
-             "through": ["eye", "pipe"]},
+             "through": ["eye", "pipe"], "ports": board_file(place, usb, eye)},
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
             {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1},

@@ -389,8 +389,19 @@ def test_which_way_a_connector_opens_by_its_contacts():
     assert (c["J1"]["out"], c["J1"]["how"]) == ("-y", "contacts") and abs(c["J1"]["mouth"][1] + 2) < 1e-6
     assert (c["J2"]["out"], c["J2"]["how"]) == ("-y", "contacts")
     assert c["J3"]["out"] == "+z" and (c["J4"]["out"], c["J4"]["how"]) == ("+y", "board edge")
-    b = _mini(_fp("x:ODD", "J9", pads=_smd(1, 0, 1), box=(-2, -2, 2, 2)))
+    # the same mouth in the frame the product is drawn in: turned half a turn about y, and moved
+    turned = np.diag([-1.0, 1, -1, 1])
+    turned[:3, 3] = [5, 0, 10]
+    b = _mini(_fp("x:HRS_FH34SRJ-5S", "J1", at="4 0", pads=row + hold, box=(-3, -2, 3, 2)), _fp("x:ODD", "J9", at="-8 0", pads=_smd(1, 0, 0)))
+    (q,) = kicad.ports(b, ["J1"], turned)
+    assert q["id"] == "J1" and q["direction"] == "-y" and np.allclose(q["at"], [1, -2, 10 - 1.6 - 1.5])
     assert any("give connectors.J9.out" in w for w in b["warnings"])
+    for refs in (["J9"], ["J2"]):                         # not known, not there: said, never left out
+        try:
+            kicad.ports(b, refs)
+            raise AssertionError(refs)
+        except ValueError as e:
+            assert refs[0] in str(e)
 
 
 if __name__ == "__main__":
