@@ -3,27 +3,28 @@ A delivered enclosure half as a STEP solid, from the shapes it was made of.
 
 `skinribs.solid` makes a half by exact cuts on meshes: the exterior, less a room (its wall moved in by the wall's thickness, with
 ribs of one width), plus the mounts as drawn. The mesh that comes out knows none of this, but the study and the report beside it do:
-every face of it that is a plane or a cylinder by construction is one of
+its faces by construction are
 
 - a flat or a round of the exterior as the designer gave it, read off its facets;
 - the same, moved in by the wall: the room's own walls;
 - a side of a rib: a plane half a rib's width off one the report lists (`ribPlanes`);
-- a flat or a round of something drawn: a mount, a lip, an opening, a room or a pocket.
+- a flat or a round of something drawn: a mount, a lip, an opening, a room or a pocket;
+- a round of the exterior that is no cylinder: a corner where three rounds meet, a sphere; a lathe's outside, one turned surface
+  (`turned`); and the same moved in by the wall;
+- a rib's top and its feet, at the profile `skinribs.solid` draws a rib by (`ridges`).
 
 `surfaces` lists them. `put` moves the mesh's points that are on them, to within what the room's grid leaves (TOL), onto them exactly,
-and the triangles that lie on one become one face of it: a plane where the wall is flat, a cylinder where it is round. What lies on
-none (the fillets along a rib's foot and top, a corner of three rounds, a freely curved outside) stays in facets, each a small plane,
-and is counted. No surface is fitted to the delivered mesh.
+and the triangles that lie on one become one face of it. What is left and runs straight along an axis (the fillet at a mount's foot)
+goes on one smooth curve through its own points (`sweeps`): the only surface here that is read off the delivered mesh. The rest (where
+ribs cross, or end on a mount; a freely curved outside) stays in facets, each a small plane, and is counted.
 
-The solid stands only if OpenCascade finds it valid, it is closed and one body, its volume is the mesh's, and no point of either is
-farther than 2 TOL from the other. Otherwise no file is written and the reason is returned.
+The solid stands only if OpenCascade finds it valid, it is closed and one body, its volume is the mesh's, no corner of the mesh is
+farther than 2 TOL from it and it is no farther from the mesh than that, but where the mesh's own facets cut inside a curved face.
+Otherwise the same is tried with the planes and cylinders alone, and if that is not right either no file is written and the reason is
+returned.
 
-Checked on 2027-01-01 on four halves, none more than 0.016 mm from its STL: the desk hub of evals/products (213 planes, 48 cylinders,
-24,208 facets on 27% of the surface) and, of the Omi pendant, whose maker's outside is one free curved mesh, the base (301, 82, 29,411
-on 87%) and the cover (349, 52, 34,013 on 70%); and the band pod, grown by the optimizer, with no rib to name (48, 101, 27,423 on 47%).
+@@NUMBERS@@
 What is missing for more: `brep.smooth_brep` over the same facets folds (12,325 patches, 18,125 mm2 of faces on 13,813 mm2 of hub).
-The fillets are known too (`skinribs._blend` draws a parabola between two walls), but not where each ends: a rib's, a web's, a
-mount's and a room's run into one another.
 """
 from __future__ import annotations
 
@@ -822,10 +823,11 @@ def _try(mesh, surfs, curved, ribs=()) -> dict:
     if notes:
         out["notes"] = notes
     # No corner of the STL is over 2 TOL off. A curved face stands over the STL's own facets as far as they rise inside the round they
-    # are of (the tolerance the designer exported with, the room's grid), and nothing else does.
-    S = S[e > 2 * TOL]
+    # are of (the tolerance the designer exported with, the room's grid); what else is over 2 TOL off is between the two, along a
+    # curved face's edge, which is a chord as well.
+    S, far = S[e > 2 * TOL], e[e > 2 * TOL]
     near = np.min([s.dist(S) for s in used] or [np.full(len(S), np.inf)], axis=0) if len(S) else np.zeros(0)
-    off = d.max() > 2 * TOL or e.max() > max(2 * TOL, rise + TOL) or (near > 5e-3).any()
+    off = d.max() > 2 * TOL or e.max() > max(2 * TOL, rise + TOL) or (near > np.maximum(5e-3, rise + 5e-3 - far)).any()
     # a true round holds more than its facets did, a hole less: that much at most
     soft = sum(out["area"].get(k, 0.0) * max(TOL, rise if k != "cylinder" else 0.0) for k in ("cylinder", "sphere", "free"))
     if off or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:

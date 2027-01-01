@@ -83,7 +83,7 @@ def test_walls_ribs_and_bores_are_planes_and_cylinders_in_the_file(half, tmp_pat
 def test_a_solid_that_is_not_the_half_is_not_written(half, tmp_path, monkeypatch):
     _, study, mesh, report = half
     real = halfstep.solid
-    monkeypatch.setattr(halfstep, "solid", lambda m, s, n, curved: real(m.copy().apply_translation([0, 0, 1.0]), [], n, curved))
+    monkeypatch.setattr(halfstep, "solid", lambda m, s, n, curved, ribs: real(m.copy().apply_translation([0, 0, 1.0]), [], n, curved))
     r = halfstep.write(study, mesh, report, str(tmp_path / "off.step"))
     assert not r["ok"] and "from the STL" in r["why"] and not (tmp_path / "off.step").exists()
 
@@ -103,7 +103,7 @@ def test_the_run_writes_it_beside_the_stl_and_says_what_is_facets(half, tmp_path
     r = _fresh("step", str(tmp_path / "half.study.json"), str(design))
     assert r["ok"] and (design / "half.step").exists(), r
     said = facets(r)
-    assert f"{r['faces']['plane']} planes and 2 cylinders" in said and f"{r['faces']['facet']} facets" in said
+    assert f"{r['faces']['plane']} planes, 2 cylinders" in said and f"{r['faces']['facet']} facets" in said
     # a half the optimizer grew has no rib to name: its outside, its wall and what is drawn still have their faces
     (design / "half.step").unlink()
     (design / "report.json").write_text(json.dumps({"passes": True}))
@@ -116,7 +116,7 @@ def test_the_run_writes_it_beside_the_stl_and_says_what_is_facets(half, tmp_path
 def test_where_curved_faces_make_no_right_solid_the_flats_and_bores_are_written(half, tmp_path, monkeypatch):
     _, study, mesh, report = half
     real = halfstep._try
-    monkeypatch.setattr(halfstep, "_try", lambda m, s, curved: {"why": "folded"} if curved else real(m, s, curved))
+    monkeypatch.setattr(halfstep, "_try", lambda m, s, curved, ribs: {"why": "folded"} if curved else real(m, s, curved))
     r = halfstep.write(study, mesh, report, str(tmp_path / "half.step"))
     assert r["ok"] and r["curvedRefused"] == "folded" and set(r["faces"]) == {"plane", "cylinder", "facet"}, r
     assert r["farthest"] <= 2 * halfstep.TOL
@@ -150,6 +150,26 @@ def test_a_corner_of_three_rounds_is_a_sphere_of_their_radius():
     assert len(got) == 16 and len(balls) == 8
     assert {round(s.r, 2) for s in balls} == {4.0} and {round(s.r, 2) for s, w in got if w == "wall"} == {3.0}
     assert sorted(tuple(np.round(s.c, 1)) for s in balls) == [(x, y, z) for x in (-10, 10) for y in (-8, 8) for z in (-6, 6)]
+
+
+def test_a_rib_is_at_the_profile_it_was_drawn_at(half):
+    """Its top and feet, against the field the mesh was cut from, where the mesh's own facets stand up to 0.08 mm inside it."""
+    from loadpath.skinribs import _blend
+
+    _, study, mesh, report = half
+    m = mesh.copy()
+    m.merge_vertices()
+    made = halfstep.surfaces(study, report)
+    at, lab, _ = halfstep.put(m, [s for s, _ in made])
+    _, got = halfstep.sweeps(at, lab, halfstep.ridges(made, report))
+    got = [c for c in got if abs(c.axis[1]) > 0.9 and abs(c.normal(np.array([[AT, 5.0, 1.2 + HEIGHT]]))[0, 2]) > 0.9
+           and c.dist(np.array([[AT, 5.0, 1.2 + HEIGHT]]))[0] < 2e-3]
+    assert got
+    for c in got:
+        P = c.h(c._u)
+        P = P[:, :1] * c.t + P[:, 1:] * c.n
+        s, z = np.abs(P[:, 0] - AT), P[:, 2] - 1.2
+        assert np.abs(_blend(z, -_blend(0.6 - s, HEIGHT - z, 0.42), 0.6)).max() < 4e-3
 
 
 def test_a_calm_curve_keeps_every_corner_and_a_shared_one_stays_put(half):
