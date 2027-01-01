@@ -388,6 +388,9 @@ def test_which_way_a_connector_opens_by_its_contacts():
             _fp("TerminalBlock:TerminalBlock_2P", "J4", at="10 -6", pads=_smd(1, -1, 0.4) + _smd(2, 1, 0.4), box=(-3, -3.8, 3, 3.8)))
     assert (c["J1"]["out"], c["J1"]["how"]) == ("-y", "contacts") and abs(c["J1"]["mouth"][1] + 2) < 1e-6
     assert (c["J2"]["out"], c["J2"]["how"]) == ("-y", "contacts")
+    u = out(_fp("Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical", "J5", at="12 0", pads=_smd(1, 1.5, 0) + _smd(2, 0, 1.5) + _smd(2, 0, -1.5)),
+            _fp("Connector_Coaxial:IPEX_20279-001E", "J6", at="-12 0", pads=_smd(1, 1.5, 0) + _smd(2, 0, 1.5) + _smd(2, 0, -1.5)))
+    assert {u["J5"]["out"], u["J6"]["out"]} == {"+z"}                     # an antenna's socket at the edge still plugs from above
     assert c["J3"]["out"] == "+z" and (c["J4"]["out"], c["J4"]["how"]) == ("+y", "board edge")
     # the same mouth in the frame the product is drawn in: turned half a turn about y, and moved
     turned = np.diag([-1.0, 1, -1, 1])

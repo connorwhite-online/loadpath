@@ -52,12 +52,14 @@ are the board's and which are estimates.
 | board mass | FR-4 (1850 kg/m³) for the dielectric, copper (8960 kg/m³) at `copperFill` of each layer (default 0.5) |
 | board conductivity | copper (390 W/(m K)) and FR-4 (0.8) in parallel by thickness: the in-plane value a cooling block spreads heat with |
 | part body | its 3D model when the file is found (STEP with the `step` extra, or VRML), placed exactly as KiCad's 3D viewer places it, its solids as modelled (each open sheet its own hull), less what is through the board; else its fab outline (else courtyard, else pads) stood up to its height |
-| part height | the brief's `heights`, else a `Height` field on the footprint, else the 3D model, else the package's standard maximum seated height read off its library name (JEDEC SOIC, SSOP, TSSOP, MSOP, QFN, QFP, PLCC, DIP, SOT, TO outlines; MLCC and chip-resistor thicknesses by size; axial bodies by diameter; 2.54 mm headers; USB-C, micro-B, USB-A, JST SH/PH/XH; ESP32 modules; a size in millimetres or an EIA tantalum code the name ends in; `kicad._HEIGHTS` lists each with its source), else `defaultHeight` (3 mm), listed as assumed |
+| part height | the brief's `heights`, else a `Height` field on the footprint, else the 3D model, else the package's standard maximum seated height read off its library name (JEDEC SOIC, SSOP, TSSOP, MSOP, QFN, QFP, PLCC, DIP, SOT, TO outlines; MLCC and chip-resistor thicknesses by size; axial bodies by diameter; 2.54 mm headers; USB-C, micro-B, USB-A, JST SH/PH/XH; ESP32 modules; a size in millimetres or an EIA tantalum code the name ends in; `kicad._HEIGHTS` lists each with its source), else `defaultHeight` (3 mm, and 8.5 mm for a part on pins or a socket), listed in `heightsWanted` by maker, part number and size, and asked for. `heights` takes a number, or `[x, y, height]` for a whole body whose footprint draws only its pads |
+| not fitted | a footprint marked "do not populate" has no body; `notFitted` lists it |
+| what stands on a header | a second 3D model in the header's footprint, 3 mm or more above the first, is another board: `carries` names it. Its size is not in the file |
 | leads | `leadProtrusion` (one number, or by reference), else a header's, JST's or switch's own pin length less the board (at least 1.5 mm), else 2.5 mm, the most IPC-A-610 lets a trimmed lead stand; a plated hole under 0.5 mm is a via |
 | part mass | a `Mass` field (g), else body volume at its family's effective density (moulded ICs 2.0 g/cm³, MLCCs 5.5, resistors 3.5, electrolytics 1.25, connectors 1.2): estimates, labelled so |
 | mounting holes | MountingHole footprints (and a lone large drill on an H reference): centre, drill, copper pad, screw size (from the name, else the largest ISO size through the drill) |
 | connectors | Connector and TerminalBlock footprints and J/P references; which way each faces (below); an outside socket (USB-C, micro-B, mini-B, A, B, HDMI, 3.5 mm audio, barrel, microSD) is typed by its name or value |
-| heat | a `Power` field (W or mW; also `Pd`, `Dissipation`, `Watts`) and `MaxTemp`, or the brief's `power` and `maxTemp` maps. A board file carries no power numbers, so none are assumed: a board with none says so |
+| heat | a `Power` field (W or mW; also `Pd`, `Dissipation`, `Watts`) and `MaxTemp`, or the brief's `power` and `maxTemp` maps. A board file carries no power numbers, so none are assumed: `heatSources` names the regulators, converters, chargers, amplifiers, radios, drivers and power switches (1 A or more) by their description, part number or package, each with the sum that gives its watts, and a warning asks for them by reference. Give 0 for one that runs cold |
 
 Model files are looked for where KiCad looks (`${KICAD*_3DMODEL_DIR}`,
 `${KIPRJMOD}`), in `models` folders given, and in a KiCad install's own
@@ -66,13 +68,18 @@ other, since KiCad's library ships both. Checked against KiCad's own
 library: the GCT USB4085 receptacle's STEP model lands on its footprint's
 fab outline to 0.01 mm and stands 3.45 mm off the board.
 
-**Which way a connector faces.** A connector that overhangs a board edge,
-or sits within `edgeReach` (2 mm) of one, faces out along that edge's
-outward normal; a vertical one (by its name) faces up off its face; a
-horizontal one in the middle of the board is taken to face from its
-contacts toward the far side of its body, and that is flagged as a guess
+**Which way a connector faces.** One whose name says it mates from above
+(vertical, a plain pin header or socket, U.FL, JST's B and BM numbers)
+faces off its face. One that stands out over a board edge faces out along
+that edge's normal. Any other side-entry socket opens square to its row of
+contacts, on the side of its hold-down pads, or else of most of its body:
+a battery's socket 2 mm inside an edge opens to the battery, not through
+the wall. Where the contacts say nothing, an edge within `edgeReach`
+(2 mm) decides, and what is left is flagged as a guess
 (`connectors.J4.out` settles it). The mouth is the body's outermost point
-that way, at mid height.
+that way, at mid height. `kicad.ports(board, refs, frame)` gives the
+mouths in the frame the product is drawn in, as a component's `ports`, so
+a wire's end is never copied by hand.
 
 ## What it becomes in an enclosure
 
@@ -141,6 +148,48 @@ on top (`tests/test_kicad.py`), the board is placed with the receptacle
 into the port, and is held on four M2.5 sleeves under its holes,
 with the drop and the four USB-C plug cases going through them.
 
+## Against makers' own boards
+
+`python -m loadpath.evals.boards OUT [--pictures]` reads three openly
+licensed boards from the `.kicad_pcb` alone, with no 3D model of a part,
+and compares them with the STEP of the populated board their makers
+publish (issue #264; files pinned in `evals/truth/manifest.json`). In mm,
+2027-01-01, before the work in brackets:
+
+| | room multisensor | Silkscreen e-paper reader | Watchy v1.0 |
+|---|---|---|---|
+| outline off by, at most | 0.08 | 0.09 | 0.07 |
+| mounting holes found | 4 of 4 | 6 of 6 | none there, none read |
+| parts compared | 94 | 169 | 55 |
+| height, median error | 0.05 (0.05) | 0.05 (0.10) | 0.10 (1.81) |
+| parts read SHORT by over 0.1, and the worst | 1 (7), 11.7 | 1 (14), 0.35 | 0 (2) |
+| short and not asked for | 0 (1) | 0 (0) | 0 (1) |
+| read tall by over 0.5, and the worst | 12 (16), 3.9 | 16 (13), 4.1 | 7 (37), 1.8 |
+| heights assumed | 12 (21) | 15 (27) | 8 (39) |
+| leads on the far side read short | 0 (3) | 0 (2) | 0 (0) |
+| connectors' type wrong, way out wrong | 0, 0 (0, 0) | 0, 0 (0, 3) | 0, 0 (0, 1) |
+| mouth off by, at most | 3.9 (3.6), a socket's assumed height | 1.8 (7.4) | 1.4 (6.1) |
+| parts that make heat, named | 5 of 5 (0) | 4 of 4 (0) | 3 of 3 (0) |
+| of those, watts on the board | 0 | 0 | 0 |
+
+Some of `_HEIGHTS` was measured on these same boards, so the table
+flatters it. With every such entry taken out, 2, 1 and 1 parts read short,
+all of them asked for, and 16, 17 and 11 heights are assumed. A fourth
+board that nobody here has looked at is still to be found.
+
+What a board file cannot know, and is asked for: the height of a maker's
+own part (the multisensor's motion sensor stands 20.2 mm; its footprint
+draws two pads), a module that plugs onto a header (its three radar
+boards reach 9.3 to 9.7 mm), a part whose body lies beside its pads
+(Watchy's motor, 12 mm outside them), leads drawn uncut (3.8 mm), a
+laminate ordered thinner than the file says (Watchy's file says 1.6 mm,
+its STEP 1.0), and every watt.
+
+The multisensor's interior case takes its board file for where the air
+sensor's cable plugs in. In the case's frame the file's USB-C mouth is
+0.01 mm from the STEP's socket and its motion sensor 0.004 mm from the
+hole's axis. The board's body there is still the STEP's.
+
 ## Limits
 
 - The body of a part with a model is its model's solids, not the hull of
@@ -149,7 +198,12 @@ with the drop and the four USB-C plug cases going through them.
   leaves open (a sheet, not a closed shell) stands as its own convex hull,
   so the notches inside one such sheet are still kept clear. A mid-mount
   socket's shell below the board, in its slot or past the edge, is kept.
-- No power is guessed. Heat is only what a field or the brief says.
+- No power is guessed. Heat is only what a field or the brief says; what
+  makes heat is named, not measured.
+- No U.FL or Qwiic socket is on the three boards: that they open upwards
+  (U.FL) or by their contacts (JST SH) is tested on drawn footprints only.
+- A through-hole part's leads stand as one block under all its pins, so a
+  three-legged sensor keeps clear the triangle between them too.
 - Part masses without a `Mass` field are envelope estimates; on most
   boards the battery and the laminate dominate a drop case anyway.
 - Hole sleeves assume thread-forming screws into the print (or an
