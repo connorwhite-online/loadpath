@@ -21,7 +21,8 @@ Checked the band line search against scalar minima and the reopened
 joined Carrera panels. Compared skipping inactive rays with complete
 derivative scans on the same Newton steps. Checked reusing signed
 errors after shortened steps against fresh projections on the Carrera
-fits and smooth synthetic scans. Checked
+fits and smooth synthetic scans. Compared the shared excess kernel
+with separate full and shortened trial kernels on those fits. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -446,16 +447,23 @@ def _band_solver(shape):
     return solve
 
 
-@njit(cache=True)
 def _band_excess(heights, targets, band, errors=None):
     """Replace heights by signed excesses, optionally saving the uncut errors."""
     if len(heights) != len(targets):
         raise ValueError("expected one target per training ray")
     if errors is not None and len(errors) != len(heights):
         raise ValueError("expected one error per training ray")
+    # An empty view keeps full and shortened trials on one compiled
+    # signature without allocating a second grid for a full trial.
+    _band_excess_inplace(heights, targets, band, heights[:0] if errors is None else errors)
+
+
+@njit(cache=True)
+def _band_excess_inplace(heights, targets, band, errors):
+    save = len(errors) != 0
     for i in range(len(heights)):
         error = heights[i] - targets[i]
-        if errors is not None:
+        if save:
             errors[i] = error
         heights[i] = error - min(max(error, -band), band)
 

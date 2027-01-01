@@ -1683,8 +1683,39 @@ The full batch result is inconclusive.
 Saving errors adds a write on shortened trials and saves work only
 if the next full step fails. With caching disabled and the libraries
 warm, compiling the excess routine for both a full and a shorter
-trial took 133 → 275 ms median CPU time over eight pairs. The shorter
-trial now needs a second compiled specialization.
+trial took 133 → 275 ms median CPU time over eight pairs. At that
+revision the shorter trial needed a second compiled specialization.
+
+### Compiling trial scoring once
+
+For a full Newton step, pass an empty view of the heights to the
+compiled scorer. A shorter step passes the grid for signed errors.
+Both are contiguous arrays of doubles, so Numba can reuse the same
+code. Check any supplied buffer against the ray count before making
+the substitution. Only a missing buffer may skip the writes.
+
+Against `6b2b3d38` on one CPU with one BLAS thread, scoring a full
+and then a shortened trial on a 145 × 145 grid took 358 → 163 ms
+median CPU time with fresh compilation. The full trial alone showed
+no clear gain. In a separate test, start all five band kernels
+uncompiled and solve the eight fits from the joined polish command.
+Median CPU time fell from 2,170 to 1,890 ms over 16 alternating pairs
+(median paired change −12.7%, 95% interval −15.0% to −7.3%).
+Both tests disable disk caching after library warmup.
+
+Creating the view still costs time on each full trial.
+The eight warm fits took 122.51 → 117.91 ms median CPU time over
+80 alternating pairs (−1.1%, interval −6.9% to +2.0%).
+Including one decode, five STEP exports and routine checks, the
+warm batch took 1.107 → 1.127 s wall time over 24 pairs (+2.9%,
+interval −7.0% to +7.1%). Neither warm result was conclusive.
+
+All 413 trial scores and excess vectors, 234 Newton directions and
+eight control nets matched exactly. The five STEP data sections and
+nine images were byte-identical. Reopened positions and normals
+matched on 768² shifted grid points and 200,000 fresh rays per
+window (PCG64 seed 24401 in benchmark order). The four intended
+windows retained A+ and the wiper control still failed distance.
 
 ### Factoring the damping term on a rectangular scan
 

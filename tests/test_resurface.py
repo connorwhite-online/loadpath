@@ -3406,6 +3406,27 @@ def test_panel_band_excess_preserves_active_rays_at_both_limits():
     assert not heights.any()
 
 
+def test_panel_band_excess_shares_kernel_and_saves_even_inactive_errors():
+    from loadpath import panelfit
+
+    heights = np.array([-2., -.25, .25, 2.])
+    targets = np.array([1., 0., 0., -1.])
+    full = heights.copy()
+    panelfit._band_excess(full, targets, .5)
+    kernel = panelfit._band_excess_inplace
+    signatures = getattr(kernel, "signatures", None)
+    saved = np.empty_like(heights)
+    panelfit._band_excess(heights, targets, .5, saved)
+    np.testing.assert_array_equal(heights, full)
+    np.testing.assert_array_equal(saved, [-3., -.25, .25, 3.])
+    assert getattr(kernel, "signatures", None) == signatures
+
+    # An explicitly supplied buffer must still have room for every ray.
+    for short in (saved[:0], saved[:-1]):
+        with np.testing.assert_raises(ValueError):
+            panelfit._band_excess(heights, targets, .5, short)
+
+
 def test_panel_band_step_follows_rays_across_both_limits():
     from loadpath.panelfit import _band_step
 
