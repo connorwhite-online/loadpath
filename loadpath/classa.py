@@ -130,6 +130,8 @@ Classifying a clear grid interior from one site is checked on a hole
 between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+Open comb derivatives are checked against full grids at one-sided knots
+and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
 full derivatives on collapsed patches and the reopened Carrera panels.
 Skipping the exterior of a regular curvature grid is checked against
@@ -915,11 +917,15 @@ class _BSplineFace:
             self._grid_bytes += size
         return rows
 
-    def _tensor_factors(self, u, v, order, limit):
+    def _tensor_basis(self, u, v, order, limit):
         nu, nv, c = self.A.shape
         Bu = self._basis_rows(self._Bu, u, order, limit)
         Bv = self._basis_rows(self._Bv, v, order, limit)
-        A2 = self.A.reshape(nu, nv * c)
+        return Bu, Bv, self.A.reshape(nu, nv * c)
+
+    def _tensor_factors(self, u, v, order, limit):
+        Bu, Bv, A2 = self._tensor_basis(u, v, order, limit)
+        _, nv, c = self.A.shape
         X = [(B @ A2).reshape(len(u), nv, c) for B in Bu]
         return X, Bv
 
@@ -6028,6 +6034,20 @@ def _comb_derivs(e, us, vs, order, trim):
     return D
 
 
+def _open_comb_derivs(e, u, v, limit):
+    """Only the two tangents and pure second derivatives of a polynomial grid."""
+    Bu, Bv, poles = e._tensor_basis(u, v, 2, limit)
+    D = {}
+    # Keep each full matrix product for rounding, but finish both V
+    # derivatives before allocating the next U projection on long sections.
+    for a, orders in enumerate(((1, 2), (0,), (0,))):
+        x = (Bu[a] @ poles).reshape(len(u), e.A.shape[1], 3)
+        for b in orders:
+            D[a, b] = (Bv[b] @ x).reshape(-1, 3)
+        del x
+    return D
+
+
 def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None, inside=None):
     """Two curvature combs on a spline grid, with positions for closure.
 
@@ -6037,12 +6057,15 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    # Only a full polynomial chart can bypass the one-sided trim limits,
-    # periodic wrapping and rational quotient in grid_derivs.
     ends = None
-    direct = (trim is None and not need_positions and not e.rational and e.wrap is None
-              and us[0] == e.umin and us[-1] == e.umax and vs[0] == e.vmin and vs[-1] == e.vmax)
-    if direct:
+    polynomial = trim is None and not need_positions and not e.rational and e.wrap is None
+    direct = (polynomial and us[0] == e.umin and us[-1] == e.umax
+              and vs[0] == e.vmin and vs[-1] == e.vmax)
+    if polynomial and combs_only:
+        # Partial grids still need the inside limit at a trimmed knot.
+        u, v = (us, vs) if direct else e._parameters(us, vs, None)
+        D = _open_comb_derivs(e, u, v, _BASIS_CACHE_MAX_ENTRY)
+    elif direct:
         X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
         D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
     else:

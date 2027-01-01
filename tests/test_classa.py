@@ -4998,6 +4998,28 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
             np.testing.assert_array_equal(D[k], values)
 
 
+def test_partial_polynomial_comb_grid_keeps_inside_knot_limit():
+    # The upper edge ends at a triple knot with two distinct tangents.
+    knots = np.repeat([0., .5, 1.], [4, 3, 4])
+    x, y = np.meshgrid(np.linspace(0., 1., 7), np.linspace(0., 1., 4), indexing="ij")
+    poles = np.stack((x, y, x*y + np.maximum(x-.5, 0.)), axis=-1)
+    e = C._BSplineFace.from_surface(SU.Surface(poles, 3, 3, uknots=knots), cache_grid=True)
+    u, v = np.linspace(0., .5, 13), np.linspace(.1, .9, 7)
+    right = e.grid_derivs(u, v, order=2)[1, 0][-len(v):]
+    e.bounds = (0., .5, .1, .9)
+    full, _, expected = C._screen_grid(e, u, v)
+    assert not np.array_equal(right, full[1, 0][-len(v):])
+    assert expected is not None
+
+    D, ends, combs = C._screen_grid(e, u, v, combs_only=True)
+    assert ends is None and set(D) == {(1, 0), (0, 1), (2, 0), (0, 2)}
+    for key in D:
+        np.testing.assert_array_equal(D[key], full[key])
+    np.testing.assert_array_equal(combs, expected)
+    positions, _, _ = C._screen_grid(e, u, v, need_positions=True, combs_only=True)
+    np.testing.assert_array_equal(positions[0, 0], full[0, 0])
+
+
 def test_report_strips_match_full_rates_closure_and_markers():
     from unittest.mock import patch
 

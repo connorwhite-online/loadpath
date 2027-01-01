@@ -11442,6 +11442,29 @@ Over four warm pairs the median peak traced by Python for one
 For complete fits the largest per-window median rose from 13.31
 to 13.52 MiB.
 
+### Sampling open curvature combs in batches
+
+For an open graph, `combs_only=True` rejects singular grids and skips
+closure. Even a partial rectangle needs just the two tangents and two
+pure second derivatives. Keep the inside limit at a trimmed knot and
+the original matrix product shapes. Finish the V products for each
+U derivative before starting the next U projection. Explicit trim
+corrections, requested positions, wrapped and rational grids still
+use the general evaluator.
+
+Against `9fc5f6b4`, sample the reopened Carrera two-axis highlight
+windshield at 65 equally spaced V stations in nine batches, each with
+65,537 U stations. For comb generation alone the median fell from
+575 to 426 ms over 16 alternating warm pairs on one CPU with one
+BLAS thread. Peak traced allocations fell from 132.7 to 88.6 MB.
+The cached 143 × 143 full grids showed no clear speed change.
+
+All four derivative arrays and both combs matched bit for bit on
+partial grids along both axes of the six windows. Across three fit
+energies the 18 STEP data sections and 132 grading reports matched
+apart from timing. The dense windshield scan still finds a 1.028°
+bump at V = 0.59375 where 4,097 U stations give 0.704°.
+
 ### Shortening a repeated edge correction
 
 Compare three `edgeEnergy` attempts with `221d539`. After a successful
