@@ -1710,34 +1710,54 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float, proud: floa
     edge (bell crank), and one arriving with no angle leaves no edge to see.
     Past the face's own footprint the move eases off over `spread` mm. Up to
     `proud` mm outside the plane is taken as lying on it."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
     from scipy.spatial import cKDTree
 
     v = np.asarray(mesh.vertices, float).copy()
     vn = np.asarray(mesh.vertex_normals, float)
     d0, width = 0.5 * reach, 3.0 * reach
     moved = False
+    u = np.asarray(mesh.edges_unique)
+    edges = coo_matrix((np.linalg.norm(v[u[:, 0]] - v[u[:, 1]], axis=1) + 1e-12, u.T), shape=(len(v), len(v))).tocsr()
+    edges = edges + edges.T
+    planes = []                                               # (coplanar faces as one: one by one, each moved it again)
     for sh in preserve:
         for at, n, lateral in _flat_faces(sh):
-            d = (at - v) @ n                                  # depth under the plane
-            # only ever out onto the plane, adding material: moving a surface
-            # in onto it thins whatever stands on the face (the motor mount's
-            # web over a bolt boss: SF 3.35 -> 2.73)
-            near = (d > -proud) & (d < d0 + width) & (vn @ n > 0.5)
-            lat = np.full(len(v), np.inf)
-            lat[near] = lateral(v[near])
-            on = near & (d < d0) & (lat < reach + max(spread, 4.0 * reach))
-            i = np.nonzero(near & (d != 0))[0]
-            if not on.any() or not len(i):
-                continue
-            to = _run_out(d[i], d0, width)
-            to[to < 0.003 * reach] = 0.0                      # on the plane, not a hair under it
-            # (fully for a cell past the edge too: a vertex left a hundredth of a millimetre off is still a step)
-            w = _ease01(1.0 - (lat[i] - reach) / max(spread, 4.0 * reach))
-            w *= _ease01((vn[i] @ n - 0.5) / 0.35)            # facing within 60 degrees, fully from 32
-            # (deeper, only as the approach to where it does reach the face: a top standing clear under it stays)
-            w *= _ease01((10.0 - cKDTree(v[on]).query(v[i], distance_upper_bound=11.0 * reach)[0] / reach) / 5.0)
-            v[i] += (w * (d[i] - to))[:, None] * n
-            moved = moved or bool((w > 0).any())
+            same = next((p for p in planes if p[1] @ n > 1.0 - 1e-9 and abs((at - p[0]) @ n) < 1e-6), None)
+            if same:
+                same[2].append(lateral)
+            else:
+                planes.append((at, n, [lateral]))
+    for at, n, laterals in planes:
+        d = (at - v) @ n                                      # depth under the plane
+        # only ever out onto the plane, adding material: moving a surface
+        # in onto it thins whatever stands on the face (the motor mount's
+        # web over a bolt boss: SF 3.35 -> 2.73)
+        near = (d > -proud) & (d < d0 + width)
+        face = near & (vn @ n > 0.85)                         # within 32 degrees of facing the same way
+        if not (face & (d < d0)).any():
+            continue
+        # the walls beside what faces the plane move with it, fading over three cells down them: by each vertex's own
+        # normal, the foot of a wall stayed behind while the floor beside it rose, and the skin folded over between them
+        # (motor mount, flakes where a pad's web meets the pilot ring)
+        along = dijkstra(edges, indices=np.nonzero(face)[0], limit=4.0 * reach, min_only=True) / reach
+        near &= along < 4.0
+        lat = np.full(len(v), np.inf)
+        lat[near] = np.min([lateral(v[near]) for lateral in laterals], axis=0)
+        on = face & (d < d0) & (lat < reach + max(spread, 4.0 * reach))
+        i = np.nonzero(near & (d != 0))[0]
+        if not on.any() or not len(i):
+            continue
+        to = _run_out(d[i], d0, width)
+        to[to < 0.003 * reach] = 0.0                          # on the plane, not a hair under it
+        # (fully for a cell past the edge too: a vertex left a hundredth of a millimetre off is still a step)
+        w = _ease01(1.0 - (lat[i] - reach) / max(spread, 4.0 * reach))
+        w *= _ease01((4.0 - along[i]) / 3.0)
+        # (deeper, only as the approach to where it does reach the face: a top standing clear under it stays)
+        w *= _ease01((10.0 - cKDTree(v[on]).query(v[i], distance_upper_bound=11.0 * reach)[0] / reach) / 5.0)
+        v[i] += (w * (d[i] - to))[:, None] * n
+        moved = moved or bool((w > 0).any())
     if moved:
         mesh.vertices = v
     return mesh

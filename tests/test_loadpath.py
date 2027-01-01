@@ -838,6 +838,32 @@ def test_snap_runs_the_body_flush_with_a_boss_face():
     assert np.allclose(v[~under], before[~under])
 
 
+def test_snap_moves_a_wall_with_the_floor_beside_it():
+    """A floor just off two bosses' common plane, with steep dimples in it: the floor goes onto the plane, whatever stood
+    higher off it still does (moved by each vertex's own normal, a wall's foot fell behind the floor and the skin folded
+    over: flakes on the motor mount), and the second face in the same plane moves nothing twice."""
+    from loadpath.reconstruct import _snap_to_flat_faces
+
+    def floor():
+        x, y = np.meshgrid(np.arange(-12, 12.1, 0.5), np.arange(-12, 12.1, 0.5), indexing="ij")
+        z = 0.3 + 1.6 * np.clip(np.sin(1.3 * x) * np.sin(1.1 * y) - 0.4, 0.0, None)
+        i = np.arange(x.size).reshape(x.shape)
+        a, b, c, d = (q.ravel() for q in (i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]))
+        return trimesh.Trimesh(np.c_[x.ravel(), y.ravel(), z.ravel()], np.r_[np.c_[a, c, b], np.c_[a, d, c]], process=False)
+
+    bosses = [Cylinder([x, 0, 0], [x, 0, 5], 6) for x in (-5, 5)]
+    was = floor()
+    one, two = (_snap_to_flat_faces(floor(), b, reach=1.0, spread=4.0) for b in (bosses[:1], bosses[:1] * 2))
+    assert np.allclose(one.vertices, two.vertices)
+    both = _snap_to_flat_faces(floor(), bosses, reach=1.0, spread=4.0)
+    flat = np.isclose(was.vertices[:, 2], 0.3) & (np.abs(was.vertices[:, 0]) < 8) & (np.abs(was.vertices[:, 1]) < 3)
+    assert np.allclose(both.vertices[flat, 2], 0.0, atol=1e-9)
+    order = np.argsort(was.vertices[:, 2])
+    near = np.hypot(np.abs(was.vertices[:, 0]) - 5, was.vertices[:, 1]) < 6
+    z0, z1 = was.vertices[order][near[order], 2], both.vertices[order][near[order], 2]
+    assert (np.diff(z1)[np.diff(z0) > 1e-6] > -1e-9).all()
+
+
 def test_lattice_infill_is_lighter_and_walled():
     """A gyroid infill under a skin: much lighter than solid, one body, its
     voids enclosed; open (no skin) leaves nothing enclosed; graded by the
