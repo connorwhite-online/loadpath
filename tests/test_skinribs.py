@@ -342,6 +342,18 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
 
 
+def test_no_fin_is_left_between_what_is_drawn_and_a_pocket_beside_it():
+    """A lip ended 0.3 mm short of a snap's pocket; the pocket cut through the fillet at its end and left a torn fin there."""
+    raw = _tray()
+    raw["preserve"].append({"id": "lip", "shape": {"type": "box", "min": [-20, 16.0, 6.0], "max": [0, 17.5, 13.0]}})
+    raw["keepOut"].append({"id": "snap-1-room", "bore": False, "shape": {"type": "box", "min": [0.3, 12.0, 4.0], "max": [8, 16.77, 15.0]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.3)
+    P = np.array(np.meshgrid([0.08, 0.15, 0.22], [16.55, 16.65, 16.72], np.arange(7.0, 11.5, 0.25))).reshape(3, -1).T
+    assert mesh.contains([[-5.0, 16.4, 9.0]])[0] and not mesh.contains(P).any()
+
+
 def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
     """The skin follows an opening's own walls too; where a part needs that room it is taken off. A ridge 0.2 mm high
     stood along its foot inside a pendant's cover: the grid the room was traced on stopped at the skin, short of the cut."""

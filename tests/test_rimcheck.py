@@ -88,3 +88,13 @@ def test_a_deep_holes_lining_has_to_go_all_the_way_round(round_):
     assert _depth(solid, hole, 2, 1.0, 0.0, 1.2) == pytest.approx(3.0, abs=1e-3)
     s = product({"base": ({}, wall)}, exterior=solid, openings=[{"id": "button", "tool": hole, "inward": "+z"}], skin=1.2)
     assert [f["where"] for f in s["findings"] if f["where"] == "button"] == ([] if round_ == 1 else ["button"])
+
+
+def test_a_side_down_a_rounded_wall_is_a_slope_and_a_torn_one_is_not():
+    """A puck's pockets run down its rounded floor: their edges fall evenly there, and read 5% ragged. Torn on the way down they are."""
+    from loadpath.rimcheck import _wander
+    fall = np.r_[np.zeros(40), np.linspace(0, 6, 30) ** 1.5, np.full(40, 15.0)]
+    assert _wander(fall, True) == 0.0 and _wander(fall) > 1.0
+    torn = fall.copy()
+    torn[45:65:4] += 1.5
+    assert _wander(torn, True) > 1.0

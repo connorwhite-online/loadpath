@@ -1273,12 +1273,16 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
     # what stands in a room's way ends on the room as drawn, not on the cells the model reads it by: a rib met a lip's
     # room in a ragged edge, and a snap's pocket came out torn in a wall sized thicker than the study's skin. A pocket
-    # that lies behind that skin keeps its corners too: it is cut as a solid, below
+    # that lies behind that skin keeps its corners too: it is cut as a solid, below (0.05 mm into it is behind it: no process here
+    # holds a wall closer, and beside a puck's round corner a pocket drawn straight dips 0.04 mm in)
     def behind(k):
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
-            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.02).all())
+            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
     exact = [k for k in st.keep_out if behind(k)]
     rooms = [k.shape for k in st.keep_out if k not in exact]
+    # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through
+    # by the pocket and left a torn fin at each of a puck's
+    pockets = [k.shape for k in st.keep_out if not k.bore and not isinstance(k.shape, (MeshShape, Sweep))]
 
     # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
     # sides and left spurs there
@@ -1343,7 +1347,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
         # sharp tips beside a cover's hooks)
-        fade = np.clip(2.0 * np.minimum(np.minimum(room, lattice(np.minimum(it.region, 9.0), P)),
+        fade = np.clip(2.0 * np.minimum(np.minimum(np.minimum(room, nearest(pockets, P, 3 * r) - 2 * r), lattice(np.minimum(it.region, 9.0), P)),
                                         nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
         out = _blend(_blend(skin, g, 2 * r), m + 0.01, fade)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
