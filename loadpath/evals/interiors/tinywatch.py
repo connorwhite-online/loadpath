@@ -63,8 +63,10 @@ def build():
     display = window_fill(front)
     for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload); the board sits 0.25 mm to the left
         m.apply_translation([0.35 if k == "button-right" else -0.1, 0, 0])
-    port = mouth(front, "x", -18.0, (-7.5, -7.5), (4.5, -1.8), -20.0, -16.4)
-    hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 16.4, sx * 20.0)))
+    # each as deep as the 1.2 mm wall, which bulges to x 18.7 and stands at 18.4 by a hole's top: drawn as deep as the maker's
+    # thicker wall, 2.3 mm, they are passages, and the tube that lines one ran through its button's flange
+    port = mouth(front, "x", -18.0, (-7.5, -7.5), (4.5, -1.8), -20.0, -17.2)
+    hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 17.2, sx * 20.0)))
     holes = {"hole-right": hole(1, 8.03), "hole-left": hole(-1, 8.03), "hole-low": hole(-1, -10.37)}
     cuts = [window, port, *holes.values()]
     ext = minus(outer([front, back], cuts), *cuts)
@@ -84,7 +86,7 @@ def build():
              "alignTo": {"opening": "port", "face": "-x", "recess": 1.9}},      # as built: the mouth is 1.9 mm inside
             {"id": "battery", "size": [25.0, 20.0, 4.0], "mass": 0.004, "rotate": "z", "against": "-z", "margin": 0.2,
              "ports": [{"id": "leads", "at": [12.5, 0.0, 0.0], "direction": "+x", "joint": "solder"}]},
-            *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002, "joint": "none"} for k in caps),
+            *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002, "joint": "none", "through": [k.replace("button", "hole")]} for k in caps),
             {"id": "display", "shape": "display.stl", "place": "given", "external": True, "mount": False, "mass": 0.007,
              "held": "glue", "joint": {"by": "plug", "to": "board", "lead": 18, "source": "the module's own flat; its length is assumed"}}],
         "wires": [{**CELL, "from": "battery.leads", "to": "board.batt"}],

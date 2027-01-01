@@ -151,12 +151,16 @@ def test_holes_read_the_same_either_way():
 def test_the_screws_a_split_drew_are_the_ones_looked_for(tmp_path):
     import json
 
-    from loadpath.interior import _joint
+    from loadpath.interior import _joined, _joint
     one = {"id": "screw-1", "size": "M2", "base": {"seat": [1, 2, 3], "direction": "+z"}}
     (tmp_path / "enclosure.json").write_text(json.dumps({"split": {"screws": [
         {**one, "cover": {"insert": 3.2}}, {**one, "cover": None, "threadIn": "board"}]}}))
     assert _joint(str(tmp_path)) == {"by": "screw", "screws": [{"size": "M2", "head": [1, 2, 3], "toward": "+z", "insert": 3.2},
                                                               {"size": "M2", "head": [1, 2, 3], "toward": "+z", "into": "nut"}]}
+    assert _joined(str(tmp_path)) == "-cover"
+    # both on into the board's nuts: the cover has no hole, and it is the back they hold
+    (tmp_path / "enclosure.json").write_text(json.dumps({"split": {"screws": [{**one, "cover": None, "threadIn": "board"}] * 2}}))
+    assert _joined(str(tmp_path)) == "-base"
 
 
 def nutted(wide=5.85, kind="behind", deep=3.2, nut=None, drawn=False, process="sls"):

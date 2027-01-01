@@ -432,9 +432,9 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                       **({"baseline": json.load(open(plain))} if os.path.exists(plain) else {})})
     if not found:
         raise ValueError(f"{out_dir}: no delivered part (run `loadpath enclosure ... --run`)")
-    how = _joint(out_dir)
+    how, part = _joint(out_dir), _joined(out_dir)
     for q in found:
-        if q["id"].endswith("-cover") and how:
+        if q["id"].endswith(part) and how:
             q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
@@ -468,6 +468,14 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
+
+
+def _joined(out_dir) -> str:
+    """The half the joint holds: the cover, or the base where its screws run on into nuts on a board the cover carries (a
+    smartwatch's cover has no hole at all)."""
+    p = os.path.join(out_dir, "enclosure.json")
+    ss = ((json.load(open(p)).get("split") or {}) if os.path.exists(p) else {}).get("screws") or []
+    return "-base" if ss and all(q.get("threadIn") not in (None, "cover") for q in ss) else "-cover"
 
 
 def _joint(out_dir) -> dict | None:
