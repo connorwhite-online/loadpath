@@ -688,7 +688,7 @@ def on_board(lines, board, known=None, base_dir=None):
     opts = {k: v for k, v in opts.items() if v not in ({}, None)}
     after = load_board({"kicad": opts}) if heights or masses or conns else first
     on.before, on.after = _unknowns(first), _unknowns(after)
-    on.part = _board_part(after, opts, board_manifold)
+    on.part = _board_part(after, opts, board_manifold, refs)
     return on, off
 
 
@@ -698,7 +698,25 @@ def _unknowns(b):
             "sockets untyped": sum(p["family"] == "connector" and not p["connector"]["type"] for p in b["parts"])}
 
 
-def _board_part(b, opts, solid):
+# a round hole that is no screw's, by its footprint's name: what a board is lined up by on a machine, in a jig or on a pin
+_NO_SCREW = re.compile(r"tool|fiduc|align|locat|dowel|(?<![a-z])peg|(?<![a-z])jig|(?<![a-z])npth(?![a-z])|break|mouse", re.I)
+
+
+def _holes_of(b, names) -> list:
+    """Every drilled hole kicad.py calls a mounting hole: {at, drill, pad, plated, ref, screw, near?, why?}. `screw` is None where no screw goes, and `why` says what
+    the hole is instead; near: the part that stands where the screw's head or sleeve would, which kicad.py measures."""
+    from .kicad import _inside
+    out = []
+    for h in b["holes"]:
+        on = next((p["ref"] for p in b["parts"] if _inside(np.asarray([h["at"]], float), np.asarray(p["plan"], float))[0]), None)
+        why = ("its footprint is " + names[h["ref"]] if _NO_SCREW.search(names.get(h["ref"], "").split(":")[-1]) else f"{on} stands over it" if on else
+               None if h["screw"] else f"{h['drill']:g} mm passes no ISO screw")
+        near = next((re.search(r"\): (\S+ is [\d.]+ mm from its centre)", w) for w in b["warnings"] if w.startswith(f"{h['ref']} (") and "from its centre" in w), None)
+        out.append({k: h[k] for k in ("at", "drill", "pad", "plated", "ref")} | {"screw": None if why else h["screw"]} | ({"why": why} if why else {"near": near[1]} if near else {}))
+    return out
+
+
+def _board_part(b, opts, solid, names=None):
     import trimesh
 
     from .kicad import ports
@@ -729,28 +747,29 @@ def _board_part(b, opts, solid):
                             connector=c["type"], use="reach" if c["type"] == "microsd" else "plug",
                             source=Figure(c["type"], "assumed", "the footprint's width and height; the shell's own section is not in the board file "
                                                                "(portopenings.outline has the standard's)")))
-    # what the file says holds the board, carries its heat and takes its wires, as kicad.enclosure_components gives it to an enclosure
-    comp, missing = {"kicad": opts}, []
-    screwed = [h for h in b["holes"] if h["screw"]]
-    if screwed:
-        comp["mount"] = {"type": "holes", "thickness": b["thickness"], "holes": [{k: h[k] for k in ("at", "screw", "pad", "drill", "ref")} for h in screwed]}
-        F["mount"] = Figure(None, "cad", f"{src}: {len(screwed)} screw holes")
-    leads = sorted(p["ref"] for p in b["parts"] if p.get("connector") and isinstance(p["connector"].get("out"), str))
-    if leads:
-        comp["ports"] = ports(b, leads)
-        F["ports"] = Figure(None, "cad", f"{src}: where its {len(leads)} connector{'s' * (len(leads) > 1)} open")
-    F["conductivity"] = Figure(b["conductivity"], "cad", f"{src}: its copper and laminate, along the board (docs/KICAD.md)")
-    hot, cold = [p for p in b["parts"] if p.get("watts")], [q for q in b["heatSources"] if q["watts"] is None]
-    if hot:
-        F["watts"] = Figure(round(sum(p["watts"] for p in hot), 5), "given", f"{', '.join(p['ref'] for p in hot)} on {src}"
-                            + (f"; nothing for {', '.join(q['ref'] for q in cold)}" if cold else ""))
-        most = [p for p in hot if p.get("maxTemp") is not None]
-        if most:
-            p = min(most, key=lambda p: p["maxTemp"])
-            F["maxTemp"] = Figure(p["maxTemp"], "given", f"{p['ref']} on {src}, the least of its hot parts")
-    elif cold:
-        missing.append({"what": "watts", "why": f"{', '.join(q['ref'] + ', a ' + q['kind'] for q in cold)} make heat and the board's file does not say how much",
-                        "ask": "How many watts does the board give off in use? Without it no heat is checked"})
+    # what else a housing needs of it, as kicad.enclosure_components gives it to a brief that names the file itself; here the board is one part, so its heat is one number
+    comp, holes = {"kicad": opts}, _holes_of(b, names or {})
+    if holes:
+        F["holes"] = Figure(holes, "cad", src)
+    if any(h["screw"] for h in holes):
+        comp["mount"] = {"type": "holes", "thickness": b["thickness"], "holes": [{k: h[k] for k in ("at", "screw", "pad", "drill", "ref")} for h in holes if h["screw"]]}
+    out = [p["ref"] for p in b["parts"] if isinstance((p.get("connector") or {}).get("out"), str)]
+    if out:
+        from .kicad import ports
+        comp["ports"] = ports(b, out)
+    cu = b["copper"]
+    F["conductivity"] = Figure(b["conductivity"], "assumed", f"along the board: {src}'s {cu['layers']} copper layers, {cu['thickness']:g} mm together, {100 * cu['fill']:g}% filled, in FR4 (docs/KICAD.md)")
+    warm = [p for p in b["parts"] if p.get("watts")]
+    told = opts.get("power") or {}
+    if warm:
+        F["watts"] = Figure(round(sum(p["watts"] for p in warm), 5), "given" if any(p["ref"] in told for p in warm) else "cad",
+                            f"{src}: " + ", ".join(f"{p['ref']} {p['watts']:g}" for p in warm) + " W, spread over the board")
+    limit = [(p["maxTemp"], p["ref"]) for p in b["parts"] if p.get("maxTemp") is not None]
+    if limit:
+        F["maxTemp"] = Figure(float(min(limit)[0]), "cad", f"{src}: {min(limit)[1]}'s, the lowest of its parts'")
+    owed = [h for h in b["heatSources"] if h["watts"] is None]
+    missing = [] if not owed else [{"what": "watts", "why": f"{src} gives no power for " + ", ".join(f"{h['ref']} ({h['kind']})" for h in owed[:6]) + f"{' and more' if len(owed) > 6 else ''}, which turn power into heat; "
+                                    + (f"only {', '.join(p['ref'] for p in warm)} is counted" if warm else "so no heat is checked"), "ask": "How many watts does the whole board give off in use?"}]
     return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component=comp, missing=missing, mates=_board_mates(b, src))
 
 

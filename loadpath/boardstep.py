@@ -134,6 +134,69 @@ def _socket(m, n, lo, hi):
     return ("+" if up else "-") + "xyz"[n], 0.5 * (P.min(axis=0) + P.max(axis=0)), P
 
 
+NUT = re.compile(r"(?<![a-z])nut(?![a-z])|stand[-_ ]?off|threaded[-_ ]?insert|smtso", re.I)        # a solid that takes a screw, by its maker's name for it
+
+
+def _screw_places(rows, b, n, file) -> dict:
+    """{"holes": Figure, "nuts": Figure} of an assembled board, whichever it has. rows: [(name, mesh)], b: the laminate's row, n: its normal's axis.
+
+    A hole is round, right through the laminate and passes the smallest ISO screw; `why` says what is in it or over it where something is (a peg, a lead, a module): that
+    one is a part's own. A STEP does not say what an empty hole is for, a tooling hole's included, so no screw's size is claimed for it here. A nut is a solid its
+    maker calls one, with a round bore along the board's normal: `screw` is the size its name gives, else the one its bore is drawn at."""
+    from .boardscrews import round_holes
+    from .fasteners import METRIC
+    lam, axis, out = rows[b][1], np.eye(3)[n], {}
+    lo, hi = lam.bounds[:, n]
+    flat = [k for k in range(3) if k != n]
+    at = lambda q: [round(float(q[k]), 3) for k in flat]                     # noqa: E731
+    boxes = np.array([m.bounds for _, m in rows])
+    nuts, rings = [], set()
+    for i, (nm, m) in enumerate(rows):
+        if i == b or not NUT.search(nm):
+            continue
+        mid = boxes[i].mean(axis=0)
+        bore = next((h for h in round_holes(m, axis, step=max(0.1, np.ptp(m.bounds[:, n]) / 8)) if np.linalg.norm((h["at"] - mid)[flat]) < 0.2), None)
+        if bore is None:
+            continue
+        said = re.search(r"M(\d+(?:[.,]\d+)?)", nm)
+        d = 2 * bore["r"]
+        size = f"M{said[1].replace(',', '.')}" if said else next((k for k in METRIC if 0.8 * float(k[1:]) <= d <= 1.05 * float(k[1:])), None)
+        rings.add(i)
+        nuts.append({"at": at(mid), "screw": size if size in METRIC else None, "bore": round(d, 2), "deep": round(bore["hi"] - bore["lo"], 2),
+                     "face": ("+" if mid[n] > 0.5 * (lo + hi) else "-") + "xyz"[n], "name": nm})
+    holes = []
+    for h in round_holes(lam, axis, step=(hi - lo) / 4):
+        d = 2 * h["r"]
+        if d < min(float(k[1:]) for k in METRIC) + 0.05 or not (h["openLow"] and h["openHigh"]):
+            continue
+        over = [i for i in range(len(rows)) if i != b and i not in rings and (boxes[i][0][flat] < h["at"][flat] + 0.3).all() and (boxes[i][1][flat] > h["at"][flat] - 0.3).all()
+                and _meets(rows[i][1], h["at"], axis, flat)]
+        holes.append({"at": at(h["at"]), "drill": round(d, 2), **({"why": f"a part of the file stands in it or over it ({rows[over[0]][0]})"} if over else {})})
+    for k, v in (("holes", holes), ("nuts", nuts)):
+        if v:
+            out[k] = Figure(sorted(v, key=lambda q: q["at"]), "cad", file)
+    return out
+
+
+def _stood(rows, b, n) -> tuple:
+    """(rows, 2) of a board lying flat with its underside at z = 0, which is the frame a brief's `mount.holes` are in; its normal goes to +z, x and y follow."""
+    T = np.eye(4)
+    T[:3, :3] = np.roll(np.eye(3), 2 - n, axis=0)                            # x, y, z carried round, so nothing is mirrored
+    T[2, 3] = -rows[b][1].bounds[0][n]
+    if np.allclose(T, np.eye(4), atol=1e-3):
+        return rows, n
+    return [(nm, m.copy().apply_transform(T)) for nm, m in rows], 2
+
+
+def _meets(m, at, axis, flat) -> bool:
+    """Whether a line along `axis` through `at`, or four 0.3 mm beside it, goes through a body."""
+    p = np.repeat(np.asarray(at, float)[None], 5, axis=0)
+    p[1:3, flat[0]] += (0.3, -0.3)
+    p[3:5, flat[1]] += (0.3, -0.3)
+    p += axis * (m.bounds[0] @ axis - 1.0 - p @ axis)[:, None]
+    return bool(m.ray.intersects_any(p, np.tile(axis, (5, 1))).any())
+
+
 def read_board_step(path, id="board", name=None) -> Part | None:
     """The board in a STEP file as a Part in the file's own frame, or None for a file with one body. A big export takes a minute or two, once."""
     p = _read(os.path.abspath(path), os.path.getmtime(path))
@@ -151,6 +214,10 @@ def _read(path, _when) -> Part | None:
     flat = np.sort(ext, axis=1)
     b = int(np.argmax(np.where((flat[:, 0] > 0.3) & (flat[:, 0] < 4.0), flat[:, 1] * flat[:, 2], 0.0)))         # a board: wide and thin
     n = int(np.argmin(ext[b]))
+    places = _screw_places(rows, b, n, os.path.basename(path))
+    if any("why" not in h for h in (places["holes"].value if "holes" in places else ())) and (n != 2 or abs(rows[b][1].bounds[0][2]) > 1e-3):
+        rows, n = _stood(rows, b, n)
+        places = _screw_places(rows, b, n, os.path.basename(path))
     lo, hi = rows[b][1].bounds
     ks, ports, plugs, mates, total = [_closed(rows[b][1])], [], [], [], len(rows) + specks
     for i, (nm, m) in enumerate(rows):
@@ -196,6 +263,7 @@ def _read(path, _when) -> Part | None:
     part.figures["size"] = Figure(np.round(np.ptp(solid.bounds, axis=0), 3).tolist(), "cad", f"{os.path.basename(path)}, {total} bodies")
     if specks + len(loose):
         part.figures["left out"] = Figure(f"{specks + len(loose)} small bodies", "assumed", f"solids under {SPECK:g} mm^3 or standing free in {os.path.basename(path)}: chip resistors and the like")
+    part.figures.update({**places, "thickness": Figure(round(float(hi[n] - lo[n]), 3), "cad", os.path.basename(path))})
     part.mouths = _mouths(ports, lo, hi, n, os.path.basename(path))
     part.mates = mates + [Mate(f"{m.id}-plug", m.connector, m.face, m.centre, True, source=m.source) for m in _mouths(plugs, lo, hi, n, os.path.basename(path))]
     return part
