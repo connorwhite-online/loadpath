@@ -226,8 +226,8 @@ def test_the_lip_keeps_its_gap_down_to_the_cut():
     from loadpath.shapes import shape_from_spec
     ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
     m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.42, root=1.5, gaps=[], room=False)
-    reach = [float(m.section([0, 0, 1], [0, 0, z]).bounds[1, 0]) for z in (1.0, 0.1, 0.01, -1.0)]
-    assert max(reach[:3]) < 18.1 + 0.02 and reach[3] > 18.5, reach      # the cover's wall is at 18.4
+    reach = [float(m.section([0, 0, 1], [0, 0, z]).bounds[1, 0]) for z in (1.0, 0.1, 0.01, -0.02, -1.0)]
+    assert max(reach[:3]) < 18.1 + 0.02 and min(reach[3:]) > 18.5, reach      # the cover's wall is at 18.4; a cell down left a groove
 
 
 def test_the_lip_leaves_a_part_the_play_it_goes_in_with():

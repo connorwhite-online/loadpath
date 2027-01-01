@@ -1472,7 +1472,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=pad)
     U = np.arange(u0, u1 + step, step)
     V = np.arange(v0, v1 + step, step)
-    Sx = np.arange(s0 - pad, s1 + pad + step, step)
+    # two rows at the cut itself, where the lip widens into the base's wall: traced between rows a cell apart its foot sloped out
+    # over the gap (a pendant's halves had 0.11 mm of room of the 0.6 drawn), and begun a row down it left a groove in the wall's top
+    Sx = np.r_[np.arange(s0 - pad, -0.25 * step, step), 0.0, np.arange(0.002, s1 + pad + step, step)]
     dims = (len(U), len(V), len(Sx))
     F = np.empty(dims)
     gap_shapes = [shape_from_spec(g) for g in gaps]
@@ -1503,9 +1505,8 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             f = np.maximum(d + t + WALL_FACE, -(e + w + c))
         else:
             # below the cut the lip runs into the base's skin, so it is one
-            # piece with it: from a cell down, or the grid traces the step from one to the other as a foot that slopes
-            # out over the gap before the cut (a pendant's halves had 0.11 mm of room of the 0.6 drawn)
-            f = np.maximum(np.where(S > step, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
+            # piece with it
+            f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
         # its two ends a cell long, and cut flat below: traced on the grid their edges came out ragged, 0.1 mm in and out
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
@@ -1560,7 +1561,7 @@ def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None):
     # step outward, 0.0015 mm (the distance to a part that shaves the lip is in whole steps, and the puck's lip came out torn)
     F[np.abs(F) < 0.01 * step] = 0.01 * step
     verts, faces, _, _ = measure.marching_cubes(F, 0.0, spacing=(step, step, step))
-    world = cut.point(U[0] + verts[:, 0], V[0] + verts[:, 1], Sx[0] + verts[:, 2])
+    world = cut.point(U[0] + verts[:, 0], V[0] + verts[:, 1], np.interp(verts[:, 2] / step, np.arange(len(Sx)), Sx))
     mesh = trimesh.Trimesh(world, faces[:, ::-1], process=True)
     if mesh.volume < 0:
         mesh.invert()
