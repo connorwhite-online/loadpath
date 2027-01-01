@@ -1,5 +1,5 @@
 """Halves that close and hooks that catch, on boxes whose gaps, undercuts and strains are known by hand (loadpath/closing.py)."""
-# ci-group: study
+# ci-group: seats
 import pytest
 
 pytest.importorskip("manifold3d")

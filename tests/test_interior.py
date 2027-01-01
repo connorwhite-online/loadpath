@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: seats
 """loadpath.interior on boxes whose play, offset, wall and way out are known in closed form."""
 import copy
 import json

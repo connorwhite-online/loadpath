@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: seats
 """loadpath.interiorstandard on boxes whose skin, lump, channel, closure and plate deflection are known."""
 import math
 
