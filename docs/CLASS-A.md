@@ -7359,6 +7359,8 @@ accuracy gate at 0.6553 mm p99 on 7,008 staggered rays. On the
 uncut 13 × 21 blend at fraction 1/32, the adaptive check measured
 a 0.678° bump at 81 stations and 1.130° at 129. That exceeds 1°
 before polishing. No candidate passed, leaving the 7 × 8 fit.
+The later [quarter-cell refit](RESURFACE.md#refitting-a-rejected-band-at-quarter-cells)
+recovers this window at 0.4756 mm p99 with the same bump limit.
 
 ### Skipping distant reference triangles
 
