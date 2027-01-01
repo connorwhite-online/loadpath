@@ -215,8 +215,30 @@ def seams(r) -> dict:
                          unit="directions", limit={"min": 5, "within": round(top, 3)},
                          slides={d: round(x, 3) if math.isfinite(x) else None for d, x in slides.items()},
                          fix="a lip or a tongue that reaches past the seam into the other part"))
+        rows += _along_the_seam(r, b, base)
     from .closing import closing_rows
     return _measure("seams", title, rows + closing_rows(r), ("process", "geometry"))
+
+
+def _along_the_seam(r, b, base) -> list:
+    """How much of the seam one part covers behind the other's wall, and in how many pieces (`lipruns.around`). No limit: makers
+    butt two halves with one hook (12%) and overlap them all round. What fails is a lip the design drew (the product's `lip`)
+    that is left in stubs: shorter than carries a push at one place as well as the rest of it (`lipruns.shortest`)."""
+    from . import lipruns
+    from .closing import _off, _solid
+    from .interior import _row
+    A, B = _solid(b.mesh), _solid(base.mesh)
+    got = lipruns.around(A, B, "xyz".index(_off(A, B)["way"][1])) if A is not None and B is not None else None
+    if got is None:
+        return []
+    lip, p = r.p.get("lip") or {}, got["pieces"]
+    # (what stands taller than the lip is a hook or a rib)
+    stubs = [q for q in p if lip.get("height") and q["tall"] <= 1.1 * lip["height"] and q["length"] < lipruns.shortest(q["tall"], lip["width"]) - 0.3]
+    why = f"one part stands behind the other's wall round {100 * got['cover']:.0f}% of the seam, in {len(p)} piece(s)"
+    if stubs:
+        why += f"; {len(stubs)} of them a stub of the lip, {min(q['length'] for q in stubs):.1f} mm long"
+    return [_row(f"{b.id} on {base.id}", len(p), "fail" if stubs else "pass" if lip else "info", why, unit="pieces", around=got["around"],
+                 cover=got["cover"], pieces=p, **({"fix": "end the lip before it, or carry it past what cuts it"} if stubs else {}))]
 
 
 def lumps(r) -> dict:

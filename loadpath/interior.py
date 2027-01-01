@@ -464,7 +464,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
               **({"length": laid[i], "sources": {**(w.get("sources") or {}), "length": "as laid (wires.py)"}} if w.get("length") is None and (i := w.get("id") or f"wire-{n}") in laid else {})}
              for n, w in enumerate(brief.get("wires") or [])]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
-            "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
+            "openings": ops, "assembly": brief.get("assembly"), "wires": wires, **_lip(out_dir),
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
@@ -499,6 +499,13 @@ def _joint(out_dir) -> dict | None:
         most = min(a / e for a, e in ((sn.get("allowable"), sn["strain"]), (g.get("allowableAcross"), g.get("strainAcross"))) if a and e)
         return {"by": "snap", "gives": round(sn["deflection"] * most, 2)}
     return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}}
+
+
+def _lip(out_dir) -> dict:
+    """The lip the split drew, {"lip": {height, width}}."""
+    p = os.path.join(out_dir, "enclosure.json")
+    lip = ((json.load(open(p)).get("split") or {}).get("lip") or {}) if os.path.exists(p) else {}
+    return {"lip": {k: lip[k] for k in ("height", "width")}} if lip.get("height") else {}
 
 
 def _planned(out_dir) -> dict:

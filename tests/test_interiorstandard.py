@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from test_interior import box, m, row, tm, tray
+from test_interior import box, m, m3d, row, tm, tray
 
 from loadpath.interior import _Reading, grade
 from loadpath import interiorstandard as std
@@ -195,6 +195,28 @@ def test_halves_that_only_touch_do_not_locate_each_other(lip, held, verdict):
     assert r["verdict"] == verdict and r["value"] == (5 if lip else 1)
     if lip:
         assert r["slides"]["+x"] == pytest.approx(0.4, abs=1e-3)
+
+
+def test_a_lip_left_in_stubs_is_seen():
+    """A watch's lip came in eight pieces, some 2 mm long, and no reading said so. Whole, it covers the seam in one."""
+    wall = lambda z0, z1: box((60, 40, z1 - z0), (0, 0, z0)) - box((56, 36, z1 - z0), (2, 2, z0))  # noqa: E731
+    ring = box((55.2, 35.2, 2.5), (2.4, 2.4, 9.5)) - box((52.8, 32.8, 2.5), (3.6, 3.6, 9.5)) + (wall(8, 10) - box((52.8, 32.8, 9), (3.6, 3.6, 5)))
+    ring = ring + (box((55.2, 35.2, 1.5), (2.4, 2.4, 8.5)) - box((52.8, 32.8, 1.5), (3.6, 3.6, 8.5))) + box((60, 40, 1.5), (0, 0, 8.5)) - box((52.8, 32.8, 9), (3.6, 3.6, 5))
+    low, high = shell(2) - box((60, 40, 10), (0, 0, 10)), shell(2) - box((60, 40, 10), (0, 0, 0))
+
+    def row(cuts, lip=True, tooth=None, notch=None):
+        p = product(low + (ring - cuts if cuts is not None else ring) + (tooth or m3d.Manifold()), [BLOCK])
+        p["parts"].append({"id": "lid", "shape": tm(high - (notch or m3d.Manifold())), "process": "sls", "material": "pa12", "held": "snap"})
+        return std.seams(_Reading({**p, **({"lip": {"height": 2.0, "width": 1.2}} if lip else {})}, None))["rows"][1]
+    got = row(None)
+    assert (got["verdict"], got["value"]) == ("pass", 1) and got["cover"] > 0.97
+    two = box((8, 6, 9), (20, 0, 10)) + box((8, 6, 9), (30, 0, 10))
+    got = row(two)
+    assert (got["verdict"], got["value"]) == ("fail", 2) and min(q["length"] for q in got["pieces"]) < 2.5 and 0.8 < got["cover"] < 0.95
+    assert row(two, lip=False)["verdict"] == "info"
+    # caught by a hook it slides no way at all, and is read along the way it comes off all the same (a maker's watch was read sideways)
+    got = row(None, tooth=box((4, 1.2, 0.8), (28, 1.4, 10.8)), notch=box((4.4, 0.9, 1.2), (27.8, 1.2, 10.6)))
+    assert got["verdict"] == "pass" and got["cover"] > 0.97
 
 
 def _wavy(amp, across=1.0):
