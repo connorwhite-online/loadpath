@@ -277,3 +277,38 @@ def test_the_edges_have_a_row_of_their_own():
     rep = grade(lid(), fit_only=True)
     row = next(r for m in rep["measures"] for r in m["rows"] if r["subject"] == "lid: edges")
     assert row["verdict"] == "fail" and row["fit"] == "closes" and rep["fit"]["parts"]["lid"]["closes"] == "fail"
+
+
+def sized(size, hole, pilot, scale=1.0, head=None, **said):
+    """The lid of `lid`, all but its holes `scale` times as large, held by one screw of `size`; `head`: a socket head's pocket, mm across."""
+    k = scale
+    tray = box((40 * k, 30 * k, 20 * k), (0, 0, 0)) - box((36 * k, 26 * k, 19 * k), (2 * k, 2 * k, 2 * k))
+    tray += rod(max(7 * k, pilot + 4), 18 * k, (10 * k, 15 * k, 2 * k)) - rod(0.1, 1, (0, 0, -9))
+    tray -= rod(pilot, 15 * k, (10 * k, 15 * k, 5 * k))
+    top = box((40 * k, 30 * k, 2 * k), (0, 0, 20 * k)) - rod(hole, 4 * k, (10 * k, 15 * k, 19 * k))
+    if head:
+        top += box((40 * k, 30 * k, 2 * k), (0, 0, 22 * k)) - rod(head, 4 * k, (10 * k, 15 * k, 21 * k))
+    p = lid(screws=[{"size": size, "head": [10 * k, 15 * k, 22 * k], "toward": "-z", **said}])
+    p["parts"][0]["shape"], p["parts"][1]["shape"] = mesh(tray), mesh(top)
+    return p
+
+
+@pytest.mark.parametrize("size, d, hole, pilot, scale, length", [("#4-40", 2.84, 3.6, 2.4, 1, 9.525), ("10-32", 4.83, 5.6, 4.0, 1.5, 15.875),
+                                                                ("1/4-20", 6.35, 7.2, 5.3, 2, 25.4), ("M12", 12, 13.6, 10.0, 3, 40), ("M20", 20, 22, 17, 4, 60)])
+def test_inch_and_large_screws_are_read_by_their_names(size, d, hole, pilot, scale, length):
+    s, = read(sized(size, hole, pilot, scale, length=length))["screws"]
+    assert s["verdict"] in ("pass", "warn") and s["engaged"] == pytest.approx(length - 2 * scale, abs=0.1), s
+    wrong = read(sized(size, d - 0.2, pilot, scale, length=length))
+    assert wrong["verdict"] == "fail" and "does not pass" in wrong["why"], wrong
+    loose = read(sized(size, hole, d + 0.6, scale, length=length))
+    assert loose["verdict"] == "fail" and "holds nothing" in loose["why"], loose
+
+
+def test_a_sizes_head_comes_from_its_own_table():
+    from loadpath.fastened import NUTS, SUNK, _size
+    assert read(sized("M12", 13.6, 10, 3, length=40))["screws"][0]["headRadius"] == 9 and read(sized("#4-40", 3.6, 2.4, length=9))["screws"][0]["headRadius"] == 2.325
+    assert NUTS[2.84][:2] == (6.35, 6.121) and SUNK["countersunk"][2.84] == (6.48, 5.54)
+    assert [_size({"size": q}) for q in ("M3x0.5", "4-40", "#6", "1/4-20 UNC", "2.5")] == [3, 2.84, 3.51, 6.35, 2.5]
+    with pytest.raises(ValueError, match="threads to the inch"):
+        _size({"size": "#4-32"})
+    assert "give the `length`" in read(sized("#4-40", 3.6, 2.4))["why"]

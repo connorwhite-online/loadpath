@@ -13,7 +13,7 @@ bites in the last, a face under its head, thread enough, and room past its tip.
 Where the product file gives `screws` the line is taken from there; where it
 does not, every round hole of the held part is tried with the holes of every
 other body that meet it, for each metric size from M1 to M10, driven either
-way. A part whose holes make no such line is not screwed, whatever it says.
+way; a larger or an inch one (`size`: "M12", "#4-40", "1/4-20") has to be said, and an inch one its length too. A part whose holes make no such line is not screwed, whatever it says.
 Holes are read by boardscrews.round_holes along x, y, z and the directions the
 part's own faces curve about; depths and faces from columns 0.05 mm apart
 (interior.Columns) round the screw's own line.
@@ -97,6 +97,10 @@ SOURCES = {
                       "ISO 10642:1997 https://cdn.standards.iteh.ai/samples/18737/b9949b6e0b564fe4b10fb4f8f7334fb9/ISO-10642-1997.pdf",
               "read": "2026-12-31"},
     "holes": {"what": "how far a hole comes out from its drawn size, by process", "from": "loadpath.fits.HOLES"},
+    "inch": {"what": "unified screws: diameter, socket and flat (82 degrees) heads, machine screw nuts, inches",
+             "from": "ASME B1.1 https://www.engineeringtoolbox.com/unified-screw-threads-unc-unf-d_1809.html; "
+                     "ASME B18.3 https://cdn2.shopify.com/s/files/1/0056/7856/3437/files/SocketscapSS.pdf and .../Socketsflat.pdf; "
+                     "nuts https://www.engineersedge.com/hardware/hexagon_machine_screw_nuts_14062.htm", "read": "2026-12-31"},
     "pull": {"what": "90 N for 10 s: what a child of up to three pulls with, hung on a part of a toy to see whether it comes off (EN 71-1, 8.4)",
              "from": "https://www.centexbel.be/en/problem-solving/testing/tension-test-according-en71-1-ss84", "read": "2026-12-31"},
     "length": {"what": "a screw's length is js15 of its nominal", "from": "ISO 4759-1, ISO 286 (640 i)"},
@@ -121,6 +125,25 @@ SUNK = {"countersunk": {1.6: (3.6, 3.0), 2.0: (4.4, 3.8), 2.5: (5.5, 4.7), 3.0: 
                         6.0: (12.6, 11.3), 8.0: (17.3, 15.8), 10.0: (20.0, 18.3)},
         "countersunk socket": {3.0: (6.72, 5.34), 4.0: (8.96, 7.53), 5.0: (11.20, 9.43), 6.0: (13.44, 11.34), 8.0: (17.92, 15.24), 10.0: (22.40, 19.22),
                                12.0: (26.88, 23.12), 14.0: (30.80, 26.52), 16.0: (33.60, 29.01), 20.0: (40.32, 36.05)}}
+# size: diameter, threads an inch (coarse, fine), socket head most, flat head's sharp edge most and own edge least, nut across flats most and
+# least, corners least, height most and least, in inches (SOURCES "inch"); None where what was read leaves the size out
+INCH = {"#0": (.060, (None, 80), .096, None, (.156, .150, .171, .050, .043)), "#1": (.073, (64, 72), .118, None, (.156, .150, .171, .050, .043)),
+        "#2": (.086, (56, 64), .140, None, (.188, .180, .205, .066, .057)), "#3": (.099, (48, 56), .161, None, (.188, .180, .205, .066, .057)),
+        "#4": (.112, (40, 48), .183, (.255, .218), (.250, .241, .275, .098, .087)), "#5": (.125, (40, 44), .205, (.281, .240), (.312, .302, .344, .114, .102)),
+        "#6": (.138, (32, 40), .226, (.307, .263), (.312, .302, .344, .114, .102)), "#8": (.164, (32, 36), .270, (.359, .311), (.344, .332, .378, .130, .117)),
+        "#10": (.190, (24, 32), .312, (.411, .359), (.375, .362, .413, .130, .117)), "#12": (.216, (24, 28), None, None, (.438, .423, .482, .161, .148)),
+        "1/4": (.250, (20, 28), .375, (.531, .480), (.438, .423, .482, .193, .178)), "5/16": (.3125, (18, 24), .469, (.656, .600), (.562, .545, .621, .225, .208)),
+        "3/8": (.375, (16, 24), .562, (.781, .720), (.625, .607, .692, .257, .239)), "7/16": (.4375, (14, 20), .656, (.844, .781), None),
+        "1/2": (.500, (13, 20), .750, (.938, .872), None), "5/8": (.625, (11, 18), .938, (1.188, 1.112), None), "3/4": (.750, (10, 16), 1.125, (1.438, 1.355), None)}
+_INCH = {round(25.4 * v[0], 2): k for k, v in INCH.items()}
+for _d, _k in _INCH.items():                                # the same tables, in mm
+    _, _, _a, _b, _c = INCH[_k]
+    if _a:
+        HEADS["socket"][_d] = round(25.4 * _a, 2)
+    if _b:
+        SUNK["countersunk"][_d] = SUNK["countersunk socket"][_d] = tuple(round(25.4 * v, 2) for v in _b)
+    if _c:
+        NUTS[_d] = tuple(round(25.4 * v, 3) for v in _c)
 PULL = 90.0                      # N on a part's edge: SOURCES "pull"
 LAYER = 1.1                      # mm: SOURCES "layer"
 BARE_BOARD = 2.4                 # mm: thicker than this a component's hole is in more than a board (interiorfits)
@@ -307,14 +330,16 @@ class _Read:
             self._s[k] = float(c.min()), float(c.max())
         return self._s[k]
 
-    def holes(self, b, a):
-        """The steps of each round hole of `b` along `a`: {at, r, lo, hi, openLow, openHigh}, levels along `a`."""
+    def holes(self, b, a, d=0.0):
+        """The steps of each round hole of `b` along `a`: {at, r, lo, hi, openLow, openHigh}, levels along `a`. Up to 12 mm across, or to twice
+        the screw's `d` where that is said to be more."""
         from .boardscrews import round_holes
         a = np.asarray(a, float)
         s = 1.0 if a[int(np.argmax(np.abs(a)))] > 0 else -1.0
-        k = (b, tuple(np.round(a * s, 5)))
+        most = max(6.0, d)
+        k = (b, tuple(np.round(a * s, 5)), most)
         if k not in self._h:
-            self._h[k] = round_holes(self.body[b].mesh, a * s, steps=True)
+            self._h[k] = round_holes(self.body[b].mesh, a * s, steps=True, r_max=most)
         if s > 0:
             return self._h[k]
         return [{**h, "lo": -h["hi"], "hi": -h["lo"], "openLow": h["openHigh"], "openHigh": h["openLow"]} for h in self._h[k]]
@@ -384,9 +409,9 @@ def _off(line, at):
     return float(math.hypot(q[0], q[1]))
 
 
-def _near(read, line, b, reach):
+def _near(read, line, b, reach, d=0.0):
     """The steps of `b`'s hole nearest the line (centres within `reach`), in order along it."""
-    hs = [(_off(line, h["at"]), h) for h in read.holes(b, line.a)]
+    hs = [(_off(line, h["at"]), h) for h in read.holes(b, line.a, d)]
     hs = [q for q in hs if q[0] <= reach]
     if not hs:
         return []
@@ -437,7 +462,7 @@ def _mouth(line, b, r, mid):
     return {"slope": slope, "edge": float(at[0] + 0.05 + (top[0] - face) / slope), "face": face}
 
 
-def _sunk(line, chain, mid, r, d, sharp, edge, half=45.0) -> dict:
+def _sunk(line, chain, mid, r, d, sharp, edge, half) -> dict:
     """Where a countersunk head comes to rest in the first body of `chain`, and on what: {"top": the level of its flat end, "bears": the share of
     its cone that lies on the part, "into": (mm, body) it stands into what comes after before it does, or None}. Lengths run from that end."""
     steep = 1 / math.tan(math.radians(half))
@@ -538,9 +563,9 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     """One screw of diameter `d` driven along `a`, its line through `at` (the thread's hole): `chain` is [(body, its steps)] in
     order along it, the last taking the thread. Returns the verdict, why, and what was measured."""
     from .fasteners import METRIC
-    size = f"M{d:g}"
+    size = _call(d)
     given_head = head is not None
-    hr = 0.5 * float(head if given_head else METRIC.get(size, (0, 1.9 * d))[1])
+    hr = 0.5 * float(head if given_head else HEADS["socket"].get(round(d, 2)) or METRIC.get(size, (0, 1.9 * d))[1])
     if shape is not None:
         shape = str(shape).lower()
         if shape not in HEADS and shape not in SUNK:
@@ -665,11 +690,12 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     if sunk:
         if cone is None:
             return no("fail", "head", f"its countersunk head has no countersink in {first}: it bears on the edge of the hole alone")
-        rest = _sunk(line, chain, mid, s["r"] + s["off"], d, sharp, edge)
+        angle = 82 if round(d, 2) in _INCH else 90
+        rest = _sunk(line, chain, mid, s["r"] + s["off"], d, sharp, edge, angle / 2)
         cone_deg = 2 * math.degrees(math.atan(1 / cone["slope"]))
         info["countersink"] = {"across": round(2 * cone["edge"], 2), "angle": round(cone_deg), "bears": round(rest["bears"], 2)}
         if rest["bears"] < 0.5:
-            say = (f"{100 * rest['bears']:.0f}% of its countersunk head, {edge:g} mm across at 90 degrees, lies on the countersink in {first}: "
+            say = (f"{100 * rest['bears']:.0f}% of its countersunk head, {edge:g} mm across at {angle} degrees, lies on the countersink in {first}: "
                    f"{2 * cone['edge']:.2f} mm across at {cone_deg:.0f}")
             if cone["edge"] < hr - TOUCH or not 80 < cone_deg < 102:             # the other standards' countersinks, 82 and 100, leave a ring of it on
                 return no("fail", "head", say)
@@ -712,6 +738,8 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
 
     def slack(n):
         return math.sqrt(_js15(n) ** 2 + face_h ** 2 + face_t ** 2)
+    if length is None and round(d, 2) in _INCH:
+        return no("unmeasured", "length?", f"give the `length`, mm, of its {size} screw: only metric stock lengths are known")
     if length is None:
         fit = [n for n in STOCK if z0 + n > lo and end - (z0 + n) >= slack(n) and n <= hi - z0 + 2 * d]
         if not fit:
@@ -750,7 +778,7 @@ def _chains(read, a, at, r0, x, d, head):
     """The ways bodies with a hole on this line can be screwed together with `x` among them."""
     hr = 0.5 * float(head or 1.9 * d)
     line, reach = _Line(read, at, a, 0.3), max(r0, 0.5 * d) + 0.5 * d
-    stack = [(b, hs) for b in read.body if (hs := _near(read, line, b, reach))]
+    stack = [(b, hs) for b in read.body if (hs := _near(read, line, b, reach, d))]
     if [b for b, _ in stack] == [x]:
         stack += [(b, hs) for b in read.body if b != x and (hs := read.port(b, line.a, at, 0.5 * d))]
     stack.sort(key=lambda q: min(q[1], key=lambda h: h["r"])["lo"])
@@ -774,14 +802,15 @@ def _aligned(chain, a):
 def _found(read, x, said=None) -> list:
     """Every line of holes `x` could be screwed along, with each screw tried there: of the size `said`, if it is."""
     said = said or {}
-    sizes = [_size(said)] if _size(said) else PITCH
+    big = _size(said) or 0.0
+    sizes = [big] if big else PITCH
     more = {"head": said.get("headDiameter"), "loose": said.get("nut"), "shape": said.get("headShape"), **{k: said.get(k) for k in ("length", "insert", "into")}}
     out = []
     for i, a0 in enumerate(read.axes(x)):
         if i > 2 and any(t["verdict"] in ("pass", "warn") for c in out for t in c["tries"]):
             break                                            # aslant only where nothing square to the product holds
         seen = []
-        for h in sorted(read.holes(x, a0), key=lambda q: q["r"]):
+        for h in sorted(read.holes(x, a0, big), key=lambda q: q["r"]):
             if h["r"] < 0.4 or any(np.linalg.norm(np.cross(h["at"] - s, a0)) < 0.2 for s in seen):
                 continue
             seen.append(h["at"])
@@ -847,10 +876,27 @@ def _worst_room(t):
 
 
 def _size(s):
-    """The nominal diameter a `screws` entry gives, mm, or None."""
+    """The nominal diameter a `screws` entry gives, mm, or None: "M3", "M3x0.5", "#4-40", "10-32", "1/4-20"."""
     if s.get("diameter"):
         return float(s["diameter"])
-    return float(str(s["size"]).upper().lstrip("M").split("X")[0]) if s.get("size") else None
+    if not s.get("size"):
+        return None
+    said = str(s["size"]).upper().replace("NO.", "#").replace(" ", "").replace("UNC", "").replace("UNF", "").strip("-")
+    if said.startswith("M"):
+        return float(said[1:].split("X")[0])
+    name, _, pitch = said.partition("-")
+    name = name.rstrip('"')
+    name = name if "/" in name or name.startswith("#") else "#" + name if pitch else name
+    if name in INCH:
+        if pitch and float(pitch) not in INCH[name][1]:
+            raise ValueError(f"{s['size']!r}: a {name} screw has {' or '.join(str(p) for p in INCH[name][1] if p)} threads to the inch")
+        return round(25.4 * INCH[name][0], 2)
+    return float(name)
+
+
+def _call(d) -> str:
+    """What a screw of that diameter is called."""
+    return _INCH.get(round(d, 2)) or f"M{d:g}"
 
 
 def _given(read, x, s) -> dict:
@@ -874,9 +920,9 @@ def _given(read, x, s) -> dict:
     if tries:
         return min(tries, key=_score)
     line = _Line(read, p, a, 0.3)
-    has = [b for b in read.body if _near(read, line, b, d)]
+    has = [b for b in read.body if _near(read, line, b, d, d)]
     on = [b for b in read.body if b not in has and _Line(read, p, a, d).first(b, 0.45 * d, z - 0.1, z + float(s.get("length") or 5 * d)) is not None]
-    return _bad("fail", "none", f"no hole for an M{d:g} at {[round(float(v), 1) for v in p]} toward {s['toward']}"
+    return _bad("fail", "none", f"no hole for an {_call(d)} at {[round(float(v), 1) for v in p]} toward {s['toward']}"
                 + (f" in {', '.join(on)}" if on else "") + (f"; only {', '.join(has)} has one" if has else ""), _at=p, _a=a, _d=d)
 
 
@@ -1035,7 +1081,7 @@ def driver_room(r, x, gone_at: dict, frees=None) -> dict | None:
 
 def _holds(read, s) -> float:
     """N one screw holds along itself: the least of its thread's strip in plastic, the ring under its head sheared through its part, and its own
-    proof load (property class 4.8, what a screw is when nobody says)."""
+    proof load (property class 4.8, what a screw is when nobody says; an inch one at the nearest metric pitch)."""
     from .boardscrews import head_shear, screw_area
     from .fasteners import GRADES
     from .jointcap import _SHEAR_OF_TENSILE, _STRIP_AREA
