@@ -7,12 +7,13 @@ with one flaw of a known size planted in it. A well-made product should get few 
   `interiors/multisensor.py`; the board is the maker's board file. What that file cannot know is taken from the maker's STEP of the populated board: how high each
   part stands, and the radar boards that plug onto J3, J4 and J6.
 - **silkscreen** (Silkscreen e-paper reader mainboard, Rev 1.04, idc LLC, CERN-OHL-S-2.0): the maker's own case is not published, but what it has to be is
-  (docs/HARDWARE.md, "Enclosure dimensions", read 2026-12-31). The form here is a box drawn to that table at its LEAST: inner walls at x 43.1 and 105.6, y 150.4
-  (KiCad's page), 7.5 mm below the board and 4.0 above, the panel against the front wall, USB-C aperture 9.3 x 3.6 mm at y 103.975, a 6 mm aperture for the header in the top
-  wall. Panel 105.33 x 62.37 x 1.98 mm from the same table, cell 503035 (5 x 30 x 35 mm) in its bay from the README. Assumed: walls of 1.6 mm, the top wall's inner
-  face at y 35.2 (the header's mouth is at 35.3 by the board file), the cell's height in its bay, where its lead leaves it, and all wiring but that lead left out.
+  (docs/HARDWARE.md, "Enclosure dimensions", read 2026-12-31). The form here is a box drawn to that table: inner walls 0.3 mm outside its least (x 43.1 and 105.6, y 150.4
+  on KiCad's page, 7.5 mm below the board and 4.0 above), the panel against the front wall, USB-C aperture 9.3 x 3.6 mm, a 6 mm aperture for the header in the top
+  wall. The table says the STEP is what counts, and there the two differ: it centres the USB-C aperture on y 103.975, the board file and the STEP have the socket
+  on y 106.95. The form as it is follows the STEP; the flaw `table` follows the table, a real one and not planted. Panel 105.33 x 62.37 x 1.98 mm from the same table, cell 503035 (5 x 30 x 35 mm) in its bay from the README. Assumed: walls of 1.6 mm, the top wall's inner
+  face at y 35.2 (the header's mouth is at 35.3 by the board file), the cell's height in its bay, its lead out of the middle of its end, and all wiring but that lead left out.
 
-The flaws are planted in the case, never in a board file:
+The other flaws are planted in the case, never in a board file:
 
 - `port`: the USB-C opening 5 mm to one side of the socket.
 - `roof`: the form lowered over one tall part, until it is 1.5 mm into that part's clearance.
@@ -98,10 +99,10 @@ def silkscreen(flaw=None):
     pcb, b, t, sides = _board("silkscreen")
     heights, leads, _ = _heights(t["bodies"], t["faces"], sides)
     at = lambda x, y: (x - PAGE[0], PAGE[1] - y)
-    w, th = 1.6, b["thickness"]
-    (x0, y0), (x1, y1) = at(43.1, 150.4), at(105.6, 35.2)
-    z0, z1 = -7.5, th + 4.0
-    usb = at(105.6, 103.975)[1]
+    w, th, air = 1.6, b["thickness"], 0.3
+    (x0, y0), (x1, y1) = at(43.1 - air, 150.4 + air), at(105.6 + air, 35.2 - air)
+    z0, z1 = -7.5 - air, th + 4.0 + air
+    usb = at(0, 103.975 if flaw == "table" else 106.95)[1]
     jx = at(87.2, 0)[0], at(103.0, 0)[0]
     meshes = {"port": box([x1 - 0.1, usb - 4.65, -3.45], [x1 + w + 1.0, usb + 4.65, 0.15]),
               "header": box([jx[0], y1 - 0.1, -7.2], [jx[1], y1 + w + 1.0, -1.2])}
@@ -115,17 +116,16 @@ def silkscreen(flaw=None):
     meshes["panel"] = box([-31.185, y1 - 0.2 - 105.33, z1 - 1.98], [31.185, y1 - 0.2, z1])                  # against the front wall
     bx, by = at(0.5 * (44.24 + 82.99), 0.5 * (37.0 + 67.5))
     meshes["cell"] = box([bx - 17.5, by - 15.0, -3.6], [bx + 17.5, by + 15.0, 1.4])
-    lead = at(0, 66.5)[1]
     brief = {
         "name": "silkscreen", "description": "An e-paper reader in a box drawn to its maker's table of enclosure dimensions.",
         "exterior": "exterior.stl", "skin": w,
         "openings": [{"id": "port", "shape": "port.stl", "inward": "-x"}, {"id": "header", "shape": "header.stl", "inward": "-y"}],
         "components": [
             {"id": "board", "rotate": "none", "margin": 0.1,
-             "kicad": {"file": pcb, "heights": heights, "leadProtrusion": leads, "connectors": {"J1": {"opening": "port", "recess": 1.7}}}},
+             "kicad": {"file": pcb, "heights": heights, "leadProtrusion": leads, "connectors": {"J1": {"opening": "port", "recess": round(w + air + 0.1, 2)}}}},
             {"id": "panel", "shape": "panel.stl", "mass": 0.02, "place": "given"},
             {"id": "cell", "shape": "cell.stl", "mass": 0.0105, "place": "given",
-             "ports": [{"id": "lead", "at": [bx + 17.5, lead, -1.9], "direction": "+x", "joint": "solder"}]}],
+             "ports": [{"id": "lead", "at": [bx + 17.5, by, -1.1], "direction": "+x", "joint": "solder"}]}],
         "wires": [{"id": "cell-lead", "cable": {"type": "bundle", "wires": 2, "awg": 26, "insulation": "pvc"}, "from": "cell.lead", "to": "board-J5.mate"}],
         "split": {"normal": "z"}, "loads": {"use": {"place": "hand"}}, "material": "petg", "process": "fdm", "minMember": 1.2}
     if flaw == "port":

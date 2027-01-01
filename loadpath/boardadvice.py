@@ -302,7 +302,7 @@ class _Scene:
         self.fixedRefs = set(fixed or ()) | ((self.copper or {}).get("locked") or set())
         self.meshes = {i: component_mesh(c, base_dir) for i, c in byid.items()}
         self._items()
-        self._read, self._forms, self.tries = {}, {}, 0
+        self._forms, self.tries = {}, 0
 
     def _ports(self, comps):
         """The parts list with every wire end that is given as a point of a component made a port of it."""
@@ -402,7 +402,7 @@ class _Scene:
         return out
 
     # --- the same placement as `loadpath enclosure`
-    def place(self, comps, form=None, openings=None, exterior=None):
+    def place(self, comps, form=None, openings=None, exterior=None, cables=True):
         """placement.place with the clearances, ways in and cables enclosure.enclosure gives it: by the worst sizes, else by
         root sum square. form: a Grown or _Shorter to put them in."""
         from .placement import place
@@ -418,7 +418,7 @@ class _Scene:
         judge = None
         wires = [w for w in self.wires if all(not isinstance(w[e], str) or w[e].split(".")[0] in ids for e in ("from", "to"))]
         wo = rules.pop("wires", None) or {}
-        if wires:
+        if wires and cables:
             from .wires import placement_judge
             judge = placement_judge(wires, comps, weight=float(wo.get("weight", 0.15)), physics=bool(wo.get("physics", True)))
         aware = rules.get("assemblyAware", True) and not b.get("split")
@@ -460,19 +460,15 @@ class _Scene:
             return _way_in(sdf, bounds, None, walls, (lo, hi), float(byid[gid].get("pathTolerance", tol)), hint, None)["insertFrom"]
         return access
 
-    def fits(self, key=None, form=None, **change):
-        """A changed board put in: {ok, why, R, T (the board's pose), layout}. Kept by `key`."""
-        if key is not None and key in self._read:
-            return self._read[key]
-        r = self.place(self.board_with(**change), form)
+    def fits(self, form=None, cables=True, **change):
+        """A changed board put in: {ok, why, R, T (the board's pose), layout}. cables False: whether or not its cables can be laid."""
+        r = self.place(self.board_with(**change), form, cables=cables)
         at = ((r["best"] or {}).get("components") or {}).get(self.id)
         why = "; ".join(f"{k}: {v.get('reason')}" for k, v in r["blocked"].items()) if r["blocked"] else None
         out = {"ok": r["best"] is not None and not r["blocked"], "why": why, "layout": r["best"], "blocked": r["blocked"]}
         if at is not None:
             M = np.asarray(at["matrix"], float)
             out["R"], out["T"] = M[:3, :3], M[:3, 3]
-        if key is not None:
-            self._read[key] = out
         return out
 
     # --- room round the board as it lies
@@ -865,6 +861,16 @@ def _anchor(sc, skip=()):
     return next((it["opening"] for r, it in sc.items.items() if it["opening"] and r not in skip), None)
 
 
+def _takes(sc, f, **change):
+    """Whether the board goes in with the change, its cables laid too. One that goes in and only its cables do not is taken, and says so."""
+    t = sc.fits(**change)
+    if not t["ok"] and sc.wires:
+        t = sc.fits(cables=False, **change)
+        if t["ok"]:
+            f["cables"] = "its cables cannot all be laid then: see to them next"
+    return t
+
+
 def _name(sc, ref):
     p = sc.items[ref]["part"]
     v = p.get("value") or ""
@@ -901,7 +907,7 @@ def _too_tall(sc, ref, at, room, need, out, skip):
     else:
         spots = _spots(sc, ref, at, room, need)
         for M, onboard in spots[:3]:
-            t = sc.fits(moves={ref: M}, skip=[s for s in skip if s != ref])
+            t = _takes(sc, f, moves={ref: M}, skip=[s for s in skip if s != ref])
             if t["ok"]:
                 f.update({"move": _move(sc, ref, M), "_M": M, "board": onboard})
                 f["gain"] = {"fits": {"before": False, "after": True}}
@@ -928,7 +934,7 @@ def _grow_for(sc, way, mm, wall, ref, skip) -> dict:
         form, info = _grown(sc, way, d, wall, anchored)
         if info["wrong"]:
             break
-        r = sc.fits(form=form, skip=[s for s in skip if s != ref])
+        r = sc.fits(form=form, cables=False, skip=[s for s in skip if s != ref])
         if r["ok"]:
             hi, fit = d, r
         else:
@@ -1003,7 +1009,7 @@ def _to_opening(sc, ref, at, room, need, lay, others, out):
         f["none"] = "the board has no edge in line with the opening"
         out["findings"].append(f)
         return
-    t = sc.fits(moves={ref: M}, skip=others)
+    t = _takes(sc, f, moves={ref: M}, skip=others)
     if not t["ok"]:
         f["none"] = f"in line with its opening the board still has no place ({t['why']})"
     else:
@@ -1048,7 +1054,7 @@ def _shift_opening(sc, ref, by, out, f):
     else:
         ops = [{**x, "shape": Moved(x["shape"], by) if getattr(x["shape"], "mesh", None) is None else MeshShape(x["shape"].mesh.copy().apply_translation(by))}
                if x["id"] == oid else x for x in sc.openings]
-        r = sc.place(sc.board_with(), openings=ops, exterior=MeshShape(new))
+        r = sc.place(sc.board_with(), openings=ops, exterior=MeshShape(new), cables=False)
         c["fits"] = r["best"] is not None and not r["blocked"]
         if not c["fits"]:
             return                                 # it does not do: nothing to offer
@@ -1345,7 +1351,17 @@ def advise(brief: dict, base_dir=None, *, board: str | None = None, fixed=(), on
         pose = base
         if not base["ok"]:
             out["whyNot"] = base["why"]
-            pose = _why_not(sc, need, out, log)
+            bare = sc.fits(cables=False) if sc.wires else base
+            if bare["ok"]:
+                pose = bare
+                log("it is the cables that have no place")
+                _cables(sc, bare, sc.room(bare["layout"]), need, out)
+                for i, c in out["cables"].items():
+                    if not c["ok"] and not any(f.get("cable") == i for f in out["findings"]):
+                        out["findings"].append({"kind": "cable", "cable": i, "ref": i, "why": f"cable {i} cannot be laid: {'; '.join(c['problems'])}.",
+                                                "none": "No other place for its socket on the board lays it"})
+            else:
+                pose = _why_not(sc, need, out, log)
         else:
             room = sc.room(base["layout"])
             log("what limits the form")
@@ -1379,7 +1395,7 @@ def _why_not(sc, need, out, log):
     ports = [r for r, it in sc.items.items() if it["opening"]]
     loose = [r for r, it in sc.items.items() if not it["opening"] and it["movable"]]
     log("the board without its parts")
-    core = sc.fits(skip=loose)
+    core = sc.fits(cables=False, skip=loose)
     if core["ok"] or (core.get("R") is not None and sc.id not in core["blocked"]):
         if not core["ok"]:
             out["also"] = core["why"]                    # another part has no place either: not this board's doing
@@ -1404,10 +1420,10 @@ def _why_not(sc, need, out, log):
         return core
     for r in ports:
         log(f"the board without {r}")
-        t = sc.fits(skip=[r])
+        t = sc.fits(cables=False, skip=[r])
         others = []
         if not t["ok"]:
-            t = sc.fits(skip=[r, *loose])
+            t = sc.fits(cables=False, skip=[r, *loose])
             others = loose
         if t["ok"] and t.get("R") is not None:
             room = sc.room(t["layout"])
@@ -1515,7 +1531,8 @@ def say(out) -> str:
         L.append("Nothing to suggest on the board." if out["fits"] and not out["notMoved"] else "No change of the board that was tried helps.")
     for i, f in enumerate(out["suggestions"], 1):
         verb = "screw hole " if f["kind"] == "hole" else ""
-        L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'])}.".replace("..", ".") + _onboard(f.get("board")))
+        L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'])}.".replace("..", ".") + _onboard(f.get("board"))
+                 + (f" But {f['cables']}." if f.get("cables") else ""))
     for f in out["notMoved"]:
         L.append(f"Found, not moved: {f['why']} {'It is fixed.' if f.get('fixed') else f.get('none', '')}".replace("..", "."))
     for c in out["case"]:
