@@ -429,7 +429,10 @@ class _Scene:
         aware = rules.get("assemblyAware", True) and not b.get("split")
         access = self._access(comps, ext, ops, fixed) if aware else None
         r = None
-        for seats in ("worst", "rss"):
+        # (a board with a clearance of its own, and nothing else to place: the second question is the first one again)
+        said = rules.get("margin") is not None or all(
+            c.get("margin") is not None for c in comps if not c.get("installedOn") and c.get("place") != "given" and not c.get("external"))
+        for seats in ("worst",) if said else ("worst", "rss"):
             x = place(ext, comps, skin=self.skin, openings=[dict(o) for o in ops], fixed=fixed, rules=rules, judge=judge, pitch=rules.get("pitch"),
                       beam=int(rules.get("beam", 3)), margin=rules.get("margin"), access=access, material=b.get("material", "pa12"),
                       process=b.get("process"), seats=seats)
@@ -868,11 +871,12 @@ def _anchor(sc, skip=()):
 
 def _takes(sc, f, **change):
     """Whether the board goes in with the change, its cables laid too. One that goes in and only its cables do not is taken, and says so."""
-    t = sc.fits(**change)
-    if not t["ok"] and sc.wires:
-        t = sc.fits(cables=False, **change)
-        if t["ok"]:
-            f["cables"] = "its cables cannot all be laid then: see to them next"
+    t = sc.fits(cables=False, **change)                       # most changes that fail, fail on room alone, which is the quick question
+    if t["ok"] and sc.wires:
+        laid = sc.fits(**change)
+        if laid["ok"]:
+            return laid
+        f["cables"] = "its cables cannot all be laid then: see to them next"
     return t
 
 
@@ -1358,6 +1362,10 @@ def _screws(sc, base, out):
     def trouble(h, xy):
         by.clear()
         first = None
+        sides = [own(h, xy, s) for s in (1.0, -1.0)]         # the board's own parts first: neither way round, and no need to ask the rest
+        if all(sides):
+            first, by[:] = sides[1][0][2], [q for _, q, _ in sides[1]]
+            return first
         for side in (None, 1.0, -1.0):                       # as the enclosure would, else from the other face
             spec = {**mt, "holes": [{**h, "at": list(xy)}]}
             if side is not None:

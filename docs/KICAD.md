@@ -202,6 +202,48 @@ sensor's cable plugs in. In the case's frame the file's USB-C mouth is
 0.01 mm from the STEP's socket and its motion sensor 0.004 mm from the
 hole's axis. The board's body there is still the STEP's.
 
+## What the case would like of the board
+
+```
+python -m loadpath board-advice brief.json [--board ID] [--fixed J1,U3] --out out/
+```
+
+An enclosure takes its board as given. This says what a change of the
+board would gain it, as a short list with numbers and a picture, and what
+the case could change instead. **It only suggests: the board file is
+never written, not even a copy.** Each change is made to the board in
+memory and the board placed again with the same openings, clearances,
+ways in and cables `loadpath enclosure` uses, so a gain in the list was
+had, not estimated (`predicted` is the first reading, `measured` the
+layout's). One that does not deliver is left out.
+
+| what limits the case | the move | the gain given |
+|---|---|---|
+| a socket beside its opening, or on another edge | onto the opening's middle | the board fits; mm it was off |
+| a part too tall for where it stands | the nearest place on either face with the room | the board fits; mm and cm³ the form would otherwise grow, tried too |
+| one part that alone sets the size of a form that fits | the same | mm and cm³ the form comes in, tried in the shorter form |
+| a cable's socket on the far side from its lead | a free edge nearer the lead's other end | mm of cable and its tightest bend |
+| a screw hole with no room for its sleeve or head | the nearest place that has it | the screw can be used |
+
+With each: what stands in the way on the board at the new place, as the
+file shows it (parts, screw holes, keep-outs, tracks and vias, pads to
+connect again). Left alone: a part that stands in an opening, heights
+shared by several parts, a gain under the process's own error on both
+walls, a shorter cable under the 12 mm a hand needs, and anything in
+`--fixed` or locked in KiCad. **A part whose size is only assumed is a
+question, not a suggestion** ("it does if it stands no more than ... mm").
+Moves are in the board's frame (x right, y up, seen from above).
+
+On two makers' boards (`python -m loadpath.evals.advice OUT`, 2027-01-01,
+issue #267; simulated, nothing printed):
+
+READINGS
+
+What it cannot know is why a part is where it is: a regulator by its coil,
+an antenna's clear edge no keep-out draws, a sensor away from heat. Say so
+with `--fixed`. It moves one thing at a time, lays no track, and says a
+form can come in only where a straight length can be taken out of it.
+
 ## Limits
 
 - The body of a part with a model is its model's solids, not the hull of

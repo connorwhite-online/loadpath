@@ -119,6 +119,14 @@ def test_a_lead_that_crosses_the_board_gets_its_socket_on_its_own_side(tmp_path)
     assert f["move"]["to"][0] < -14.0 and f["move"]["turn"] == 90.0
 
 
+def test_a_screw_hole_with_a_part_in_its_sleeve_moves_clear_of_it(tmp_path):
+    # C2 set down 2.3 mm from H2's middle: an M2.5 sleeve is 2.75 mm round its middle, whichever face it is on
+    r = A.advise(_brief(tmp_path, _changed(tmp_path / "h.kicad_pcb", "C2", (13.2, -4.5))))
+    f, = r["suggestions"]
+    assert r["fits"] and f["kind"] == "hole" and f["ref"] == "H2" and "C2" in f["why"]
+    assert 0.4 <= f["move"]["mm"] <= 1.0 and f["move"]["by"][0] > 0.0
+
+
 def test_moves_are_rigid_and_turn_a_part_over_without_mirroring_it():
     M = A._rigid([1.0, 2.0], [5.0, -1.0], 90.0, 1.6)
     assert np.linalg.det(M[:3, :3]) == pytest.approx(1.0)
