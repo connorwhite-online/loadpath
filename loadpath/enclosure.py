@@ -482,11 +482,13 @@ def _cup_milling(brief):
     return milling
 
 
-def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None) -> dict:
+def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None, layout_only: bool = False) -> dict:
     """Brief in; a study, a placement and a report out (files under
     out_dir: cad/<component>.stl in product coordinates, the study). See the
-    module docstring and `loadpath schema enclosure`."""
-    from .placement import _Rim, place
+    module docstring and `loadpath schema enclosure`. layout_only: stop once
+    the parts are laid out, and give `place`'s own answer with what it was
+    asked (evals/shrink.py reads the rules off the solids with it)."""
+    from .placement import _Rim, _root, place
     from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
     from .spec import _skin
 
@@ -715,6 +717,13 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         from .formgrowth import enclosure_growth
         growth = enclosure_growth(pr, exterior, comps, pl_opts, b, op_place, fixed + parts_out, t_skin,
                                   (lambda g: lambda *a: access(*a, turning=True, grown=g)) if aware else None, on_progress)
+    if layout_only:
+        return {"placement": pr, "growth": growth, "seats": seats, "exterior": exterior, "skin": t_skin, "skinShape": skin_shape,
+                "openings": op_place, "fixed": fixed + parts_out, "components": comps,
+                "waysIn": lambda lay: _paths(
+                    [o for o in order if not byid[o].get("external")], byid, lambda i: _root(i, byid),
+                    {i: _GridShape(MeshShape(m)) for i, m in lay["meshes"].items()}, lay, [("skin", skin_grid)] + fixed_grids, [],
+                    (lo, hi), tol, None, tilt_of)}
     if pr["best"] is None:
         raise ValueError(f"enclosure: no layout fits every component; blocked: {pr['blocked']}")
 

@@ -348,7 +348,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     against what is in already, when the first time leaves some out.
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
-    groups, layout cost, clearance per component, blocked, seconds}. The
+    groups, layout cost, clearance per component, blocked, found (which of
+    its tries has the best layout), seconds}. The
     matrix maps a component's own (kit) coordinates into the product's."""
     from .interiorfits import side_gap
     from .interiorlayout import Costs, _runs, swelling
@@ -879,6 +880,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         form gives it (`_form_turns`)} for those no quarter turn has a place for: flat to the form's faces first, then
         along its cavity, then the nearest of them all turned a little."""
         denied = []
+        moved_up.clear()
         for g in groups:
             g.rim, g.swell, g.swellAsked = asked[g.id]
         states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3),
@@ -1108,6 +1110,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 kept = (g.rim, g.swell, g.swellAsked)
                 g.rim, g.swell, g.swellAsked = asked[g.id]
                 new_states = give(*tight, 1)
+                if new_states:
+                    moved_up.append(g.id)
                 if not new_states:
                     g.rim, g.swell, g.swellAsked = kept
             if not new_states and out is not None and len(blocked) + 1 >= out:
@@ -1200,11 +1204,14 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 [(k, of, gap) for k, of, _, gap in pairs if of in gbid])
         return found or None
 
+    moved_up = []                 # let in by moving up those already in, in the fill that ran last
     states, blocked = fill(order)
+    found = f"others moved up for {', '.join(moved_up)}" if moved_up else "one at a time"
     if tries and len(blocked) and states[0]["poses"]:
         again = [k for k, v in blocked.items() if not v.get("orientationConflict") and alone(gb_all[k])]
         if again:
             free_mm3 = float(np.count_nonzero(np.minimum(room_base, occ0) > 0)) * G.h ** 3 if not any(g.through for g in groups) else np.inf
+            short = len(blocked)
             others = {k: v for k, v in blocked.items() if k not in again}
             base, first = [g for g in order if g.id not in others], states[0]
             # no longer than it took to get here, which is less than the tries it may spare; and what cables, heat and the
@@ -1215,10 +1222,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             once = at_once(first, base, so_far) if told and fits else None
             if once is None:
                 states, blocked = _search_again(fill, order, states, blocked, again, tries, beam, free_mm3, on_progress)
+                found = "put in again" if len(blocked) < short else found
                 if fits and len(blocked) > len(others) and (not told or any(_asks(gb_all, ()))):
                     once = at_once(first, base, so_far, False)
             if once is not None:
-                states, blocked = once, others
+                states, blocked, found = once, others, "all at once"
     left_out = [k for k, v in blocked.items() if not v.get("orientationConflict") and "cables" not in v["reason"]]
     if left_out:
         # no quarter turn has a place for them, in any order tried: the turns the form gives
@@ -1234,7 +1242,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 on_progress({"stage": "placement", "message": f"{', '.join(slant)}: no quarter turn fits, trying the form's own directions"})
             got, left = fill(order, slant=slant)
             if len(left) < len(blocked):
-                states, blocked = got, left
+                states, blocked, found = got, left, "turned to the form"
     if states[0].get("took"):
         for g in groups:
             g.rim, g.swell, g.swellAsked = states[0]["took"][g.id]
@@ -1280,7 +1288,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 G, stamp, s["poses"], occ0, s["why"])
     for lay in layouts:
         del lay["bodies"]
-    return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked,
+    return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked, "found": found,
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
 
 
