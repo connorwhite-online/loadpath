@@ -84,3 +84,17 @@ def test_nothing_kept_passes():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_two_pads_of_one_region_share_its_load():
+    # a board's ledges are one region: each was read as if it carried the board alone, so a 3.5 mm ledge of a dev board's case failed at 2.3
+    study = _study(force=-2000.0)
+    raw = [{"type": "box", "min": [0, 0, 0], "max": [30, 30, 2]}, {"type": "box", "min": [0, 60, 0], "max": [30, 90, 2]}]
+    two = study_from_dict({"name": "pads", "designSpace": [{"type": "box", "min": [-10, -10, 0], "max": [40, 100, 30]}],
+                           "preserve": [{"id": "pad", "shape": {"type": "union", "shapes": raw}}], "material": "pa12", "goal": {"safetyFactor": 2.0},
+                           "supports": [{"shape": {"type": "box", "min": [0, 0, 28], "max": [30, 90, 30]}}],
+                           "loadCases": [{"name": "push", "loads": [{"region": "pad", "force": [0, 0, -2000.0]}]}]})
+    one = transitions(study, _part(_box([0, 0, 1], [10, 30, 20])))["regions"][0]["barePlates"][0]
+    both = trimesh.boolean.union([_part(_box([0, 0, 1], [10, 30, 20])), _box([0, 60, 0], [30, 90, 2]), _box([0, 60, 1], [10, 90, 20]), _box([0, 0, 18], [10, 90, 20])], engine="manifold")
+    r = transitions(two, both)["regions"][0]
+    assert len(r["barePlates"]) == 2 and all(q["carries"] == pytest.approx(one["carries"] * np.sqrt(2), abs=0.1) for q in r["barePlates"]), r

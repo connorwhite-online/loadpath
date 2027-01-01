@@ -11,7 +11,7 @@ Three readings fail a region (`transitions`):
   No process makes them as drawn, so what comes out there is not the part that was checked.
 - bare plate: a flat kept plate standing past the body, with nothing on its back, further than it can carry its own load as a
   cantilever: t sqrt(strength / (3 SF p)), the rule that sizes a steel column's base plate (EN 1993-1-8, 6.2.5). p is the load the study puts
-  on the region, spread evenly. Every bare plate is reported with its grams, because the pad could have been drawn smaller.
+  on the region, spread evenly over its faces that look that way: a board's ledges are one region and share it. Every bare plate is reported with its grams, because the pad could have been drawn smaller.
 
 What is not failed, because good designers do it: a sharp inside corner (verify reports crease length), a flat bolt or sealing face, a flange
 that stands bare, a body wider than its pad, a rim thinner than the process's safe wall (`thinRim`, reported in mm2). On 16 designers' parts
@@ -192,7 +192,8 @@ def _plates(study, kept, face, part, seed=0):
         r = study.preserve[np.bincount(rid[k]).argmax()]
         if r.id == "skin":                               # a shell is the body, held all round: not a pad standing out past one
             continue
-        p = _pressure(study, r, nn, area)
+        # the region's load is on all its faces that look this way: a board's nine ledges share it, and none of them carries the whole of it
+        p = _pressure(study, r, nn, max(area, each * np.count_nonzero((rid == rid[k][0]) & (N @ nn > 0.98)) if study.preserve[rid[k][0]] is r else area))
         d, far = cKDTree(P[c]).query(P[b])[0], None
         if p > 0:
             far = t * float(np.sqrt(mat.strength / (3 * sf * p)))
