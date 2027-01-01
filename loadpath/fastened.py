@@ -42,6 +42,9 @@ What is asked, and where each limit comes from (SOURCES):
   none fails. Where no length is given, the longest stock length that does so
   is named and read.
 - *The head lands.* At least half of the ring under the head is there.
+  A countersunk head (`headShape`, or where a cone leaves a flat one under half its face) is its own cone let down into the part's:
+  half of it lies within 0.1 mm, or it fails; it must not reach into the next part first; standing proud by more than a face is out
+  warns. Its length runs from its flat end. A flat head on a cone bears on an edge, and fails.
 - *It can be driven* (`driver_room`): the head's own circle, from its seat
   straight out of the product, touches nothing that is there when it is
   driven. A bit is no wider than the head of its screw, so this is its room too.
@@ -56,8 +59,7 @@ Assumed: the parts stand where they are drawn, and the place of a hole is out by
 the same band as its size (a lid's free play lets it settle on a larger error
 that all its holes share). Not read: whether so many screws are enough for the
 load (jointcap.py), whether screws along one edge leave the other to lift, a
-slot or any hole under 200 degrees round, countersunk heads as such (the face is taken
-where half of the cone is left), a nut with no flats six round (square, press-in, tee), whether the
+slot or any hole under 200 degrees round, the underside of a raised or an undercut head, a nut with no flats six round (square, press-in, tee), whether the
 part is strong enough round its nut. Checked in tests/test_fastened.py on posts and
 holes of known sizes, and on five makers' screwed products
 (docs/FIT.md).
@@ -82,6 +84,13 @@ SOURCES = {
              "from": "metric: ISO 4032:1999 tables 1 and 2, https://cdn.standards.iteh.ai/samples/26382/0f8d850e82f741f5b13e5ed78b236426/ISO-4032-1999.pdf, "
                      "the same in BS EN ISO 4032 at https://ns1.engineersedge.com/hardware/bs_en_iso_4032_hexagon_nuts__14571.htm",
              "read": "2026-12-31"},
+    "heads": {"what": "head diameters, most: socket, button and pan heads; countersunk ones with the sharp edge they are measured to, 90 degrees",
+              "from": "ISO 4762:1997 https://cdn.standards.iteh.ai/samples/24643/ff479778e7af4f3eb742ad5ca38881f2/ISO-4762-1997.pdf; "
+                      "ISO 7380:1997 https://cdn.standards.iteh.ai/samples/14081/24316d2d94e14b74884f5612cc2207b5/ISO-7380-1997.pdf; "
+                      "ISO 7045:2011 https://cdn.standards.iteh.ai/samples/57372/fafe91d8504049fc8953281401736c79/ISO-7045-2011.pdf; "
+                      "ISO 7046-1:2011 https://cdn.standards.iteh.ai/samples/57373/eec1f81ca47845038a18aa4c66b91e22/ISO-7046-1-2011.pdf; "
+                      "ISO 10642:1997 https://cdn.standards.iteh.ai/samples/18737/b9949b6e0b564fe4b10fb4f8f7334fb9/ISO-10642-1997.pdf",
+              "read": "2026-12-31"},
     "holes": {"what": "how far a hole comes out from its drawn size, by process", "from": "loadpath.fits.HOLES"},
     "length": {"what": "a screw's length is js15 of its nominal", "from": "ISO 4759-1, ISO 286 (640 i)"},
     "layer": {"what": "the thickest layer of tape taken: a 1.1 mm foam tape (VHB 5952)", "from": "3M VHB data sheet"},
@@ -96,6 +105,15 @@ NUTS = {1.6: (3.20, 3.02, 3.41, 1.30, 1.05), 2.0: (4.00, 3.82, 4.32, 1.60, 1.35)
         3.5: (6.00, 5.82, 6.58, 2.80, 2.55), 4.0: (7.00, 6.78, 7.66, 3.20, 2.90), 5.0: (8.00, 7.78, 8.79, 4.70, 4.40), 6.0: (10.00, 9.78, 11.05, 5.20, 4.90),
         8.0: (13.00, 12.73, 14.38, 6.80, 6.44), 10.0: (16.00, 15.73, 17.77, 8.40, 8.04), 12.0: (18.00, 17.73, 20.03, 10.80, 10.37),
         14.0: (21.00, 20.67, 23.36, 12.80, 12.10), 16.0: (24.00, 23.67, 26.75, 14.80, 14.10), 20.0: (30.00, 29.16, 32.95, 18.00, 16.90)}
+# head diameter by `headShape` (SOURCES "heads"); a size the standard leaves out has to be given with `headDiameter`
+HEADS = {"socket": {1.6: 3.0, 2.0: 3.8, 2.5: 4.5, 3.0: 5.5, 4.0: 7.0, 5.0: 8.5, 6.0: 10.0, 8.0: 13.0, 10.0: 16.0, 12.0: 18.0, 14.0: 21.0, 16.0: 24.0, 20.0: 30.0},
+         "button": {3.0: 5.7, 4.0: 7.6, 5.0: 9.5, 6.0: 10.5, 8.0: 14.0, 10.0: 17.5, 12.0: 21.0, 16.0: 28.0},
+         "pan": {1.6: 3.2, 2.0: 4.0, 2.5: 5.0, 3.0: 5.6, 3.5: 7.0, 4.0: 8.0, 5.0: 9.5, 6.0: 12.0, 8.0: 16.0, 10.0: 20.0}}
+# (the sharp edge its cone is measured to, its own edge): ISO 7046 gives the edge's most, ISO 10642 its least
+SUNK = {"countersunk": {1.6: (3.6, 3.0), 2.0: (4.4, 3.8), 2.5: (5.5, 4.7), 3.0: (6.3, 5.5), 3.5: (8.2, 7.3), 4.0: (9.4, 8.4), 5.0: (10.4, 9.3),
+                        6.0: (12.6, 11.3), 8.0: (17.3, 15.8), 10.0: (20.0, 18.3)},
+        "countersunk socket": {3.0: (6.72, 5.34), 4.0: (8.96, 7.53), 5.0: (11.20, 9.43), 6.0: (13.44, 11.34), 8.0: (17.92, 15.24), 10.0: (22.40, 19.22),
+                               12.0: (26.88, 23.12), 14.0: (30.80, 26.52), 16.0: (33.60, 29.01), 20.0: (40.32, 36.05)}}
 LAYER = 1.1                      # mm: SOURCES "layer"
 BARE_BOARD = 2.4                 # mm: thicker than this a component's hole is in more than a board (interiorfits)
 DRILL = 0.1                      # +- mm of a bought part's hole, in size and place (JLCPCB: +0.13, -0.08)
@@ -393,6 +411,48 @@ def _is_nut(read, line, b, nut) -> bool:
                 and np.hypot(*(mid - line.c[:2])) < 0.15 * nut[1])
 
 
+def _mouth(line, b, r, mid):
+    """The countersink of `b` round a hole of radius `r`, from how deep its face lies at each radius: {"slope": mm down for each mm in, "edge": the
+    radius of its mouth, "face": the level there} or None. `mid`: a level within the hole."""
+    rho, lo, hi = line.cols(b)
+    k = (lo < mid) & (hi > mid) & (rho > r + 0.03)
+    at = np.arange(r + 0.05, line.R, 0.1)
+    top = np.array([np.median(lo[k & (rho >= q) & (rho < q + 0.1)]) if (k & (rho >= q) & (rho < q + 0.1)).any() else np.nan for q in at])
+    step = -np.diff(top) / 0.1
+    steep = (step > 0.5) & (step < 2.0)                     # a cone of 53 to 127 degrees: every countersink, and no face or bore
+    n = int(np.argmin(np.r_[steep, False]))
+    if n < 2:
+        return None
+    slope = -float(np.polyfit(at[:n], top[:n], 1)[0])
+    flat = top[n + 1:n + 4]
+    face = float(np.nanmedian(flat)) if np.isfinite(flat).any() else float(top[n])
+    return {"slope": slope, "edge": float(at[0] + 0.05 + (top[0] - face) / slope), "face": face}
+
+
+def _sunk(line, chain, mid, r, d, sharp, edge, half=45.0) -> dict:
+    """Where a countersunk head comes to rest in the first body of `chain`, and on what: {"top": the level of its flat end, "bears": the share of
+    its cone that lies on the part, "into": (mm, body) it stands into what comes after before it does, or None}. Lengths run from that end."""
+    steep = 1 / math.tan(math.radians(half))
+    first = chain[0][0]
+    rho, lo, hi = line.cols(first)
+    k = (lo < mid) & (hi > mid) & (rho > r) & (rho < 0.5 * edge)
+    if not k.any():
+        return {"top": None, "bears": 0.0, "into": None}
+    under = (0.5 * sharp - rho) * steep                     # how far its cone lies below its flat end at each radius
+    top = float((lo[k] - under[k]).min())
+    ring = (line.grid > r) & (line.grid < 0.5 * edge)
+    bears = float((lo[k] - under[k] - top <= 2 * DZ).sum()) / max(int(ring.sum()), 1)
+    worst = None
+    for b, _ in chain[1:]:
+        rho, lo, hi = line.cols(b)
+        under = (0.5 * sharp - rho) * steep
+        k = (hi > mid) & (rho < 0.5 * edge) & (rho > 0.5 * d)
+        deep = float((top + under[k] - lo[k]).max()) if k.any() else 0.0
+        if deep > (worst or (TOUCH,))[0]:
+            worst = deep, b
+    return {"top": top, "bears": bears, "into": worst}
+
+
 def _outline(read, line, b, level):
     """(points 0.1 mm apart on the outline of `b` there, from the line; the way each straight piece of it runs, degrees; its length)."""
     from trimesh.intersections import mesh_plane
@@ -466,13 +526,24 @@ def _trap(read, line, b, r, play, nut) -> dict | None:
     return first
 
 
-def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=None, into=None, loose=None):
+def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=None, into=None, loose=None, shape=None):
     """One screw of diameter `d` driven along `a`, its line through `at` (the thread's hole): `chain` is [(body, its steps)] in
     order along it, the last taking the thread. Returns the verdict, why, and what was measured."""
     from .fasteners import METRIC
     size = f"M{d:g}"
     given_head = head is not None
     hr = 0.5 * float(head if given_head else METRIC.get(size, (0, 1.9 * d))[1])
+    if shape is not None:
+        shape = str(shape).lower()
+        if shape not in HEADS and shape not in SUNK:
+            raise ValueError(f"headShape is one of {', '.join([*HEADS, *SUNK])}, got {shape!r}")
+        known = {**HEADS, **SUNK}[shape].get(round(d, 2))
+        if given_head:
+            known = (2 * hr, 2 * hr) if shape in SUNK else 2 * hr
+        elif known is None:
+            return {"size": size, "from": chain[0][0], "into": chain[-1][0], "through": [b for b, _ in chain[1:-1]],
+                    **_bad("unmeasured", "head?", f"no {shape} head of {size} in the standard read: give its `headDiameter`")}
+        hr = 0.5 * (known[0] if shape in SUNK else known)
     line = _Line(read, at, a, hr + 0.3)
     drawn = None                                            # a nut the file draws is read as one: what holds it is the part it lies in
     if len(chain) > 2 and _is_nut(read, line, chain[-1][0], _nut(d, loose)) and read.process(chain[-2][0]) is not None:
@@ -567,13 +638,45 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     # the face under the head
     s = min(passes, key=lambda q: q["r"])
     mid = 0.5 * (s["lo"] + s["hi"])
+    cone = _mouth(line, first, s["r"], mid)
+    flat = cone is None or hr ** 2 - cone["edge"] ** 2 >= 0.5 * (hr ** 2 - s["r"] ** 2)             # a broken edge leaves a flat head its face
+    if shape is None and not flat:
+        known = (2 * hr, 2 * hr) if given_head else SUNK["countersunk"].get(round(d, 2)) or SUNK["countersunk socket"].get(round(d, 2))
+        shape = "countersunk" if known else None
+    sunk = shape in SUNK
+    if sunk:
+        sharp, edge = known
+        hr = 0.5 * edge
+        line = info["_line"] = _Line(read, at, a, 0.5 * sharp + 0.3)
+        cone = _mouth(line, first, s["r"], mid) or cone
     if hr <= s["r"] + 0.5 * bias + 0.05:
         return no("fail", "head", f"its {2 * hr:g} mm head goes through the {2 * s['r']:.2f} mm hole in {first}")
 
     def under(radius):
         return line.run(first, s["r"] + s["off"] + 0.05, radius, mid, 0.5)
-    land = under(hr)
-    if not given_head and land:
+    if sunk:
+        if cone is None:
+            return no("fail", "head", f"its countersunk head has no countersink in {first}: it bears on the edge of the hole alone")
+        rest = _sunk(line, chain, mid, s["r"] + s["off"], d, sharp, edge)
+        cone_deg = 2 * math.degrees(math.atan(1 / cone["slope"]))
+        info["countersink"] = {"across": round(2 * cone["edge"], 2), "angle": round(cone_deg), "bears": round(rest["bears"], 2)}
+        if rest["bears"] < 0.5:
+            say = (f"{100 * rest['bears']:.0f}% of its countersunk head, {edge:g} mm across at 90 degrees, lies on the countersink in {first}: "
+                   f"{2 * cone['edge']:.2f} mm across at {cone_deg:.0f}")
+            if cone["edge"] < hr - TOUCH or not 80 < cone_deg < 102:             # the other standards' countersinks, 82 and 100, leave a ring of it on
+                return no("fail", "head", say)
+            mark("warn", "head", say)
+        if rest["into"]:
+            return no("fail", "head", f"its head goes through {first} and stands {rest['into'][0]:.2f} mm into {rest['into'][1]} before it bears: {first} stays loose")
+        proud = cone["face"] - rest["top"]
+        if proud > read.band(first, a)[2]:
+            mark("warn", "proud", f"its head stands {proud:.2f} mm proud of {first}")
+        land = (rest["top"], mid)
+    elif shape and not flat:
+        return no("fail", "head", f"a {shape} head, {2 * hr:g} mm across, bears on the edge alone of the countersink in {first}, {2 * cone['edge']:.2f} mm across")
+    else:
+        land = under(hr)
+    if not given_head and not shape and land:
         # a pocket drawn for a smaller head: the widest it takes, down to 1.6 d
         rho, clo, chi = line.cols(first)
         k = (chi > land[0] - 0.6 * d) & (clo < land[0] - 0.1) & (rho > s["r"])
@@ -664,7 +767,7 @@ def _found(read, x, said=None) -> list:
     """Every line of holes `x` could be screwed along, with each screw tried there: of the size `said`, if it is."""
     said = said or {}
     sizes = [_size(said)] if _size(said) else PITCH
-    more = {"head": said.get("headDiameter"), "loose": said.get("nut"), **{k: said.get(k) for k in ("length", "insert", "into")}}
+    more = {"head": said.get("headDiameter"), "loose": said.get("nut"), "shape": said.get("headShape"), **{k: said.get(k) for k in ("length", "insert", "into")}}
     out = []
     for i, a0 in enumerate(read.axes(x)):
         if i > 2 and any(t["verdict"] in ("pass", "warn") for c in out for t in c["tries"]):
@@ -756,7 +859,8 @@ def _given(read, x, s) -> dict:
         if len(ch) < 2 or x not in [b for b, _ in ch]:
             continue
         at, ch = _aligned(ch, a)
-        t = _drive(read, a, at, d, ch, head=head, length=s.get("length"), seat=z, insert=s.get("insert"), into=s.get("into"), loose=s.get("nut"))
+        t = _drive(read, a, at, d, ch, head=head, length=s.get("length"), seat=z, insert=s.get("insert"), into=s.get("into"), loose=s.get("nut"),
+                   shape=s.get("headShape"))
         tries.append({**t, "_at": at, "_a": a, "_d": d})
     # the last body in the line that the thread bites is the one it is for
     if tries:

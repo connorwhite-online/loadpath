@@ -198,3 +198,41 @@ def test_a_nut_is_not_decided_where_nothing_round_it_shows_what_holds_it():
     assert "stop for it" in read(nutted(kind="shut", nut=True, process="fdm"))["why"]                     # layers can be stopped, powder cannot
     q = read(nutted(wide=6.5, nut={"flats": [6.1, 6.3], "height": [2.3, 2.5]}))                              # a maker's own nut
     assert q["verdict"] in ("pass", "warn") and q["screws"][0]["engaged"] == pytest.approx(2.3, abs=0.06), q
+
+
+def sunk(across=6.4, thick=3.0, angle=90, **said):
+    """The lid, `thick` mm, held by an M3 through a 3.4 mm hole with a countersink `across` mm wide (0 for none)."""
+    t = math.tan(math.radians(angle / 2))
+    top = box((40, 30, thick), (0, 0, 20)) - rod(3.4, thick + 2, (10, 15, 19))
+    if across:
+        h = min((across - 3.4) / 2 / t, thick)
+        top -= rod(across - 2 * h * t, h, (10, 15, 20 + thick - h), across)
+    p = lid(pilot=2.5, screws=[{"size": "M3", "head": [10, 15, 20 + thick], "toward": "-z", "length": 10, **said}])
+    p["parts"][1]["shape"] = mesh(top)
+    return p
+
+
+@pytest.mark.parametrize("kw", [{}, {"headShape": "countersunk"}, {"headShape": "countersunk socket", "across": 6.8}])
+def test_a_countersunk_head_lies_in_its_countersink_flush(kw):
+    r = _Reading(sunk(**kw), None)
+    s, = fastenings(r)["lid"]["screws"]
+    assert s["verdict"] == "warn" and s["code"] == "line" and s["countersink"]["angle"] == pytest.approx(90, abs=2), s              # only the lid's play warns
+    assert s["seat"][2] == pytest.approx(23, abs=0.1) and s["engaged"] == pytest.approx(7, abs=0.1)        # ISO measures its length from its flat end
+    assert driver_room(r, "lid", {"coin": 0, "lid": 1})["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("fault, say", [
+    ({"across": 0, "headShape": "countersunk"}, "no countersink"), ({"across": 4.1, "headShape": "countersunk"}, "4.09 mm across at 90"),
+    ({"angle": 118, "headShape": "countersunk"}, "at 118"), ({"angle": 60, "headShape": "countersunk"}, "at 60"),
+    ({"thick": 1.2, "headShape": "countersunk"}, "into base before it bears"), ({"headShape": "pan"}, "edge alone"), ({"headShape": "socket"}, "edge alone")])
+def test_a_head_that_does_not_lie_in_its_countersink_fails(fault, say):
+    q = read(sunk(**fault))
+    assert q["verdict"] == "fail" and say in q["why"], q
+
+
+def test_a_broken_edge_is_no_countersink_and_a_shallow_one_leaves_the_head_proud():
+    assert "countersink" not in read(sunk(across=4.0, headShape="socket"))["screws"][0]
+    assert "countersink" not in read(sunk(across=4.0))["screws"][0]
+    q = read(sunk(across=5.2, headShape="countersunk"))                                                   # the cone goes on to 6.3 mm
+    assert q["verdict"] == "warn" and "0.5" in q["why"].split("proud")[0][-10:], q
+    assert read(sunk(headShape="button", size="M2"))["verdict"] == "unmeasured"                              # no such head in ISO 7380
