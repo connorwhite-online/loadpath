@@ -11788,6 +11788,24 @@ of 661,918 windows that passed the net-turn test, saving 35,909,951 of
 52,819,466 residual evaluations. A separate instrumented replay evaluated
 even the skipped stations and found none outside their bounds.
 
+#### Sharing the maximum across directions
+
+Each face reports one bump per grid. Start the V search with the best
+U score, just as each row starts with the best from earlier rows. Only
+a strict improvement moves the marker. Keep scores below one degree
+because a small bump can trigger a finer grid. Start each new grid at
+zero so a coarse result cannot mask a different peak on refinement.
+
+Against `2cf9ac60`, the 66 pairs of directional grids from the joined
+Carrera polish run kept every winning score, direction and station.
+The same 661,918 windows passed the net-turn test. Residual evaluations
+fell from 16,909,515 to 13,603,043 and offset sums from 10,840 to 2,902.
+Replaying just the bump checks on one logical CPU took 18.9% less CPU
+time by median paired change over 60 alternating warm pairs. The saving
+depends on finding a competitive bump in U. The full five-window batch
+with one decode showed no clear change over 40 pairs (95% bootstrap
+interval from 7.6% faster to 11.0% slower).
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

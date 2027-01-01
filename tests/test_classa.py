@@ -7310,6 +7310,14 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     rows = np.array([section(h, 0.), section(9*h/8, 3*h/4), -section(h, 0.)])
     assert C._worst_bump(rows, np.ones_like(rows), np.diff(s), np.zeros(3, bool), eps) == (h, 0, 4)
 
+    # Both directions can have a bump below the grade limit. Keep the
+    # first marker on a tie, but even a one-ulp improvement must win.
+    rows = np.array([section(0., 0.), -section(small, 0.)])
+    grid = rows, np.ones_like(rows), np.diff(s), np.zeros(2, bool), eps
+    assert C._worst_bump(*grid, h) == (h, 0, 0)
+    assert C._worst_bump(*grid, small) == (small, 0, 0)
+    assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
+
 
 @pytest.mark.parametrize("samples, score", [
     ([1, 1, -2, 2, 3, -2, -3, 2, -2, -2], 247/1296),

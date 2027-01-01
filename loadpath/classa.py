@@ -149,6 +149,8 @@ Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 The ordered bump search is checked against the full calculation on
 uneven sections, trimmed and closed rows and the Carrera fitting trials.
+Sharing the best score across directions is checked against separate
+searches on the Carrera grids and on ties below the grade limit.
 The Bernstein bound for nested windows is checked against individual
 window scores, including near ties and a change of the winning centre.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6408,7 +6410,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             # Rebuilding this grid for each row would cost cubic work.
             seg = SP * h
             if not checks_only and form is None and reference is None:
-                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps)
+                # Both directions compete for one marker on this face and grid.
+                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
             # A complete open row is one uninterrupted stretch. Use the
@@ -6886,11 +6889,12 @@ def _bump(k, s, eps, lap=0, best=0.0):
 
 
 @njit(cache=True)
-def _worst_bump(K, speed, steps, closed, eps):
+def _worst_bump(K, speed, steps, closed, eps, best=0.0):
     """`_bump` over the rows of a comb grid: (rad, row, station). A trimmed
     row is read stretch by stretch, a closed one with its first half again
-    after its end, so that a bump at the seam is whole."""
-    best, row, at = 0.0, 0, 0
+    after its end, so that a bump at the seam is whole. Return (best, 0, 0)
+    unless a row strictly beats the previous direction's score."""
+    row = at = 0
     n = K.shape[1]
     for r in range(len(K)):
         whole = closed[r] and not np.isnan(K[r]).any()
