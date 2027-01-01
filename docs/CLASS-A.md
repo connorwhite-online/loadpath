@@ -57,6 +57,12 @@ made of, how far it is from its own plane and the largest step between pieces wi
 over 0.01 mm fails the grade as metric `flat`. A crown, a drawn recess, a shallow taper of a few large faces and the round at a rim do not.
 `python -m loadpath.flatfaces part.stl` reads a mesh the same way.
 
+## Raw facets
+
+Where smoothing stops short of a keep-out or the design space's edge, a stub's end or a torn rim is left as bare triangles. Every run
+reads for them (`unevenness.facets`, `facets` in the `surface` block): four or more bare triangles that touch at sharp angles and are
+together over 0.1 mm2, and are not the facets of a shape somebody drew. None on 25 designers' files.
+
 ## What is measured
 
 At a point of an edge: T the edge tangent, n the normal, d = n x T (across

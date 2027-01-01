@@ -2819,14 +2819,12 @@ def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
     skin = raw.get("skin") if isinstance(raw.get("skin"), dict) else {}
     # the brief's openings, after any its own `skin` block had and before the reliefs cut round them (see `enclosure`)
     first = len((brief.get("skin") or {}).get("openings") or []) if isinstance(brief.get("skin"), dict) else 0
-    drawn, tools, ext = brief.get("openings") or [], [], None
+    drawn, tools, ds = brief.get("openings") or [], [], raw["designSpace"]
     some = (skin.get("openings") or [])[first:first + len(drawn)]
-    if some:
-        ds = raw["designSpace"]
-        ext = _fine_mesh_shape(ds[0] if isinstance(ds, list) else ds, base)
-        for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base))):
-            tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
-        ext = getattr(ext, "mesh", None) or _tool(ext)
+    ext = _fine_mesh_shape(ds[0] if isinstance(ds, list) else ds, base)
+    for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base) if some else ())):
+        tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
+    ext = getattr(ext, "mesh", None) or _tool(ext)
     return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir)
 
 

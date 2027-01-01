@@ -8,6 +8,7 @@ limit of its own:
 - openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
 - ragged: the generated surface away from anything drawn, where it folds or pinches (`unevenness`, read by reconstruct as it
   makes the part; a mesh from elsewhere has its own edges, and nothing says which are meant);
+- facets: bare triangles meeting at sharp angles, anywhere on the part (`unevenness.facets`), on the mesh;
 - flats: an area that reads as flat and is several planes (`flatfaces`), on the mesh;
 - step: the grade of a STEP with curved faces and its ripples (what `loadpath surface-check` prints), where the run wrote one.
   A STEP of facets has nothing to grade: its joints and flats are the mesh's.
@@ -19,8 +20,7 @@ found nothing, and None when one could not be read (embreex missing, most often)
 
 `notRead` says what the block did not look at, and there the close-ups have to be opened. `ragged` needs a part `reconstruct` has
 just made (on an STL read back, by `verify` or from an enclosure's half, nothing tells grown surface from drawn), and leaves out what
-runs near a keep-out or the edge of the design space. On 2026-12-31 a motor mount had two raw stubs there, on its side posts, with facets
-turning up to 115 degrees from one to the next, and no reading named them.
+runs near a keep-out or the edge of the design space: there `facets` names what is raw, and nothing names a lump that is smooth.
 
 A finding does not change whether a part `passes`, which stays its strength and its drawn geometry: on 2026-12-31 23 of 29 parts
 had one. What changes is that such a part is not called finished: `finished` in report.json's `deliver` and in checks.json is
@@ -30,8 +30,8 @@ from __future__ import annotations
 
 import time
 
-NOT_READ = ("facets, lumps and creases of the grown body away from a kept region or an opening",            # `ragged` had nothing to read
-            "facets, lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge")  # it had
+NOT_READ = ("lumps and creases of the grown body away from a kept region or an opening",            # `ragged` had nothing to read
+            "lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge")  # it had
 SHOWN = 6                # faults told one by one among the warnings; the block has them all
 
 
@@ -102,11 +102,17 @@ def _ragged(mesh):
              "why": f"it turns {s['degrees']:.0f} degrees off the surface round it"} for s in got["spots"]], True
 
 
+def _facets(mesh, drawn):
+    from .unevenness import facets
+
+    got = facets(mesh, drawn)
+    return [{"check": "facets", "what": "raw facets", "where": "the body", "at": _point(s["at"]),
+             "why": f"{s['facets']} bare triangles, {s['area']:g} mm2, meeting at up to {s['degrees']} degrees"} for s in got], True
+
+
 def _flats(mesh):
     from .flatfaces import flat_faces
 
-    mesh = mesh.copy()
-    mesh.merge_vertices()
     got = flat_faces(mesh)
     return [_flat({**r, "point": r["stepAt"]}, got["limit"], "flats") for r in got["flats"] if not r["ok"]], bool(got["flats"])
 
@@ -138,11 +144,17 @@ def _step(path):
     return out, True
 
 
-def read(study, mesh, step=None, part=None) -> dict:
+def read(study, mesh, step=None, part=None, drawn=None) -> dict:
     """The surface block of one part: `mesh` against its `study`, and `step`, the path of its STEP file, if one was written. `part`: a name
-    put on each finding, for a product of several."""
+    put on each finding, for a product of several. `drawn`: the shapes a person drew, whose own facets are meant; all of the study's unless
+    given (a product's study holds our own mounts, lips and swept rooms too, and those have to come out clean)."""
     t0 = time.perf_counter()
-    todo, rows = [("joints", lambda: _joints(study, mesh)), ("flats", lambda: _flats(mesh)), ("ragged", lambda: _ragged(mesh))], []
+    if drawn is None:
+        drawn = [*(r.shape for r in (*study.preserve, *study.keep_out)), *study.design_space]
+    whole = mesh.copy()
+    whole.merge_vertices()
+    todo, rows = [("joints", lambda: _joints(study, mesh)), ("facets", lambda: _facets(whole, drawn)), ("flats", lambda: _flats(whole)),
+                  ("ragged", lambda: _ragged(mesh))], []
     if step is not None:
         todo.append(("step", lambda: _step(step)))
     for name, what in todo:
@@ -200,11 +212,14 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=
     `report` (enclosure.json, whose meshes are relative to `base_dir`), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}."""
     import trimesh
 
+    from .shapes import MeshShape
+
     t0 = time.perf_counter()
     one = len(halves) == 1
     gone = [k for k, h in halves.items() if h is None]
     halves = {k: h for k, h in halves.items() if h is not None}
-    parts = {k: read(st, m, part=None if one else k) for k, (st, m) in halves.items()}
+    outside = [MeshShape(exterior)] if exterior is not None else []
+    parts = {k: read(st, m, part=None if one else k, drawn=outside) for k, (st, m) in halves.items()}
     rows = [(c if one else f"{c} ({k})", [f for f in b["findings"] if f["check"] == c], said.partition("not read: ")[2] or None,
              said != "nothing to read") for k, b in parts.items() for c, said in b["checks"].items()]
     rows += [(f"joints ({k})", None, "it was not delivered", True) for k in gone]
