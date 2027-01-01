@@ -175,11 +175,11 @@ def _smin(a, b, k):
 # radius r on a member of diameter d holds Kt near 1.2 at r/d = 0.3 and
 # gains little past it (Peterson's charts, stepped bar in bending)
 _FILLET_RATIO = 0.3
-# how far the envelope is faired after its shape steps, times `smooth`, and
-# then how much wider than that the interfaces' root fillets are: each is
-# tried while the last one scored better
+# how far the envelope is faired after its shape steps, times `smooth`: each
+# width is tried while the last one scored better. Within HOLD x `smooth` of
+# an interface it stays at the first
 FAIRINGS = (0.25, 0.5, 1.0, 1.5)
-ROOTS = (1.0, 1.5, 2.0, 3.0)
+HOLD = 2.0
 # the G2 union's tightest radius at a right angle is 0.2526 k (reconstruct,
 # G2_SCALE): a root fillet nowhere tighter than r takes k = r / 0.2526, and
 # runs out 1.16 r along each surface where a circular one runs r
@@ -489,33 +489,29 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
         # by lying smooth, so fairing by more than the least that takes the
         # grid's waves out went on making the drone canopy's skin stiffer and
         # its surface smaller, up to four times that width.
-        # Fairing that far also takes away the flare the steps gave the skin
-        # round each mount, and the canopy's posts read as stubs stuck on: so
-        # their root fillets are then widened by the same score.
-        def judged(G, width, root):
-            p = {**parts, "fillets": [(g, r * root) for g, r in parts["fillets"] or ()]}
-            G = _blend(G, p, min(parts["k"], 1.0))
-            ev = evaluate(G)
-            tried.append({"width": width, "root": _FILLET_RATIO * root,
-                          **{k: ev[k] for k in ("J", "compliance", "skinVolume")}})
-            return G, tried[-1]
+        # Round the mounts the least fairing stays: the seed and the steps
+        # flare the skin into each one, and a wide fairing took the flare
+        # away and left the canopy's posts as stubs stuck on.
+        sm = float(opts["smooth"])
 
+        def fair(w):
+            return ndimage.gaussian_filter(F, sigma=max(w * sm, pe) / pe, mode="nearest")
+
+        least, hold = fair(FAIRINGS[0]), 0.0
+        if parts["fillets"]:
+            near = np.min([g for g, _ in parts["fillets"]], axis=0) < HOLD * sm
+            hold = ndimage.gaussian_filter(near.astype(np.float32), sigma=sm / pe, mode="nearest")
         tried, best = [], None
         for w in FAIRINGS:
-            w *= float(opts["smooth"])
-            G = ndimage.gaussian_filter(F, sigma=max(w, pe) / pe, mode="nearest")
-            new = judged(G, w, 1.0)
-            if best is not None and new[1]["J"] >= best[1]["J"] * (1 - 2e-3):
+            G = least if w == FAIRINGS[0] else hold * least + (1.0 - hold) * fair(w)
+            G = _blend(G, parts, min(parts["k"], 1.0))
+            ev = evaluate(G)
+            tried.append({"width": w * sm, **{k: ev[k] for k in ("J", "compliance", "skinVolume")}})
+            if best is not None and ev["J"] >= best[1]["J"] * (1 - 2e-3):
                 break
-            best, faired = new, G
-        for root in ROOTS[1:] if parts["fillets"] else ():
-            new = judged(faired, best[1]["width"], root)
-            if new[1]["J"] >= best[1]["J"] * (1 - 2e-3):
-                break
-            best = new
+            best = (G, tried[-1])
         return best[0], {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist, "fairing": tried,
-                         "fairedBy": best[1]["width"], "rootFillet": best[1]["root"],
-                         "seedCompliance": read.seed, "targetCompliance": read.target}
+                         "fairedBy": best[1]["width"], "seedCompliance": read.seed, "targetCompliance": read.target}
 
     return run
 

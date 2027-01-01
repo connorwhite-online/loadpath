@@ -56,10 +56,10 @@ with [render.py](../examples/shroud/render.py).*
    After the shape steps the surface is faired and the fillets put back.
    How far is the skin's own call, by the score the steps go by: a quarter
    of `smooth` at least, then half, once and one and a half times it, each
-   tried while the last one scored better. Then the root fillets are widened
-   the same way (1.5, 2, 3 times), because wide fairing takes away the flare
-   round each mount. `refine.fairing` lists what was tried, `fairedBy` (mm)
-   and `rootFillet` (of the interface's size) what was kept. A `bore: false` keep-out that is not concealed, such as a
+   tried while the last one scored better. Within twice `smooth` of an
+   interface it stays at the least, because the skin flares into each mount
+   there. `refine.fairing` lists what was tried, `fairedBy` (mm) what was
+   kept. A `bore: false` keep-out that is not concealed, such as a
    neighbour's swept volume, is blended out. The result is clipped to
    the design space with a rounded edge.
 3. **Shape steps** (`rounds`, 10). The skin alone is analysed, and every
