@@ -251,8 +251,9 @@ def band_pod(out):
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
              "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
-        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=16),
-                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=20)],
+        # long enough to solder the board with it 12 mm out of the window
+        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=26),
+                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=28)],
         "assembly": ["cell", "motor", "board", "back"],
         "rest": "-z",
         "feel": {

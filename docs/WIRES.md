@@ -213,6 +213,40 @@ of it under `wires`, the study keeps `wire-battery-lead` and
 brief of its own, to try another cable or connector direction with
 `loadpath wires` in seconds without placing the parts again.
 
+## Every connection said
+
+A product passes the `wiring` measure ([INTERIOR.md](INTERIOR.md)) only when everything in it that takes current is joined to the
+rest ([wiringneeds.py](../loadpath/wiringneeds.py)). A cell, a motor, a speaker, a display, a second board or a switch with nothing to join it is a
+row that is `unmeasured` and says what to say. Three answers, the shortest that is true:
+
+| it is joined by | say |
+|---|---|
+| a lead | a wire in `wires`, as above, with how each end is made: `joint` (`plug`, `solder`, `crimp`, `spring`, `hinge`) on the port, and `plug` (`"jst-ph-2"`, `"ffc-18x0.5"`) where it is one |
+| its own contacts | `"joint": "solder"`, `"plug"` (a header, board to board) or `"spring"` (a cell's holder) on the component; `{"by": "solder", "to": "board", "lead": 12}` where a tail of its own, mm, bridges the way |
+| nothing: a printed button, a cover | `"joint": "none"`, or its `kind` |
+
+What is `installedOn` a board and is a chip, a socket, a light or a button is soldered there and needs no word; a cell, a motor, a speaker, a
+display or a second board only travels with it and does. `joint` is looked for in the shapes: 2.5 mm between the two for solder, 5 for a
+spring, 11 for a header, or the `lead` given. Shorter than the way is a fail.
+
+Of each lead, both ends, their joints and plugs, the thickness, the length and the least bend are asked for. A lead says where its figures
+are from in `sources`, by field; one that starts with "assumed" is reported as that. With no `length`, `loadpath enclosure` cuts it to the
+layout and hands on the length it was laid at. More wires than the plug has ways, a gauge its contacts do not take, or a plug of
+another family than its socket fails.
+
+Held to a list written by hand from the makers' documents before the check was written (twelve products, 19 connections): 16 named, 1
+missed (a speaker called "driver" reads as a driver board until its `kind` is said), none invented, and 6 parts it asks about. Put to the makers' own interiors on 2026-12-31:
+
+| product | its wiring | reads |
+|---|---|---|
+| Omi pendant | two 0.4 mm cell leads, a flex to the charging contact, the motor soldered | pass, 10 of 10 |
+| indoor multi-sensor | six wires from the air sensor to J1 (JST GH), the speaker soldered | pass, 5 of 5; 22 mm of way for a 40 mm cable |
+| TinyWatch S3 | two cell wires soldered, the display's flat cable | undecided: the flat, 0.12 mm thick, turns round the board's edge in a gap of a few tenths, finer than the grid |
+| Ubo | no cable: two boards on headers | pass |
+| Near-DAP, Pi 3 case | one board | pass |
+
+Not read: which signal goes where, a product that nothing powers, and a part that is on nobody's list.
+
 ## A stack of boards
 
 A flight controller over a speed controller, a carrier and its modules:

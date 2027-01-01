@@ -59,7 +59,8 @@ that is itself printed can give its `process` and `material`. A `snap` is still 
 
 Three more fields sharpen the reading. `wires`, `[{"from": "cell", "to":
 "board", "diameter": 2}]`, says what has to be wired (an enclosure's own
-`wires` are read, each end at its port and the way it leaves there; an end may say so itself with `{"component", "at", "direction"}`); `minBendRadius` and `length`, mm, sharpen it. A connector says what plugs into it with `mates`,
+`wires` are read, each end at its port and the way it leaves there; an end may say so itself with `{"component", "at", "direction"}`); `minBendRadius` and `length`, mm, sharpen it. Every part that takes current has to be joined to
+the rest by a lead or, said in one word on the part, by its own contacts (`joint`): what both have to say is in [WIRES.md](WIRES.md#every-connection-said). A connector says what plugs into it with `mates`,
 `{"toward": "-x", "size": [6, 8, 5], "travel": 4, "cable": 2}`: `toward` is the way the plug goes on, `size` its extents
 along x, y and z where it stands out of the socket, `travel` how far it slides before it is off (left out: all of `size`), `cable` its width in mm or
 a cable of [WIRES.md](WIRES.md), `leaves` the way the cable goes if not straight back, `at` the middle of the socket's mouth if that is not
@@ -105,7 +106,7 @@ under the same `format`.
 | `slots` | powder-bed parts: air between two ribs of one part, narrower than the thinner of them and deeper than it is wide, with nothing in it; listed and not judged for other processes | none |
 | `teeth` | sharp edges that turn to and fro five times or more in a row by over 0.25 mm: steps of a grid | none |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
-| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)) | nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
