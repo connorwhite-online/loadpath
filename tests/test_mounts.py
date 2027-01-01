@@ -901,3 +901,44 @@ def test_a_motor_gets_no_low_stop_where_the_seam_takes_the_tall_one(monkeypatch)
         asked.clear()
         assert mounts._rib(None, None, mounts.Part("x", None, kind=kind), None, None, 1.0)[0] == got
         assert asked == ([False] if got is None else [False, True])
+
+
+def _slid(drop=150.0, plug=0.0):
+    """A board dropped into an open FDM box 10 mm over its floor and slid 11 mm into a port, with another part close
+    behind it. plug: what a plug pushes it back with, going in."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-26, -24, -14], [26, 24, 30]))
+    cavity = MeshShape(_box([-24.4, -22.4, -12.4], [24.4, 22.4, 40]))
+    up = np.array([0.0, 0.0, 1.0])
+    back = np.array([0.0, 1.0, 0.0])
+    board = mounts.Part("board", _box([-16, -21, -2], [16, 3, -0.4]), mass=0.011, legs=[(back, 11.0), (up, None)], kind="board")
+    board.loads = [{"name": "plug", "force": plug * back, "at": [0.0, -21.0, 1.3]}] if plug else []
+    cell = mounts.Part("cell", _box([-20, 15, -12], [20, 21, 20]), mass=0.03, legs=[(up, None)], order=1)
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(ext.sdf(p), -cavity.sdf(p)), home={"board", "cell"})
+    g = {f: drop for f in ("-x", "+x", "-y", "+y", "-z")}
+    return board, mounts.hold(ext, [board, cell], [shell], 1.6, "petg", "fdm", up, 1.2, 1.5, g)
+
+
+def test_a_board_slid_into_its_port_cannot_slide_back():
+    """A speaker's amp went in at the top, slid 11.4 mm into its port, and nothing stopped it going back: there was no room
+    for a finger laid out behind it (#196). One stands beside each trailing corner and springs in behind it."""
+    import trimesh
+    board, r = _slid()
+    row = r["parts"]["board"]
+    assert not row["open"] and not row["unbalanced"], r["warnings"]
+    got = [f for f in r["features"] if f["kind"] == "latch"]
+    assert len(got) == 2 and all(c["pass"] for f in got for c in f["checks"])
+    from loadpath.shapes import trimesh_from_manifold
+    for f in got:
+        m = trimesh_from_manifold(f["solid"])
+        # behind the corner as the board sits, by its catch; out of the way once bent aside by what it was sized to bend
+        assert f["solid"].decompose().__len__() == 1
+        sx = np.sign(f["p"][0])
+        over = (16 - sx * m.vertices[:, 0]).max()
+        assert over == pytest.approx(f["catch"], abs=1e-6) and m.vertices[:, 1].min() > 3.0
+        assert f["y"] >= over + f["side_gap"]["drawn"] - 1e-6
+        # by hand: a cantilever 11 mm tall, half the drop each, across its own width
+        N = 0.5 * 0.011 * 9.81 * 150
+        sigma = 6 * N * f["arm"] / (f["t"] * f["width"] ** 2)
+        push = next(c for c in f["checks"] if c["id"] == "push")
+        assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
