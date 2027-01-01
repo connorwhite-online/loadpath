@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -40,6 +41,8 @@ def _ada(file, id_, name, number, path, **kw):
     return {"file": file, "id": id_, "name": name, "maker": "Adafruit", "numbers": [number], "source": ADA.format(path),
             "kinds": _ADA_KINDS, **kw}
 
+
+_UNO = {"CX90B": "usb-c", "TETactile": "button", "pj-102ah": "barrel", "SM04B": "jst-sh"}
 
 BOARDS = [
     _ada("4600_QTPy.step", "qt-py-samd21", "QT Py SAMD21", "4600", "4600 QT Py"),
@@ -67,6 +70,18 @@ BOARDS = [
      "leave": ["Header _Fem"], "says": {"holes": "the maker's model draws the board with no holes at all"}},
     {"file": "x_ABX00142/PCB(ABX00142).step", "id": "nano-r4", "name": "Nano R4", "maker": "Arduino", "numbers": ["ABX00142"],
      "source": ARD.format("nano-r4/downloads/ABX00142-step.zip"), "kinds": {"CX90B": "usb-c", "PTS820": "button", "SM04B": "jst-sh"}},
+    {"file": "ABX00071-cad-files.step", "id": "nano-33-ble-rev2", "name": "Nano 33 BLE Rev2", "maker": "Arduino", "numbers": ["ABX00071"], "headed": ["ABX00072"],
+     "source": ARD.format("nano-33-ble-rev2/downloads/ABX00071-cad-files.zip: NANO33BLE.step"), "kinds": {"ZX62": "usb-micro-b", "PTS820": "button"}},
+    {"file": "ABX00112-cad-files.step", "id": "nano-matter", "name": "Nano Matter", "maker": "Arduino", "numbers": ["ABX00112"], "headed": ["ABX00137"],
+     "source": ARD.format("nano-matter/downloads/ABX00112-cad-files.zip: ABX00112.step"), "kinds": {"CX90B": "usb-c", "PTS820": "button"}},
+    {"file": "ABX00080-cad-files.step", "id": "uno-r4-minima", "name": "UNO R4 Minima", "maker": "Arduino", "numbers": ["ABX00080"],
+     "source": ARD.format("uno-r4-minima/downloads/ABX00080-cad-files.zip: PCB(ABX00080).step"), "kinds": _UNO, "sockets": "Header",
+     "drill": "ABX00080-cad-files--PCB-RoundHoles.TXT", "moved": {"pj-102ah": [0.0, 0.2, 1.2]},
+     "assumed": {"thickness": "1.69 mm as modelled; the datasheet's own drawing prints 1 mm, and the UNO R4 WiFi's model has 1.61",
+                 "barrel height": "its maker's model sinks the jack 1.2 mm into the board; stood as in the same maker's UNO R4 WiFi model (ABX00087-step.zip), the same jack"}},
+    {"file": "ABX00087-step.step", "id": "uno-r4-wifi", "name": "UNO R4 WiFi", "maker": "Arduino", "numbers": ["ABX00087"],
+     "source": ARD.format("uno-r4-wifi/downloads/ABX00087-step.zip"), "kinds": _UNO, "sockets": "Header",
+     "drill": "ABX00087-cad-files--PCB-RoundHoles.TXT", "assumed": {"thickness": "1.61 mm as modelled; the datasheet's own drawing prints 1 mm"}},
 ]
 
 SEEED = "https://github.com/Seeed-Studio/OPL_Kicad_Library (CC-BY-SA 4.0), commit b0035c51, {}"
@@ -75,6 +90,40 @@ KICAD = [
      "source": SEEED.format("Seeed Studio XIAO ESP32S3/ESP32S3.kicad_pcb"), "usb": "USB0", "buttons": ["K1", "K2"]},
     {"file": "xiao-nrf52840.kicad_pcb", "id": "xiao-nrf52840", "name": "XIAO nRF52840", "maker": "Seeed Studio", "numbers": [],
      "source": SEEED.format("Seeed Studio XIAO nRF52840 v1.3/Seeed Studio XIAO nRF52840 v1.3.kicad_pcb"), "usb": "USB1", "buttons": ["K1"]},
+]
+
+
+SPK = "https://github.com/sparkfun/{} (CC BY-SA 4.0), commit {}, {}"
+_SPARK = {"J5": ("qt-py-rp2040", "usb-c", (0.0, -1.0), (0.0, -7.7)), "S1": ("feather-rp2040", "button", 0, (0.0, 0.0)), "S2": ("feather-rp2040", "button", 0, (0.0, 0.0)),
+          "J2": ("qt-py-rp2040", "jst-sh", (0.0, -1.0), (0.0, -4.6))}
+_SAME = "a board file has no shapes: the USB-C and the Qwiic socket and the buttons are the same parts (USB-C 16 pin top mount, SM04B-SRSS-TB, 4.6 x 2.8 mm switch) as measured on Adafruit's models of the {}, put where this board's file puts them"
+EAGLE = [
+    {"file": "SparkFun_ProMicro-RP2040.brd", "id": "pro-micro-rp2040", "name": "Pro Micro RP2040", "maker": "SparkFun", "numbers": ["DEV-17717", "17717"], "thickness": 0.8,
+     "source": SPK.format("SparkFun_Pro_Micro-RP2040", "6d461a6c", "Hardware/SparkFun_ProMicro-RP2040.brd; thickness: Hardware/Production/ordering_instructions.txt"),
+     "ports": _SPARK, "assumed": {"connector shapes": _SAME.format("QT Py RP2040 and Feather RP2040")}},
+    {"file": "SparkFun_ProMicro_RP2350.brd", "id": "pro-micro-rp2350", "name": "Pro Micro RP2350", "maker": "SparkFun", "numbers": ["DEV-24870", "24870"], "thickness": 0.8,
+     "source": SPK.format("SparkFun_Pro_Micro_RP2350", "8d3bbac8", "Hardware/SparkFun_ProMicro_RP2350.brd; thickness: Production/ordering_instructions.txt"),
+     "ports": _SPARK, "assumed": {"connector shapes": _SAME.format("QT Py RP2040 and Feather RP2040")}},
+    {"file": "SparkFun_Dev_ESP32_C3_MINI.brd", "id": "pro-micro-esp32-c3", "name": "Pro Micro ESP32-C3", "maker": "SparkFun", "numbers": ["DEV-23484", "23484"], "thickness": 0.8,
+     "source": SPK.format("SparkFun_Pro_Micro-ESP32C3", "b302fbc4", "Hardware/SparkFun_Dev_ESP32_C3_MINI.brd, its own note for the thickness"),
+     "ports": {"J1": _SPARK["J5"], "RESET": _SPARK["S1"], "BOOT": _SPARK["S2"], "J5": ("feather-rp2350", "jst-sh", 0, (0.0, 2.29))},
+     "tall": {"ESP32-C3-MINI-1": (2.4, "the module, ESP32-C3-MINI-1 datasheet")},
+     "assumed": {"connector shapes": _SAME.format("QT Py RP2040, Feather RP2040 and Feather RP2350")}},
+    {"file": "A000005-cad-files--NanoV3.3.brd", "id": "nano", "name": "Arduino Nano", "maker": "Arduino", "numbers": ["A000005"], "thickness": 1.6, "fitted": "pin headers",
+     "source": ARD.format("nano/downloads/A000005-cad-files.zip: NanoV3.3.brd; thickness, header and USB height: nano/datasheet/assets/nano_mechanical_dimension.png"),
+     "ports": {"J3": ("259_USB.step", ("USB-MINIB", "usb-mini-b"), (0.0, 1.0), (1.6002, 8.89)), "SW1": ("button", [0.9, 1.7], None, (1.995, 0.0))},
+     "tall": {"J4": (8.5, "the 2x3 header, 18.6 mm over all on the drawing")}, "bare": ("HEAD15-NOSS",), "no pins": ("2X03",),
+     "assumed": {"connector shapes": "a board file has no shapes: the mini-B socket as on Adafruit's model of the 259 charger (259 USB Lilon Lipoly Charger.step), 3.96 mm high; Arduino's drawing shows 3.75, read to 0.15",
+                 "buttons": "1.7 mm high and its cap read off the drawing, within 0.15 mm"}},
+    {"file": "A000066-cad-files--UNO-TH_Rev3e.brd", "id": "uno-r3", "name": "UNO R3", "maker": "Arduino", "numbers": ["A000066"], "thickness": 1.6,
+     "source": ARD.format("uno-rev3/downloads/A000066-cad-files.zip: UNO-TH_Rev3e.brd"), "sockets": ("IOL", "IOH", "AD", "POWER"),
+     "ports": {"X1": ("uno-r4-wifi", "barrel", (0.0, 1.0), (0.174, 7.294)), "X2": ("box", ["usb-b", 10.9], (0.0, -1.0), (0.0, -10.15)), "RESET": ("button", [1.5, 3.1], None, (0.0, 0.0))},
+     "tall": {**{k: (8.5, "the pin sockets, H8.5 in the board file") for k in ("IOL", "IOH", "AD", "POWER")}, "ICSP": (8.5, "a 2x3 pin header"), "ICSP1": (8.5, "a 2x3 pin header"),
+              "DIL28-3": (8.0, "a DIP-28 in its socket"), "PANASONIC_D": (5.8, "a 6.3 mm can, size D"), "QS": (3.7, "an HC-49/US crystal")}, "bare": ("2X02",), "no pins": ("2X03", "DIL28", "QS"),
+     "assumed": {"thickness": "1.6 mm, the commonest laminate: the board file gives none",
+                 "usb-b height": "10.9 mm, as through-hole USB-B sockets are commonly made; no drawing of this one was read. Its plan is the board file's",
+                 "barrel height": "the jack as in the same maker's model of the UNO R4 WiFi, whose drilled slots for it are in the same places",
+                 "buttons": "3.1 mm high from its number (TS42031), its cap as the UNO R4's"}},
 ]
 
 
@@ -298,20 +347,23 @@ def measure(spec, path):
         elif dia >= 0.8:
             pins.append([cx, cy, dia])
     t = float(z1 - z0)
+    if spec.get("drill"):                                                   # a model with no holes in its board: the maker's own drill file has them
+        pins = [[x - 0.5 * (c - a), y - 0.5 * (d - b), q] for x, y, q in excellon(os.path.join(os.path.dirname(path), spec["drill"])) if q >= 0.8]
     in_rows, left = rows(pins)
     holes = [_r(p) for p in left if p[2] >= 1.5]                            # what a screw goes through: no pin's row, and big enough
     rec = {k: spec[k] for k in ("name", "maker", "numbers", "source")}
     rec["read"] = "2026-12-31"
     rec.update({"from": "cad", "size": _r([c - a, d - b, t], 2), "outline": pack(outline), "holes": holes, "rows": in_rows})
-    if spec.get("says"):
-        rec["says"] = spec["says"]
+    for k in ("says", "headed", "assumed"):
+        if spec.get(k):
+            rec[k] = spec[k]
     if cut:
         rec["cutouts"] = cut
     boxes, ports = [], []
     for i, (name, V, F) in enumerate(parts):
         if i == ib or any(name.startswith(x) for x in spec.get("leave", [])):
             continue
-        V = V - o
+        V = V - o + next((v for k, v in spec.get("moved", {}).items() if name.startswith(k)), 0.0)
         lo, hi = V.min(0), V.max(0)
         if lo[2] > -1e-3 and hi[2] < t + 0.03 or np.prod(hi - lo) < 0.002:
             continue                                                     # copper, print, a hole's lining
@@ -328,7 +380,43 @@ def measure(spec, path):
         seen[p["kind"]] = seen.get(p["kind"], 0) + 1
         p["id"] = p["kind"] if seen[p["kind"]] == 1 else f"{p['kind']}-{seen[p['kind']]}"
     rec["parts"], rec["ports"] = boxes, [{"id": p.pop("id"), **p} for p in ports]
+    if spec.get("sockets"):
+        rec["sockets"] = sockets(rec, [np.concatenate([(V - o).min(0), (V - o).max(0)]) for n, V, _ in parts if n.startswith(spec["sockets"])])
     return rec
+
+
+def sockets(rec, over):
+    """The rows under the pin sockets sold on the board (`over`, their boxes). They and any other row a header stands in are taken out of `rows`, which are
+    free holes."""
+    top = max(q[5] for q in over)
+    full = lambda r, by: all(any(q[0] - 0.01 <= r[0] + r[2] * i <= q[3] + 0.01 and q[1] - 0.01 <= r[1] + r[3] * i <= q[4] + 0.01 for q in by) for i in range(r[4]))
+    held = [r for r in rec["rows"] if full(r, over)]
+    rec["rows"] = [r for r in rec["rows"] if not full(r, [q for q in rec["parts"] if q[5] > top - 0.1])]
+    return {"face": "+z", "height": round(top - rec["size"][2], 2), "rows": [r[:5] for r in held]}
+
+
+def excellon(path):
+    """[[x, y, diameter]] in mm out of a drill file as Altium writes one (INCH,LZ, 2:5); slots are left out."""
+
+    dia, out, tool, x, y, slot = {}, [], None, 0.0, 0.0, False
+    num = lambda s: float((s + "0000000")[:7]) * 1e-5 * 25.4 if s[0] != "-" else -float((s[1:] + "0000000")[:7]) * 1e-5 * 25.4
+    text = open(path).read()
+    if "INCH,LZ" not in text or "FILE_FORMAT=2:5" not in text:
+        raise ValueError(f"{path}: not INCH,LZ 2:5")
+    for w in text.splitlines():
+        if m := re.match(r"T(\d+)F\d+S\d+C([\d.]+)", w):
+            dia[m[1]] = float(m[2]) * 25.4
+        elif m := re.match(r"T(\d+)$", w):
+            tool = m[1]
+        elif w in ("M15", "M16"):
+            slot = w == "M15"
+        elif m := re.match(r"(G0[01])?(?:X(-?\d+))?(?:Y(-?\d+))?$", w):
+            if not (m[2] or m[3]):
+                continue
+            x, y = num(m[2]) if m[2] else x, num(m[3]) if m[3] else y
+            if not m[1] and not slot and tool:
+                out.append([x, y, dia[tool]])
+    return out
 
 
 def _rings(V, F, z):
@@ -473,6 +561,193 @@ def _apart(pins):
     return out
 
 
+# what an EAGLE package stands over the board when nothing closer is known: by how its name starts, mm, and from what
+_TALL = [("0402", 0.55, "a 0402 chip"), ("0603", 0.95, "a 0603 chip"), ("0805", 1.45, "the tallest 0805 chip"), ("LED-0603", 0.8, "a 0603 light"), ("CHIPLED_0805", 0.8, "an 0805 light"),
+         ("CHIP-LED0805", 0.8, "an 0805 light"), ("SOT23", 1.45, "JEDEC MO-178"), ("SOT-23", 1.12, "JEDEC TO-236"), ("SOD-323", 1.1, "SOD-323"), ("QFN", 1.0, "JEDEC MO-220"),
+         ("VQFN", 1.0, "JEDEC MO-220"), ("MLF", 1.0, "JEDEC MO-220"), ("WSON", 0.8, "a WSON-8"), ("RP2350A", 0.9, "JEDEC MO-220"), ("CRYSTAL-SMD-2X2.5", 0.7, "a 2.5 x 2.0 mm crystal"),
+         ("WS2812-2020", 0.9, "a 2.0 x 2.0 mm light"), ("1008", 1.2, "a 2520 inductor"), ("APS6404", 0.6, "a USON-8"), ("SSOP28", 2.0, "JEDEC MO-150"), ("LINEAR_SOT223", 1.8, "JEDEC TO-261"),
+         ("SOT223", 1.8, "JEDEC TO-261"), ("TAN-A", 1.8, "EIA 3216-18"), ("CAY16", 0.6, "a 1.6 x 3.2 mm resistor array"), ("DO220", 1.0, "DO-220AA"), ("RESONATOR", 1.0, "a 3.2 x 1.3 mm resonator"),
+         ("SMB", 2.45, "JEDEC DO-214AA"), ("MINIMELF", 1.5, "a MiniMELF"), ("MSOP08", 1.1, "JEDEC MO-187"), ("L1812", 0.9, "a 1812 fuse")]
+_BARE = ("1X", "FIDUCI", "FD-", "TP-", "PAD.", "SJ", "SMT-JUMPER", "USB-SOLDER-PADS", "FRAME", "CREATIVE", "ORDERING", "MICRO-FID")         # print, bare copper and holes for a header
+
+
+def _spun(port, n, at, dz):
+    """A port turned n quarter turns about its front's middle and set down at `at`, dz higher."""
+    import copy
+    from loadpath.devboards import _section
+    c, s = [(1, 0), (0, 1), (-1, 0), (0, -1)][n % 4]
+    x0, y0, z0 = port["at"]
+    go = lambda x, y: (c * (x - x0) - s * (y - y0) + at[0], s * (x - x0) + c * (y - y0) + at[1])
+    way = ["+x", "+y", "-x", "-y"]
+    out = copy.deepcopy(port)
+    out["face"] = port["face"] if "z" in port["face"] else way[(way.index(port["face"]) + n) % 4]
+    out["at"] = _r([*at, z0 + dz])
+    # the mouth is in its face's own two axes, taken in x, y, z order: a half turn, or a quarter onto an axis that runs the other way, mirrors u
+    if "z" not in port["face"]:
+        out["mouth"] = _mirrored(port["mouth"], c if n % 2 == 0 else -s if port["face"][1] == "x" else s)
+    elif n % 4:
+        q = _section(port["mouth"])
+        out["mouth"] = pack(Polygon(np.column_stack([c * q[:, 0] - s * q[:, 1], s * q[:, 0] + c * q[:, 1]])), 0.012)
+    body = []
+    for axis, lo, hi, sec in port["body"]:
+        if axis == "z":
+            q = _section(sec)
+            pts = np.array([go(x, y) for x, y in q])
+            body.append(["z", round(lo + dz, 3), round(hi + dz, 3), pack(Polygon(pts), 0.012)])
+            continue
+        q = _section(sec)                                     # (y, z) across x, (x, z) across y
+        ends = [go(v, 0) if axis == "x" else go(0, v) for v in (lo, hi)]
+        new = axis if n % 2 == 0 else {"x": "y", "y": "x"}[axis]
+        e = sorted(p["xy".index(new)] for p in ends)
+        u = np.array([go(0, v) if axis == "x" else go(v, 0) for v in q[:, 0]])[:, 1 - "xy".index(new)]
+        if isinstance(sec[0], list):
+            body.append([new, *_r(e), [_r(p) for p in np.column_stack([u, q[:, 1] + dz])]])
+        else:
+            w = np.array([go(0, v) if axis == "x" else go(v, 0) for v in (sec[0], sec[2])])[:, 1 - "xy".index(new)]
+            body.append([new, *_r(e), _r([w.min(), sec[1] + dz, w.max(), sec[3] + dz]) + [sec[4]]])
+    out["body"] = body
+    return out
+
+
+def _mirrored(q, sign):
+    if sign > 0:
+        return q
+    if isinstance(q[0], list):
+        return [[round(-u, 3) + 0.0, v] for u, v in q][::-1]
+    return _r([-q[2], q[1], -q[0], q[3]]) + [q[4]]
+
+
+def from_eagle(spec, path):
+    """A record out of an EAGLE board file: outline, holes, pins and each part's place and plan. It has no shapes and no heights: a connector or a
+    button is the same one measured on a STEP file (`ports`: {element: (record, port, which way, where in the package its front is)}), and what stands
+    how high is `_TALL` or the spec's own `tall`; all of it is listed in `assumed`."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot().find(".//board")
+    known = json.load(open(DATA))["boards"]
+    packs = {(l.get("name"), q.get("name")): q for l in root.iter("library") for q in l.iter("package")}
+    edge = [(float(w.get("x1")), float(w.get("y1")), float(w.get("x2")), float(w.get("y2")), float(w.get("curve") or 0))
+            for w in root.find("plain") if w.tag == "wire" and w.get("layer") == "20"]
+    loop = _loop(edge)
+    mid = 0.5 * (loop.min(0) + loop.max(0))
+    size, t = np.ptp(loop, axis=0), spec["thickness"]
+    outline = Polygon(loop - mid)
+    pins, boxes, ports, over, tall = [], [], [], [], set()
+    holes = [[float(h.get("x")) - mid[0], float(h.get("y")) - mid[1], float(h.get("drill"))] for h in root.find("plain").iter("hole")]
+    for e in root.iter("element"):
+        q, name, pk = packs[(e.get("library"), e.get("package"))], e.get("name"), e.get("package")
+        rot = e.get("rot") or "R0"
+        a = np.radians(float(rot.lstrip("SMR")))
+        under, m = "M" in rot, np.array([-1.0 if "M" in rot else 1.0, 1.0])
+        at = np.array([float(e.get("x")), float(e.get("y"))]) - mid
+        go = lambda p: np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]) @ (np.array(p, float) * m) + at
+        if not any(pk.startswith(k) for k in spec.get("no pins", [])) and name not in spec["ports"]:
+            pins += [[*go((float(w.get("x")), float(w.get("y")))), float(w.get("drill"))] for w in q if w.tag in ("pad", "hole")]
+        if name in spec["ports"]:
+            rid, pid, out, front = spec["ports"][name]
+            f = go(front)
+            if rid == "button":                                 # pid: [cap's radius, how high], and what it sits on is the package's own plan
+                P = np.array([go(p) for p in _plan(q)])
+                lo, hi, (cap, high) = P.min(0), P.max(0), pid
+                ports.append({"kind": "button", "face": "+z", "at": _r([*f, t + high]), "mouth": [-cap, -cap, cap, cap, cap],
+                              "body": [["z", round(t + 0.7 * high, 3), round(t + high, 3), _r([*(f - cap), *(f + cap)]) + [cap]], ["z", t, round(t + 0.7 * high, 3), _r([*lo, *hi]) + [0.0]]]})
+                continue
+            if rid == "box":                                    # pid: [kind, how high]: the package's plan stood up, where no model of it is at hand
+                P = np.array([go(p) for p in _plan(q)])
+                lo, hi, (kind, high) = P.min(0), P.max(0), pid
+                d = go(np.array(front) + out) - f
+                k = int(np.argmax(abs(d)))
+                w = hi[1 - k] - lo[1 - k]
+                f[1 - k] = 0.5 * (lo + hi)[1 - k]
+                ports.append({"kind": kind, "face": ("+" if d[k] > 0 else "-") + "xy"[k], "at": _r([*f, t + high / 2]), "mouth": _r([-w / 2, -high / 2, w / 2, high / 2]) + [0.0],
+                              "body": [["xy"[k], *_r([lo[k], hi[k]]), _r([lo[1 - k], t, hi[1 - k], t + high]) + [0.0]]]})
+                continue
+            r = _model(os.path.join(os.path.dirname(path), rid), *pid) if rid.endswith(".step") else known[rid]
+            src = r["ports"][0] if rid.endswith(".step") else next(p for p in r["ports"] if p["id"] == pid)
+            if "z" in src["face"]:
+                ports.append(_spun(src, int(round(np.degrees(a) / 90)) + out, f, t - r["size"][2]))
+            else:
+                d = go(np.array(front) + out) - f
+                face = ("+" if d[np.argmax(abs(d))] > 0 else "-") + "xy"[int(np.argmax(abs(d)))]
+                way = ["+x", "+y", "-x", "-y"]
+                ports.append(_spun(src, (way.index(face) - way.index(src["face"])) % 4, f, t - r["size"][2]))
+            continue
+        h = next((v for k, v in spec.get("tall", {}).items() if k in (name, pk)), None)
+        P = _plan(q)
+        if P is None or e.get("value") == "DNP" or pk in spec.get("bare", ()) or h is None and pk.startswith(_BARE):
+            continue
+        h = h or next(((v, w) for k, v, w in _TALL if re.sub(r"^[RCTN/]+(?=0[468]0)", "", pk).startswith(k)), None)
+        if h is None:
+            raise ValueError(f"{spec['id']}: nothing says how high {name} ({pk}) stands")
+        tall.add(f"{h[1]} {h[0]}")
+        (x0, y0), (x1, y1) = P.min(0), P.max(0)
+        c = np.array([go(p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+        lo, hi = c.min(0), c.max(0)
+        if abs(np.sin(2 * a)) > 0.1:                            # stood at a slant: a box of it along the board is larger, said in `assumed`
+            tall.add("parts set at an angle are the box round them")
+        boxes.append(_r([*lo, -h[0], *hi, 0.0] if under else [*lo, t, *hi, t + h[0]], 2))
+        if name in spec.get("sockets", ()):
+            over.append(boxes[-1])
+    half = size / 2
+    inner = [p for p in _apart(pins) if p[2] >= 0.8 and abs(p[0]) < half[0] + 0.05 and abs(p[1]) < half[1] + 0.05]
+    in_rows, left = rows(inner)
+    rec = {k: spec[k] for k in ("name", "maker", "numbers", "source")}
+    rec.update({"read": "2026-12-31", "from": "cad", "size": _r([*size, t], 2), "outline": pack(outline), "holes": [_r(h) for h in holes if h[2] >= 1.5], "rows": in_rows})
+    for k in ("says", "headed", "version", "fitted", "missing"):
+        if spec.get(k):
+            rec[k] = spec[k]
+    seen = {}
+    for p in ports:
+        seen[p["kind"]] = seen.get(p["kind"], 0) + 1
+        p["id"] = p["kind"] if seen[p["kind"]] == 1 else f"{p['kind']}-{seen[p['kind']]}"
+    rec["parts"], rec["ports"] = boxes, ports
+    if spec.get("sockets"):
+        rec["sockets"] = sockets(rec, over)
+    rec["assumed"] = {**spec.get("assumed", {}), "part heights": "an EAGLE board file has none, so each part stands as high as its package at most: " + ", ".join(sorted(tall)) + " mm"}
+    return rec
+
+
+def _plan(package):
+    """The points of a package's drawn body, its pads' corners where none is drawn, or None."""
+    body = [(float(w.get(x)), float(w.get(y))) for w in package if w.tag in ("wire", "rectangle") and w.get("layer") in ("51", "21") for x, y in (("x1", "y1"), ("x2", "y2"))]
+    pads = [(float(w.get("x")) + i * float(w.get("dx")) / 2, float(w.get("y")) + j * float(w.get("dy")) / 2) for w in package.findall("smd") for i in (-1, 1) for j in (-1, 1)]
+    return np.array(body or pads) if body or pads else None
+
+
+def _model(path, part, kind):
+    """One connector out of a STEP file of another board, as a record with that port alone."""
+    parts = read(path)
+    V, F = max((p[1:] for p in parts if 0.6 < np.ptp(p[1][:, 2]) < 2.1), key=lambda p: np.ptp(p[0][:, 0]) * np.ptp(p[0][:, 1]))
+    o, t = np.array([*(0.5 * (V.min(0) + V.max(0)))[:2], V[:, 2].min()]), float(np.ptp(V[:, 2]))
+    outline = max(_rings(V, F, V[:, 2].min() + 0.5 * t), key=lambda q: q.area)
+    _, V, F = next(p for p in parts if p[0].startswith(part))
+    V = V - o
+    return {"size": [0, 0, t], "ports": [_port(kind, V, F, V.min(0), V.max(0), t, affinity.translate(outline, -o[0], -o[1]))]}
+
+
+def _loop(edge):
+    """An outline's wires, in any order and either way round, as one loop of points; a curved one is its arc."""
+    left, pts = list(edge), []
+    x1, y1, x2, y2, c = left.pop(0)
+    chain = [(x1, y1, x2, y2, c)]
+    while left:
+        e = chain[-1][2:4]
+        i = next((i for i, w in enumerate(left) if np.hypot(w[0] - e[0], w[1] - e[1]) < 0.01 or np.hypot(w[2] - e[0], w[3] - e[1]) < 0.01), None)
+        if i is None:
+            raise ValueError(f"the outline is open at {e}")
+        w = left.pop(i)
+        chain.append(w if np.hypot(w[0] - e[0], w[1] - e[1]) < 0.01 else (w[2], w[3], w[0], w[1], -w[4]))
+    for x1, y1, x2, y2, c in chain:
+        pts.append((x1, y1))
+        if c:
+            A, B, k = np.array([x1, y1]), np.array([x2, y2]), np.radians(c)
+            M, d = 0.5 * (A + B), B - A
+            C = M + np.array([-d[1], d[0]]) / (2 * np.tan(k / 2))
+            for f in np.linspace(0, 1, 13)[1:-1]:
+                w = f * k
+                pts.append(tuple(C + np.array([[np.cos(w), -np.sin(w)], [np.sin(w), np.cos(w)]]) @ (A - C)))
+    return np.array(pts)
+
+
 def _apart_from(rec, P):
     """How far each point is outside a record's boxes and slabs (0 inside), mm."""
     import shapely
@@ -495,6 +770,7 @@ def check(spec, path, rec):
     from loadpath.devboards import _section
     parts = read(path)
     ib = max((i for i, (_, V, _) in enumerate(parts) if 0.6 < np.ptp(V[:, 2]) < 2.1), key=lambda i: np.prod(np.ptp(parts[i][1][:, :2], axis=0)))
+    parts = [(n, V + next((v for k, v in spec.get("moved", {}).items() if n.startswith(k)), 0.0), F) for n, V, F in parts]
     Vb = parts[ib][1]
     o = np.array([*(0.5 * (Vb.min(0) + Vb.max(0)))[:2], Vb[:, 2].min()])
     rings = [affinity.translate(r, -o[0], -o[1]) for r in _rings(Vb, parts[ib][2], 0.5 * (Vb[:, 2].min() + Vb[:, 2].max()))]
@@ -506,6 +782,8 @@ def check(spec, path, rec):
     free = np.array([not len(pin) or np.min(np.hypot(*(pin[:, :2] - e).T) - pin[:, 2] / 2) > 0.03 for e in E])
     out = {"outline": max(ours.exterior.distance(Point(e)) for e in E[free])}
     circles = [(r.centroid.x, r.centroid.y, 2 * np.sqrt(r.area / np.pi)) for r in rings if r is not outer]
+    if spec.get("drill"):
+        circles = [(x + outer.bounds[0], y + outer.bounds[1], q) for x, y, q in excellon(os.path.join(os.path.dirname(path), spec["drill"]))]
     near = lambda q: min((np.hypot(q[0] - c[0], q[1] - c[1]) for c in circles), default=np.inf)
     out["holes"] = max((near(h) for h in rec["holes"]), default=0.0)
     w, h = np.array(rec["size"][:2]) / 2
@@ -536,6 +814,32 @@ def check(spec, path, rec):
     return {k: round(float(v), 3) for k, v in out.items()}
 
 
+RPI_DOC = "https://github.com/raspberrypi/documentation (CC BY-SA 4.0), commit 691dd272, documentation/asciidoc/computers/raspberry-pi/power-supplies.adoc"
+# what a maker says of a board's heat and mass beside its shape: record -> {"amps" at 5.1 V of the bare board at work, "watts", "maxTemp" the board may see, C, "mass" g}
+SAID = {**{k: {"amps": a} for k, a in (("pi-3b-plus", 0.5), ("pi-4b", 0.6), ("pi-5", 0.8), ("pi-zero-2-w", 0.35), ("pi-zero", 0.1), ("pi-zero-w", 0.15))},
+        "nano": {"maxTemp": 80, "mass": 7, "at": "nano"}, "nano-33-ble-rev2": {"maxTemp": 85, "mass": 5, "at": "nano-33-ble-rev2"}, "nano-matter": {"maxTemp": 85, "at": "nano-matter"},
+        "nano-r4": {"maxTemp": 85, "at": "nano-r4"}, "nano-esp32": {"maxTemp": 85, "at": "nano-esp32"}, "uno-r3": {"maxTemp": 85, "mass": 25, "at": "uno-rev3"},
+        "uno-r4-minima": {"maxTemp": 85, "watts": 0.17, "how": "33.39 mA typical at 5 V over USB-C, running blink", "at": "uno-r4-minima"}, "uno-r4-wifi": {"maxTemp": 85, "at": "uno-r4-wifi"}}
+
+
+def said(id_, rec):
+    """A record with what its maker says of its heat and mass."""
+    q = SAID.get(id_)
+    if not q:
+        return rec
+    if "amps" in q:
+        rec["watts"] = [round(q["amps"] * 5.1, 2), f"typical bare-board active current {1000 * q['amps']:.0f} mA at 5.1 V, {RPI_DOC}"]
+        return rec
+    page = ARD.format(q["at"] + "/")
+    if "watts" in q:
+        rec["watts"] = [q["watts"], f"{q['how']}, {page}datasheet/en-datasheet.md"]
+    if "maxTemp" in q:
+        rec["maxTemp"] = [q["maxTemp"], f"the board's own operating limit, {page}datasheet"]
+    if "mass" in q:
+        rec["mass"] = [q["mass"], f"{page}tech-specs.yml"]
+    return rec
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--steps", required=True)
@@ -544,15 +848,16 @@ def main(argv=None):
     ap.add_argument("--out", default=DATA)
     a = ap.parse_args(argv)
     data = json.load(open(a.out)) if os.path.exists(a.out) else {"boards": {}}
-    for spec in BOARDS + KICAD:
+    for spec in BOARDS + KICAD + EAGLE:
         if a.only and spec["id"] != a.only:
             continue
         if a.check:
-            if spec not in KICAD:
+            if spec in BOARDS:
                 print(f"{spec['id']:30}", check(spec, os.path.join(a.steps, spec["file"]), data["boards"][spec["id"]]), flush=True)
             continue
-        rec = (from_kicad if spec in KICAD else measure)(spec, os.path.join(a.steps, spec["file"]))
+        rec = (from_kicad if spec in KICAD else from_eagle if spec in EAGLE else measure)(spec, os.path.join(a.steps, spec["file"]))
         old = data["boards"].get(spec["id"], {})
+        rec = said(spec["id"], rec)
         data["boards"][spec["id"]] = {**rec, **{k: old[k] for k in old if k not in rec}}
         print(spec["id"], rec["size"], "holes", len(rec["holes"]), "rows", [(r[4]) for r in rec["rows"]], "parts", len(rec["parts"]),
               [(p["id"], p["face"], p["at"], p["mouth"] if len(p["mouth"]) == 5 else f"{len(p['mouth'])} points", len(p["body"]))
@@ -562,7 +867,7 @@ def main(argv=None):
 
 def dump(data, path):
     """One line a list of numbers, so a change to one figure is one line of the diff."""
-    import re
+
     s = json.dumps(data, indent=1, ensure_ascii=False)
     s = re.sub(r"\[\s+([^\[\]{}]*?)\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", s)
     s = re.sub(r"\[\n\s+(\[[^\[\]]*\](?:,\s+\[[^\[\]]*\])*)\n\s+\]", lambda m: "[" + re.sub(r"\s*\n\s*", " ", m.group(1)) + "]", s)

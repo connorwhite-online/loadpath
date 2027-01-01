@@ -1,6 +1,13 @@
 """Development boards by name, and a parts list beside its .kicad_pcb (loadpath/devboards.py).
 # ci-group: study
 
+The 20 boards of #271, 2026-12-31, worst distance from a second source of the same maker, mm. From files, against the maker's dimensioned drawing: UNO R4 Minima, UNO R4 WiFi,
+Nano 33 BLE Rev2, Nano Matter 0.01 (outline, holes), UNO R3 0.01 (holes), 0.2 (USB-B's front) and 0.4 (the jack's, both read off the drawing); Nano 0.22 (the drawing
+prints its 17.78 width as 18); Pro Micro RP2350 and ESP32-C3 0.08 (USB's front, printed to 0.05 in); Pro Micro RP2040 has no second source but its own panel file. From drawings:
+ESP32-DevKitC V4 0.1, LOLIN S2 Mini 0.00 (outline; its USB and buttons are off a photograph alone), four XIAOs 0.06 between two footprints and 0.3 to the pin-out picture,
+Pi Zero and Zero W 0.01, Teensy 4.0 and 4.1 0.12; the ESP32-C3-DevKitM-1's module reads 0.04 off its datasheet's size and has no other. Left out: the Nano 33 IoT, whose
+board file is 44.00 long and whose drawing says 43.16. The UNO R4s' drawings print 1 mm for a laminate modelled 1.61 and 1.69.
+
 Measured 2026-12-31, mm, `python tools/devboards_from_cad.py --steps DIR --check` on the makers' own STEP files, 21 boards (19 of Adafruit's, 2 of
 Arduino's), worst of all: outline 0.010, mounting holes 0.000, pin holes 0.013, how far a connector's front is off 0.001, its section there 0.013,
 anything of the model standing out of ours 0.053. The Nano ESP32's model draws no holes, and its record says so.
@@ -45,7 +52,15 @@ def line(name, n=1, **kw):
     # the Raspberry Pi family, from its maker's drawings
     ("Raspberry Pi 4 Model B", "pi-4b"), ("RPi 4B 4GB", "pi-4b"), ("Raspberry Pi 4", "pi-4b"), ("Raspberry Pi 4 Computer Model B, 8GB RAM", "pi-4b"),
     ("Raspberry Pi 5", "pi-5"), ("Raspberry Pi 5 (8 GB)", "pi-5"), ("Raspberry Pi 3B+", "pi-3b-plus"), ("Raspberry Pi 3 Model B Plus", "pi-3b-plus"),
-    ("Raspberry Pi Pico", "pico"), ("Pico W", "pico-w"), ("Raspberry Pi Pico W", "pico-w"), ("Raspberry Pi Pico 2", "pico-2")])
+    ("Raspberry Pi Pico", "pico"), ("Pico W", "pico-w"), ("Raspberry Pi Pico W", "pico-w"), ("Raspberry Pi Pico 2", "pico-2"),
+    # one name, one board: the rest of each family is asked about below
+    ("Arduino Nano", "nano"), ("Arduino Nano V3 (ATmega328P)", "nano"), ("Arduino Nano 33 BLE Rev2", "nano-33-ble-rev2"), ("Arduino Nano Matter", "nano-matter"),
+    ("Arduino Uno R3", "uno-r3"), ("Arduino UNO Rev3", "uno-r3"), ("Arduino UNO R4 Minima", "uno-r4-minima"), ("Arduino UNO R4 Wi-Fi", "uno-r4-wifi"),
+    ("Seeed XIAO RP2040", "xiao-rp2040"), ("XIAO RP2350", "xiao-rp2350"), ("Seeed Studio XIAO ESP32-C3", "xiao-esp32c3"), ("XIAO ESP32C6", "xiao-esp32c6"),
+    ("Raspberry Pi Zero", "pi-zero"), ("Raspberry Pi Zero, 1 GHz ought to be enough for anybody.", "pi-zero"), ("Raspberry Pi Zero W", "pi-zero-w"), ("Raspberry Pi Zero WH", "pi-zero-w"),
+    ("Raspberry Pi Zero 2 WH", "pi-zero-2-w"), ("Teensy 4.0", "teensy-4.0"), ("PJRC Teensy 4.1 with pins", "teensy-4.1"), ("Lolin/WeMos ESP32-S2 Mini", "lolin-s2-mini"),
+    ("ESP32-DevKitC-32E (ESP32-WROOM-32)", "esp32-devkitc-v4"), ("ESP32-C3-DevKitM-1", "esp32-c3-devkitm-1"),
+    ("SparkFun Pro Micro - RP2040", "pro-micro-rp2040"), ("SparkFun Pro Micro RP2350", "pro-micro-rp2350"), ("SparkFun Pro Micro - ESP32-C3", "pro-micro-esp32-c3")])
 def test_a_board_by_its_name(name, board):
     p = devboards.find(line(name))
     assert p.id == board and p.placeable and p.kind == "dev-board"
@@ -53,11 +68,14 @@ def test_a_board_by_its_name(name, board):
 
 
 @pytest.mark.parametrize("name", [
-    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO ESP32C3", "XIAO RP2040", "QT Py", "Raspberry Pi Pico, 2 pcs", "Raspberry Pi Pico WH",
+    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO RP2040 Plus", "XIAO SAMD21", "Teensy", "Teensy 3.2", "ESP32-DevKitC V4", "ESP32-DevKitC-VE", "ESP32-DevKitC-32UE", "ESP32-C3-DevKitC-02", "ESP32 S2 Mini",
+    "Raspberry Pi Zero or Zero 2 W", "QT Py", "Raspberry Pi Pico, 2 pcs", "Raspberry Pi Pico WH",
     "Raspberry Pi 3", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model A+", "Raspberry Pi 4 Model A", "Raspberry Pi 400", "Raspberry Pi Compute Module 4", "Orange Pi 5",
     "Raspberry Pi 4 or 5", "Raspberry Pi 4 / Raspberry Pi 5",
-    "Raspberry Pi Pico 2 WH", "Raspberry Pi Zero W", "ESP32-S3-DevKitM-1", "ESP32-S3-DevKitC-1U", "ESP32-S3-DevKitC-1 v1.0", "Feather M4 CAN Express",
-    "Adafruit Feather M4", "Arduino Nano", "Nano 33 BLE Sense", "ESP32 dev board", "ESP32-C3 SuperMini", "XIAO ESP32S3 / XIAO ESP32C3",
+    "Raspberry Pi Pico 2 WH", "ESP32-S3-DevKitM-1", "ESP32-S3-DevKitC-1U", "ESP32-S3-DevKitC-1 v1.0", "Feather M4 CAN Express",
+    "Arduino Uno", "Arduino Uno R4", "Arduino Nano Every", "Arduino Nano USB-C", "Arduino Nano clone", "Arduino Nano 33 IoT", "Nano 33 BLE", "Arduino Nano 33 BLE Sense Rev2", "Arduino Pro Micro",
+    "Pro Micro RP2040", "SparkFun Pro Micro", "SparkFun Qwiic Pro Micro USB-C", "SparkFun Pro Micro RP2040 or pin-compatible USB-C Pro Micro RP2040 controller", "Arduino Uno R3 USB-C",
+    "Adafruit Feather M4", "Nano 33 BLE Sense", "ESP32 dev board", "ESP32-C3 SuperMini", "XIAO ESP32S3 / XIAO ESP32C3",
     "Adafruit ESP32-S3 Feather with 4MB Flash 2MB PSRAM"])
 def test_nearly_a_name_is_a_question_and_never_the_nearest_board(name):
     p = devboards.find(line(name))
@@ -66,7 +84,7 @@ def test_nearly_a_name_is_a_question_and_never_the_nearest_board(name):
 
 
 @pytest.mark.parametrize("name", ["LiPo 503035", "M3x8 screw", "USB-C receptacle", "Raspberry Pi Zero case", "Header for Pico 2 W", "FeatherWing OLED", "Pico fuse 2A", "Raspberry Pi 4 case", "Raspberry Pi 5 Active Cooler",
-                                  "ESP32-S3-WROOM-1", "Heatsink, Raspberry Pi", "Grove Base for XIAO", "", "0.96 inch OLED", "feather light foam"[8:]])
+                                  "ESP32-S3-WROOM-1", "Heatsink, Raspberry Pi", "Nano SIM holder", "Jetson Nano", "Uno cards", "Arduino Uno case", "Grove Base for XIAO", "", "0.96 inch OLED", "feather light foam"[8:]])
 def test_what_is_no_board_is_left_to_others(name):
     assert devboards.find(line(name)) is None
 
@@ -88,7 +106,7 @@ def test_every_record_is_whole():
         assert p.solid.is_watertight and p.solid.body_count == 1, k
         w, h, t = rec["size"]
         assert np.allclose(np.ptp(devboards._section(rec["outline"]), axis=0), (w, h), atol=0.01), k
-        assert any(m.connector in CONNECTORS for m in p.mouths), k                       # every one of them has a USB socket
+        assert any(m.connector in CONNECTORS or m.connector in ("usb-b", "usb-mini-b") for m in p.mouths), k      # a USB socket on every one
         for m in p.mouths:
             axis, out = "xyz".index(m.face[1]), 1 if m.face[0] == "+" else -1
             q = np.asarray(m.outline)
@@ -102,6 +120,102 @@ def test_every_record_is_whole():
                 assert m.centre[axis] * out > edge - 0.1, (k, m.id)                      # a plug gets to it past the edge
         for hole in rec["holes"]:
             assert abs(hole[0]) < w / 2 and abs(hole[1]) < h / 2
+
+
+def _holes(k):
+    """Every drilled place of a record from its outline's lower left corner: the mounting holes, then the rows' first pins."""
+    r = devboards.boards()[k]
+    w, h = np.array(r["size"][:2]) / 2
+    return np.array([[x + w, y + h] for x, y, _ in r["holes"]]), np.array([[x + w, y + h] for x, y, *_ in r["rows"]]).reshape(-1, 2)
+
+
+# what each maker prints on its own dimensioned drawing, beside the file the record was measured from: the size, the mounting holes from the lower left corner,
+# their diameter, and how far off the record may be. Arduino's: datasheet/assets of docs-content; SparkFun's: docs/assets/board_files, in inches.
+PRINTED = {
+    "nano": ((43.2, 18.0), [(1.27, 1.27), (41.91, 1.27), (1.27, 16.51), (41.91, 16.51)], 1.8, 0.23),                # it prints 18 for 17.78 and 1.8 for 1.65
+    "nano-33-ble-rev2": ((43.18, 17.78), [(1.27, 1.27), (41.91, 1.27), (1.27, 16.51), (41.91, 16.51)], 1.66, 0.01),
+    "nano-matter": ((43.18, 17.78), [(1.27, 1.27), (41.91, 1.27), (1.27, 16.51), (41.91, 16.51)], 1.65, 0.01),
+    "uno-r3": ((68.58, 53.34), [(15.24, 50.8), (13.97, 2.54), (66.04, 7.62), (66.04, 35.56)], 3.2, 0.01),
+    "uno-r4-minima": ((68.58, 53.34), [(15.24, 50.8), (13.97, 2.54), (66.04, 7.62), (66.04, 35.56)], 3.2, 0.01),
+    "uno-r4-wifi": ((68.58, 53.34), [(15.24, 50.8), (13.97, 2.54), (66.04, 7.62), (66.04, 35.56)], 3.2, 0.01),
+    "pro-micro-rp2350": ((1.30 * 25.4, 0.70 * 25.4)[::-1], [], None, 0.01), "pro-micro-esp32-c3": ((0.70 * 25.4, 1.30 * 25.4), [], None, 0.01)}
+
+
+@pytest.mark.parametrize("k", PRINTED)
+def test_the_files_boards_against_their_makers_printed_dimensions(k):
+    size, holes, dia, tol = PRINTED[k]
+    r = devboards.boards()[k]
+    assert np.allclose(r["size"][:2], size, atol=tol)
+    ours, _ = _holes(k)
+    assert len(ours) == len(holes)
+    for q in holes:
+        assert np.min(np.hypot(*(ours - q).T)) < 0.011
+    assert dia is None or np.allclose([h[2] for h in r["holes"]], dia, atol=tol)
+
+
+def test_ports_and_pins_against_the_printed_ones():
+    at = lambda k, i: np.array(next(p["at"] for p in devboards.boards()[k]["ports"] if p["id"] == i)[:2]) + np.array(devboards.boards()[k]["size"][:2]) / 2
+    # SparkFun, inches: the first pin 0.05 in from both edges, the last 1.15 along, the USB 0.05 past the edge; on the C3 0.35 and 0.80 on, its buttons 0.15 and 0.40 in
+    for k, first, n in (("pro-micro-rp2350", 0.05, 12), ("pro-micro-esp32-c3", 0.35, 9)):
+        _, pins = _holes(k)
+        assert sorted(pins[:, 0]) == pytest.approx([1.27, 17.78 - 1.27], abs=0.01) and pins[:, 1] == pytest.approx([first * 25.4] * 2, abs=0.01)
+        assert {q[4] for q in devboards.boards()[k]["rows"]} == {n}
+        assert at(k, "usb-c") == pytest.approx([0.35 * 25.4, 1.35 * 25.4], abs=0.09)
+    assert at("pro-micro-esp32-c3", "button-2") == pytest.approx([0.15 * 25.4, 0.90 * 25.4], abs=0.01)
+    # Arduino: the USB-C's near side 0.73 + 6.4 + 3.88 from the top edge, 3 mm high; the sockets 8.5
+    for k in ("uno-r4-minima", "uno-r4-wifi"):
+        assert at(k, "usb-c")[1] + 4.47 == pytest.approx(53.34 - 0.73 - 6.4 - 3.88, abs=0.02)
+        assert devboards.boards()[k]["sockets"]["height"] == 8.5 and sum(q[4] for q in devboards.boards()[k]["sockets"]["rows"]) == 32
+    # read off the drawings, not printed: the fronts of the Nano's and the UNO R3's sockets, within 0.15 and the jack 0.4 off
+    assert at("nano", "usb-mini-b")[0] == pytest.approx(-1.84, abs=0.02) and at("uno-r3", "usb-b")[0] == pytest.approx(-6.5, abs=0.2) and at("uno-r3", "barrel")[0] == pytest.approx(-1.56, abs=0.41)
+
+
+def test_the_drawn_boards_against_a_second_source_of_their_makers():
+    B = devboards.boards()
+    size = lambda k: np.ptp(devboards.part_of(k).solid.bounds, axis=0)
+    at = lambda k, i: np.array(next(p["at"] for p in B[k]["ports"] if p["id"] == i)[:2])
+    # Espressif's photograph of the DevKitC V4 with sizes on it (esp-dev-kits, docs/_static/esp32-devkitc/esp32-devkitc-v4-dimensions-back.jpg): 48.2 x 27.9, 54.4 with the module
+    k = "esp32-devkitc-v4"
+    assert np.allclose(B[k]["size"][:2], (27.9, 48.2), atol=0.07) and devboards.part_of(k).solid.bounds[1][1] + 24.13 == pytest.approx(54.4, abs=0.11)
+    # the LOLIN's page prints 34.3 x 25.4, the XIAOs' 21 x 17.8
+    assert np.allclose(B["lolin-s2-mini"]["size"][:2], (25.4, 34.3), atol=0.01)
+    # Seeed's other footprint of each XIAO (-DIP; the record is from -SMD and its page): the middle pins' rows 15.24 apart, the last pin and the USB's front from the board's far edge
+    for k, front in (("xiao-rp2040", 1.40), ("xiao-rp2350", 2.05), ("xiao-esp32c3", 1.50), ("xiao-esp32c6", 1.50)):
+        assert B[k]["size"][:2] == [17.8, 21.0] and np.allclose([20.975, 17.8], B[k]["size"][1::-1], atol=0.03)
+        assert at(k, "usb-c") == pytest.approx([0.0, 10.5 + front], abs=0.04)
+        assert {(r[0], r[1]) for r in B[k]["rows"] if abs(r[0]) < 8} == {(7.62, -7.68), (-7.62, -7.68)}
+    # the two Zeros' drawings print the same holes and sockets as the Zero 2 W's
+    for k in ("pi-zero", "pi-zero-w"):
+        assert np.allclose(B[k]["holes"], B["pi-zero-2-w"]["holes"]) and all(at(k, i) == pytest.approx(at("pi-zero-2-w", i), abs=0.02) for i in ("hdmi-c", "usb-micro-b", "usb-micro-b-2"))
+        assert at(k, "microsd")[1] + 15 == pytest.approx(16.9) and at("pi-zero-2-w", "microsd")[1] + 15 == pytest.approx(16.9, abs=0.02)
+    # Teensy: everything printed on one drawing; the button's middle is 0.12 off in PJRC's picture of where the parts go
+    for k, button, L in (("teensy-4.0", 29.21, 35.56), ("teensy-4.1", 41.66, 60.96)):
+        x = at(k, "button")[0] + L / 2
+        assert B[k]["size"] == [L, 17.78, 1.57] and x == pytest.approx(button + 1.27, abs=0.01) and at(k, "usb-micro-b")[0] == pytest.approx(-L / 2 - 0.7)
+
+
+def test_headers_are_a_property_of_the_board():
+    of = lambda name, **kw: devboards.find(line(name, **kw))
+    nano, uno = of("Arduino Nano"), of("Arduino Uno R3")
+    assert nano.value("headers") == "fitted" and nano.value("below") == pytest.approx(8.5) and np.ptp(nano.solid.bounds[:, 2]) == pytest.approx(18.6, abs=0.01)      # its drawing's height over all
+    assert uno.value("headers") == "sockets" and uno.value("header height") == 8.5 and not uno.mates[0].male and len(uno.mates[0].pins) == 32
+    # the same board is sold both ways under two numbers
+    bare, on = of("Arduino Nano 33 BLE Rev2", mpn="ABX00071"), of("Arduino Nano 33 BLE Rev2", mpn="ABX00072")
+    assert (bare.value("headers"), on.value("headers")) == ("none", "fitted") and bare.figures["headers"].kind == on.figures["headers"].kind == "given"
+    assert bare.value("below") == 0.0 and on.value("below") == pytest.approx(8.5) and on.figures["header height"].kind == "assumed"
+    # the list's own height wins
+    tall = of("Raspberry Pi Pico with 10.5 mm headers")
+    assert tall.value("below") == pytest.approx(10.5) and tall.figures["header height"].kind == "given"
+    assert of("Raspberry Pi Pico with headers, 2.54 mm pitch").value("below") == pytest.approx(8.5)
+    assert any(m["what"] == "headers" for m in of("Raspberry Pi Pico with female headers").missing)
+    # a Zero's header is soldered on top, as a Pi 4's
+    zero = of("Raspberry Pi Zero 2 W with headers")
+    assert zero.value("below") < 2.0 and zero.mates[0].face == "+z" and len(zero.mates[0].pins) == 40 and not of("Raspberry Pi Zero 2 W").mates
+
+
+def test_heat_is_the_makers_own_figure_or_none():
+    assert devboards.part_of("pi-4b").value("watts") == pytest.approx(0.6 * 5.1) and devboards.part_of("pi-4b").figures["watts"].kind == "datasheet"
+    assert devboards.part_of("uno-r4-minima").value("maxTemp") == 85 and devboards.part_of("xiao-esp32s3").value("watts") is None
 
 
 def test_the_raspberry_pi_family_as_drawn():
