@@ -122,8 +122,9 @@ on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
 The retry for a visible bump targets excess reversals of the original
-projection. Directional smoothing of that retry was checked on both
-axes of rippled scans and the six reopened Carrera windows.
+projection. The retry weights directional smoothing by the surface
+area of that projection. Checked against tangent cross products on
+a rippled scan and the six reopened Carrera windows.
 Polish rollback is checked against shorter fits of the reopened Carrera
 windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
@@ -914,9 +915,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     Otherwise spend one step reducing curvature variation alone to remove
     extra comb turns. If a visible bump remains, spend one available
     step retrying from the projection with a penalty on excess turns.
-    Smooth each affected direction in proportion to the share of
-    sections with excess reversals, summed over the forward and
-    reverse walks. The retry must pass the default bump and turn
+    Integrate directional smoothing over the surface, in proportion
+    to the share of sections with excess reversals summed over the
+    forward and reverse walks. The retry must pass the default bump and turn
     checks and introduce no new or larger visible bump on the
     finest nested comb.
     Use remaining steps on the original combined loss,
@@ -2717,7 +2718,12 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         if turn_penalty is not None:
             penalty, coverage = turn_penalty
             _penalize_turns(H, g, penalty, r @ r, c - centre)
-            smooth, rhs = _smooth_sections(basis, jet, c - centre, residual.weights, coverage)
+            # A screen cell covers more surface on a steep section.
+            # Freeze its area at the projected net so the proposal
+            # penalizes changes in curvature without rewarding a flatter slope.
+            area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+            weights = residual.weights * np.sqrt(area)
+            smooth, rhs = _smooth_sections(basis, jet, c - centre, weights, coverage)
             H += smooth
             g += rhs
         if hold_corners:

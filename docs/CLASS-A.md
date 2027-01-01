@@ -9173,6 +9173,27 @@ Across six windows at four steps the saving was smaller and noisier
 and zebra pixels matched at each budget. The 1,025-station bump
 on the two-axis windshield remains 1.043°.
 
+A tilted patch has more surface area per screen cell. Integrate the
+directional smoothing term over the surface too, freezing the area
+factor at the projected net for this one retry. The loss used for
+acceptance and the independent comb and triangle checks stay unchanged.
+
+Against `b6a06925`, at four steps only the two-axis windshield changed.
+All six reopened faces still graded A+ at default. On the windshield,
+7 of 24 additional square grids (256 to 2,049 stations) failed before
+and 3 after. At 1,025 the peak bump fell from 1.043° to 0.724° and
+at 2,049 from 1.041° to 0.723°. The default rose from 0.320° to 0.348°.
+Sampling still matters. At 1,023, 1,024 and 1,217 the bump still
+exceeded 1°. On ten selected crosswise sections at 65,537 stations,
+four exceeded 1° before and two after, but the worst rose from 1.474°
+to 1.928°. These are open faces with no graded joins.
+
+Peak variation over 32 lights fell from 18.41 to 17.86 µrad/mm² while
+RMS rose from 3.6926 to 3.6951. The triangle upper bound fell from
+0.499929 to 0.499925 mm (rounded up). Median wall time for six fits
+rose from 1,167 to 1,242 ms over 16 alternating warm pairs on one CPU
+with one BLAS thread, excluding STEP and grading.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

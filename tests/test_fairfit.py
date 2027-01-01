@@ -6074,9 +6074,20 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
             return [m]
 
         with patch.object(classa, "face_metrics", read), \
+                patch.object(highlight, "_smooth_sections", wraps=highlight._smooth_sections) as smooth, \
                 patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
             s = highlight.fit(points, refine_loss="repair", refine=2, **opts)
         assert solve.call_count == 2 and solve.call_args.kwargs["turn_penalty"] is not None
+        # Recover the actual area per unit of XZ projection from the
+        # two tangents of the starting graph, before the retry moves it.
+        start = solve.call_args.args[0]
+        nodes, weights = highlight._quadrature(start.shape, 3)
+        dx, dz = (highlight._matrix(start.shape, (60., 80.), nodes) @ start.ravel())[:, :2].T
+        ones, zeros = np.ones_like(dx), np.zeros_like(dx)
+        normal = np.cross(np.c_[ones, dx, zeros], np.c_[zeros, dz, ones])
+        area = np.linalg.norm(normal, axis=1, keepdims=True)
+        smooth.assert_called_once()
+        np.testing.assert_allclose(smooth.call_args.args[3]**2, weights**2 * area, rtol=1e-13, atol=0)
         return s
 
     retried = trial()
