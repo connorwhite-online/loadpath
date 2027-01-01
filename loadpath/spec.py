@@ -1350,11 +1350,45 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
         if o.get("depth") is not None:
             d = _leg_direction(o.get("inward", "+z"), f"skin.openings[{j}].inward")
             ap = drawn_aperture(exterior, sh, d, float(o["depth"]))
-            sh = ap if ap is not None else sweep(sh, d, float(o["depth"]))
+            sh = ap if ap is not None else _beside_kept(exterior, sh, sweep(sh, d, float(o["depth"])), d, float(o["depth"]))
         holes.append(sh)
     if key is not None:
         kept[key] = list(holes)
     return holes
+
+
+def _beside_kept(exterior, opening, cut, inward, depth: float):
+    """`cut` (the opening swept `depth` on past its inner end) without what it takes out of the wall beside the opening.
+
+    Sweeping on is right where the opening meets the skin square. An opening that wraps over an edge, a vent that starts
+    in the roof and runs down the side wall, meets the side along its face, and the sweep made that end `depth` longer:
+    the Pi 3 case's vents came out 1.7 mm too far down and its roof stopped 1.7 mm short of the USB sockets (2026-12-31).
+    So where the sweep comes out through the drawn surface at more than 45 degrees to its own way in, the wall under that
+    surface stays, `depth` deep. Every other opening comes back as given. Assumed: that surface is flat or convex, so
+    the slabs under its triangles leave no wedge between them."""
+    from .shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    from .sharp import exact_manifold
+    if not isinstance(exterior, MeshShape):
+        return cut
+    import manifold3d as m3d
+    try:
+        O, S = exact_manifold(opening), exact_manifold(cut)
+    except Exception:  # noqa: BLE001 - a shape with no exact solid keeps its own cut
+        return cut
+    closed = manifold_from_trimesh(exterior.mesh) + O
+    on = S - O
+    if (on - closed).volume() < 1e-3:                       # the sweep stays under the surface: a plain port
+        return cut
+    skin = trimesh_from_manifold(on ^ closed)
+    n, c = skin.face_normals, skin.triangles_center
+    beside = (n @ np.asarray(inward, float) > -np.sqrt(0.5)) & (skin.area_faces > 1e-9)
+    out = trimesh_from_manifold(on - closed)                 # its faces on the drawn surface are the surface's own, turned round
+    i = np.flatnonzero(beside)
+    far = MeshShape(out).exact_sdf(c[i] + 1e-3 * n[i])
+    slabs = [m3d.Manifold.hull_points(np.vstack([t, t - depth * m])) for t, m in zip(skin.triangles[i[far < 0]], n[i[far < 0]])]
+    if not slabs:
+        return cut
+    return MeshShape(trimesh_from_manifold(O + (on - m3d.Manifold.batch_boolean(slabs, m3d.OpType.Add))), "opening")
 
 
 def _file_times(spec, base_dir):

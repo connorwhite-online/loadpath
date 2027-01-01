@@ -288,6 +288,22 @@ def test_a_deep_hole_keeps_its_lining_beside_a_socket_that_takes_its_own():
     assert room[0] < -0.4 and room[1] > 0.3
 
 
+def test_an_opening_over_an_edge_ends_where_it_is_drawn():
+    """A vent in the roof that runs 3 mm down the side wall: the sweep through the roof made it 1.7 mm longer there."""
+    from loadpath.spec import skin_openings
+    import trimesh
+    from loadpath.shapes import MeshShape
+    block = MeshShape(trimesh.creation.box(bounds=[[0, 0, 0], [30, 20, 12]]))
+    L = trimesh.boolean.union([trimesh.creation.box(bounds=[[10, 8, 10], [33, 11, 14]]),
+                               trimesh.creation.box(bounds=[[28, 8, 9], [33, 11, 14]])], engine="manifold")
+    cut, = skin_openings([{"shape": MeshShape(L), "inward": "-z", "depth": 1.7}], block)
+    side, roof = [[29.9, 9.5, 8.0], [28.6, 9.5, 8.0]], [[15, 9.5, 9.0], [25, 9.5, 9.0]]
+    assert (cut.exact_sdf(np.array(side)) > 0).all()            # the wall under the vent's end, 1.5 deep, is whole
+    assert (cut.exact_sdf(np.array(roof)) < 0).all()            # and it still goes on through the roof
+    plain, = skin_openings([{"shape": {"type": "box", "min": [10, 8, 11], "max": [15, 11, 14]}, "inward": "-z", "depth": 1.7}], block)
+    assert abs(plain.bounds()[0][2] - 9.3) < 1e-9
+
+
 def test_openings_are_read_once_until_their_file_changes(tmp_path):
     import os
 
