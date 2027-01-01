@@ -52,7 +52,8 @@ What is asked, and where each limit comes from (SOURCES):
 - *It holds the edges down* (`edges`, for a made part): a pull of 90 N (`held.pull` for another) on the edge farthest from what holds it
   tips the part about the far side of what it lies on, against the screws by their distance from there, or bends it past its strength over the line it
   hinges on. Less than that fails where the screws all stand in one line and nothing else stands over the part; with three or more holds not in a
-  line it is a weak corner, and warns.
+  line it is a weak corner, and warns. Pulled straight off, the threads and the rings under the heads have to hold it in their own material
+  (0.6 of its strength on half of pi d by the length engaged): a diameter of thread is enough in nylon and not in a soft rubber.
 
 **Glue and tape** need a face to stick to: the area of the part that lies
 within a layer's thickness of another body. **A press fit** needs
@@ -565,6 +566,8 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     from .fasteners import METRIC
     size = _call(d)
     given_head = head is not None
+    if not given_head and shape is None and round(d, 2) in _INCH and round(d, 2) not in HEADS["socket"]:
+        shape = "socket"                                    # which it has no size for: undecided below
     hr = 0.5 * float(head if given_head else HEADS["socket"].get(round(d, 2)) or METRIC.get(size, (0, 1.9 * d))[1])
     if shape is not None:
         shape = str(shape).lower()
@@ -675,7 +678,9 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     flat = cone is None or hr ** 2 - cone["edge"] ** 2 >= 0.5 * (hr ** 2 - s["r"] ** 2)             # a broken edge leaves a flat head its face
     if shape is None and not flat:
         known = (2 * hr, 2 * hr) if given_head else SUNK["countersunk"].get(round(d, 2)) or SUNK["countersunk socket"].get(round(d, 2))
-        shape = "countersunk" if known else None
+        if known is None:
+            return no("unmeasured", "head?", f"a countersink in {first}, and no countersunk head of {size} in the standards read: give its `headDiameter`")
+        shape = "countersunk"
     sunk = shape in SUNK
     if sunk:
         sharp, edge = known
@@ -1166,6 +1171,11 @@ def edges(r, x) -> dict | None:
     say = (f"its edge toward {[round(float(v), 2) for v in toward]}, {reach:.0f} mm past " + ("its one screw" if len(ss) == 1 else "the line its screws stand in")
            if one_line else f"its weakest edge, {reach:.0f} mm past the last thing that holds it,")
     why = f"{say} takes {got:.0f} N of pull" + ("" if got >= pull else f" and {pull:g} is asked: " + ("its screws give" if how == "tips" else "it breaks there"))
+    all_in = float(each.sum())
+    if all_in < pull and not len(caught):                   # pulled straight off: soft plastic and little thread
+        return {"verdict": "fail", "pull": round(all_in, 1), "needs": pull, "reach": 0.0, "oneLine": one_line, "toward": None,
+                "why": f"pulled straight off it takes {all_in:.0f} N and {pull:g} is asked: {min(s['engaged'] for s in ss):.1f} mm of thread in "
+                       f"{ss[0]['into']}, and the weakest screw holds {each.min():.0f} N"}
     return {"verdict": "pass" if got >= pull else "fail" if one_line else "warn", "pull": round(got, 1), "needs": pull, "reach": round(reach, 1),
             "oneLine": one_line, "toward": [round(float(v), 3) for v in toward], "why": why}
 

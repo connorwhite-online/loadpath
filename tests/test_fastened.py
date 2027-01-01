@@ -238,7 +238,7 @@ def test_a_broken_edge_is_no_countersink_and_a_shallow_one_leaves_the_head_proud
     assert read(sunk(headShape="button", size="M2"))["verdict"] == "unmeasured"                              # no such head in ISO 7380
 
 
-def spread(at, thick=2.0, tongue=False, pull=None):
+def spread(at, thick=2.0, tongue=False, pull=None, length=8, rubber=False):
     """A 40 x 30 lid held by an M2.5 at each of `at`, with or without a tongue of the tray over the middle of its far edge."""
     tray, top = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)), box((40, 30, thick), (0, 0, 20))
     for x, y in at:
@@ -246,7 +246,9 @@ def spread(at, thick=2.0, tongue=False, pull=None):
         top -= rod(3.4, thick + 2, (x, y, 19))
     if tongue:
         tray += box((10, 2, 2 + thick), (15, 30, 19.5)) + box((10, 4, 2), (15, 28, 20.1 + thick))
-    p = lid(screws=[{"size": "M2.5", "head": [x, y, 20 + thick], "toward": "-z", "length": 8} for x, y in at])
+    p = lid(screws=[{"size": "M2.5", "head": [x, y, 20 + thick], "toward": "-z", "length": length} for x, y in at])
+    if rubber:
+        p["parts"][0].update(material="agilus30", process="jetting", accuracy=0.3)
     for q, m in zip(p["parts"], (tray, top)):
         q["shape"] = mesh(m)
     if pull:
@@ -271,6 +273,13 @@ def test_screws_spread_round_or_a_tongue_opposite_hold_the_edges():
     assert e["verdict"] == "pass" and not e["oneLine"] and e["reach"] == pytest.approx(5, abs=0.1), e
     e = spread(ROW, tongue=True)
     assert e["verdict"] != "fail" and not e["oneLine"] and e["reach"] < 10, e
+
+
+def test_a_little_thread_holds_in_nylon_and_not_in_rubber():
+    short = {"at": ROW + ((20, 25),), "length": 4.6}                                                            # 2.6 mm of thread: just over one diameter
+    e = spread(**short, rubber=True)
+    assert e["verdict"] == "fail" and e["pull"] == pytest.approx(3 * 0.6 * 2.4 * 0.5 * math.pi * 2.5 * 2.6, rel=0.03), e
+    assert spread(**short)["verdict"] != "fail" and spread(ROW + ((20, 25),), length=8, rubber=True)["verdict"] != "fail"
 
 
 def test_the_edges_have_a_row_of_their_own():
@@ -312,3 +321,4 @@ def test_a_sizes_head_comes_from_its_own_table():
     with pytest.raises(ValueError, match="threads to the inch"):
         _size({"size": "#4-32"})
     assert "give the `length`" in read(sized("#4-40", 3.6, 2.4))["why"]
+    assert "no socket head of #12" in read(sized("#12", 6.2, 4.6, 2, length=20))["why"]                     # never a guessed head
