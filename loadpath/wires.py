@@ -1386,8 +1386,11 @@ def harness_viewer(res: dict, meshes: dict, path: str, title: str | None = None)
 def _port_world(spec, byid, tf):
     """A wire end of an enclosure brief as a world port: 'component.port'
     through that component's transform (R, T), or a port given in product
-    coordinates. None when its component is not placed yet."""
+    coordinates. None when its component is not placed yet, or when nobody
+    says where on it the cable leaves."""
     if isinstance(spec, dict):
+        if spec.get("at") is None or spec.get("direction") is None:
+            return None
         return {**_end(spec), "component": None}
     cid, _, pid = spec.partition(".")
     if cid not in byid:
@@ -1449,7 +1452,7 @@ def placement_judge(wires: list, components: list, weight: float = 0.15, physics
             ends = []
             for spec in (w["from"], w["to"]):
                 if isinstance(spec, dict):
-                    ends.append(np.asarray(spec["at"], float))
+                    ends.append(None if spec.get("at") is None else np.asarray(spec["at"], float))
                     continue
                 cid, _, pid = spec.partition(".")
                 port = next((p for p in (byid.get(cid) or {}).get("ports") or [] if p.get("id") == pid), None)
@@ -1597,6 +1600,11 @@ def enclosure_wires(brief: dict, comps: list, lay_out: dict, paths: dict, root, 
     for i, (w, (a, b)) in enumerate(zip(wires, ends)):
         wid = w.get("id") or f"wire-{i}"
         cab = cable(w["cable"])
+        loose = [e.get("component") for e in (w["from"], w["to"]) if isinstance(e, dict) and e.get("component") and e.get("at") is None]
+        if loose:                                 # the finished product's `wiring` looks for a way from anywhere on it (plugroom.py)
+            report[wid] = {"ok": None, "cable": cab.name, "problems": [], "notLaid": f"nobody says where it leaves {' and '.join(loose)}"}
+            warnings.append(f"wire {wid}: not laid, {report[wid]['notLaid']}, so the layout was not chosen for it")
+            continue
         if a is None or b is None:
             report[wid] = {"ok": False, "problems": ["an end's component has no place"]}
             warnings.append(f"wire {wid}: an end's component has no place")

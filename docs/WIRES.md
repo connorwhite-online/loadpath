@@ -234,6 +234,10 @@ are from in `sources`, by field; one that starts with "assumed" is reported as t
 layout and hands on the length it was laid at. More wires than the plug has ways, a gauge its contacts do not take, or a plug of
 another family than its socket fails.
 
+An end may be `{"component": "sensor", "joint": "plug"}` with no place, where nobody says where on the part the lead leaves it. Such a lead is not laid and does not
+choose the layout (the plan's warnings name it); the finished product is searched for a way from anywhere on that part. `loadpath product` writes its leads so from a
+parts list ([PRODUCT.md](PRODUCT.md)).
+
 Held to a list written by hand from the makers' documents before the check was written (twelve products, 19 connections): 16 named, 1
 missed (a speaker called "driver" reads as a driver board until its `kind` is said), none invented, and 6 parts it asks about. Put to the makers' own interiors on 2026-12-31:
 

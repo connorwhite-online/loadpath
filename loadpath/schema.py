@@ -4095,7 +4095,9 @@ _ENC["components"]["items"]["properties"]["joint"] = {
                    "none: it takes no current (a printed button, a cover). Checked against where the parts stand (wiringneeds.py)"}
 _ENC["wires"] = {
     "type": "array", "items": _wire_item({"anyOf": [
-        {"type": "string", "pattern": r"^[^.]+\.[^.]+$", "description": "'component.port'"}, _WIRE_PORT]}),
+        {"type": "string", "pattern": r"^[^.]+\.[^.]+$", "description": "'component.port'"}, _WIRE_PORT,
+        {**_WIRE_PORT, "required": ["component"], "description": "a part, where nobody says where on it the cable leaves: it is not laid in the layout, and the finished "
+                                                                 "product is searched for a way from anywhere on it"}]}),
     "description": "the cables between the components' ports (or fixed points in product coordinates). A "
                    "layout is kept only if every cable can be laid in it within its bend radius and length; "
                    "each is then followed along its part's way in, and its channel is kept clear of material"}

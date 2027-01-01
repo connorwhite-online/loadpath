@@ -1144,6 +1144,10 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         notes.append(f"no published plug force for {', '.join(dict.fromkeys(quiet))} (connectors.py), so plugging them in loads nothing here")
     if plugs:
         brief["loads"]["connector"] = plugs[0] if len(plugs) == 1 else plugs
+    wires = _piece("listwires")
+    if wires is not None and comp:
+        if leads := wires.lay(say, comp, ends, parts, rows):
+            brief["wires"] = leads
     brief["components"] = list(comp.values())
 
     ready = not any(m["blocks"] for m in say.missing)

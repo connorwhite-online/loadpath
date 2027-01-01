@@ -37,6 +37,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `BOARD.screws` | `yes` or `no`: screw it down through its own holes with screws the list does not have; not needed to go on | yes; without an answer it is held by its edge |
 | `BOARD.watts` | W the whole board gives off; not needed to go on | nothing: no heat is checked |
 | `BOARD.plugs` | `J7=20x15x5; J9=HLK-LD2450`: a size or a name for each socket something is plugged into, or `none` for all. One question for the whole board | none |
+| `PART.lead` | `40, jst-gh-6, -x@0,3.2`: of its lead, how long, how it is joined, which side it leaves by; any of them, in any order; not needed to go on | nothing: the finished product's `wiring` stays undecided |
 | `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
 | `PART.SOCKET.at` | which opening a socket the line names is in, where two would take it; where one does, that one is taken and listed | none: no plug pushes there |
 
@@ -64,6 +65,11 @@ A part that takes room and has no size is always asked about.
 on the board's ground; a speaker, a cell or a display lies where it has room, and the lead to it is a row of `ends` in `product.json` (which connector, where its mouth is, the part at the other end).
 What was taken by name is listed under `board.J6` and can be answered there (`board.J6=none`). Two sockets on the same signals are for one of two modules: room is kept for either.
 Left alone are programming headers, jumpers, antenna sockets and a bought board's pins. A STEP of a board says what connectors it has and not where they are, so there only the cables are asked about.
+
+**Its leads** ([listwires.py](../loadpath/listwires.py)). Each row of `ends` with a part at the other end becomes a lead in the brief's `wires`, from the connector's place on the board; a display's flat
+cable is its own (`joint`); a cell, a motor or a speaker that nothing else joins gets its two wires to the board. A cable line of the list that names the part is that lead, and gives its gauge and
+length where it says them. A gauge nobody gives is the thickest the plug's contacts or the board's holes take, listed as assumed. Length, joint and where it leaves the part are asked (`PART.lead`)
+and never made up. A lead is laid while the parts are placed only when both its ends are known; otherwise the plan says it was not laid.
 
 ## What it decides, and from what
 

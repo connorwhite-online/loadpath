@@ -362,7 +362,7 @@ def fill(parts, boards, lines, texts, say) -> tuple:
         say.used |= {f"{bid}.{e['ref']}" for e in live if f"{bid}.{e['ref']}" in say.answers}
         todo = []
         for e in ends:
-            row = {"board": bid, **{k: e[k] for k in ("ref", "how", "at", "direction", "contacts", "side") if e.get(k) is not None}, **({"says": e["says"][0]} if e["says"] else {})}
+            row = {"board": bid, **{k: e[k] for k in ("ref", "how", "at", "direction", "contacts", "side", "footprint", "text") if e.get(k) is not None}, **({"says": e["says"][0]} if e["says"] else {})}
             rows.append(row)
             if "skip" in e:
                 row["skip"] = e["skip"]

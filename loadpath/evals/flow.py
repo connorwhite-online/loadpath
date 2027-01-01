@@ -26,7 +26,7 @@ A step that is not done is written with what it `lacked`: one row for each thing
 to. Those rows are the hand fixes. A run `reached` the last step before the first that is not done; later steps still run where they can, so one run
 shows every join that breaks and not only the first. What a step cannot tell is a row too, never a pass.
 
-The wiring row knows only what kinds of part take current (POWERED), until loadpath says it itself (issue 265). Products: PRODUCTS, those of evals/bom whose parts the
+The wiring row is wiringneeds.py's own reading, which the finished product is held to, taken of the brief. Products: PRODUCTS, those of evals/bom whose parts the
 list can be held against. Never the held-out ones.
 """
 from __future__ import annotations
@@ -38,11 +38,11 @@ import subprocess
 import sys
 import time
 
+from .. import wiringneeds
+
 PRODUCTS = ("neardap", "tinywatch", "omi", "multisensor")
 STEPS = ("list", "parts", "openings", "brief", "boards", "wiring", "placement", "holding", "closing", "design", "score")
 AREAS = ("parts list", "boards and wiring", "placement", "interiors", "surfaces")
-# what takes or gives current, by the kind the list's reader gives a part; a board's own sockets and soldered parts come with it
-POWERED = ("battery", "cell", "display", "speaker", "microphone", "motor", "camera", "sensor", "board", "pcb", "switch", "antenna", "pogo", "contact", "led")
 OWN = {"case", "lid", "base", "body", "cover", "shell", "housing", "enclosure", "front", "back", "top", "bottom"}       # words of a printed line that is the housing itself
 APART = {"mounts", "button", "buttons", "key", "keys", "pipe", "ring", "pad", "pads", "mount", "bracket", "speaker", "gasket", "veneer", "keypad", "diffuser"}
 SEAM = ("halves", "seam", "the lip", "snap", "cover", "screws")
@@ -129,7 +129,7 @@ def read_list(rep: dict, asked: dict) -> dict:
         if x["role"] == "fastener":
             if not (rep["sources"].get("split.screws") or {}).get("ref", "").startswith(f"row {x['n']}:"):
                 s["list"]["lacked"].append(lack("parts list", f"{n}: a fastener on the list does not reach the brief"))
-        elif x["role"] == "cable":
+        elif x["role"] == "cable" and not x.get("wire"):
             s["list"]["lacked"].append(lack("parts list", f"{n}: a cable on the list does not reach the brief; nothing lays it"))
         elif x["role"] == "printed" and not _housing(x.get("says") or x["name"]):
             s["list"]["lacked"].append(lack("interiors", f"{n}: a printed part that is not a half of the housing; nothing designs it"))
@@ -179,14 +179,17 @@ def read_boards(rep: dict, brief: dict, base: str) -> dict:
             s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: no socket of it is known, so no plug pushes on it and its port is lined up by a whole side"))
         if c.get("watts") is None:
             s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: nothing says what heat it gives off, so no heat is checked"))
-    joined = {e.get("component") if isinstance(e, dict) else str(e).split(".")[0] for w in brief.get("wires") or [] for e in (w.get("from"), w.get("to"))}
-    power = [p for p in rep["parts"] if not p.get("on") and any(k in p["kind"] for k in POWERED)]
-    if len(power) > 1:                                     # one board alone is joined to nothing
-        for p in power:
-            if p["id"] not in joined and p["kind"] not in ("board", "dev-board", "pcb"):
-                s["wiring"]["lacked"].append(lack("boards and wiring", f"{p['id']} ({p['kind']}): no lead, plug or contact joins it to anything"))
-    if len(power) == 1 and not s["wiring"]["lacked"] and power[0]["kind"] not in ("board", "dev-board", "pcb"):
-        s["wiring"]["lacked"].append(lack("boards and wiring", f"{power[0]['id']} ({power[0]['kind']}): nothing in the product to join it to"))
+    # what loadpath itself asks of a finished product's wiring (wiringneeds.py), asked of the brief: every part that takes current joined, every lead fully said
+    from ..interior import _wire_end                       # "board.J1" with what that port says, as the finished product has it
+    wires = wiringneeds.plain([{**w, **{k: _wire_end(w.get(k), comp, {}) for k in ("from", "to")}} for w in brief.get("wires") or []], comp)
+    need = wiringneeds.needs(brief["components"], wires)
+    s["wiring"]["handedOn"]["joined"] = [f"{q['part']} to {q['to']}" for q in need["joined"]]
+    for q in need["missing"]:
+        s["wiring"]["lacked"].append(lack("boards and wiring", f"{', '.join(q['parts'])} ({q['kinds'][0]}): no lead, plug or contact joins it to {q['to']}"))
+    for w in wires:
+        d = wiringneeds.described(w, comp)
+        if d["wrong"] or d["missing"]:
+            s["wiring"]["lacked"].append(lack("boards and wiring", f"{w['id']}: " + "; ".join(d["wrong"] + ["nobody says " + ", ".join(d["missing"])] * bool(d["missing"]))))
     return s
 
 
