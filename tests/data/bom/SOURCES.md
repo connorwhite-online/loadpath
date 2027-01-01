@@ -49,6 +49,11 @@ An alternative for a part already on the list, and the post for a board, are row
 | chatterbox.csv | a four-button speaking aid | github.com/makersmakingchange/Chatterbox 0e985bd | the same licence, Copyright (c) 2025-2026 Neil Squire | none |
 | hexblocks.md | six-sided blocks that dock to a hub | github.com/zmk5566/Hexblocks b8de820 | CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ , HexBlocks hardware designs by the HexBlocks contributors | none |
 | prospect.md | a robot's sensing head with six small motors | github.com/RIVeR-Lab/prospect f4092d2 | MIT, Copyright (c) 2023 Robotics and Intelligent Ground Vehicle Research Laboratory | none |
+| chibi.md, read second | a walking desk robot and its dock | github.com/btravers/chibi 020a85c | MIT, Copyright (c) 2026 Benoit Travers | none |
+| shortwave-radio.csv, read second | a pocket radio | github.com/Hasnat4763/Akash-Chowa-DX 819ad1b | MIT, Copyright (c) 2026 MD Abul Hasnat | none |
+| mochi40.csv, read second | a small keyboard, by shop | github.com/Aidan-OS/Mochi40 1ffaa9b | MIT, Copyright (c) 2021 Aidan Smith | none |
+
+The three "read second" were labelled and committed after the causes the first four showed had been mended, and read once then.
 
 The MIT licence, which the lists marked so share:
 
