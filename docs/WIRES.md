@@ -319,6 +319,8 @@ is the load on the arm where it is tied.
   `via` says so: the answer is where it would lie on its own.
 - Cables are laid one after another; an earlier one does not move for a
   later one.
+- A cable springs back. A short lead or a flex that is bent to shape before it goes in, and keeps it, is refused where
+  it in fact fits (the Omi pendant's cell leads, 6 and 12 mm): say it as its part's own (`joint`, [above](#every-connection-said)).
 - A stranded wire's stiffness is an estimate (above), and so are the
   house-rule radii. Both are stated in every report that uses them.
 - The stack's thermal model is a resistance network: each board is one

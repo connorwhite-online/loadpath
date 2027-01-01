@@ -78,13 +78,16 @@ def build():
         "openings": [{"id": "window", "shape": "window.stl", "inward": "-z"}, {"id": "port", "shape": "port.stl", "inward": "+x"},
                      *({"id": k, "shape": k + ".stl", "inward": "-x" if k == "hole-right" else "+x"} for k in holes)],
         "components": [
-            {"id": "board", "shape": "board.stl", "mass": 0.006, "watts": 0.3, "rotate": "none", "margin": 0.1},
+            {"id": "board", "shape": "board.stl", "mass": 0.006, "watts": 0.3, "rotate": "none", "margin": 0.1,
+             "ports": [{"id": "batt", "at": [0.0, 17.0, -3.4], "direction": "-z", "joint": "solder"}]},      # assumed: near the end the cell leaves free
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-x", "recess": 1.9}},      # as built: the mouth is 1.9 mm inside
-            {"id": "battery", "size": [25.0, 20.0, 4.0], "mass": 0.004, "rotate": "z", "against": "-z", "margin": 0.2},
+            {"id": "battery", "size": [25.0, 20.0, 4.0], "mass": 0.004, "rotate": "z", "against": "-z", "margin": 0.2,
+             "ports": [{"id": "leads", "at": [12.5, 0.0, 0.0], "direction": "+x", "joint": "solder"}]},
             *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002, "joint": "none"} for k in caps),
             {"id": "display", "shape": "display.stl", "place": "given", "external": True, "mount": False, "mass": 0.007,
-             "held": "glue"}],
+             "held": "glue", "joint": {"by": "plug", "to": "board", "lead": 18, "source": "the module's own flat; its length is assumed"}}],
+        "wires": [{**CELL, "from": "battery.leads", "to": "board.batt"}],
         "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},      # the maker's two M2 go in from the back
         "rest": "-z",
         "loads": {"use": {"place": "worn"}, "connector": {"component": "usbc", "type": "usb-c"}},
