@@ -224,8 +224,8 @@ open needs sloped backs or screws.
 
 **4. It writes the loads.** Say where the product is used, `use: {"place":
 "table"}` (or `wall`, `hand`, `pocket`, `worn`), and they follow from its
-own weight and plug: it stands, two fingers lift it or hold it while the
-plug is pulled out, and it falls only where it is carried (`drop: true`, or
+own weight and plug: it stands, two fingers lift it, and hold it by the
+sides away from the port while the plug is pulled out, and it falls only where it is carried (`drop: true`, or
 a height in m, where you know better). The push that snaps its halves shut
 and the pull on their joints come from the snaps. Walls are then as thick as
 that needs or the process can make, and no thicker: nothing asks for the

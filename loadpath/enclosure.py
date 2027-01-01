@@ -899,7 +899,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if use:
         from .useloads import loads_of_use
         kg = sum(v["mass"] for v in mounts.values()) + sum(q[0] for q in _shell_slices(exterior, t_skin, b.get("material", "pa12")))
-        loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))))
+        ports = [int(np.argmax(np.abs(d))) for d in (_plug_out(cn, byid, ops, op_place) for cn in _listify(loads.get("connector"))) if d is not None]
+        loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))), ports)
     falls = [("rest", {"g": 1.0, "faces": [_axis_name(_axis_vec(rest))]})] if use else []
     for nm, drop in falls + ([(None, loads["drop"])] if loads.get("drop") else []):
         g = float(drop.get("g", 50.0))
@@ -995,15 +996,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         region = f"mount-{root(cid)}" if root(cid) in mounts else None
         if region is None:
             continue
-        if cn.get("out"):
-            out = _axis_vec(cn["out"])
-        else:
-            al = byid[cid].get("alignTo") or {}
-            o = next((o for o, p in zip(ops, op_place) if p["id"] == al.get("opening")), None)
-            if o is None:
-                raise ValueError(f"loads.connector {cid}: give `out` (the way the plug comes out), or align the "
-                                 "component to an opening")
-            out = -_axis_vec(o["inward"])
+        out = _plug_out(cn, byid, ops, op_place)
+        if out is None:
+            raise ValueError(f"loads.connector {cid}: give `out` (the way the plug comes out), or align the "
+                             "component to an opening")
         blo, bhi = (np.asarray(v, float) for v in lay["components"][cid]["bounds"])
         c0 = 0.5 * (blo + bhi)
         k = int(np.argmax(np.abs(out)))
@@ -2018,6 +2014,15 @@ def _first_way(legs, centre):
     d = leg[0]
     k = int(np.argmax(np.abs(d)))
     return ("+" if d[k] > 0 else "-") + "xyz"[k]
+
+
+def _plug_out(cn, byid, ops, op_place):
+    """The way a connector's plug comes out (unit vector): as said, else out of the opening it is aligned to, else None."""
+    if cn.get("out"):
+        return _axis_vec(cn["out"])
+    al = (byid.get(cn.get("component")) or {}).get("alignTo") or {}
+    o = next((o for o, p in zip(ops, op_place) if p["id"] == al.get("opening")), None)
+    return None if o is None else -_axis_vec(o["inward"])
 
 
 def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_member, skin=1.0, cad=None,
