@@ -1743,7 +1743,7 @@ def _faces_report(shape, exact_planes):
 
 
 def _planes(shape, out):
-    from .shapes import Box, Cylinder, Shell, Union
+    from .shapes import Box, Cylinder, Shell, Slot, Union
 
     if isinstance(shape, Box):
         for a in range(3):
@@ -1752,6 +1752,9 @@ def _planes(shape, out):
             out += [(shape.lo.copy(), n), (shape.hi.copy(), n.copy())]
     elif isinstance(shape, Cylinder):
         out += [(shape.p0.copy(), shape.axis.copy()), (shape.p1.copy(), shape.axis.copy())]
+    elif isinstance(shape, Slot):
+        for n, far in ((shape.axis, 0.5 * shape.length), (shape.R[1], shape.r)):
+            out += [(shape.center - far * n, n.copy()), (shape.center + far * n, n.copy())]
     elif isinstance(shape, Union):
         for s in shape.shapes:
             _planes(s, out)
