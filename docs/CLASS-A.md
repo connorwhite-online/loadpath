@@ -9498,6 +9498,27 @@ basis. Warm times are medians of six alternating pairs on one logical
 CPU. All 720 comparison images across the six windows matched byte
 for byte, including tilted views and cropped scans.
 
+For the default top view, a compiled loop can take the cross product
+of the two spline tangents, normalize it and reflect the camera ray
+in one pass. It checks the reflected bits against NumPy on a grid of
+slopes before first use. A different norm reduction order can move a
+grazing reflection across a stripe, so a mismatch keeps the NumPy path.
+This applies to native polynomial patches. Rational patches, custom
+tangents, singleton strips and explicit cameras keep the original path.
+
+Compilation starts at 40 million rays with the quintic basis warm,
+or 330 million from cold. Lights share rays. A smooth preview counts
+four corner grids. Subsequent scans with at least 4,096 rays can reuse
+the compiled loop.
+
+Against `20d758e1`, one light at 1280 × 720 on the reopened Carrera
+windshield with 145 stripes and 64 rotated samples per pixel took
+1.66 → 1.43 s including compilation after warming the basis. Warm
+times were 1.78 → 1.33 s (median of six alternating pairs on one
+logical CPU). Peak traced memory rose from 15.56 to 16.25 MB for
+the separate ray buffer. Across six windows, 28,408,662 rays matched
+bit for bit and all 720 comparison images matched byte for byte.
+
 To see how the same part of the surface reflects light as you turn the
 camera, store the analytic normals once. Each image keeps the same UV
 samples, even at grazing incidence. Angles run from camera right toward

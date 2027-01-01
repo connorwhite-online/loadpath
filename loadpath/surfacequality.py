@@ -44,7 +44,9 @@ catch a phantom ridge or a lump before anyone looks:
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
   strip directions against a tilted mirror and independent STEP
-  tangents in both top and oblique views. Compared shared side
+  tangents in both top and oblique views. Compared fused top-view
+  reflections with packed NumPy normals on grazing and singular
+  grids and the six reopened Carrera windows. Compared shared side
   projections with independent lights on grazing rays and the six
   reopened windows in both views. Checked fused phase lookup against
   direct shading at every gray transition and on the six reopened
@@ -1958,6 +1960,13 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     # retain the fourth (weight) plane in every cached strip.
     reuse = (reuse_tangents and getattr(surface._partials, "__func__", None) is Surface._partials
              and surface.weights is None)
+    if reuse and evaluate is _scan_rays and min(step, *shape) > 1:
+        # Count tangent pairs, independent of the number of lights.
+        # A smooth preview starts with just the four corner grids.
+        samples = shape[0] * shape[1] * (4 if preview else k*k)
+        kernel = _scan_ray_kernel_for_grid(samples)
+        if kernel is not None:
+            evaluate = partial(evaluate, kernel=kernel)
 
     def offsets():
         for index in range(k*k):
@@ -2102,8 +2111,16 @@ def _scan_normals(a, b, *, overwrite=False):
     return normals
 
 
-def _scan_rays(a, b, *, overwrite=False):
+def _scan_rays(a, b, *, overwrite=False, kernel=None):
     """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
+    if overwrite and kernel is not None:
+        u = a.transpose(2, 0, 1).reshape(3, -1)
+        v = b.transpose(2, 0, 1).reshape(3, -1)
+        rays = np.empty((u.shape[1], 3))
+        if not kernel(u, v, rays):
+            raise ValueError("undefined surface normal on the zebra grid")
+        return rays
+
     # Reuse the packed cross product for the rays.
     (x, y, z), rays, length = _scan_cross(a, b, overwrite=overwrite)
     length = length.reshape(z.shape)
@@ -2147,6 +2164,53 @@ def _compiled_kernel(factory):
         if getattr(kernel, "signatures", ()):
             return kernel
     return None
+
+
+def _scan_ray_kernel_for_grid(samples):
+    # At about 5 ns saved per ray, allow 200 ms to compile with
+    # the quintic basis warm, or 1.65 s including a cold Numba import.
+    if samples >= 330_000_000:
+        return _scan_ray_kernel()
+    if samples >= 40_000_000:
+        from .surfacing import _quintic_basis_kernel
+        if _compiled_kernel(_quintic_basis_kernel) is not None:
+            return _scan_ray_kernel()
+    return _compiled_kernel(_scan_ray_kernel) if samples >= _SCAN_MIN_SAMPLES else None
+
+
+@lru_cache(maxsize=1)
+def _scan_ray_kernel():
+    """Fuse the cross product, normalization and top reflection without fast math."""
+    from .raster import njit
+
+    @njit(cache=True, error_model="numpy")
+    def reflect(a, b, out):
+        valid = True
+        for i in range(len(out)):
+            x = a[1, i]*b[2, i] - a[2, i]*b[1, i]
+            y = a[2, i]*b[0, i] - a[0, i]*b[2, i]
+            z = a[0, i]*b[1, i] - a[1, i]*b[0, i]
+            length = np.sqrt(x*x + z*z + y*y)
+            valid &= (length > 0.) & np.isfinite(length)
+            z /= length
+            scale = -2. * z
+            out[i, 0] = 0. - (x/length)*scale
+            out[i, 1] = 0. - (y/length)*scale
+            out[i, 2] = -1. - z*scale
+        return valid
+
+    if not hasattr(reflect, "py_func"):
+        return None
+    # einsum on packed triples can reduce in a different order on
+    # other NumPy builds. A last bit can flip the stripe at grazing
+    # incidence. Slopes in sixths distinguish all three orders even
+    # after the square root. Check reflected bits before opting in.
+    u, v = np.mgrid[-6:7, -6:7] / 6.
+    a = np.stack((np.ones_like(u), np.zeros_like(u), u)).transpose(1, 2, 0)
+    b = np.stack((np.zeros_like(v), np.ones_like(v), v)).transpose(1, 2, 0)
+    packed = _scan_rays(a, b)
+    fused = _scan_rays(a, b, overwrite=True, kernel=reflect)
+    return reflect if np.array_equal(packed.view(np.uint64), fused.view(np.uint64)) else None
 
 
 def _scan_kernel_for_batch(samples):

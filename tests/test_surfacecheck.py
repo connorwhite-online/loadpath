@@ -1565,6 +1565,56 @@ def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     np.testing.assert_array_equal(image, gray.reshape(-1, 3).T[::-1])
 
 
+def test_zebra_scan_fused_rays_match_packed_normals_or_fall_back():
+    from unittest.mock import patch
+
+    # Simulate an einsum build which adds X and Y first. Last-bit
+    # differences must keep this installation on the NumPy path.
+    def xyz(n, *, out=None):
+        x, y, z = n.T
+        return np.sqrt(x*x + y*y + z*z, out=out)
+
+    with patch.object(Q, "_normal_lengths", xyz):
+        assert Q._scan_ray_kernel.__wrapped__() is None
+
+    kernel = Q._scan_ray_kernel()
+    rng = np.random.default_rng(83)
+    a, b = rng.normal(size=(2, 3, 53, 97)).transpose(0, 2, 3, 1)
+    a[0, :3] = [[1., 0., 0.], [0., 0., 1.], [1., 0., -1.]]
+    b[0, :3] = [0., 1., 0.]
+    expected = Q._scan_rays(a, b)
+    rays = Q._scan_rays(a.copy(order="K"), b.copy(order="K"), overwrite=True, kernel=kernel)
+    np.testing.assert_array_equal(rays.view(np.uint64), expected.view(np.uint64))
+    b[-1, -1] = a[-1, -1]
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q._scan_rays(a, b, overwrite=True, kernel=kernel)
+
+
+def test_zebra_scan_compiles_reflections_for_rays_only_once_across_lights():
+    from functools import lru_cache
+    from unittest.mock import Mock, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    args = panel, 80, 64, [35., 90., 125., 35.], 10.5
+    opts = dict(phase=.31, supersample=2, sample_pattern="rotated")
+    with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=None):
+        reference = Q.zebra_scan(*args, **opts)
+    kernel = Q._scan_ray_kernel()
+    with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=kernel) as select:
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), reference)
+        select.assert_called_once_with(80*64*4)
+
+    basis = lru_cache(maxsize=1)(lambda: Mock(signatures=[]))
+    factory = lru_cache(maxsize=1)(lambda: Mock(signatures=[object()]))
+    with patch.object(surfacing, "_quintic_basis_kernel", basis), patch.object(Q, "_scan_ray_kernel", factory):
+        assert Q._scan_ray_kernel_for_grid(40_000_000) is None
+        basis().signatures = [object()]
+        assert Q._scan_ray_kernel_for_grid(80*64*4) is None
+        assert Q._scan_ray_kernel_for_grid(40_000_000) is factory()
+        assert Q._scan_ray_kernel_for_grid(80*64*4) is factory()
+
+
 def test_zebra_scan_lookup_keeps_quantization_across_turns():
     from unittest.mock import patch
 
