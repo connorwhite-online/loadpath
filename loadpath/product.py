@@ -18,6 +18,7 @@ in `assumed` under the name it would be answered by, so an answer still goes bef
 - a sheet thinner than the room left each side of a part (interiorfits.side_gap) is not placed: 0.1 mm against 0.2 for a dust filter in PA12;
 - a mass is taken at kicad.py's 2 g/cm^3 where neither what holds the part nor the product's total can tell (`_masses`);
 - openings that are as many, round and as wide as the list's screws need are theirs, and slots in rows are for air unless a part on the list works through them (`_openings`);
+- a line that only its name or the rest of the list puts on a board is taken as soldered there, and all such are one row by name (`_on_name_alone`);
 - what the list itself shows to need no room: a second product, a heading, a strap, feet, a gasket, a flexible circuit (bom.py, `Line.apart`).
 
 One question is asked once: for all the openings of one side, and for all of a board's sockets of one kind that have no hole. A part with no size is always asked about.
@@ -58,6 +59,8 @@ AIRED = ("speaker", "microphone", "sensor", "motor")                     # what 
 SIDES = {"top": "+z", "bottom": "-z", "right": "+x", "left": "-x", "back": "+y", "front": "-y"}
 PLAIN = {"usb-c": "USB-C", "usb-a": "USB-A", "usb-micro-b": "micro USB", "hdmi-a": "HDMI", "hdmi-c": "mini HDMI", "hdmi-d": "micro HDMI", "audio-3.5": "3.5 mm audio", "microsd": "microSD"}
 NONE = ("none", "leave out", "left out", "no")
+ALONE = ("switch", "button", "knob", "key", "antenna", "speaker", "microphone", "display", "camera", "battery", "motor", "sensor", "usb", "jack", "pogo", "magnet", "mechanism", "cable", "led", "connector")      # bom.py's kinds that are as often a part of their own as soldered
+SOLDERED = re.compile(r"\b(?:smd|smt|tht|thru-?hole|through[- ]hole|surface[- ]mount|dip-?\d*)\b", re.I)
 FIGURES = ("mass", "watts", "maxTemp", "growth", "tolerance", "conductivity")
 
 
@@ -433,6 +436,42 @@ def _closing_screws(lines) -> tuple:
     return found, other
 
 
+def _on_name_alone(lines) -> list:
+    """The lines taken as soldered on a board though no reference, footprint or word of theirs says so: bom.py reasoned it from the rest of the list
+    (`Line.inferred`), or the row has a name and nothing more. The worst a list's reader can get wrong is here: a part left out of the case without a word."""
+    def so(li):
+        bare = not _get(li, "refs") and not (_get(li, "_by") or {}).get("footprint") and not SOLDERED.search(_get(li, "text") or "")
+        return bool(_get(li, "inferred")) or bare and _get(li, "kind") in ALONE
+    rank = lambda li: (_get(li, "kind") in ("led", "connector"), not _get(li, "inferred"))
+    return sorted((li for li in lines if _get(li, "role") == "on-board" and _get(li, "fitted", True) and so(li)), key=rank)
+
+
+def _off_the_board(say, lines) -> None:
+    """One row for all of `_on_name_alone`, and its answer, `list.soldered`: the names (or row numbers) of those that are parts of their own, which are then looked up
+    or asked about like any other. Any line read as soldered can be named there, a listed one or not."""
+    told = say.answers.get("list.soldered")
+    names = [str(v) for v in told] if isinstance(told, (list, tuple)) else re.split(r"\s*;\s*", str(told or ""))
+    plain = lambda t: re.sub(r"[\W_]+", " ", str(t).lower()).strip()
+    if told is not None:
+        say.used.add("list.soldered")
+        on = [li for li in lines if _get(li, "role") == "on-board"]
+        for q in names if str(told).strip().lower() not in NONE else ():
+            row = re.fullmatch(r"(?:row )?(\d+)", q.strip())
+            hit = [li for li in on if (_get(li, "n") == int(row.group(1)) if row else plain(q) and plain(_get(li, "name")) == plain(q))] \
+                or [li for li in on if not row and plain(q) and plain(_get(li, "name")).startswith(plain(q))]
+            if len(hit) != 1:
+                raise ValueError(f"list.soldered: {q!r} is {'no line' if not hit else 'more than one line, rows ' + ', '.join(str(_get(li, 'n')) for li in hit) + ','} read as soldered on a board; "
+                                 "give names or row numbers as the list has them, with ; between them, or none")
+            li = hit[0]
+            li.role, li.inferred, li.why = "place", None, "a part of its own, as said"
+        return
+    taken = _on_name_alone(lines)
+    if taken:
+        say.take("list.soldered", "taken as soldered on a board", "; ".join(_short(_get(li, "name"), 32) for li in taken),
+                 "only the name or the rest of the list says so: answer with the names of those that are parts of their own")
+        say.assumed[-1]["rows"] = [{"n": _get(li, "n"), "name": _get(li, "name"), "why": _get(li, "inferred") or _get(li, "why", "")} for li in taken]
+
+
 def _whole_list(say, res):
     """What the reader asks or took for granted about the list as a whole, or about a line rather than a part's figure."""
     bare = [p for p in res.get("parts") or [] if p.kind in ("board", "dev-board", "pcb") and not p.placeable]
@@ -449,7 +488,7 @@ def _whole_list(say, res):
     of, named = {p.id: p for p in res.get("parts") or []}, {_get(li, "n"): _get(li, "name") for li in res.get("lines") or []}
     for a in res.get("assumed") or []:
         p, what = of.get(a.get("part")), str(a.get("what"))
-        if what == "not placed":                                    # listed by `_bodies`, under the name it can be answered by
+        if what in ("not placed", "soldered"):                      # listed by `_bodies` and by `_off_the_board`, under the name it can be answered by
             continue
         fig = p.figures.get(what) if p is not None else None
         if not (fig is not None and fig.kind == "assumed" or what.startswith("mouth ")):             # those are listed with the part
@@ -1032,6 +1071,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         lines = lib.read_bom(bom, base_dir=base_dir)
         if base_dir is None and isinstance(bom, str) and os.path.isfile(bom):
             base_dir = os.path.dirname(os.path.abspath(bom))
+        _off_the_board(say, lines)
         way = {"choose": say.answers["list.way"]} if "list.way" in say.answers else {}
         res = lib.resolve(lines, base_dir=base_dir, providers=_providers(lines, base_dir, notes), **way)
     rows = _line_rows(lines)
@@ -1332,7 +1372,7 @@ def describe(report: dict) -> str:
             lesser += 1
         elif not (str(a["from"]).startswith("accepted") and not a.get("accepted")):          # said by the row of what was accepted
             names = main.setdefault((what, _value(a), ("you accepted: " if a.get("accepted") else "") + _brief_ref(a["from"])), {})
-            names.setdefault(_short(head, 32), a["id"] if a["id"].endswith((".size", ".shows")) and not a.get("accepted") else None)
+            names.setdefault(_short(head, 32), a["id"] if a["id"].endswith((".size", ".shows", ".soldered")) and not a.get("accepted") else None)
     if main or lesser:
         out.append("Assumed; say so where it is wrong:")
         for (what, value, src), names in main.items():

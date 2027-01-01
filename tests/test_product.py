@@ -401,6 +401,34 @@ def test_what_the_list_shows_to_need_no_place_is_listed_and_can_still_be_placed(
     assert {c["id"] for c in brief["components"]} == {"board", "strap"} and not any(a["id"] == "strap.size" for a in rep["assumed"])
 
 
+def _soldered():
+    return [_line(1, "Main board"), _line(2, "Resistor 10k", "on-board", kind="passive"), _line(3, "Header, 8 pin", "on-board", kind="connector"),
+            _line(4, "Rocker Switch", "on-board", kind="switch", inferred="the list also buys the board's chips"), _line(5, "Whip Antenna", "on-board", kind="antenna", inferred="the same"),
+            _line(6, "SMD Button", "on-board", kind="button"), SimpleNamespace(**{**vars(_line(7, "Reset", "on-board", kind="switch")), "refs": ["SW1"]})]
+
+
+def test_what_only_its_name_puts_on_a_board_is_one_row_with_every_name_and_no_question(world):
+    brief, rep = world([_board()], **{**BOARD, "lines": _soldered()})
+    row, = [a for a in rep["assumed"] if a["id"] == "list.soldered"]
+    assert rep["ready"] and not rep["missing"] and {c["id"] for c in brief["components"]} == {"board", "board-usb"}
+    assert [q["n"] for q in row["rows"]] == [4, 5, 3]                       # a part with a body of its own first; not the resistor, the one that says SMD or the one with a reference
+    said, = [x for x in product.describe(rep).splitlines() if "[list.soldered]" in x]
+    assert all(n in said for n in ("Rocker Switch", "Whip Antenna", "Header"))
+
+
+def test_a_part_taken_as_soldered_is_named_and_becomes_a_part_of_its_own(world):
+    for told in ("whip antenna", "row 5", ["5"]):
+        _, rep = world([_board()], **{**BOARD, "lines": _soldered()}, answers={"list.soldered": told})
+        assert [m["id"] for m in rep["missing"] if m["blocks"]] == ["whip-antenna.size"] and not any(a["id"] == "list.soldered" for a in rep["assumed"])
+    brief, rep = world([_board()], **{**BOARD, "lines": _soldered()}, answers={"list.soldered": "Rocker Switch; Reset", "rocker-switch.size": "21x15x12, 6", "reset.size": "6x6x5, 1"})
+    assert rep["ready"] and {c["id"] for c in brief["components"]} == {"board", "board-usb", "rocker-switch", "reset"}
+    _, rep = world([_board()], **{**BOARD, "lines": _soldered()}, answers={"list.soldered": "none"})
+    assert rep["ready"] and not any(a["id"] == "list.soldered" for a in rep["assumed"])
+    for wrong in ("Main board", "Speaker"):
+        with pytest.raises(ValueError, match="read as soldered"):
+            world([_board()], **{**BOARD, "lines": _soldered()}, answers={"list.soldered": wrong})
+
+
 def test_two_sockets_of_one_kind_with_no_hole_are_one_question_with_both_places(world):
     part = _board()
     part.mouths = [Mouth(f"hdmi-{k}", "-x", [-15, 5.0 * k, 3], SLOT, "hdmi-d", source=CAD) for k in (0, 1)]

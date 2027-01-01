@@ -57,8 +57,13 @@ the name it can still be answered by (`--answer filter.size=6x4x0.1`):
 | what a board's holes are for (`BOARD.screws`) | screws of the holes' own size and enough for them, when the list does not say what they hold, are the board's. A row that is another part's, and that part on the board, leaves the holes to it: the room sensor's four M2 hold its speaker box |
 | rows of slots are for air | nothing on the list works through them (a speaker, a microphone, a sensor, a fan); if something does, the question helps but holds nothing up |
 | a line is no part to place | the list shows it: a second product with its own board and feet, a heading with a row number, a strap, rubber feet, a gasket with no size, a flexible circuit, a veneer |
+| lines are soldered on a board (`list.soldered`) | only their name or the rest of the list puts them there: no reference, no footprint. All are one row with every name, those with a body of their own first. Answer with the ones that are parts of their own, `--answer list.soldered="Rocker Switch; Whip SMA Antenna"`, by name or row number; each is then looked up or asked about like any other. Any line read as soldered can be named |
 
 A part that takes room and has no size is always asked about.
+
+A reader of parts lists gets about 4 rows in 5 of a hand-written one it has not seen ([#274](https://github.com/connorwhite-online/loadpath/issues/274)), and its worst error is a part taken as soldered, because that part is then missing without a word.
+Each of 26 published lists put to the reader as it was when it first met them had 34 such rows: the row above names 24 of them (`inferred` alone named 14), beside 41 that are soldered. The ten it misses have a reference or a footprint on
+the list (`BT1`, `FS1`) or are a chip by name. With today's reader all 30 lists in tests/data/bom are sorted right; there the row costs 9 of them one line, with at most 10 names, where there were 19 lines.
 
 **What is in a board's sockets** ([sockets.py](../loadpath/sockets.py)). A board file has its sockets empty. For each on the inside the name it has (its value, its line of the list, the
 3D models its footprint shows) is looked for on the list and among the parts known here. A module with a maker's drawing is stood on it, contact on contact, the way round that puts its ground
