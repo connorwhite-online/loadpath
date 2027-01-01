@@ -51,7 +51,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked packed sweep phases against direct shading around every
   byte boundary and on the six reopened Carrera windows. Checked
   indexing by groups of eight against direct offsets on those panels,
-  partial groups and both sides of the index width changes.
+  partial groups and both sides of the index width changes. Compared
+  the compact sweep guard with the union of the shifted shading tables
+  for every packable period and checked the six STEP windows.
   Compared compiled scan sweeps with direct shading on a rational
   saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
@@ -1582,16 +1584,26 @@ class ZebraScan:
         return _scan_period(indexed, self._shape, self._area, frames, stripes)
 
 
+@lru_cache(maxsize=1)
 def _scan_guard(frames):
     # Bound setup even for arbitrarily long lazy sweeps. Stop when
     # there are as many candidate crossings as bins in a full turn.
     _, _, crossings = _stripe_intervals()
     if int(frames) * len(crossings) >= _STRIPE_BINS:
         return None
+    # A compact sweep uses the same phase sequence on every panel.
+    # Undo the integer shift on the guarded bins alone. Casting back
+    # to uint16 wraps them across zero, just as in the frame lookup.
     guard = np.zeros(_STRIPE_BINS, bool)
-    for shift, table in _stripe_period(_stripe_frame_table, frames):
-        # Undo the uint16 shift to mark the original source bins.
-        guard |= np.roll(table, -int(shift)) == 0
+    phases = np.fromiter(_stripe_period(float, frames), float, count=int(frames))
+    # Fit both arrays of crossing indices in one table's byte budget.
+    block = max(1, guard.nbytes // (2 * len(crossings) * np.dtype(np.intp).itemsize))
+    for start in range(0, len(phases), block):
+        scaled = phases[start:start+block, None] * _PHASE_SCALE
+        shift = np.rint(scaled).astype(np.intp)
+        for bins in _stripe_guard_bins(crossings, scaled - shift):
+            guard[(bins - shift).astype(np.uint16)] = True
+    guard.flags.writeable = False
     return guard
 
 
@@ -3007,22 +3019,27 @@ def _stripe_table(*, centered=False):
     return table
 
 
+def _stripe_guard_bins(crossings, residual):
+    # For residual d in [-.5, .5], bin b covers b + d +/- .5. This
+    # includes b itself, so its byte is safe unless the interval contains
+    # a crossing. Guard the nearest bin to each crossing minus d, or both
+    # neighbours at a tie. Negative indices wrap across zero.
+    edges = crossings - residual
+    # Same four-error allowance as _stripe_lookup, now bounded by the
+    # signed 32-bit range of the unwrapped source bins.
+    error = _PHASE_ROUNDOFF * np.iinfo(np.int32).max
+    return np.rint(edges - error).astype(np.intp), np.rint(edges + error).astype(np.intp)
+
+
 def _stripe_frame_table(phase):
     """Guard just the source bins that can straddle a byte change at this phase."""
     scaled = float(_stripe_phase(phase)) * _PHASE_SCALE
     shift = round(scaled)
     levels, _, crossings = _stripe_intervals()
     table = levels.copy()
-    # For residual d in [-.5, .5], bin b covers b + d +/- .5. This
-    # includes b itself, so its byte is safe unless the interval contains
-    # a crossing. Guard the nearest bin to each crossing minus d, or both
-    # neighbours at a tie. Negative indices wrap across zero.
-    edges = crossings - (scaled - shift)
-    # Same four-error allowance as _stripe_lookup, now bounded by the
-    # signed 32-bit range of the unwrapped source bins.
-    error = _PHASE_ROUNDOFF * np.iinfo(np.int32).max
-    table[np.rint(edges - error).astype(np.intp)] = 0
-    table[np.rint(edges + error).astype(np.intp)] = 0
+    low, high = _stripe_guard_bins(crossings, scaled - shift)
+    table[low] = 0
+    table[high] = 0
     return np.uint16(shift % _STRIPE_BINS), table
 
 

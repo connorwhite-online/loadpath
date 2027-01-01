@@ -1242,6 +1242,22 @@ def test_zebra_scan_sweep_indexes_each_strip_once():
         np.testing.assert_array_equal(frame, still)
 
 
+def test_zebra_scan_guard_matches_shading_tables_without_building_them():
+    from unittest.mock import patch
+
+    # Include fractional and integral bin shifts and a partial final
+    # block at the longest period eligible for compact storage.
+    for frames in (7, 64, np.int64(164)):
+        expected = np.zeros(Q._STRIPE_BINS, bool)
+        for shift, table in Q._stripe_period(Q._stripe_frame_table, frames):
+            expected |= np.roll(table, -int(shift)) == 0
+        with patch.object(Q, "_stripe_frame_table", side_effect=AssertionError):
+            guard = Q._scan_guard(frames)
+            assert Q._scan_guard(frames) is guard and not guard.flags.writeable
+        np.testing.assert_array_equal(guard, expected)
+    assert Q._scan_guard(165) is None
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.

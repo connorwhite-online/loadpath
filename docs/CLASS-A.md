@@ -9309,6 +9309,18 @@ All 288 frames across that sweep and three smaller views of six STEP
 windows matched the earlier compact sweeps and direct shading byte
 for byte.
 
+Compact setup now marks just the bins at gray transitions instead
+of rotating a full table per frame. The mask depends only on the
+frame count, so the last one is shared across panels at a cost of
+64 KiB per process. On the same six STEP windows, 60 frames on an
+existing 128 × 128 grid with four rotated samples and an oblique
+camera took 13.09 ms including setup at `f954af59`, 12.11 ms with
+a fresh mask and 11.69 ms with a reused mask. Setup alone took
+2.16, 1.19 and 0.84 ms. These are medians over 12 rounds per panel
+on one CPU with the NumPy lookup. The 1080p windshield showed no
+clear timing change. All 570 frames in the grid, crop and top views
+matched both the earlier renderer and direct shading byte for byte.
+
 To follow a feature in a tilted view, keep the camera and light fixed
 while a stripe edge passes over it. With the grid and camera above, use
 `grid.sweep(35, 16, stripes=144, camera=camera)`. It projects the stored
