@@ -70,7 +70,7 @@ from scipy import ndimage
 
 __all__ = ["expand_shroud", "envelope_sdf", "write_shroud", "DEFAULTS"]
 
-VERSION = 5
+VERSION = 6
 FAIR_VERSION = 2         # of form "fair" alone (fairbody.py): 2, never hollowed by the loads
 DEFAULTS = {
     "thickness": 2.0,        # mm of skin
@@ -175,6 +175,9 @@ def _smin(a, b, k):
 # radius r on a member of diameter d holds Kt near 1.2 at r/d = 0.3 and
 # gains little past it (Peterson's charts, stepped bar in bending)
 _FILLET_RATIO = 0.3
+# how far the envelope is faired after its shape steps, times `smooth`: each
+# width is tried while the last one scored better
+FAIRINGS = (0.25, 0.5, 1.0, 1.5)
 # the G2 union's tightest radius at a right angle is 0.2526 k (reconstruct,
 # G2_SCALE): a root fillet nowhere tighter than r takes k = r / 0.2526, and
 # runs out 1.16 r along each surface where a circular one runs r
@@ -317,11 +320,6 @@ def envelope_sdf(solid_fn, study, opts: dict, pitch: float, refine=None):
     F = _hold_need(F, parts).astype(np.float32)
     if refine is not None and int(opts.get("rounds", 0)) > 0:
         F, rinfo = refine(F, lo, pitch, parts)
-        # faired after the steps: each moved the surface by a velocity read
-        # on the coarse analysis grid, and together they leave waves a few
-        # cells long (the arm link's top read as rippled close up)
-        F = ndimage.gaussian_filter(F, sigma=max(0.25 * sm, pitch) / pitch, mode="nearest")
-        F = _blend(F, parts, min(k, 1.0))
     else:
         rinfo = None
     inside = F <= 0
@@ -482,8 +480,24 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             F, cur = best[0], best[1]
             hist.append({"round": r, "quantile": best[2], "step": h,
                          **{k: cur[k] for k in ("J", "compliance", "skinVolume")}})
-        return F, {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist,
-                   "seedCompliance": read.seed, "targetCompliance": read.target}
+        # faired after the steps: each moved the surface by a velocity read on
+        # the coarse analysis grid, and together they leave waves a few cells
+        # long (the arm link's top read as rippled close up). How far is the
+        # skin's own call, by the score the steps go by: a skin carries load
+        # by lying smooth, so fairing by more than the least that takes the
+        # grid's waves out went on making the drone canopy's skin stiffer and
+        # its surface smaller, up to four times that width.
+        fairs, best = [], None
+        for w in FAIRINGS:
+            G = ndimage.gaussian_filter(F, sigma=max(w * float(opts["smooth"]), pe) / pe, mode="nearest")
+            G = _blend(G, parts, min(parts["k"], 1.0))
+            ev = evaluate(G)
+            fairs.append({"width": w * float(opts["smooth"]), **{k: ev[k] for k in ("J", "compliance", "skinVolume")}})
+            if best is not None and ev["J"] >= best[1] * (1 - 2e-3):
+                break
+            best = (G, ev["J"], fairs[-1]["width"])
+        return best[0], {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist, "fairing": fairs,
+                   "fairedBy": best[2], "seedCompliance": read.seed, "targetCompliance": read.target}
 
     return run
 
