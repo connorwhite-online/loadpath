@@ -51,7 +51,7 @@ __all__ = ["Cage", "quad_cage", "fit_cage", "surface_mesh", "patches", "to_brep"
 LEVEL = 3            # subdivision levels the fit and the patches sample (8 x 8 cells per face)
 SMOOTH = 1e-3        # membrane weight on the cage, relative to the data rows
 STIFFEST = 1e3       # the bending ladder's end: past it the bending outweighs the data everywhere
-PLACED = 6           # rounds that place the bending weight (`_place_bending`): 4e-3 can reach STIFFEST
+PLACED = 6           # rounds that place the bending weight (`_place_bending`): the ladder's first rung can reach STIFFEST
 ITERATIONS = 12      # closest-point / least-squares rounds per fit
 SEW = 1e-4           # mm: sewing tolerance; shared edges are identical, so this only absorbs rounding
 
@@ -207,10 +207,10 @@ def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress
     Stiffer places are not paid for by a looser fit: a round counts only with
     the 99th percentile where the ladder left it (to a hundredth of the
     tolerance) and the worst point no more than a tenth of the tolerance
-    further out, and the aim drops after one that is over. No weight falls below `fair`, the ladder's: what
-    misses there is a rim or a gap narrower than the faces, which a softer
-    cage does not reach but rings beside (the strip under a speaker's port,
-    its weights down to 4e-5 from 0.032).
+    further out, and the aim drops after one that is over. No weight falls
+    below `fair`, the ladder's: what misses there is a rim or a gap narrower
+    than the faces, which a softer cage does not reach but rings beside (the
+    strip under a speaker's port, its weights down to 4e-5 from 0.032).
 
     A round is one closest-point iteration, so the weights, the closest points
     and the surface settle together. Six a round, each settled before the
@@ -221,7 +221,8 @@ def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress
     kept. Returns (positions, weights, deviation, rounds), or None when no
     round held."""
     from scipy.spatial import cKDTree
-    weight = np.full(cage.n, float(fair) or 4e-3)
+    # with no bending from the ladder its first rung, 4e-3, has just missed: start a rung under it
+    weight = np.full(cage.n, float(fair) or 4e-3 / 8)
     V, kept, rounds, aim = cage.V.copy(), None, [], 0.9 * tol
     for r in range(PLACED + 1):
         if r:                           # round 0 only reads what the ladder left
