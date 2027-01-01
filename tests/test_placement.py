@@ -320,6 +320,22 @@ def test_an_opening_over_an_edge_ends_where_it_is_drawn():
     assert abs(plain.bounds()[0][2] - 9.3) < 1e-9
 
 
+def test_an_opening_over_a_finely_meshed_edge_is_cut_from_few_triangles(monkeypatch):
+    """The wall kept beside it was five sweeps of every triangle of the outside there, each trebling them: an Ubo's took over 12 GB."""
+    import trimesh
+
+    from loadpath import shapes
+    from loadpath.spec import skin_openings
+    most, swept = [0], shapes.Sweep._swept
+    monkeypatch.setattr(shapes.Sweep, "_swept", lambda self: (lambda m: (most.append(m.num_tri()), m)[1])(swept(self)))
+    dome = trimesh.creation.icosphere(subdivisions=5, radius=15.0)                      # 0.5 mm triangles
+    vent = shapes.MeshShape(trimesh.creation.box(bounds=[[2, -4, 4], [20, 4, 20]]))
+    cut, = skin_openings([{"shape": vent, "inward": "-z", "depth": 1.7}], shapes.MeshShape(dome))
+    assert max(most) < 12000
+    side = np.array([14.2, 0.0, 3.3])                                                   # the wall under the vent's end stays
+    assert cut.exact_sdf(side[None])[0] > 0 and cut.exact_sdf(np.array([[5.0, 0, 3.0]]))[0] < 0
+
+
 def test_openings_are_read_once_until_their_file_changes(tmp_path):
     import os
 
