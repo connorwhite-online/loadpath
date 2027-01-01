@@ -67,7 +67,8 @@ def test_walls_ribs_and_bores_are_planes_and_cylinders_in_the_file(half, tmp_pat
     path = str(tmp_path / "half.step")
     r = halfstep.write(study, mesh, report, path)
     assert r["ok"], r
-    assert r["volume"] == pytest.approx(mesh.volume, rel=1e-3) and r["farthest"] <= 2 * halfstep.TOL
+    assert r["volume"] == pytest.approx(mesh.volume, rel=1e-3) and r["cornersOff"] <= 2 * halfstep.TOL
+    assert r["farthest"] <= max(2 * halfstep.TOL, r["ownFacets"] + halfstep.TOL) and "curvedRefused" not in r
     planes, radii = _faces(path)
     at = lambda a, x: sum(abs(abs(d[a]) - 1) < 1e-9 and abs(c * d[a] - x) < 1e-6 for d, c in planes)     # noqa: E731
     for a, x in ((0, 20.0), (0, 18.8), (1, 13.8), (2, 0.0), (2, 1.2),             # the outside, and the wall's own inside
@@ -75,13 +76,14 @@ def test_walls_ribs_and_bores_are_planes_and_cylinders_in_the_file(half, tmp_pat
         assert 1 <= at(a, x) <= 4, (a, x, at(a, x))
     bore = study.keep_out[0].shape.r                                                # (opened by what the process leaves small)
     assert {round(q, 3) for q in radii} == {round(bore, 3), 3.0}                   # the bore and the boss
-    assert r["area"]["facet"] < 0.2 * sum(r["area"].values())                       # the fillets
+    assert r["faces"]["free"] >= 4                                                  # the rib's top and feet, one smooth face a stretch
+    assert r["area"]["facet"] < 0.06 * sum(r["area"].values())                      # where they end on something
 
 
 def test_a_solid_that_is_not_the_half_is_not_written(half, tmp_path, monkeypatch):
     _, study, mesh, report = half
     real = halfstep.solid
-    monkeypatch.setattr(halfstep, "solid", lambda m, s, n: real(m.copy().apply_translation([0, 0, 1.0]), [], n))
+    monkeypatch.setattr(halfstep, "solid", lambda m, s, n, curved: real(m.copy().apply_translation([0, 0, 1.0]), [], n, curved))
     r = halfstep.write(study, mesh, report, str(tmp_path / "off.step"))
     assert not r["ok"] and "from the STL" in r["why"] and not (tmp_path / "off.step").exists()
 
@@ -109,3 +111,57 @@ def test_the_run_writes_it_beside_the_stl_and_says_what_is_facets(half, tmp_path
     assert r["ok"] and r["faces"]["cylinder"] == 2, r
     (design / "half.stl").unlink()
     assert "no delivered part" in facets(_fresh("step", str(tmp_path / "half.study.json"), str(design)))
+
+
+def test_where_curved_faces_make_no_right_solid_the_flats_and_bores_are_written(half, tmp_path, monkeypatch):
+    _, study, mesh, report = half
+    real = halfstep._try
+    monkeypatch.setattr(halfstep, "_try", lambda m, s, curved: {"why": "folded"} if curved else real(m, s, curved))
+    r = halfstep.write(study, mesh, report, str(tmp_path / "half.step"))
+    assert r["ok"] and r["curvedRefused"] == "folded" and set(r["faces"]) == {"plane", "cylinder", "facet"}, r
+    assert r["farthest"] <= 2 * halfstep.TOL
+
+
+def test_a_turned_outside_is_one_surface_and_so_is_its_wall():
+    """A lathe's profile, a quarter ellipse 20 by 9 mm, in 96 facets round: no sphere, no cylinder."""
+    import trimesh
+
+    a = np.linspace(0, np.pi / 2, 40)[:-1]
+    mesh = trimesh.creation.revolve([[0, 0], *np.c_[20 * np.cos(a), 9 * np.sin(a)].tolist(), [0, 9]], sections=96)
+    got = halfstep.turned(mesh, wall=1.2)
+    assert [w for _, w in got] == ["outside", "wall"]
+    (out, _), (inside, _) = got
+    u = np.linspace(0.1, 1.4, 30)
+    P = np.c_[20 * np.cos(u) * np.cos(3 * u), 20 * np.cos(u) * np.sin(3 * u), 9 * np.sin(u)]
+    assert np.abs(np.abs(out.axis) - [0, 0, 1]).max() < 1e-9 and out.dist(P).max() < 2e-3
+    n = np.c_[np.cos(u) * np.cos(3 * u) / 20, np.cos(u) * np.sin(3 * u) / 20, np.sin(u) / 9]
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    assert inside.dist(P - 1.2 * n).max() < 4e-3
+    assert out.bow <= halfstep.COARSE and inside.bow == out.bow
+
+
+def test_a_corner_of_three_rounds_is_a_sphere_of_their_radius():
+    from manifold3d import Manifold
+
+    from loadpath.shapes import trimesh_from_manifold
+    b = Manifold.batch_hull([Manifold.sphere(4.0, 64).translate((x, y, z)) for x in (-10, 10) for y in (-8, 8) for z in (-6, 6)])
+    got = halfstep.turned(trimesh_from_manifold(b), wall=1.0)
+    balls = [s for s, w in got if w == "outside"]
+    assert len(got) == 16 and len(balls) == 8
+    assert {round(s.r, 2) for s in balls} == {4.0} and {round(s.r, 2) for s, w in got if w == "wall"} == {3.0}
+    assert sorted(tuple(np.round(s.c, 1)) for s in balls) == [(x, y, z) for x in (-10, 10) for y in (-8, 8) for z in (-6, 6)]
+
+
+def test_a_calm_curve_keeps_every_corner_and_a_shared_one_stays_put(half):
+    _, study, mesh, report = half
+    m = mesh.copy()
+    m.merge_vertices()
+    at, lab, _ = halfstep.put(m, [s for s, _ in halfstep.surfaces(study, report)])
+    swept, curves = halfstep.sweeps(at, lab)
+    V, W = np.asarray(at.vertices), np.asarray(swept.vertices)
+    assert curves and np.linalg.norm(W - V, axis=1).max() <= halfstep.TOL + 1e-9
+    held = np.unique(at.faces[lab > 0])
+    assert np.array_equal(V[held], W[held])
+    for c in curves:
+        k = c.h.derivative(2)(c._u)                                                 # (curvature continuous: no jump at a knot)
+        assert np.linalg.norm(np.diff(k, axis=0), axis=1).max() < 0.05 * max(np.linalg.norm(k, axis=1).max(), 1e-9) + 1e-6

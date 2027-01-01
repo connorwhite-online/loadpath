@@ -179,7 +179,7 @@ def put(mesh, surfs, tol=TOL):
     from .narrowband import face_cross
 
     lab = _on(mesh, surfs, tol)
-    round_ = np.r_[False, [hasattr(s, "onto") for s in surfs]]
+    round_ = np.array([False, *(hasattr(s, "onto") for s in surfs)])
     if round_.any():                                         # (a few facets inside a round, by chance on some other surface too)
         new = islands(mesh, lab, ISLAND, {i: s for i, s in enumerate(surfs, 1) if round_[i]}, tol=COARSE)
         lab = np.where(round_[new], new, lab)
@@ -432,8 +432,8 @@ def turned(mesh, wall=0.0, least=1.0):
     lab = label(mesh, _of_mesh(mesh), 2e-3)
     uses = np.bincount(F.ravel(), minlength=len(V))
     out = []
-    for f in _stretches(mesh, lab == 0, 20.0):
-        if A[f].sum() < least or len(f) < 8:
+    for f in sorted(_stretches(mesh, lab == 0, 20.0), key=lambda f: -A[f].sum()):
+        if A[f].sum() < least or len(f) < 8 or any(s.dist(V[np.unique(F[f])]).max() < 4e-3 for s, what in out if what == "outside"):
             continue
         # a surface turned about (d, p): at each point the normal, the axis and the way to it lie in one plane
         w = np.sqrt(A[f])[:, None]
@@ -469,7 +469,19 @@ def turned(mesh, wall=0.0, least=1.0):
         k = int(np.argmax(np.abs(d)))
         if abs(d[k]) > 1 - 1e-4:                             # (square to an axis but for its facets)
             d = np.eye(3)[k]
-        p = mid + np.cross(d, m)
+        p = mid + np.cross(m, d)
+        # (the facets' normals give it to a tenth of a millimetre where something is cut out of them; the corners at one height are a ring)
+        q = V[v] - p
+        z = q @ d
+        q = q - z[:, None] * d
+        ring = np.zeros(len(v), int)
+        ring[o] = np.r_[0, np.cumsum(np.diff(z[o := np.argsort(z)]) > 1e-3)]
+        many = np.maximum(np.bincount(ring), 1)[ring]
+        S = np.c_[2 * q, (q ** 2).sum(1)]
+        S = S - np.stack([np.bincount(ring, x)[ring] for x in S.T], 1) / many[:, None]
+        move = np.linalg.lstsq(S[:, :3], S[:, 3], rcond=1e-6)[0]
+        if np.linalg.norm(move) < 0.5:
+            p = p + move
         box = 0.5 * (V[v].min(0) + V[v].max(0))
         p = box + ((p - box) @ d) * d if np.linalg.norm(np.cross(p - box, d)) < 0.02 else p          # (all the way round: the middle)
         p = p - ((p - mid) @ d) * d
@@ -501,7 +513,8 @@ def turned(mesh, wall=0.0, least=1.0):
             e /= np.linalg.norm(e, axis=1, keepdims=True)
             I = h(u) - wall * away * np.c_[-e[:, 1], e[:, 0]]
             ok = np.einsum("ij,ij->i", np.gradient(I, axis=0), e) > 0        # (tighter than the wall: nothing is left of it inside)
-            if ok.sum() > 8 and (I[ok, 0] > 0).all() and (np.diff(np.flatnonzero(ok)) == 1).all():
+            I[:, 0] = np.where(np.abs(I[:, 0]) < 2e-3, 0.0, I[:, 0])         # (its middle)
+            if ok.sum() > 8 and (I[ok, 0] >= 0).all() and (np.diff(np.flatnonzero(ok)) == 1).all():
                 if (hi := _curve(I[ok], np.ones(ok.sum()), 1e-4, flat=0)) is not None:
                     out.append((Carried(d, t, n, hi, c=p, within=one.within, role="wall"), "wall"))
                     out[-1][0].bow = bow
@@ -701,15 +714,15 @@ def _try(mesh, surfs, curved) -> dict:
     S = back.sample(40000, seed=0)
     d, e = np.abs(mesh_distance(back, P, cap=1.0)), np.abs(mesh_distance(mesh, S, cap=1.0))
     rise = max((s.bow for s in used), default=0.0)
-    out.update(volume=round(float(back.volume), 3), farthest=round(float(max(d.max(), e.max())), 4), moved=round(moved, 4),
-               ownFacets=round(rise, 4))
+    out.update(volume=round(float(back.volume), 3), farthest=round(float(max(d.max(), e.max())), 4), cornersOff=round(float(d.max()), 4),
+               moved=round(moved, 4), ownFacets=round(rise, 4))
     if notes:
         out["notes"] = notes
-    # Nothing is over 2 TOL off, but where the STL's own facets stand inside the round they are of (the tolerance the designer
-    # exported with, the room's grid): there as much as they do, and a corner that something was cut at is on such a facet.
-    P, S = P[d > 2 * TOL], S[e > 2 * TOL]
-    near = np.min([s.dist(np.r_[P, S]) for s in used] or [np.full(len(P) + len(S), np.inf)], axis=0) if len(P) + len(S) else np.zeros(0)
-    off = max(d.max(), e.max()) > max(2 * TOL, rise + TOL) or (near[:len(P)] > rise + 5e-3).any() or (near[len(P):] > 5e-3).any()
+    # No corner of the STL is over 2 TOL off. A curved face stands over the STL's own facets as far as they rise inside the round they
+    # are of (the tolerance the designer exported with, the room's grid), and nothing else does.
+    S = S[e > 2 * TOL]
+    near = np.min([s.dist(S) for s in used] or [np.full(len(S), np.inf)], axis=0) if len(S) else np.zeros(0)
+    off = d.max() > 2 * TOL or e.max() > max(2 * TOL, rise + TOL) or (near > 5e-3).any()
     # a true round holds more than its facets did, a hole less: that much at most
     soft = sum(out["area"].get(k, 0.0) * max(TOL, rise if k != "cylinder" else 0.0) for k in ("cylinder", "sphere", "free"))
     if off or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:
