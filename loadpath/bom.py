@@ -269,7 +269,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("foam", "consumable", r"foam(?: \w+)?|neoprene|poron|(?:thermal|foam|eva|adhesive) ?(?:pads?|sheets?|strips?)|pad (?:strips?|sheets?)|stickers?|labels?|decals?|veneers?"),
     # used to build it, or beside it
     ("tool", "tool", r"tools?|soldering iron|multimeter|screw ?drivers?(?: set)?|(?:flush |wire |side )?cutters?|pliers?|tweezers?|knife|exacto|x-acto|"
-                     r"(?:hex|allen|torx) (?:keys?|wrench)|hex ?keys?|wrench(?:es)?|spanners?|drill(?: bits?)?|calipers?|equipment|3d printers?|heat gun|tooling|jig"),
+                     r"(?:hex|allen|torx) (?:keys?|wrench)|(?:hex )?allen(?: \w+){0,2} sets?|power ?banks?|hex ?keys?|wrench(?:es)?|spanners?|drill(?: bits?)?|calipers?|equipment|3d printers?|heat gun|tooling|jig"),
     ("programmer", "tool", r"programmers?|debuggers?|st-?link|j-?link|debug probe|logic analy[sz]er|breadboards?"),
     ("charger", "tool", r"chargers?|power suppl(?:y|ies)|power adapters?|wall (?:adapter|wart|charger)s?|psu|power bricks?"),
     # made for this product
@@ -284,7 +284,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("microphone", "place", r"microphones?|mics?"),
     ("motor", "place", r"motors?|servos?|steppers?|solenoids?|actuators?|fans?|blowers?|pumps?|tactors?|haptics?|lra|erm|gear ?motors?"),
     ("camera", "place", r"cameras?|lens(?:es)?"),
-    ("sensor", "place", r"sensors?|imus?|accelerometers?|gyro(?:scope)?s?|magnetometers?|thermometers?|load cells?|gps(?: receiver)?|encoders? modules?|pir"),
+    ("sensor", "place", r"sensors?|imus?|accelerometers?|gyro(?:scope)?s?|magnetometers?|thermometers?|barometers?|load cells?|gps(?: receiver)?|encoders? modules?|pir"),
     ("board", "place", r"boards?|pcbs?|pcbas?|modules?|break-?outs?(?: boards?)?|dev ?kits?(?: \w\d)?|dev(?:elopment)? boards?|proto-?boards?|perf-?boards?|shields?|hats?|"
                        r"feather ?wings?|arduino(?: \w+)?|raspberry pi(?: \w+){0,2}|(?:orange|banana|rock|nano) ?pi(?: \w+)?|esp32(?!\S*(?:wroom|wrover|mini-1))(?:-\w+)*|esp8266|"
                        r"nodemcu|feather|xiao|teensy(?: [\d.]+)?|(?:pi )?pico(?: w)?|pro micro|"
@@ -309,9 +309,9 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("passive", "on-board", r"resistors?(?: \w+)?|capacitors?|caps? (?:cer|alum|tant|film|elect)\w*|xtals?|fixed ind|(?:ceramic|electrolytic|tantalum|decoupling|bypass|smd) caps?|cap ceramic|res|inductors?|ferrites?(?: beads?)?|chokes?|"
                             r"thermistors?|varistors?|crystals?|oscillators?|fuses?|diplexers?|baluns?"),
     ("semiconductor", "on-board", r"diodes?|trans (?:npn|pnp)|mosfet [np]-?ch\w*|[np]-?mos|schottky|zeners?|tvs|transistors?|mos ?-?fets?|ics?|chips?|regulators?|ldos?|op-?amps?|eeproms?|(?:nand |nor |spi )?flash|s?rams?|"
-                                  r"shift registers?|mcus?|pmics?|socs?|logic|load switch(?:es)?|power management|(?:\w+-)*(?:wroom|wrover|mini-1)(?:-\w+)*|optocouplers?"),
+                                  r"shift registers?|mcus?|pmics?|socs?|logic|load switch(?:es)?|power management|adcs?|dacs?|(?:\w+-)*(?:wroom|wrover|mini-1)(?:-\w+)*|optocouplers?"),
     ("led", "on-board", r"leds?|neopixels?|ws2812\w?"),
-    ("connector", "on-board", r"connectors?|headers?|(?:pin|female|male)(?: \w+)? headers?|(?:screw )?terminals?(?: blocks?)?|jst(?:[- ]\w+)?|sockets?|receptacles?|conn|test points?"),
+    ("connector", "on-board", r"connectors?|headers?|(?:pin|female|male)(?: \w+)? headers?|(?:screw )?terminals?(?: blocks?)?|jst(?:[- ]\w+)?|sockets?|receptacles?|conn|test points?|(?:berg|pin|header)(?: \w+)? strips?|hot-?swap sockets?"),
     ("card", "on-board", r"(?:micro ?)?(?:sd|sdhc|sdxc|tf|sim)(?:hc|xc)?(?: memory)? cards?"),
 ) for w in _ways(p)]
 # a part of these kinds shows or works through the wall, so it is placed when it is bought loose and soldered when the words say so
@@ -325,13 +325,17 @@ _BY_REF = {"R": "passive", "C": "passive", "L": "passive", "FB": "passive", "Y":
 _BODY_REF = {"BT": "battery", "BAT": "battery", "BATT": "battery", "BATTERY": "battery", "DISP": "display", "DISPLAY": "display", "LCD": "display", "OLED": "display", "TFT": "display", "EPD": "display",
              "MOTOR": "motor", "MOT": "motor", "LS": "speaker", "SPK": "speaker", "SPEAKER": "speaker", "CAM": "camera", "CAMERA": "camera"}
 _CHIP_REF = re.compile(r"(?:[RCLDQFY]|FB|RN|TP|RT|RV|ZD|TVS|XTAL)\d+[A-Z]?$")       # never a thing with a body of its own, whatever else its row mentions
+# a package column's words for what is on no board, and numbers a list gives to what is on none
+_NO_FOOTPRINT = re.compile(r"(?i)\W*(?:modules?|enclosures?|cases?|kits?|cables?|pouch|batter(?:y|ies)|cells?|pcbs?|panels?|wired|loose|off-?board|external|screws?|assembl(?:y|ies)|box(?:ed)?|bags?|packs?|custom|hardware|mechanical|unc|micro ?sd|n/?a|tbd|none|various)?"
+                           r"(?:[-_ ][\w/.-]*)?\W*$")
+_LOOSE_REF = re.compile(r"(?:PCBA?|CASE|ENCL|BOX|MH|HW|MECH|CBL|CABLE|W|KIT|SCREW|NUT|LID|KNOB)\d*[A-Z]?$")
 _ON_PLUG = re.compile(r"connector|\bconn|jst|terminal|header|socket|pin_?header|wire|\bpads?\b|_pads|fpc|ffc", re.I)
 _ON_BOARD_HOLDER = re.compile(r"holder|retainer|clip|coin|smd|smt|keystone|buzzer", re.I)
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
 _ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
 _CUT = re.compile(r"\s*(?:[,;:(\[+|]|\s-\s|\s/\s|\bwith\b|\bw/|\bfor\b|\bto\b(?!-)|\bfrom\b|\bthat\b|\bwhich\b|\bon\b(?!/)|\bin\b|\binto\b|\bincl\w*\b|\bper\b|\bor\b)\s*", re.I)
 _GOES = re.compile(r"\b(?:for|to(?!-)|from|into|onto|used|between|along)\b", re.I)
-_COST = re.compile(r"^\W*(?:(?:estimated|est\.?|approx\.?|approximate) )?(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
+_COST = re.compile(r"^\W*(?:(?:estimated|est\.?|approx\.?|approximate) )?(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)|^[^,;:]*\b(?:shipping|postage|tax(?:es)?|customs|import duty)(?: costs?| fees?)?\W*$", re.I)
 _CHARGE_BOARD = re.compile(r"\b(modules?|boards?|breakouts?|TP40\d\d|TP5\d{3}|MCP738\d\d|BQ2\d{3}\w*|IP5\d{3})\b", re.I)
 
 
@@ -670,7 +674,10 @@ def _sort(line, by=None):
     drawn = re.search(r"([\w./ -]+\.(?:stl|step|stp|3mf|obj|kicad_pcb))\b", line.text, re.I)
     if drawn and not line.file:
         line.file = drawn.group(1).strip()
-    soldered = bool(line.refs or by.get("footprint"))
+    foot = first("footprint")
+    if _NO_FOOTPRINT.match(foot) or len(foot.split()) > 5 and not re.search(r"\d+x\d+|_", foot):
+        foot = ""                                                   # "Module", "Pouch", "Enclosure", a remark: no pattern on a board
+    soldered = bool(line.refs or foot)
     if soldered:
         body = body.replace("_", " ")                               # KiCad's names: USB_C_Receptacle
     noun = _noun(re.sub(r"\.(stl|step|stp|3mf|obj)\b", " ", re.sub(r"(?<=[a-z])_(?=[a-z])", " ", body)))
@@ -683,6 +690,9 @@ def _sort(line, by=None):
                 noun, where = got, f"its {k}"
                 break
     kind, role, word = noun or (None, None, None)
+    if soldered and noun and where == "its name":
+        if line.refs and _LOOSE_REF.match(line.refs[0]) or not line.refs and role in ("fastener", "cable", "consumable", "tool") and not re.search(r"(?i)\bsm[dt]\b|solder", line.text):
+            soldered = False                                        # CASE1, PCB1: numbered as on a drawing; a nut with a package is still a nut
     # a cell of its own that says how the part is come by settles whether it is made for this product
     alone = [w.strip().lower() for k in by if k not in ("name", "mpn", "refs") for w in by[k]]
     made = next((w for w in alone if re.fullmatch(r"(?:fdm |sla |sls )?(?:3-?d[- ]?print(?:ed|s)?|laser[- ]?cut|cnc(?:[- ]?(?:milled|machined))?|milled|machined|cut[- ]to[- ]length|inject(?:ion)?[- ]mou?lded)"
@@ -724,9 +734,12 @@ def _sort(line, by=None):
             kind, role = _BY_REF[prefix], "on-board"
         chip = bool(line.refs) and bool(re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0]) or where != "its name" and re.match(r"(?:U|IC|Q|D|R|C|L)\d", line.refs[0]))
         chip = chip or bool(line.refs and _CHIP_REF.match(line.refs[0])) or kind in ("mechanism", "magnet", "key") and where != "its name"     # a contact "spring loaded" is no spring
-        foot = first("footprint")
         pouch = kind == "battery" and re.search(r"(?i)\bli-?po\b|li-?ion|lithium|pouch|\d ?mAh", line.text)                              # a holder's footprint is for its cell, not the cell's own body
         fixed = _ON_PLUG.search(foot) and prefix not in _BODY_REF or not pouch and _ON_BOARD_HOLDER.search(foot) and not (_ON_PLUG.search(foot) and prefix in _BODY_REF) or re.search(r"jack", foot, re.I)
+        bodiless = not foot and bool(line.refs) and where == "its name"           # J1, "1.8 in TFT display", and no footprint anywhere: the display, not its plug
+        if (kind in _LOOSE or role == "place" and kind == "board" and not _WEAK.match(word) and not _IC_PACKAGE.search(line.text)) and bodiless and not _CHIP_REF.match(line.refs[0]) \
+                and (kind != "board" or re.search(r"(?i)\b(?:boards?|modules?|break-?outs?|pcbs?)\b", name)):
+            return _set(line, "place", kind, f"{said}; the list numbers it {line.refs[0]} and gives no footprint for it")
         if kind in _LOOSE and not chip and not fixed:
             return _set(line, "place", kind, f"{said}; it plugs into the board that lists it" + (f" as {line.refs[0]}" if line.refs else ""))
         kept = kind if role in ("place", "on-board") else None
@@ -775,7 +788,7 @@ def _finish(line, by=None):
     """Sort, then read what depends on the kind: thread, part number, maker, capacity."""
     _sort(line, by)
     if line.role == "fastener":
-        t = _read_thread(line.text)
+        t = _read_thread(re.sub(r"(?<![\w.])m(?=\d{1,2}(?:\.\d)?\s*[x×]\s*\d)", "M", line.text))
         if t:
             line.thread, line.size = t[0], None
             alone = re.findall(rf"(?<![\w.x-]){_N} ?mm\b(?! ?x)", _THREAD.sub(" ", _plain(line.name)))
@@ -984,7 +997,7 @@ def _cells(row):
 
 
 def _rule_row(s):
-    return bool(re.fullmatch(r"\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*", s)) and "|" in s
+    return bool(re.fullmatch(r"\s*\|?\s*(?::?-{2,}:?|:-:?|-:)\s*(\|\s*(?::?-{2,}:?|:-:?|-:)\s*)*\|?\s*", s)) and "|" in s
 
 
 def _paragraphs(blocks):
