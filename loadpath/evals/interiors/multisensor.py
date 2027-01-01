@@ -12,7 +12,13 @@ From the maker's .kicad_pcb, which the STEP agrees with (`board_file`): where th
 boards and the motion sensor's lens the board file cannot hold.
 
 Assumed: air sensor 55.2 x 25.6 x 21.2 mm, 36 g (Sensirion SEN66, no open CAD: a box); board with modules 38 g, speaker box
-9 g; a 200 g drop. The air slots of a side (21 to 28, 2 mm wide) are one opening each; the back's six wall screw holes are left out.
+9 g; a 200 g drop.
+
+Wiring: "a small cable connects the SEN66 to the PCB [and] must be in place before" the bodies snap together (enclosure/README.md); J1 on the board is a JST GH of six
+ways (BM06B-GHS-TBT), and Sensirion names GHR-06V-S for its own socket. J1's place is the board file's, the mated plug's back 0.5 mm below the header (assumed). Where the SEN66's socket is, is in a figure this was read without:
+assumed: the middle of the long side toward J1, where the back leaves its two holders open. The speaker driver (Same Sky CMS-251437-24SP-X8, solder pads) sits in the printed
+box over J5, "solder holes for up to 24 ga wire". Radar, motion and CO sensors sit in sockets and are part of the board's body here.
+The air slots of a side (21 to 28, 2 mm wide) are one opening each; the back's six wall screw holes are left out.
 """
 from __future__ import annotations
 
@@ -54,7 +60,18 @@ def board_file(place, usb, eye):
     off = {"USB-C": np.linalg.norm(port - [0.5 * (lo[0] + hi[0]), lo[1]]), "motion sensor": np.linalg.norm(pir - eye.bounds.mean(axis=0)[:2])}
     if max(off.values()) > 0.3:
         raise ValueError(f"the board file is not the board in the STEP: {off}")
-    return kicad.ports(b, ["J1"], frame)
+    j1, = kicad.ports(b, ["J1"], frame)
+    j1["at"] = [*j1["at"][:2], j1["at"][2] - 0.5]      # the cable leaves the back of the mated plug, 0.5 mm past the header (assumed)
+    return [{**j1, "joint": "plug", "plug": "jst-gh-6"}]
+
+
+AIR = {"id": "sen66-cable", "cable": {"type": "bundle", "wires": 6, "awg": 26, "insulation": "pvc", "od": 2.8, "minBendRadius": 3.0}, "sources": {
+    "plug": "the board's bill of materials (J1); SEN6x datasheet, https://sensirion.com/media/documents/FAFC548D/693FBB15/PS_DS_SEN6x.pdf, read 2026-12-31",
+    "cable": "AWG 26 or thicker (SEN6x datasheet); JST GH takes 30 to 26 and 1.0 mm of insulation; six side by side, 2.8 mm round, is 1.15 x sqrt(6) x 1.0",
+    "minBendRadius": "assumed: wires.py's rule, 3 x one of its loose wires",
+    "length": "assumed: the maker says only that it is small", "from.at": "assumed"}}
+TALK = {"id": "speaker-lead", "cable": {"type": "bundle", "wires": 2, "awg": 26, "insulation": "pvc"}, "sources": {
+    "cable": "assumed; the holes take up to AWG 24 (bill of materials, J5)", "length": "assumed: from the driver's pads to J5 inside the box"}}
 
 
 def build():
@@ -97,8 +114,11 @@ def build():
              "through": ["eye", "pipe"], "ports": board_file(place, usb, eye)},
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
-            {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1},
-            {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given", "held": "clamp"}],      # by the wall plate; it has to stand 0.4 mm proud of the back
+            {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1,
+             "joint": {"by": "solder", "to": "board", "lead": 20, "source": "its two wires stay inside the box: soldered at J5 before the box goes on"}},
+            {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given", "held": "clamp",
+             "ports": [{"id": "socket", "at": [-12.8, 31.0, 34.0], "direction": "-x", "joint": "plug", "plug": "jst-gh-6"}]}],      # by the wall plate; it has to stand 0.4 mm proud of the back
+        "wires": [{**AIR, "from": "air-sensor.socket", "to": "board.J1"}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
         "loads": {"use": {"place": "wall"}, "connector": {"component": "usbc", "type": "usb-c"}},
@@ -113,5 +133,8 @@ def build():
             {"id": "speaker", "shape": "../speaker.stl", "installedOn": "board", "mass": 0.009, "held": "screw",
              "process": "fdm", "material": "petg"},      # printed too
             {"id": "air-sensor", "shape": "../air-sensor.stl", "mass": 0.036, "held": "clamp"}],      # by the wall plate
+        "wires": [{**AIR, "from": {"component": "air-sensor", "at": [-12.8, 31.0, 34.0], "direction": "-x", "joint": "plug", "plug": "jst-gh-6"},
+                   "to": {"component": "board", "at": [-20.1, 15.0, 41.6], "direction": "-z", "joint": "plug", "plug": "jst-gh-6"}, "length": 40},
+                  {**TALK, "from": {"component": "speaker", "joint": "solder"}, "to": {"component": "board", "joint": "solder"}, "length": 20}],
         "openings": [{"id": "port", "shape": "../port.stl", "inward": "+y"}]}
     return brief, meshes, {"front": front, "back": back}, product
