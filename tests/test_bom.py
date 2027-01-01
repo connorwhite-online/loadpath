@@ -204,6 +204,12 @@ def test_a_word_in_the_reference_column_is_no_reference_and_a_switch_on_a_header
     assert [k.role for k in bom] == ["printed", "cable", "place", "on-board", "place", "on-board", "place"] + ["on-board"] * 5, [(k.name, k.role, k.why) for k in bom]
 
 
+def test_a_hand_written_list_with_numbers_keeps_what_is_held_by_the_wall():
+    bom = read_bom("| Ref | Part | Qty |\n|---|---|---|\n| LS1, LS2 | 4 ohm full-range driver, 3 inch | 2 |\n| SW1 | SPST rocker switch, panel-mount | 1 |\n| RV1 | 10k potentiometer, panel-mount | 1 |\n| H1 | 18650 holder | 1 |\n"
+                   "| Enclosure (CNC) | | 1 |\n| Speaker (J5) | Same Sky CMS-15118D-L100 | 1 |\n| U6 | LiPo fuel gauge | 1 |\n| R1 | 470 ohm resistor | 1 |\n| SW2 | Tactile switch | 1 |\n")
+    assert [k.role for k in bom][:6] == ["place", "place", "place", "place", "printed", "place"] and [k.role for k in bom][7:] == ["on-board", "on-board"], [(k.name, k.role, k.why) for k in bom]
+
+
 def test_a_package_column_that_holds_no_footprint():
     bom = read_bom("name,designators,package,qty\nThermal camera module,,Module,1\nEnclosure,,Enclosure,1\nM2.5 standoffs,,Kit-4,1\nLiPo battery,J4,Pouch-503562,1\n2.4 inch TFT display,J1,Module,1\nMain PCB,PCB1,PCB-2L,1\n"
                    "Battery charger IC,U3,VQFN-16,1\nPin header 2x10,,HDR-2x10,1\n")

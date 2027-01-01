@@ -280,7 +280,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     # takes room of its own
     ("battery", "place", r"batter(?:y|ies)|(?:battery )?cells?|li-?po|li-?ion|lipoly|lithium(?: polymer| ion)?|18650|21700|14500|10440|cr\d{4}|lr44|aaa?|ni-?mh"),
     ("battery-holder", "place", r"(?:batter(?:y|ies)|cell|18650|21700|aaa?|cr\d{4})(?: \w+)? (?:holders?|clips?|box(?:es)?|springs?|sleds?|cases?|trays?)"),
-    ("display", "place", r"displays?|tablets?|(?:smart)?phones?|oleds?|lcds?|tfts?|e-?paper|e-?ink|(?:touch ?)?screens?|touch ?panels?|(?:lcd|oled|display|tft|e-?ink|e-?paper|epd)(?: \w+)? panels?|led matri(?:x|ces)"),
+    ("display", "place", r"displays?|tablets?|(?:smart)?phones?|(?:am)?oleds?|lcds?|tfts?|e-?paper|e-?ink|(?:touch ?)?screens?|touch ?panels?|(?:lcd|oled|display|tft|e-?ink|e-?paper|epd)(?: \w+)? panels?|led matri(?:x|ces)"),
     ("speaker", "place", r"speakers?|loud ?speakers?|buzzers?|beepers?|exciters?|transducers?|earpiece"),
     ("microphone", "place", r"microphones?|mics?"),
     ("motor", "place", r"motors?|servos?|steppers?|solenoids?|actuators?|fans?|blowers?|pumps?|tactors?|haptics?|lra|erm|gear ?motors?"),
@@ -330,7 +330,7 @@ _CHIP_REF = re.compile(r"(?:[RCLDQFY]|FB|RN|TP|RT|RV|ZD|TVS|XTAL)\d+[A-Z]?$")   
 _NO_FOOTPRINT = re.compile(r"(?i)\W*(?:modules?|enclosures?|cases?|kits?|cables?|pouch|batter(?:y|ies)|cells?|pcbs?|panels?|wired|loose|off-?board|external|screws?|assembl(?:y|ies)|box(?:ed)?|bags?|packs?|custom|hardware|mechanical|unc|micro ?sd|n/?a|tbd|none|various)?"
                            r"(?:[-_ ][\w/.-]*)?\W*$")
 _LOOSE_REF = re.compile(r"(?:PCBA?|CASE|ENCL|BOX|MH|HW|MECH|CBL|CABLE|W|KIT|SCREW|NUT|LID|KNOB)\d*[A-Z]?$")
-_ON_PLUG = re.compile(r"connector|\bconn|jst|terminal|header|socket|pin_?header|wire|\bpads?\b|_pads|fpc|ffc", re.I)
+_ON_PLUG = re.compile(r"connector|\bconn|jst|terminal|header|socket|pin_?header|wire|\bleads?\b|\bpads?\b|_pads|fpc|ffc", re.I)
 _ON_BOARD_HOLDER = re.compile(r"holder|retainer|clip|coin|smd|smt|keystone|buzzer", re.I)
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
 _ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
@@ -348,7 +348,7 @@ _CHIP_NAME = re.compile(rf"(?<![A-Za-z0-9])(?:(?:[RCL]|CPOL)-(?:EU|USA?)(?![A-Za
                         rf"|(?:RES|CAP|IND|LED|DIO)[A-Z]{{1,3}}\d{{4}}[Xx]\d+\w*|(?:RES|CAP|IND)_?\d+(?:[.,]\d+)?[a-zA-Z]+_{_CHIP_SIZE})")
 _VALUE_WORD = re.compile(rf"(?:±|\+/-)?\d+(?:[.,]\d+)?\s*(?:%|V(?:DC)?|m?W|m?A|ppm|pF)|\d+/\d+\s*W|[XY][57][RSUV]|NP0|NPO|C0G|(?:smd|smt|tht|thick film|thin film|metal film|chip|metric|r|c|l)(?![A-Za-z])|{_CHIP_SIZE}(?:_\d{{4}}Metric)?", re.I)
 # a package only a chip comes in; SMA and SIP are left out, they name other things too
-_IC_PACKAGE = re.compile(r"(?<![A-Za-z0-9])(?:SOT|SOD|SOIC|SOP|SSOP|TSSOP|HTSSOP|MSOP|VSSOP|HVSSOP|[LTV]?QFP|[VUWT]?QFN|[VUWX]{0,2}[DS]FN|USON|WSON|XSON|LGA|VLGA|[VTU]?F?BGA|WLCSP|CSP|DPAK|SC|TO|DO|DIP|PDIP|DIL|ESOP|HSOP)[-_ ]?\d[\w.-]*(?![A-Za-z0-9])")
+_IC_PACKAGE = re.compile(r"(?<![A-Za-z0-9])(?:SOT|SOD|SOIC|[A-Z]{0,3}SOP|[LTV]{0,2}QFP|[A-Z]{0,3}QFN|[A-Za-z]{0,3}DFN|[A-Z]{0,2}SON|[A-Z]?LGA|[A-Z]{0,2}BGA|WLCSP|CSP|DPAK|SC|TO|DO|DIP|PDIP|DIL|ESOP|HSOP)[-_ ]?\d[\w.-]*(?![A-Za-z0-9])")
 # families that are only ever a bare chip in the form they are ordered in; an MPU6050 or a TP4056 may as well be a little board, so they are not here
 _BARE_CHIP = re.compile(r"(?<![A-Za-z0-9])(?:AT(?:mega|tiny|MEGA|TINY)\d+[A-Z]*-[A-Z]{1,4}\d?|(?:SN)?74(?:HCT?|LVC?|AHCT?|AC|LS|LVC\dG)\d+\w*|CD4\d{3}\w*|1N\d{4}\w*|2N\d{4}\w*|BC\d{3}\w?|IRF\w?\d+\w*|AO34\d\d\w?|"
                         r"(?:RC|AC|CC|C|CRCW|GRM|GCM|CGA|TCC)\d{3,4}[A-Z]\w{4,}\S*|CL(?:05|10|21|31|32)[A-Z]\d{3}\w+|ERJ-?\d\w{5,}|SS[1-5]4|BAT54\w?|L78\w+|LM78\w+|AMS1117\S*|AP2112\S*|ULN200\d\w*|NE555\w?|LM358\w?|USBLC6\S*|SK6812\S*|WS2812\S*)(?![A-Za-z0-9])")
@@ -679,7 +679,10 @@ def _sort(line, by=None):
     foot = first("footprint")
     if _NO_FOOTPRINT.match(foot) or not re.search(r"(?i)[\d_:]|axial|radial|smd|smt|tht|dip|through|melf|bga|castell", foot) and " " in foot or len(foot.split()) > 5 and not re.search(r"\d+x\d+|_", foot):
         foot = ""                                                   # "Module", "Pouch", "Enclosure", a remark: no pattern on a board
-    label = bool(line.refs) and not any(re.search(r"[A-Z$_]\d|[+_$]", r) for r in line.refs)        # "case", "Shoulder cables", "STICK": a word in the column for references, which no board prints beside a part
+    label = bool(line.refs) and (not any(re.search(r"[A-Z$_]\d|[+_$]", r) for r in line.refs) or bool(re.match(r"[A-Z]?[a-z]{3,}", line.refs[0])))        # "case", "Speaker (J5)", "Shoulder cables", "STICK": a word in the column for references, which no board prints beside a part
+    named = label and _noun(re.sub(r"\(.*", "", first("refs")).replace("_", " ")) or None
+    if named and not re.search(r"_|:|-(?:th|smd)", foot, re.I) and " " in foot + " " and (named[1] in ("printed", "cable", "fastener", "tool", "consumable") or named[0] in _LOOSE | {"board"} and not _ON_PLUG.search(foot)):
+        foot = ""                                                   # "Enclosure", "Speaker" and a remark about it
     soldered = bool(line.refs or foot) and not (label and (not foot or _ON_PLUG.search(foot) and not re.search(r"(?i)[a-z]{2}-?th[_-]|-?smd", foot)))
     if soldered:
         body = body.replace("_", " ")                               # KiCad's names: USB_C_Receptacle
@@ -692,8 +695,8 @@ def _sort(line, by=None):
             if got:
                 noun, where = got, f"its {k}"
                 break
-    if noun is None and label and not soldered:
-        noun, where = _noun(" ".join(line.refs)), "its label"
+    if label and not soldered and named and (noun is None or where != "its name"):
+        noun, where = named, "its label"
     kind, role, word = noun or (None, None, None)
     if soldered and not line.refs and noun is None and re.fullmatch(r"\W*M\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?:\s*mm)?\W*", _plain(name)):
         return _set(line, "fastener", "screw", f"a metric thread, {name!r}, and no reference")
@@ -735,17 +738,24 @@ def _sort(line, by=None):
         prefix = re.match(r"[A-Z]+", line.refs[0]).group(0) if line.refs and re.match(r"[A-Z]", line.refs[0]) else ""
         if kind in (None, "connector") and re.search(r"usb|type-c-\d", line.text, re.I) and prefix in ("J", "P", "CN", "X", "USB", ""):
             kind, role = "usb", "on-board"
-        elif (noun is None or where != "its name") and prefix in _BODY_REF and kind != _BODY_REF[prefix]:
+        elif (noun is None or where != "its name" or kind == "board") and prefix in _BODY_REF and kind != _BODY_REF[prefix]:       # LS1, a "full-range driver"
             kind, role, said = _BODY_REF[prefix], "place", f"its reference, {line.refs[0]}"
         elif noun is None and prefix in _BY_REF:
             kind, role = _BY_REF[prefix], "on-board"
         chip = bool(line.refs) and bool(re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0]) or where != "its name" and re.match(r"(?:U|IC|Q|D|R|C|L)\d", line.refs[0]))
         chip = chip or bool(line.refs and _CHIP_REF.match(line.refs[0])) or kind in ("mechanism", "magnet", "key") and where != "its name"     # a contact "spring loaded" is no spring
         pouch = kind == "battery" and re.search(r"(?i)\bli-?po\b|li-?ion|lithium|pouch|\d ?mAh", line.text)                              # a holder's footprint is for its cell, not the cell's own body
-        plugged = _ON_PLUG.search(foot) or prefix in _BODY_REF and re.search(rf"(?<!\d){_CHIP_SIZE}(?!\d)", foot)                            # two pads of a 1206 under LS1 are for its wires
-        fixed = plugged and prefix not in _BODY_REF or not pouch and _ON_BOARD_HOLDER.search(foot) and not (plugged and prefix in _BODY_REF) or re.search(r"jack", foot, re.I)
+        own = prefix in _BODY_REF or prefix == "M" and kind == "motor"
+        plugged = _ON_PLUG.search(foot) or own and re.search(rf"(?<!\d){_CHIP_SIZE}(?!\d)", foot)                            # two pads of a 1206 under LS1 are for its wires
+        fixed = plugged and not own or not pouch and _ON_BOARD_HOLDER.search(foot) and not (plugged and own) or re.search(r"jack", foot, re.I)
+        if _IC_PACKAGE.search(foot) and prefix not in _BODY_REF:
+            return _set(line, "on-board", kind if role in ("place", "on-board") and kind not in _LOOSE else "semiconductor", f"soldered: {line.refs[0] if line.refs else 'it'} has a chip's package, {foot!r}")
+        if role != "on-board" and re.search(r"(?i)\boff-board\b", name):
+            return _set(line, "place", kind, f"{said}, and its name says it is off the board")
+        if kind in _EITHER and re.search(r"(?i)\b(?:panel|chassis|bulkhead)[- ]?mount|\brocker\b", name) and not (foot and re.search(r"_", foot)):
+            return _set(line, "place", kind, f"{said}, mounted in the wall; the list only numbers it {line.refs[0] if line.refs else ''}".rstrip())
         bodiless = not foot and bool(line.refs) and where == "its name"           # J1, "1.8 in TFT display", and no footprint anywhere: the display, not its plug
-        if (kind in _LOOSE or role == "place" and kind == "board" and not _WEAK.match(word) and not _IC_PACKAGE.search(line.text)) and bodiless and not _CHIP_REF.match(line.refs[0]) \
+        if (kind in _LOOSE | {"battery-holder"} or role == "place" and kind == "board" and not _WEAK.match(word) and not _IC_PACKAGE.search(line.text)) and bodiless and not _CHIP_REF.match(line.refs[0]) \
                 and (kind != "board" or re.search(r"(?i)\b(?:boards?|modules?|break-?outs?|pcbs?)\b", name)):
             return _set(line, "place", kind, f"{said}; the list numbers it {line.refs[0]} and gives no footprint for it")
         if kind in _LOOSE and not chip and not fixed:
