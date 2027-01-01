@@ -2155,10 +2155,91 @@ def _unfold_float32(mesh, info=None):
                         info["unfolded"] = {"crossingFaces": n0, "tolerance": tol}
                     return m2
                 cur = w
+        # a fold lying in a flat face: collapsing edges turns more triangles over (7 crossing faces became 59 at 5e-3 mm)
+        cur = f32(mesh)
+        v, f = np.asarray(cur.vertices, float), np.asarray(cur.faces)
+        m2 = f32(trimesh.Trimesh(v, _redraw_flat_folds(v, f, crossing_faces(v, f, np.arange(len(f)))), process=False))
+        if _stl_watertight(m2) and abs(abs(float(m2.volume)) - v0) <= 1e-3 * v0 and not folds(m2):
+            if info is not None:
+                info["unfolded"] = {"crossingFaces": n0, "redrawn": True}
+            return m2
     except Exception as exc:  # noqa: BLE001 - the mesh stands; the soundness check reports it
         if info is not None:
             info["unfoldFailed"] = f"{type(exc).__name__}: {exc}"
     return mesh
+
+
+def _redraw_flat_folds(v, f, crossing, tol=1e-3, rings=8):
+    """The faces `f` with each of `crossing` that lies in a flat face cut out with the flat faces round it, out to the
+    first ring whose outline is a simple polygon, and that polygon triangulated afresh on its own corners. The outline
+    stays as it was, so a closed mesh stays closed, and no point of the surface moves farther than `tol` mm. Seen where a
+    hole's moved seat lies in the plane of an old face: slivers 1e-5 mm wide turned back over their neighbours, and two
+    of a robot-arm mount's lightest designs refused (10.0 and 10.6 g; the 11.0 g one was delivered)."""
+    import manifold3d
+    from shapely.geometry import Polygon
+
+    tri = v[f]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    size = np.linalg.norm(n, axis=1)
+    order = np.argsort(f.ravel(), kind="stable")
+    start = np.searchsorted(f.ravel()[order], np.arange(len(v) + 1))
+
+    def round_(faces):
+        return np.unique(np.concatenate([order[start[a]:start[a + 1]] // 3 for a in np.unique(f[faces])]))
+
+    def outline(patch):
+        """The patch's boundary loops, or None where two meet at a corner."""
+        e = f[patch][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+        on = set(map(tuple, e.tolist()))
+        follow = {}
+        for a, b in on:
+            if (b, a) not in on:
+                if a in follow:
+                    return None
+                follow[a] = b
+        loops = []
+        while follow:
+            a, loop = next(iter(follow)), []
+            while a in follow:
+                loop.append(a)
+                a = follow.pop(a)
+            loops.append(loop)
+        return loops
+
+    def redrawn(seed):
+        near = round_([seed])
+        for big in near[np.argsort(-size[near])][:4]:
+            z = n[big] / max(size[big], 1e-300)
+            o = v[f[big, 0]]
+            flat = np.abs((tri - o) @ z).max(axis=1) <= tol
+            if not flat[seed]:
+                continue
+            x = np.cross(z, np.eye(3)[np.argmin(np.abs(z))])
+            x /= np.linalg.norm(x)
+            axes = np.c_[x, np.cross(z, x)]
+            patch = np.array([seed])
+            for _ in range(rings):
+                more = round_(patch)
+                patch = more[flat[more] & ~gone[more]]
+                loops = outline(patch)
+                if not loops:
+                    continue
+                rims = [(v[q] - o) @ axes for q in loops]
+                outer = [k for k, q in enumerate(rims) if Polygon(q).exterior.is_ccw]
+                if len(outer) != 1 or not Polygon(rims[outer[0]], [q for k, q in enumerate(rims) if k != outer[0]]).is_valid:
+                    continue
+                t = np.asarray(manifold3d.triangulate(rims, 0.0))
+                if len(t):
+                    return patch, np.concatenate(loops)[t]
+        return None
+
+    gone, new = np.zeros(len(f), bool), []
+    for seed in crossing:
+        got = None if gone[seed] else redrawn(int(seed))
+        if got is not None:
+            gone[got[0]] = True
+            new.append(got[1])
+    return np.concatenate([f[~gone], *new])
 
 
 def _drop_slivers(mesh):
