@@ -92,6 +92,8 @@ Refining normal bounds during large area searches was checked on
 trimmed quintic strips and the reopened Carrera contours.
 Area bounds at rounded angular limits were checked on affine normals,
 shallow cubic slopes and reversed quintic facets through their crossings.
+Supplementary cuts were checked against analytic reversed slopes near
+180 degrees, including thin facets, oblique axes and stationary points.
 """
 import numpy as np
 from numba import config, njit
@@ -1414,8 +1416,73 @@ def _area_edges(cells, rows, q):
     return (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
 
 
-def _area_candidates(entries, vertices, faces, curvature, source, limit_deg):
-    """Resolve constant angles directly and return the entries needing clipping."""
+def _restore_source_axes(source, a, b, c, curvature):
+    """Keep thin facets from losing their tilt before a supplementary cut."""
+    from .stripefield import _integers
+
+    rows = np.flatnonzero(~curvature.any(axis=1))
+    if not len(rows):
+        return
+    # A component of the cross product may subtract nearly equal
+    # products. Form such axes exactly from the stored coordinates,
+    # then rescale before converting back to double for normalization.
+    e, f = b[rows] - a[rows], c[rows] - a[rows]
+    j, k = [1, 2, 0], [2, 0, 1]
+    left, right = e[:, j]*f[:, k], e[:, k]*f[:, j]
+    # A difference smaller than both operands has lost leading digits.
+    cancel = np.abs(source[rows]) < np.minimum(np.abs(left), np.abs(right))
+    for i in rows[cancel.any(axis=1)]:
+        p, q, r = _integers(np.concatenate((a[i], b[i], c[i]))).reshape(3, 3)
+        u, v = q-p, r-p
+        axis = u[j]*v[k] - u[k]*v[j]
+        scale = max(abs(axis))
+        if not scale:
+            raise ValueError("degenerate source triangle")
+        source[i] = axis / scale
+
+
+def _supplementary_cuts(ev, cells, axes, curvature, degrees, precision):
+    """Try one cut from the opposite axis on affine normal fields."""
+    # Subtract in degrees (exact for 90 < L < 180). The passing side
+    # now has angle to -axis *below* the supplement. Negate the field
+    # and its transverse coefficient together to keep the strict cut.
+    small = np.radians(180. - degrees)
+    dot, t, projection, q = _normal_terms(cells, -axes, curvature, transverse=True)
+    length = np.hypot(t, dot)
+    error = length * (np.spacing(small) + np.spacing(np.arctan2(t, dot)))
+
+    # A small angle can come from cancellation in the derivatives or
+    # the cross product. Allow for the scale of the operands before
+    # cancellation, even on a tiny trim near a stationary point.
+    # Each derivative basis row has absolute sum <= 2*degree/min_span.
+    size = np.abs(ev.A).max(axis=(0, 1))
+    du = 2 * ev.p / np.diff(np.unique(ev.tu)).min()
+    dv = 2 * ev.q / np.diff(np.unique(ev.tv)).min()
+    j, k = [1, 2, 0], [2, 0, 1]
+    normal = 2 * (du*size[j]) * (dv*size[k])
+    a = np.abs(axes)
+    x, y, z = (normal[j]*a[:, k] + normal[k]*a[:, j]).T
+    scale = np.hypot(np.hypot(x, y), z) + np.sin(small)*(a @ normal)
+    # One epsilon per term of both tensor contractions in Su x Sv.
+    error += (2 * ((ev.p+1) + (ev.q+1)) * np.finfo(float).eps * scale)[:, None]
+    # Only use the new cut when this costs less than rounding L alone.
+    better = (error < np.spacing(np.radians(degrees))*length).all(axis=1)
+    # The transverse length in _normal_terms squares its components.
+    # Leave cuts in the underflow range to the existing refinement.
+    better &= (length*np.sin(small) >= np.sqrt(np.finfo(float).tiny)).all(axis=1)
+    if not better.any():
+        return
+    hull = -_area_field(dot[better], t[better], small)
+    lo, hi = _area_fractions(hull, t[better], projection[better], q[better], -np.cos(small),
+                             corner_error=error[better])
+    for i, low, high in zip(np.flatnonzero(better), lo, hi):
+        if 0 <= high-low <= precision:
+            yield i, float(low), float(high)
+
+
+def _area_candidates(entries, vertices, faces, curvature, source, limit_deg, *,
+                     panel=None, precision=None):
+    """Resolve constant and shallow angles before adaptive clipping."""
     from .stripefield import _integers
 
     if not entries:
@@ -1426,13 +1493,14 @@ def _area_candidates(entries, vertices, faces, curvature, source, limit_deg):
     # An affine normal may turn in the plane perpendicular to the
     # source or change length along a single ray. Check the stored
     # vectors exactly: a rounded cross product can hide a small turn.
-    for i in np.flatnonzero(~fixed & ~curvature[idx].any(axis=1)):
+    affine = ~curvature[idx].any(axis=1)
+    for i in np.flatnonzero(~fixed & affine):
         corners = _integers(n[i].ravel()).reshape(3, 3)
         axis = abs(corners[0]).argmax()
         scale = corners[:, axis]
         same_ray = (scale*scale[0] > 0).all() and (corners*scale[0] == scale[:, None]*corners[0]).all()
         fixed[i] = same_ray or not (corners @ _integers(source[idx[i]])).any()
-    if not fixed.any():
+    if not fixed.any() and (panel is None or limit_deg <= 90):
         return entries
     # Reuse the strict degree comparison. On a constant field a rounding
     # error in projection or conversion affects the entire area, however
@@ -1440,6 +1508,16 @@ def _area_candidates(entries, vertices, faces, curvature, source, limit_deg):
     for i in np.flatnonzero(fixed):
         fraction = float(entries[i]["angleDeg"] > limit_deg)
         entries[i].update(lowerFraction=fraction, upperFraction=fraction)
+    if panel is not None and limit_deg > 90:
+        rows = np.flatnonzero(~fixed & affine)
+        if len(rows):
+            owners = np.asarray(idx)[rows]
+            cuts = _supplementary_cuts(panel, vertices[faces[owners]], source[owners],
+                                       curvature[owners], limit_deg, precision)
+            for k, lo, hi in cuts:
+                i = rows[k]
+                entries[i].update(lowerFraction=lo, upperFraction=hi)
+                fixed[i] = True
     return [entries[i] for i in np.flatnonzero(~fixed)]
 
 
@@ -1856,11 +1934,12 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     winding = (b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0])
     a, b, c = xyz[faces].transpose(1, 0, 2)
     source = np.cross(b-a, c-a)
+    curvature = _normal_second_bounds(ev, uv, faces)
+    _restore_source_axes(source, a, b, c, curvature)
     lengths = np.linalg.norm(source, axis=1)
     if (winding == 0).any() or not (np.isfinite(lengths) & (lengths > 0)).all():
         raise ValueError("degenerate source triangle")
     source *= (np.sign(winding[0])/lengths)[:, None]
-    curvature = _normal_second_bounds(ev, uv, faces)
 
     def normals(sites):
         return _panel_normals(ev, sites)
@@ -1893,7 +1972,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
                               unresolved=[unresolved[k] for k in sorted(unresolved)])
             if area_precision is not None:
                 entries = _area_candidates(result["overLimit"] + result["unresolved"],
-                                           vertices, faces, curvature, source, limit_deg)
+                                           vertices, faces, curvature, source, limit_deg,
+                                           panel=ev, precision=area_precision)
                 result["areaSamples"] = 0
                 if entries:
                     idx = [entry["triangle"] for entry in entries]

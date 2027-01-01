@@ -1978,6 +1978,72 @@ def test_triangle_normal_area_encloses_the_degree_limit_even_before_refinement()
         assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
 
 
+def test_triangle_normal_area_resolves_reversed_shallow_slopes_in_degrees():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = a u². On the reversed facet the passing strip ends at
+    # tan(180 - L)/(2a). One degree ulp moves the cut appreciably.
+    a, w = 1.e-11, 1/256
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 2, 1).face()
+    uv = np.array([[0., 0.], [w, 0.], [0., w]])
+    xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+    angle = 180. - np.degrees(np.arctan(a*w))
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120):
+        for limit in (np.nextafter(angle, 0.), angle, np.nextafter(angle, 180.)):
+            fraction = 1 - (1 - np.tan(np.radians(180.-limit))/(2*a*w))**2
+            result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+            row, = result["overLimit"]
+            assert row["lowerFraction"] <= fraction <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+            assert result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_keeps_roundoff_on_cancelling_reversed_slopes():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # A small angle can hide cancellation inside N x axis on a tilted
+    # sheet or in Su itself near the stationary point of u² - 2cu.
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    for c, width, slope, a in [(0., 1., 1., 2.**-40), (.2, 2.**-40, 0., 1.)]:
+        z = slope*u + a*((u == 1.) - 2*c*u)
+        face = S.Surface(np.stack((u, v, z), axis=-1), 2, 1).face()
+        uv = np.array([[c, 0.], [c+width, 0.], [c, width]])
+        xyz = np.column_stack((-uv[:, 0], uv[:, 1], -slope*uv[:, 0]))
+        angle = 180. - np.degrees(np.arctan(a*width/(1 + slope*(slope+a*width))))
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120), \
+                np.testing.assert_raises_regex(ValueError, "working set"):
+            triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=angle, area_precision=1.e-6)
+
+
+def test_triangle_normal_area_resolves_a_thin_reversed_source_facet():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # The exact source normal is proportional to (-a, 0, -1). Its first
+    # component loses significant digits when the two edges nearly agree.
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    for a in (.1, 1.e-9, 1.e-11):
+        face = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 2, 1).face()
+        xyz = np.array([[0., 0., 0.], [-1., 1., a], [-1., 1.+2.**-43, a]])
+        limit = 180. - np.degrees(np.arctan(2*a))
+        slope = np.tan(np.radians(180. - limit))
+        cut = (slope-a)/(2*a*(1+slope*a))
+        fraction = 1 - (1-cut)**2
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120):
+            result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+        peak = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001)
+        assert peak["lowerDeg"] == result["lowerDeg"]
+        expected = 180. - np.degrees(np.arctan(a))
+        assert abs(peak["lowerDeg"] - expected) <= np.spacing(expected)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= fraction <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+
+
 def test_triangle_normal_area_keeps_a_shallow_crossing_beside_a_reversed_facet():
     from unittest.mock import patch
     from loadpath.panelerror import triangle_normal_peak
