@@ -44,15 +44,15 @@ def test_regular_cage_gives_exact_c2_patches():
 
 
 def test_bending_goes_where_there_is_tolerance_to_spare():
-    """A noisy torus with one ridge narrower than a cage edge. A weight for
-    the whole part is held down by the ridge and leaves the control points
-    alternating everywhere else; placed point by point they lie down, and
-    the ridge keeps what it had."""
+    """A noisy torus with one ridge about as narrow as a cage edge. One weight
+    for the whole part stops at the ridge and leaves the control points
+    alternating everywhere else; placed point by point they lie down, and the
+    fit at the ridge is the one the single weight left."""
     cage = _torus_cage(nu=48, nv=16)
     fine = _torus_cage(nu=480, nv=160)
     u, v = np.arctan2(fine.V[:, 1], fine.V[:, 0]), np.arctan2(fine.V[:, 2], np.hypot(*fine.V[:, :2].T) - 30)
     out = np.stack([np.cos(v) * np.cos(u), np.cos(v) * np.sin(u), np.sin(v)], 1)
-    lift = 0.6 * np.exp(-(30 * u / 1.0) ** 2) + np.random.default_rng(0).normal(0, 0.03, len(u))
+    lift = 1.0 * np.exp(-(30 * u / 1.5) ** 2) + np.random.default_rng(0).normal(0, 0.03, len(u))
     mesh = trimesh.Trimesh(fine.V + lift[:, None] * out, np.concatenate([fine.Q[:, [0, 1, 2]], fine.Q[:, [0, 2, 3]]]))
     if mesh.volume < 0:
         mesh.invert()
@@ -62,16 +62,25 @@ def test_bending_goes_where_there_is_tolerance_to_spare():
         """The control points' fourth differences a quarter turn or more from the ridge, mm."""
         L = subd.cage_laplacian(cage)
         return float(np.sqrt((((L @ L @ V)[cage.V[:, 0] < 0]) ** 2).sum(1).mean()))
-    plain, _ = subd.fit_cage(subd.Cage(cage.V.copy(), cage.Q), mesh, level=2, data=data, H=H)
-    clean = wave(cage.V)
-    left = subd.deviation(H, plain.V, mesh, data=check)[0]["p99"]
-    tol = left * 1.02
-    V, weight, dev, rounds = subd._place_bending(plain, H, mesh, 0.0, data, check, tol, 2, lambda V, dx: True)
-    assert dev["p99"] <= left + 0.01 * tol                                    # no looser than it was given
-    even, _ = subd.fit_cage(subd.Cage(plain.V.copy(), cage.Q), mesh, level=2, data=data, H=H, fair=float(np.median(weight)))
-    assert subd.deviation(H, even.V, mesh, data=check)[0]["p99"] > left + 0.01 * tol     # the same weight everywhere is
-    print(wave(plain.V), wave(V), clean)
-    assert wave(V) - clean < 0.5 * (wave(plain.V) - clean)
+
+    def p99(V):
+        return subd.deviation(H, V, mesh, data=check)[0]["p99"]
+    V, _ = subd.fit_cage(subd.Cage(cage.V.copy(), cage.Q), mesh, level=2, data=data, H=H)
+    V, fair, f, tol = V.V, 0.0, 4e-3, 1.02 * p99(V.V)
+    while True:                                                     # one weight, as `surface_mesh` raises it
+        more, _ = subd.fit_cage(subd.Cage(V.copy(), cage.Q), mesh, level=2, data=data, H=H, fair=f, iterations=6)
+        if p99(more.V) > tol:
+            break
+        V, fair, f = more.V, f, 8 * f
+    assert fair < 1                                                 # the ridge ended it early
+    left, clean = p99(V), wave(cage.V)
+    placed, weight, dev, rounds = subd._place_bending(subd.Cage(V.copy(), cage.Q), H, mesh, fair, data, check, tol, 2,
+                                                      lambda V, dx: True)
+    assert dev["p99"] <= left + 0.01 * tol                          # no looser than the one weight left it
+    assert weight.min() >= fair                                     # and no softer anywhere
+    assert np.median(weight) > 8 * fair
+    print(wave(V), wave(placed), clean)
+    assert wave(placed) - clean < 0.5 * (wave(V) - clean)
 
 
 def _blob():
