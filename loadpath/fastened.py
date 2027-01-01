@@ -29,9 +29,14 @@ What is asked, and where each limit comes from (SOURCES):
   about the nominal size, closed at one end or deeper than a bare board, is a
   soldered nut, which component models draw so (boardscrews.py); a bare
   board's own hole of that size could be either, and is not decided.
+- *A loose nut* lies in a pocket of the last part, where the screw's hole lets it pass: the nut of its size (ISO 4032, or the
+  file's own `nut`: {"flats", "height"}) goes in from behind or from a side, lies against a face toward the head, has its height, and
+  cannot turn, because the pocket is narrower than the nut is over its corners. As drawn, the least nut has to fit; as the process leaves the
+  pocket, the largest, or it warns. A nut is looked for where the file says one (`nut`, `into`: "nut"), draws one, or where a pocket
+  fits one. Said, with no wall round it, it is not decided: a spanner may hold it.
 - *Enough thread.* 2 d in plastic, 0.8 d in metal; less warns; under 1 d and
   0.5 d it fails (the lower pair a choice: half of what is advised, and a thin
-  nut).
+  nut). A loose nut's whole height is enough.
 - *It ends.* The tip stops short of the hole's end by more than the length
   tolerance of the screw and of the two parts, root sum square; less warns,
   none fails. Where no length is given, the longest stock length that does so
@@ -52,7 +57,8 @@ the same band as its size (a lid's free play lets it settle on a larger error
 that all its holes share). Not read: whether so many screws are enough for the
 load (jointcap.py), whether screws along one edge leave the other to lift, a
 slot or any hole under 200 degrees round, countersunk heads as such (the face is taken
-where half of the cone is left), a loose nut. Checked in tests/test_fastened.py on posts and
+where half of the cone is left), a nut with no flats six round (square, press-in, tee), whether the
+part is strong enough round its nut. Checked in tests/test_fastened.py on posts and
 holes of known sizes, and on five makers' screwed products
 (docs/FIT.md).
 """
@@ -72,6 +78,10 @@ SOURCES = {
                        "holes by material: https://cdn.shopify.com/s/files/1/0056/7856/3437/files/MetPTholesize.pdf",
                "read": "2026-12-31"},
     "nut": {"what": "a full nut is about 0.8 of its screw's diameter high, a thin one about 0.5", "from": "ISO 4032, ISO 4035"},
+    "trap": {"what": "hexagon nuts: width across flats, across corners and height, most and least",
+             "from": "metric: ISO 4032:1999 tables 1 and 2, https://cdn.standards.iteh.ai/samples/26382/0f8d850e82f741f5b13e5ed78b236426/ISO-4032-1999.pdf, "
+                     "the same in BS EN ISO 4032 at https://ns1.engineersedge.com/hardware/bs_en_iso_4032_hexagon_nuts__14571.htm",
+             "read": "2026-12-31"},
     "holes": {"what": "how far a hole comes out from its drawn size, by process", "from": "loadpath.fits.HOLES"},
     "length": {"what": "a screw's length is js15 of its nominal", "from": "ISO 4759-1, ISO 286 (640 i)"},
     "layer": {"what": "the thickest layer of tape taken: a 1.1 mm foam tape (VHB 5952)", "from": "3M VHB data sheet"},
@@ -81,6 +91,11 @@ PITCH = {1.0: 0.25, 1.2: 0.25, 1.4: 0.3, 1.6: 0.35, 2.0: 0.4, 2.5: 0.45, 3.0: 0.
 STOCK = (2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80)      # ISO 888 and the short ones
 BITE = (0.60, 0.90, 1.0)         # of d, as made: tighter splits the boss, looser holds little, then nothing
 ENGAGE = {"plastic": (2.0, 1.0), "metal": (0.8, 0.5)}      # of d: asked, least
+# d: across flats most and least, across corners least, height most and least (SOURCES "trap"). Thinner than M1.6 the standard has none
+NUTS = {1.6: (3.20, 3.02, 3.41, 1.30, 1.05), 2.0: (4.00, 3.82, 4.32, 1.60, 1.35), 2.5: (5.00, 4.82, 5.45, 2.00, 1.75), 3.0: (5.50, 5.32, 6.01, 2.40, 2.15),
+        3.5: (6.00, 5.82, 6.58, 2.80, 2.55), 4.0: (7.00, 6.78, 7.66, 3.20, 2.90), 5.0: (8.00, 7.78, 8.79, 4.70, 4.40), 6.0: (10.00, 9.78, 11.05, 5.20, 4.90),
+        8.0: (13.00, 12.73, 14.38, 6.80, 6.44), 10.0: (16.00, 15.73, 17.77, 8.40, 8.04), 12.0: (18.00, 17.73, 20.03, 10.80, 10.37),
+        14.0: (21.00, 20.67, 23.36, 12.80, 12.10), 16.0: (24.00, 23.67, 26.75, 14.80, 14.10), 20.0: (30.00, 29.16, 32.95, 18.00, 16.90)}
 LAYER = 1.1                      # mm: SOURCES "layer"
 BARE_BOARD = 2.4                 # mm: thicker than this a component's hole is in more than a board (interiorfits)
 DRILL = 0.1                      # +- mm of a bought part's hole, in size and place (JLCPCB: +0.13, -0.08)
@@ -357,7 +372,101 @@ def _bad(verdict, code, why, **more):
     return {"verdict": verdict, "code": code, "why": why, **more}
 
 
-def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=None, into=None):
+def _nut(d, said=None):
+    """(across flats most and least, across corners least, height most and least) of the nut: as the file gives it (`flats`, `height`: the
+    maker's own, each a size or [least, most]), else ISO 4032's; None where neither says."""
+    said = said if isinstance(said, dict) else {}
+    if said.get("flats") and said.get("height"):
+        (s0, s1), (m0, m1) = (sorted(v) if isinstance(v, (list, tuple)) else (v, v) for v in (said["flats"], said["height"]))
+        return float(s1), float(s0), float(said.get("corners") or 1.13 * s0), float(m1), float(m0)
+    return NUTS.get(round(float(d), 2))
+
+
+def _is_nut(read, line, b, nut) -> bool:
+    """Is bought part `b` a loose nut of that size on the line, by its own height and width across flats?"""
+    if read.body[b].role != "component" or nut is None:
+        return False
+    v = read.turned(b, line.a)[0].reshape(-1, 3)
+    a = np.radians(np.arange(0, 180, 3.0))
+    wide, mid = np.ptp(v[:, :2] @ np.array([np.cos(a), np.sin(a)]), axis=0), 0.5 * (v.min(axis=0) + v.max(axis=0))[:2]
+    return bool(nut[4] - 0.1 <= np.ptp(v[:, 2]) <= nut[3] + 0.1 and nut[1] - 0.1 <= wide.min() <= nut[0] + 0.1
+                and np.hypot(*(mid - line.c[:2])) < 0.15 * nut[1])
+
+
+def _outline(read, line, b, level):
+    """(points 0.1 mm apart on the outline of `b` there, from the line; the way each straight piece of it runs, degrees; its length)."""
+    from trimesh.intersections import mesh_plane
+    q = (np.asarray(mesh_plane(read.body[b].mesh, line.a, line.a * level)).reshape(-1, 2, 3) @ line.T.T)[:, :, :2] - line.c[:2]
+    if not len(q):
+        return np.zeros((0, 2)), np.zeros(0), np.zeros(0)
+    d = q[:, 1] - q[:, 0]
+    long = np.linalg.norm(d, axis=1)
+    n = np.maximum(np.ceil(long / 0.1).astype(int), 1) + 1
+    i = np.repeat(np.arange(len(q)), n)
+    t = ((np.arange(len(i)) - np.repeat(np.r_[0, np.cumsum(n)[:-1]], n)) / np.repeat(n - 1, n))[:, None]
+    return q[i, 0] * (1 - t) + q[i, 1] * t, np.degrees(np.arctan2(d[:, 1], d[:, 0])), long
+
+
+def _trap(read, line, b, r, play, nut) -> dict | None:
+    """The pocket of `b` that holds a loose nut on the line, or None where no wall goes over half way round one. `seat`: the level of the face
+    the screw pulls the nut against, `wrong` if that face is on its far side; `turns`: does the least nut turn in it, as made and at the worst;
+    `tight`: does no nut go in as drawn, and not the largest at the worst; `way`: in from "behind", from the "side" or None; `deep`: from the
+    seat to what stands behind it. `r`: the hole's radius; `play`: how far the screw can stand off its middle."""
+    s1, s0, e0, m1, m0 = nut
+    z, full = _Line(read, line.T.T @ line.c, line.a, 0.5 * s1).share(b, r + 0.04, 0.47 * s1)
+    on = np.r_[False, full >= 0.5, False]
+    starts, ends = np.flatnonzero(on[1:] & ~on[:-1]), np.flatnonzero(~on[1:] & on[:-1]) - 1
+    far_end = float((read.body[b].mesh.vertices @ line.a).max())
+    bias, tol, _ = read.band(b, line.a)
+    q = np.radians(np.arange(0, 360, 45.0))
+    shifts = np.vstack([[0.0, 0.0], *(k * play * np.c_[np.cos(q), np.sin(q)] for k in (0.5, 1.0))])
+    bevel = 0.5 * (1.155 - 0.8) * s1 * math.tan(math.radians(30))           # its corners start this far up: 30 degrees from a face 0.8 s across
+
+    def level(*heights):
+        """(the outline's points at all these heights, the ways a flat of it can face)."""
+        p, a, long = (np.concatenate(v) for v in zip(*(_outline(read, line, b, h) for h in heights)))
+        return p, a[long > 0.2 * s1] + 90
+
+    def stands(p, faces, s, out=False):
+        """Does a hexagon `s` across flats stand there with no outline in it (and with `out`, slide sideways out of the part)?"""
+        p = p if out else p[np.hypot(*p.T) < 0.6 * s + play]
+        for a in np.unique(np.round(np.r_[faces % 60, np.arange(0, 60, 5.0)], 1)):
+            n = np.radians(a + np.array([0.0, 60.0, 120.0]))
+            n, u = np.c_[np.cos(n), np.sin(n)], np.c_[-np.sin(n), np.cos(n)]
+            for c in shifts:
+                over = np.abs((p - c) @ n.T) < 0.5 * s - 0.02
+                if over.all(axis=1).any():
+                    continue
+                if not out or any(not (over[:, k] & (sign * ((p - c) @ u[k]) > 0)).any() for k in range(3) for sign in (-1, 1)):
+                    return True
+        return False
+
+    first = None
+    for to, seats in ((1.0, ends), (-1.0, starts)):                         # the seat on the head's side; then a pocket open that way
+        for j in seats:
+            seat = float(z[j] + to * DZ / 2)
+            p, faces = level(*(seat + to * v for v in np.linspace(bevel, max(m0 - bevel, bevel), 3)))
+            near = p[np.hypot(*p.T) < s1]
+            if len(np.unique((np.degrees(np.arctan2(near[:, 1], near[:, 0])) // 20).astype(int))) <= 9:
+                continue                                                    # open half way round: a face, not a pocket
+            wide = 2 * max(float(np.hypot(*(p - c).T).min()) for c in shifts)
+            got = {"seat": seat, "wrong": to < 0, "wide": round(wide, 2), "turns": (wide + bias >= e0, wide + bias + tol >= e0),
+                   "tight": (not stands(p, faces, s0), not stands(p, faces, s1 - bias + tol)), "way": None, "deep": math.inf}
+            first = first or got
+            if got["tight"][0]:
+                continue
+            past = np.flatnonzero((to * (z - seat) > 2 * DZ) & (full > 0.02))
+            if len(past):
+                got["deep"] = float(to * (z[past[0 if to > 0 else -1]] - seat))
+            elif to < 0 or stands(*level(*np.arange(seat + 0.1, max(far_end - 0.02, seat + 0.11), 0.5)), s0):
+                got["way"] = "behind"
+            if got["way"] is None and got["deep"] >= m0 and stands(p, faces, s0, out=True):
+                got["way"] = "side"
+            return got
+    return first
+
+
+def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=None, into=None, loose=None):
     """One screw of diameter `d` driven along `a`, its line through `at` (the thread's hole): `chain` is [(body, its steps)] in
     order along it, the last taking the thread. Returns the verdict, why, and what was measured."""
     from .fasteners import METRIC
@@ -365,6 +474,9 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     given_head = head is not None
     hr = 0.5 * float(head if given_head else METRIC.get(size, (0, 1.9 * d))[1])
     line = _Line(read, at, a, hr + 0.3)
+    drawn = None                                            # a nut the file draws is read as one: what holds it is the part it lies in
+    if len(chain) > 2 and _is_nut(read, line, chain[-1][0], _nut(d, loose)) and read.process(chain[-2][0]) is not None:
+        drawn, chain, loose = chain[-1][0], chain[:-1], loose or True
     last, bites = chain[-1]
     first, passes = chain[0]
     info = {"size": size, "from": first, "into": last, "through": [b for b, _ in chain[1:-1]], "_line": line}
@@ -375,8 +487,22 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     # the thread's hole
     held_d = float(insert) if insert else d
     bite = [h for h in bites if 2 * h["r"] + bias < held_d and 2 * h["r"] > 0.4 * d]
-    nut = False
-    if (read.body[last].role == "component" or into == "nut") and not insert and into != "thread":
+    nut, trap, through = False, None, 2 * min(h["r"] for h in bites)
+    if into != "thread" and not insert and through >= d - TOUCH and read.process(last) is not None:
+        said, sizes = loose is not None or into == "nut", _nut(d, loose)
+        if sizes is None and said:
+            return no("unmeasured", "nut?", f"no size known for an {size} nut: give `nut`: {{\"flats\": mm, \"height\": mm}}")
+        trap = _trap(read, line, last, 0.5 * through, 0.5 * max(through - d, 0.0), sizes) if sizes else None
+        if said and trap is None:
+            return no("unmeasured", "nut?", f"no wall of {last} goes round its nut to keep it from turning: draw a pocket, or say what holds it")
+        why = None if trap is None else \
+            f"no {size} nut goes into its pocket in {last}: the least is {sizes[1]:g} mm across flats" if trap["tight"][0] else \
+            f"its pocket in {last} is open toward the head: the screw pulls the nut out of it and holds nothing" if trap["wrong"] else \
+            f"its nut turns in its pocket in {last}: {trap['wide']:.2f} mm across, and the nut is {sizes[2]:g} over its corners" if trap["turns"][0] else None
+        if why and said:
+            return no("fail", "nut", why)
+        trap = None if why else trap                        # not said, and no nut's pocket: read on
+    if not trap and (read.body[last].role == "component" or into == "nut") and not insert and into != "thread":
         close = [h for h in bites if 0.95 * d <= 2 * h["r"] < 1.08 * d]
         if close and not [h for h in bite if 2 * h["r"] < 0.95 * d]:
             h = close[0]
@@ -384,16 +510,19 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
                 return no("unmeasured", "nut?", f"the hole in {last} is {2 * h['r']:.2f} mm, the size of the screw: a nut there or a bare "
                                                 "hole; say which with `into`: \"nut\"")
             bite, nut = close, True
-    if not bite:
+    if not bite and not trap:
         r_ = min((h["r"] for h in bites), default=None)
         return no("fail", "loose", f"the hole in {last} comes out {2 * r_ + bias:.2f} mm: {'its insert' if insert else 'the thread'} of "
                                    f"{held_d:g} mm holds nothing there")
+    if trap:                                                # the thread is the nut's own, from its seat on
+        bite, nut = [{"r": 0.5 * d, "lo": trap["seat"], "hi": trap["seat"] + sizes[4]}], True
     h = min(bite, key=lambda q: q["r"])
     hole = 2 * h["r"] + (0.0 if nut else bias)
     wide = max(q["r"] for q in bite)                        # over every step of the hole that the thread bites
-    got = line.run(last, wide + 0.04, wide + 0.16, 0.5 * (h["lo"] + h["hi"]), 0.5)
+    got = None if trap else line.run(last, wide + 0.04, wide + 0.16, 0.5 * (h["lo"] + h["hi"]), 0.5)
     lo, hi = got if got else (h["lo"], h["hi"])
-    lo, hi = max(lo, bite[0]["lo"] - 0.3), min(hi, bite[-1]["hi"] + 0.3)
+    if not trap:
+        lo, hi = max(lo, bite[0]["lo"] - 0.3), min(hi, bite[-1]["hi"] + 0.3)
     notes, worst = [], "pass"
 
     def mark(v, code, say):
@@ -401,8 +530,25 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
         if _RANK[v] > _RANK[worst]:
             worst, info["code"] = v, code
         notes.append(say)
+    if trap:
+        s1, s0, e0, m1, m0 = sizes
+        deep = trap["deep"]
+        info["trap"] = {"wide": trap["wide"], "nut": [s0, s1], "in": trap["way"], "deep": None if math.isinf(deep) else round(deep, 2)}
+        if deep < m0:
+            return no("fail", "nut", f"{deep:.2f} mm of height for its nut in {last}: the least nut is {m0:g} high")
+        if trap["way"] is None:
+            say = f"its nut is shut inside {last}: no way in from behind or from a side"
+            if read.process(last) != "fdm":
+                return no("fail", "nut", say)
+            mark("warn", "nut", say + ", so the print has to stop for it")
+        if deep < m1 + face_t:
+            mark("warn", "nut", f"{deep:.2f} mm of height for its nut, which is up to {m1:g}")
+        if trap["tight"][1]:
+            mark("warn", "nut", f"its nut's pocket can come out tighter than the largest nut, {s1:g} mm across flats: pressed in, or not in at all")
+        elif trap["turns"][1]:
+            mark("warn", "nut", f"its nut's pocket can come out as wide as the nut is over its corners, {e0:g} mm, and let it turn")
     # every hole before it lets the screw by, out of line as drawn
-    for b, steps in chain[:-1]:
+    for b, steps in chain if trap else chain[:-1]:
         bb, tt, _ = read.band(b, a)
         s = min(steps, key=lambda q: q["r"])
         play = 0.5 * (2 * s["r"] + bb - d)
@@ -444,14 +590,14 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     # nothing but these on its way to the thread
     names = [b for b, _ in chain]
     for b in read.body:
-        if b not in names and (z := line.first(b, 0.45 * d, z0, lo)) is not None:
+        if b not in names and b != drawn and (z := line.first(b, 0.45 * d, z0, lo)) is not None:
             return no("fail", "way", f"{b} is in its way {z - z0:.1f} mm under the head, with no hole for it")
     # where it must stop: material on its own line past the start of the thread
-    ends = [(z, b) for b in read.body if (z := line.first(b, 0.3 * d, lo + 0.05, math.inf)) is not None]
+    ends = [(z, b) for b in read.body if b != drawn and (z := line.first(b, 0.3 * d, lo + 0.05, math.inf)) is not None]
     end, who = min(ends) if ends else (math.inf, None)
     _, _, face_h = read.band(first, a)
     kind = "metal" if nut or insert or read.metal(last) else "plastic"
-    full, least = (k * d for k in ENGAGE[kind])
+    full, least = (min(k * d, sizes[4] if trap else math.inf) for k in ENGAGE[kind])           # a whole nut is enough
 
     def slack(n):
         return math.sqrt(_js15(n) ** 2 + face_h ** 2 + face_t ** 2)
@@ -485,7 +631,7 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     elif not nut and not insert and hole / d < BITE[0]:
         mark("warn", "splits", f"its hole in {last} comes out {hole:.2f} mm, small enough to split the post")
     return {**info, "verdict": worst, "nut": nut,
-            "why": f"{size} x {length:g} from {first} into {last}" + (" (a nut there, by its size)" if nut else "")
+            "why": f"{size} x {length:g} from {first} into {last}" + (", a nut in its pocket" if trap else " (a nut there, by its size)" if nut else "")
                    + f": {engaged:.1f} mm of thread" + (f"; {'; '.join(notes)}" if notes else "")}
 
 
@@ -518,7 +664,7 @@ def _found(read, x, said=None) -> list:
     """Every line of holes `x` could be screwed along, with each screw tried there: of the size `said`, if it is."""
     said = said or {}
     sizes = [_size(said)] if _size(said) else PITCH
-    more = {"head": said.get("headDiameter"), **{k: said.get(k) for k in ("length", "insert", "into")}}
+    more = {"head": said.get("headDiameter"), "loose": said.get("nut"), **{k: said.get(k) for k in ("length", "insert", "into")}}
     out = []
     for i, a0 in enumerate(read.axes(x)):
         if i > 2 and any(t["verdict"] in ("pass", "warn") for c in out for t in c["tries"]):
@@ -610,7 +756,7 @@ def _given(read, x, s) -> dict:
         if len(ch) < 2 or x not in [b for b, _ in ch]:
             continue
         at, ch = _aligned(ch, a)
-        t = _drive(read, a, at, d, ch, head=head, length=s.get("length"), seat=z, insert=s.get("insert"), into=s.get("into"))
+        t = _drive(read, a, at, d, ch, head=head, length=s.get("length"), seat=z, insert=s.get("insert"), into=s.get("into"), loose=s.get("nut"))
         tries.append({**t, "_at": at, "_a": a, "_d": d})
     # the last body in the line that the thread bites is the one it is for
     if tries:

@@ -2,6 +2,7 @@
 # ci-group: study
 import math
 
+import manifold3d
 import numpy as np
 import pytest
 
@@ -156,3 +157,44 @@ def test_the_screws_a_split_drew_are_the_ones_looked_for(tmp_path):
         {**one, "cover": {"insert": 3.2}}, {**one, "cover": None, "threadIn": "board"}]}}))
     assert _joint(str(tmp_path)) == {"by": "screw", "screws": [{"size": "M2", "head": [1, 2, 3], "toward": "+z", "insert": 3.2},
                                                               {"size": "M2", "head": [1, 2, 3], "toward": "+z", "into": "nut"}]}
+
+
+def nutted(wide=5.85, kind="behind", deep=3.2, nut=None, drawn=False, process="sls"):
+    """The lid on a 12 mm post with a 3.6 mm hole and a pocket for an M3 nut, `wide` across flats, its seat 6 mm under the post's top."""
+    def hexagon(s, h, z):
+        return manifold3d.Manifold.cylinder(h, s / math.sqrt(3), circular_segments=6).translate((10, 15, z))
+    base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + rod(12, 20, (10, 15, 0)) - rod(3.6, 30, (10, 15, -5))
+    base -= {"behind": lambda: hexagon(wide, 20, -6), "shut": lambda: hexagon(wide, deep, 14 - deep), "round": lambda: rod(wide, 20, (10, 15, -6)),
+             "side": lambda: hexagon(wide, deep, 14 - deep) + box((20, wide, deep), (-10, 15 - wide / 2, 14 - deep)),
+             "upward": lambda: hexagon(wide, 3.2, 17), "none": lambda: rod(1, 1, (0, 0, 40))}[kind]()
+    p = lid(hole=3.4, screws=[{"size": "M3", "head": [10, 15, 22], "toward": "-z", "length": 12, **({"nut": nut} if nut else {})}])
+    p["parts"][0]["shape"] = mesh(base)
+    for q in p["parts"]:
+        q["process"] = process
+    if drawn:
+        p["components"].append({"id": "nut", "shape": mesh(hexagon(5.5, 2.4, 11.6) - rod(3, 9, (10, 15, 9)))})
+    return p
+
+
+@pytest.mark.parametrize("nut, drawn", [(True, False), (None, False), (None, True)])
+def test_a_nut_in_its_pocket_is_the_thread(nut, drawn):
+    for kind in ("behind", "side"):
+        s, = read(nutted(kind=kind, nut=nut, drawn=drawn))["screws"]
+        assert s["verdict"] in ("pass", "warn") and s["nut"] and s["engaged"] == pytest.approx(2.15, abs=0.06), s
+        assert s["trap"]["in"] == kind and s["trap"]["wide"] == pytest.approx(5.85, abs=0.03) and s["code"] == "line"         # only the lid's play warns
+
+
+@pytest.mark.parametrize("fault, say", [
+    ({"wide": 6.3}, "turns in its pocket"), ({"wide": 6.4, "kind": "round"}, "turns in its pocket"), ({"wide": 5.2}, "no M3 nut goes into"),
+    ({"kind": "upward"}, "open toward the head"), ({"kind": "shut"}, "shut inside"), ({"kind": "side", "deep": 1.9}, "of height for its nut")])
+@pytest.mark.parametrize("drawn", [False, True])
+def test_a_nut_that_turns_or_does_not_go_in_or_has_no_seat_fails(fault, say, drawn):
+    q = read(nutted(**fault, nut=None if drawn else True, drawn=drawn))
+    assert q["verdict"] == "fail" and say in q["why"], q
+
+
+def test_a_nut_is_not_decided_where_nothing_round_it_shows_what_holds_it():
+    assert read(nutted(kind="none", nut=True))["verdict"] == "unmeasured"
+    assert "stop for it" in read(nutted(kind="shut", nut=True, process="fdm"))["why"]                     # layers can be stopped, powder cannot
+    q = read(nutted(wide=6.5, nut={"flats": [6.1, 6.3], "height": [2.3, 2.5]}))                              # a maker's own nut
+    assert q["verdict"] in ("pass", "warn") and q["screws"][0]["engaged"] == pytest.approx(2.3, abs=0.06), q

@@ -66,7 +66,7 @@ the parts a joint carries, `ask` for the questions the file can answer, and `pro
 | check | blind to |
 |---|---|
 | `assembly` | a way in it does not find: three slides and a pull, tilts to 45 degrees about 25 pivots, or turning while sliding on a 0.4 mm grid (it then says `unmeasured`, and names the nearest way and what stops it); a corner that overlaps by the same small amount along both axes; what stands closer than 0.2 mm together along the way; soft parts and cables; whether hands can hold the part on that path |
-| `assembly`, screws ([fastened.py](../loadpath/fastened.py)) | whether they are enough, or all along one edge; slots and holes under 200 degrees round; a countersunk head as such; a loose nut; screws other than M1 to M10 unless `diameter` says so. Where no size is given it asks whether *some* metric screw works |
+| `assembly`, screws ([fastened.py](../loadpath/fastened.py)) | whether they are enough, or all along one edge; slots and holes under 200 degrees round; a countersunk head as such; a loose nut that is not a hexagon in a pocket, and whether the part is strong enough round one; screws other than M1 to M10 unless `diameter` says so. Where no size is given it asks whether *some* metric screw works |
 | `clearance` | one made part inside another: it reads components only |
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
