@@ -50,6 +50,8 @@ __all__ = ["Cage", "quad_cage", "fit_cage", "surface_mesh", "patches", "to_brep"
 
 LEVEL = 3            # subdivision levels the fit and the patches sample (8 x 8 cells per face)
 SMOOTH = 1e-3        # membrane weight on the cage, relative to the data rows
+STIFFEST = 1e3       # the bending ladder's end: past it the bending outweighs the data everywhere
+PLACED = 6           # rounds that place the bending weight (`_place_bending`): the ladder's first rung can reach STIFFEST
 ITERATIONS = 12      # closest-point / least-squares rounds per fit
 SEW = 1e-4           # mm: sewing tolerance; shared edges are identical, so this only absorbs rounding
 
@@ -182,6 +184,78 @@ def cage_bending(cage, Lap):
     # crease neighbours' Laplacian too, and through it would bend the crease
     keep = _sp().diags((cage.sharpness < 2).astype(float))
     return (keep @ Lap @ keep @ Lap).tocsr()
+
+
+def bending_energy(LL, fair, points):
+    """The bending term of a fit with `points` limit points: `fair` is one
+    weight for the whole cage, or one per control point."""
+    n = LL.shape[0]
+    return LL.T @ _sp().diags(np.broadcast_to(fair, n) * (points / n)) @ LL
+
+
+def _place_bending(cage, H, mesh, fair, data, check, tol, level, holds, progress=None, read=None):
+    """The bending weight raised where the surface has tolerance to spare.
+
+    One weight for the whole part stops at the tightest rim: the first
+    hundredth of the surface to reach the tolerance ends the ladder in
+    `surface_mesh`, and everywhere else the control points are left to
+    alternate from one to the next, a wave of two cage edges that
+    `facewiggle` reads and the bicubic's own ripple (`span_ripple`) does not
+    explain. So each control point's weight goes by the square of what the
+    faces round it have left, a factor of 8 a round at most (the ladder's
+    step), aiming a little under the tolerance, as the cage's own density is.
+    Stiffer places are not paid for by a looser fit: a round counts only with
+    the 99th percentile where the ladder left it (to a hundredth of the
+    tolerance) and the worst point no more than a tenth of the tolerance
+    further out, and the aim drops after one that is over. No weight falls
+    below `fair`, the ladder's: what misses there is a rim or a gap narrower
+    than the faces, which a softer cage does not reach but rings beside (the
+    strip under a speaker's port, its weights down to 4e-5 from 0.032).
+
+    A round is one closest-point iteration, so the weights, the closest points
+    and the surface settle together. Six a round, each settled before the
+    weights move again, took six times as long and came out no smoother.
+
+    `read`: the deviation of the cage as it comes, where the caller has it.
+    The last round that held, and that `holds` (no printable hole closed), is
+    kept. Returns (positions, weights, deviation, rounds), or None when no
+    round held."""
+    from scipy.spatial import cKDTree
+    # with no bending from the ladder its first rung, 4e-3, has just missed: start a rung under it
+    weight = np.full(cage.n, float(fair) or 4e-3 / 8)
+    V, kept, rounds, aim = cage.V.copy(), None, [], 0.9 * tol
+    for r in range(PLACED + 1):
+        if r:                           # round 0 only reads what the ladder left
+            c2, _ = fit_cage(Cage(V.copy(), cage.Q, sharp=cage.sharp), mesh, level=level, data=data, fair=weight, iterations=1,
+                             H=H)
+            V = c2.V
+        dx = read if read and not r else deviation(H, V, mesh, data=check)
+        dev, (d1, d2, _) = dx
+        if r:
+            rounds.append({"bending": [float(f"{w:.3g}") for w in np.percentile(weight, [5, 50, 95])], "p99": dev["p99"],
+                           "max": dev["max"]})
+            if progress:
+                progress(f"bending by place, round {r}: median {np.median(weight):.2g}, p99 {dev['p99']:.4f} mm")
+            if dev["p99"] <= limit and dev["max"] <= far and holds(V, dx):
+                kept = V.copy(), weight.copy(), dev
+            elif kept:
+                break                   # the next round is stiffer still
+        else:
+            limit, far = min(dev["p99"] + 0.01 * tol, tol), dev["max"] + 0.1 * tol
+        if dev["p99"] > limit:
+            aim *= limit / dev["p99"]
+        # the worst miss on each cage face, both ways, then round each control point
+        near = np.zeros(len(d1))
+        np.maximum.at(near, cKDTree(H.M @ V).query(check[0], workers=-1)[1], d2)
+        worst = np.zeros(len(cage.Q))
+        np.maximum.at(worst, H.root, np.maximum(d1, near)[H.fine.Q].max(axis=1))
+        miss = np.zeros(cage.n)
+        np.maximum.at(miss, cage.Q.ravel(), np.repeat(worst, 4))
+        was = weight
+        weight = np.clip(was * np.clip((aim / np.maximum(miss, 1e-12)) ** 2, 1 / 8, 8.0), float(fair), STIFFEST)
+        if np.mean(np.abs(np.log2(weight / was)) > 1) < 0.01:
+            break                       # the weights are placed: another fit would be this one again
+    return None if kept is None else (*kept, rounds)
 
 
 def _sp():
@@ -947,6 +1021,7 @@ def fit_cage(cage, mesh, level=LEVEL, iterations=ITERATIONS, smooth=SMOOTH, edge
              settle=None, weights=None):
     """Move the cage's control points so its limit surface lies on `mesh`
     (two-way closest-point least squares, a membrane term on the cage).
+    `fair` is the bending weight, one or one per control point.
     A round stops early once no control point moves more than `settle`
     mm in an iteration (the closest points no longer change). `weights`
     (one per fine limit point, one per data sample) scale each point's
@@ -972,8 +1047,7 @@ def fit_cage(cage, mesh, level=LEVEL, iterations=ITERATIONS, smooth=SMOOTH, edge
     stiff = np.ones(n)                      # local membrane factor, raised where the surface folds
     MT = M.T.tocsr()
     MtM = (MT @ M).tocsc()
-    LL = cage_bending(cage, Lap)
-    Bend = (fair * M.shape[0] / n) * (LL.T @ LL)
+    Bend = bending_energy(cage_bending(cage, Lap), fair, M.shape[0])
     cf = np.unique(H.fine.sharp) if cage.crease.any() else None     # limit points on a crease
     for rnd in range(4):
         Reg = (Lap.T @ sp.diags(lam * stiff) @ Lap + Bend).tocsc()
@@ -1381,7 +1455,7 @@ def _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, p
     apart, so undoing one leaves the others as they were.) `over`: the
     miss a surface place may not newly exceed (twice the bound; the
     bound's aim once the worst points are pulled in), `fair`: the bending
-    the refit keeps. `devx`: the (d1, d2, X) of `deviation(H, cage.V,
+    the refit keeps, a weight or a function of the cage. `devx`: the (d1, d2, X) of `deviation(H, cage.V,
     mesh, data=check)` when the caller has it. Returns (cage, hierarchy,
     deviation, report, (d1, d2, X) of the cage returned)."""
     from scipy.spatial import cKDTree
@@ -1424,7 +1498,7 @@ def _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, p
         c2 = Cage(pos[used], remap[quads], sharp=remap[sharp][(remap[sharp] >= 0).all(axis=1)] if len(sharp) else sharp)
         H2 = Hierarchy(c2, level)
         if not attempt:
-            refit(c2, H2, mesh, touched, data, fair=fair, settle=tol / 50)
+            refit(c2, H2, mesh, touched, data, fair=fair(c2) if callable(fair) else fair, settle=tol / 50)
         pos = pos.copy()
         pos[used] = c2.V
         d2v, devx2 = deviation(H2, c2.V, mesh, data=check)
@@ -1784,8 +1858,9 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             if dd["max"] <= bound:
                 return 0
             return sum(p.get("printable", False) for p in misses(H, C, mesh, e1, e2, Xf, bound, min_hole)[0])
-        holes0 = open_holes(cage.V, deviation(H, cage.V, mesh, data=check))
-        while f < 1e3:
+        left = deviation(H, cage.V, mesh, data=check)
+        holes0 = open_holes(cage.V, left)
+        while f < STIFFEST:
             c2 = Cage(V0.copy(), cage.Q, sharp=cage.sharp)
             c2, _ = fit_cage(c2, mesh, level=level, data=data, fair=f, iterations=6, H=H, settle=tol / 50)
             dx = deviation(H, c2.V, mesh, data=check)
@@ -1800,9 +1875,18 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             # shrank 1.7 mm at the bending its 99th percentile allowed)
             if open_holes(c2.V, dx) > holes0:
                 break
-            fair, V0, dev = f, c2.V.copy(), d2
+            fair, V0, dev, left = f, c2.V.copy(), d2, dx
             f *= 8
         cage.V = V0
+        placed = _place_bending(cage, H, mesh, fair, data, check, tol, level,
+                                lambda C, dx: open_holes(C, dx) <= holes0, progress, left)
+        if placed:
+            from scipy.spatial import cKDTree
+            cage.V, weight, dev, more = placed
+            fairs += more
+            # later steps cut and turn faces: a control point there takes the weight of the nearest one here
+            at = cKDTree(cage.V.copy())
+            fair = lambda c: weight[at.query(c.V)[1]]        # noqa: E731
     # the worst point: places that miss by more than `bound` pull harder
     # (Lawson's minimax reweighting, sharpened: each point's weight grows
     # with (miss / 0.75 aim)^6 a round, at most x17, once it is within a
@@ -1811,6 +1895,9 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
     # the patches are held within a third of the tolerance of the limit
     # surface (lay_out), so the limit aims that much under the bound
     aim = bound - tol / 3.0
+
+    def bend(c):
+        return fair(c) if callable(fair) else fair
     from scipy.spatial import cKDTree
 
     from .subdedit import inset, refit
@@ -1834,7 +1921,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                 # again (subdedit.refit): the rest of the surface is where the
                 # fairing left it, and a pull costs seconds, not a whole fit
                 c2 = Cage(cage.V.copy(), cage.Q, sharp=cage.sharp)
-                refit(c2, H, mesh, np.unique(cage.Q[H.root[(kind == 1)[H.fine.Q].any(axis=1)]]), data, fair=fair,
+                refit(c2, H, mesh, np.unique(cage.Q[H.root[(kind == 1)[H.fine.Q].any(axis=1)]]), data, fair=bend(c2),
                       iterations=8, settle=tol / 50, weights=(wP, wX))
                 d2v, (e1, e2, Xc) = deviation(H, c2.V, mesh, data=check)
                 if d2v["p99"] > tol:
@@ -1861,7 +1948,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             try:
                 c2 = Cage(res[0], res[1], sharp=carry(cage.V, cage.sharp, res[0]))
                 H2 = Hierarchy(c2, level)
-                refit(c2, H2, mesh, res[2], data, fair=fair, settle=tol / 50)
+                refit(c2, H2, mesh, res[2], data, fair=bend(c2), settle=tol / 50)
             except (ValueError, RuntimeError):
                 break
             d2v, (e1, e2, X2) = deviation(H2, c2.V, mesh, data=check)
@@ -1919,7 +2006,8 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
         progress(f"holes: genus {topo['meshGenus']} in, {topo['cageGenus']} out; {topo['filledCount']} hole(s) "
                  f"under {min_hole:g} mm filled (the printer closes them)" + ("" if topo["kept"] else f"; {topo['why']}"))
     worst["within"] = bool(not surface and not worst["printableHolesClosed"] and worst["topology"]["kept"])
-    rep = {"bending": fair, "fairing": fairs, "folds": int(len(_folds(H, cage.V))), "tolerance": round(tol, 4),
+    weight = bend(cage)
+    rep = {"bending": float(np.median(weight)), "fairing": fairs, "folds": int(len(_folds(H, cage.V))), "tolerance": round(tol, 4),
            "noise": round(nz, 5), "tolerancePicked": why, "cageFaces": len(cage.Q),
            "irregularVertices": int((cage.valence != 4).sum()), "creaseEdges": int(cage.crease.sum()),
            "deviation": dev, "within": bool(dev["p99"] <= tol), "worst": worst, "starPointsCancelled": cancelled,
