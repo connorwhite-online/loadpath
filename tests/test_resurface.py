@@ -3226,6 +3226,56 @@ def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_tensor_damping_skips_only_unambiguous_ray_sums():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    rng = np.random.default_rng(241)
+    U, V = (sparse.csr_matrix(rng.uniform(.1, .9, size=shape)) for shape in ((17, 2), (13, 3)))
+    J = sparse.kron(U, V, format="csr")
+    m, n = J.shape
+    damping = np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
+    # The two groupings really do round differently before adding E.
+    factored = np.kron((U.T @ U).toarray(), (V.T @ V).toarray())
+    assert np.any(factored != (J.T @ J).toarray())
+    rays = rng.normal(size=m)
+    rays[::3] = 0.
+    products = panelfit._band_products
+    for case in ("stable", "cancel", "stored zero"):
+        E = sparse.csr_matrix(np.ones((n, n)) + n*np.eye(n))
+        if case == "cancel":
+            # The base loses a pair, but active rays can restore it.
+            E[0, 1] = E[1, 0] = -damping[0, 1]
+        elif case == "stored zero":
+            E[0, 1] = E[1, 0] = 0.
+        K = E + damping
+        with patch.object(panelfit, "_band_products", spec=products, wraps=products) as expand:
+            system = panelfit._band_system((U, V), E)
+            if hasattr(products, "py_func"):
+                assert expand.call_count == int(case != "stable")
+        for excess in (np.zeros(m), rays, np.zeros(m)):
+            active = J[excess != 0]
+            matrix, rhs = system(excess)
+            expected = K + active.T @ active
+            assert matrix.nnz == expected.nnz
+            np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+            np.testing.assert_array_equal(rhs, J.T @ excess)
+        np.testing.assert_array_equal((E + damping).toarray(), K.toarray())
+
+
+def test_panel_band_rejects_a_different_jerk_matrix_stride():
+    from scipy import sparse
+    from loadpath import panelfit
+
+    U = sparse.csr_matrix([[.4, .6]])
+    V = sparse.csr_matrix([[1.]])
+    # All interacting pairs are present, but the extra pole changes the stride.
+    E = sparse.csr_matrix([[2., 1., 0.], [1., 2., 0.], [0., 0., 0.]])
+    with np.testing.assert_raises(ValueError):
+        panelfit._band_system((U, V), E)
+
+
 def test_panel_band_overlapping_quintic_blocks_match_sparse_steps():
     from scipy import sparse
     from loadpath import panelfit

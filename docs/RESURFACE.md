@@ -1252,6 +1252,36 @@ Including one decode, STEP export and checks, the batch took 736 →
 gain. With caching disabled and fresh compilation after library warmup,
 the first seven fits took 803 → 997 ms over eight alternating pairs.
 
+### Factoring the damping term on a rectangular scan
+
+The band solver stabilizes each Newton step using all training rays.
+For the base matrix, two small axis Grams can replace the sum over
+tensor rows. Reuse the jerk matrix's sparse structure when it contains
+every overlapping pole pair. Changing summation order can change the
+last bits, so use the axis product only if both bounds on the original
+sum round identically after damping and addition to the jerk term.
+Otherwise accumulate in ray order. This check costs extra on ambiguous
+inputs. Active products still use the individual rays.
+
+Compare the pinned `--joined --polish` run with `7ca73521`. Three of
+eight fits skipped the full sum, including the 145 × 145 windshield
+refit. All 305 Newton matrices, right-hand sides and steps matched
+exactly, as did 1,062 trial excess vectors, all five STEP data sections
+and nine images. Reopened positions and normals matched on 768 × 768
+cell centres and 200,000 fresh rays per window (PCG64 seed 22801).
+The four intended windows kept A+ and the wiper control failed distance.
+
+With one logical CPU and one BLAS thread, replaying the eight fits in
+80 alternating warm pairs took 25.27 → 12.40 ms of median CPU time for
+setup alone (53.3% less within pairs, 95% bootstrap interval 49.2–57.5%
+less). The windshield refit including setup took 90.77 → 84.60 ms
+(6.0% less, interval 2.0–10.3% less). The eight fits together took
+185.46 → 177.55 ms (interval −8.5% to +1.4%).
+In 20 more pairs, one decode, five exports and routine checks took
+1.252 → 1.188 s (interval −10.0% to +2.0%). Both comparisons varied
+only the system builder with the same compiled kernels. The setup
+saving was clear but the full batch interval included zero.
+
 ### Reusing geometry on STEP readback
 
 For one unchanged STEP shell, keep the topology, part size and face

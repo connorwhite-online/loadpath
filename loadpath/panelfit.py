@@ -9,7 +9,8 @@ the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
-exact cancellations. Compared in-place band excesses with NumPy
+exact cancellations. Checked factored damping against ray-order sums
+throughout the joined Carrera fits. Compared in-place band excesses with NumPy
 at adjacent floats on both limits
 and throughout the Carrera line searches. Checked
 the reversal repair and step length on a two-span crown and the
@@ -245,6 +246,48 @@ def _band_fits(n):
             and n * n * np.dtype(float).itemsize <= sf._BASIS_CACHE_MAX_ENTRY)
 
 
+def _tensor_damping(U, V, E, axes, gram):
+    """Form the damped base on the jerk support, if it covers all overlaps.
+
+    In exact arithmetic (U ⊗ V).T @ (U ⊗ V) = (U.T @ U) ⊗ (V.T @ V).
+    Only use this grouping if both bounds on the ray-order sum round
+    to the same value after damping and addition to the jerk term.
+    """
+    eps = np.finfo(float).eps
+    if not all(((eps <= a.data) & (a.data <= 1.)).all() for a in (U, V)):
+        return None
+    u, v = (int(np.bincount(a.indices).max(initial=0)) for a in (U, V))
+    # Each positive summand sees at most u*v+2 roundings in ray order,
+    # u+v+1 in the product of axis Grams, plus one to form an endpoint.
+    # With unit roundoff eps/2, (1-eps/2)^N >= 1-N*eps/2 >= 1/(1+N*eps).
+    # The basis bounds keep all nonzero products normal.
+    radius = (u*v + u + v + 4) * eps
+    if radius >= 1:
+        return None
+    X, Y = ((a.T @ a).toarray() for a in (U, V))
+    nv = V.shape[1]
+    # Keep stored zeros in the same order as E.data.
+    coords = E.tocoo(copy=False)
+    i, j = coords.row, coords.col
+    # Canonical CSR visits each pair once. Nonnegative terms cannot cancel.
+    full = X[i // nv, j // nv] * Y[i % nv, j % nv]
+    if np.count_nonzero(full) != np.count_nonzero(X) * np.count_nonzero(Y):
+        return None
+
+    m = U.shape[0] * V.shape[0]
+    lower = np.maximum(i, j) * E.shape[0] + np.minimum(i, j)
+
+    def damp(products):
+        # SciPy divides a sparse float matrix by multiplying by the reciprocal.
+        return E.data + np.sqrt(eps) * products * (1 / m)
+
+    base = damp(full * (1. - radius))
+    if not np.array_equal(base, damp(full * (1. + radius))):
+        _band_products(*axes, nv, np.ones(m), gram)
+        base = damp(gram.ravel()[lower])
+    return base, lower
+
+
 def _band_system(J, E):
     """Assemble K + J_active.T @ J_active and J.T @ excess.
 
@@ -259,31 +302,35 @@ def _band_system(J, E):
         # An explicit row is its own tensor product with the scalar 1.
         U, V = J, sparse.csr_matrix([[1.]])
     m, n = U.shape[0] * V.shape[0], U.shape[1] * V.shape[1]
+    if E.shape != (n, n):
+        raise ValueError("expected a square jerk matrix indexed by height poles")
     fast = (_band_fits(n) and E.dtype == U.dtype == V.dtype == np.float64
             and E.format == U.format == V.format == "csr" and E.has_canonical_format
             and all(axis.has_canonical_format and (axis.data >= 0).all() for axis in (U, V)))
+    # Active rows can leave the quadratic nullspace free. Dampen the Newton
+    # step in the sample norm to keep the linear solve well posed.
     if fast:
         axes = [(axis.indptr, axis.indices, axis.data) for axis in (U, V)]
         gram = np.empty((n, n))
-        _band_products(*axes, V.shape[1], np.ones(m), gram)
-        gram += np.tril(gram, -1).T
-        full = sparse.csr_matrix(gram)
+        damping = _tensor_damping(U, V, E, axes, gram) if isinstance(J, tuple) else None
+        if damping is not None:
+            scratch = E.copy()
+            base, lower = damping
+        else:
+            _band_products(*axes, V.shape[1], np.ones(m), gram)
+            gram += np.tril(gram, -1).T
+            full = sparse.csr_matrix(gram)
+            K = E + np.sqrt(np.finfo(float).eps) * full / m
+            # Include the jerk support even where it cancels the damping.
+            scratch = abs(E) + full
+            scratch.sort_indices()
+            i, j = scratch.nonzero()
+            base = K.toarray(out=gram)[i, j]
+            lower = np.maximum(i, j) * n + np.minimum(i, j)
     else:
         if isinstance(J, tuple):
             J = sparse.kron(U, V, format="csr")
-        full = J.T @ J
-    # Active rows can leave the quadratic nullspace free. Dampen the Newton
-    # step in the sample norm to keep the linear solve well posed.
-    K = E + np.sqrt(np.finfo(float).eps) * full / m
-
-    if fast:
-        # Nonnegative bases: every active product is present in full.
-        # Include the jerk support even where it cancels the damping.
-        scratch = abs(E) + full
-        scratch.sort_indices()
-        i, j = scratch.nonzero()
-        base = K.toarray(out=gram)[i, j]
-        lower = np.maximum(i, j) * n + np.minimum(i, j)
+        K = E + np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
 
     def assemble(excess):
         if excess.shape != (m,):
