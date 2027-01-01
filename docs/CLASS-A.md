@@ -12297,6 +12297,36 @@ the expanded calculation on 17 local U sections at each of 65,537,
 Every score and first winning station matched. Five of 65 local cuts
 still exceeded 1° at the finest spacing, peaking at 1.0801° forward.
 
+#### Batching the net turn at shared endpoints
+
+For a given centre, every left endpoint uses the same right endpoints.
+Gather their arclengths, curvatures, accumulated turns and centred
+slopes once. For each left endpoint compute the net turn across this
+row of windows before scoring any of them. The net turn depends only
+on the two endpoints. Visit the survivors in the original order so the
+shared trend bounds and the first winning marker stay the same. Use
+the extra 1,920 bytes of scratch space only for double precision.
+
+Against `20d758e1`, the [joined Carrera polish run](RESURFACE.md#constraining-the-polish-on-individual-rays)
+used 140 directional grids. The number of right endpoint slopes
+computed fell from 5,022,999 to 209,782. Every net turn
+matched the scalar calculation exactly, including the 3,895,883
+windows rejected at this step. The expanded integral confirmed every
+score and marker. The five STEP data sections and nine images matched
+byte for byte.
+
+Replaying those grids on one logical CPU took 121.27 → 100.10 ms
+median CPU time over 60 alternating warm pairs. The median saving
+within pairs was 21.4% (95% interval 17.7–26.3%, resampling adjacent
+pairs of opposite order together). Gathering costs extra work on
+sections with few left endpoints.
+
+With shared compiled dependencies and no concurrent checks, one
+decode and five exports with routine readback took 1.390 → 1.204 s
+(24 warm pairs, median paired change −10.1%). The batch difference
+was larger than the isolated scoring savings. A separate run with
+concurrent checks showed no clear batch change over 20 pairs.
+
 ### Locating a bump on a zebra scan
 
 Use `classa.section_bumps` to inspect a band of a regular, nonperiodic

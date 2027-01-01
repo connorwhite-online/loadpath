@@ -149,6 +149,8 @@ Using strided speeds and shared parameter intervals in fitting is checked
 against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
+Batching the net turn across a bump's right endpoints is checked
+against scalar windows on uneven sections and the joined Carrera trials.
 The ordered bump search is checked against the full calculation on
 uneven sections, trimmed and closed rows and the Carrera fitting trials.
 Dense section scans are checked against full curvature grids on open
@@ -7048,6 +7050,9 @@ def _bump(k, s, eps, lap=0, best=0.0):
     sections, and on rounds, bells, joggles, rounded boxes, ellipses and
     spline overshoots, which read none.
     """
+    def net_turn(delta, w, ka, kb, da, db):
+        return delta - w * (0.5 * (ka + kb) + w * (da - db) / 12)
+
     n = len(k)
     where = 0
     length = s[-1] - s[0]
@@ -7075,7 +7080,10 @@ def _bump(k, s, eps, lap=0, best=0.0):
     # endpoints are visited. Keep one measured trend per endpoint.
     probes = 24
     prior = np.empty((2 * probes, 5))
-    nested = s.dtype == k.dtype == np.dtype(np.float64)
+    packed = s.dtype == k.dtype == np.dtype(np.float64)
+    if packed:
+        arc, bend, angle, slope, nets = np.empty((5, 2 * probes))
+    nested = packed
     # Pad both integrated trends before pruning. Each expanded basis
     # has absolute coefficient sum <= 2.5 and fewer than 20 operations
     # per term. Allow for subtraction and conversion to Bernstein form
@@ -7111,19 +7119,35 @@ def _bump(k, s, eps, lap=0, best=0.0):
         starts = max(1, (left - first) // probes)
         begin = first + (left - 1 - first) % starts
         ends = range(end, right, -stride)
-        for j in range(len(ends)):
+        if begin >= left or end > n - 2:
+            continue
+        # Each right endpoint is shared by every left endpoint at this
+        # centre. Gather once, including the slope across its neighbours.
+        for j, b in enumerate(ends):
             prior[j, 0] = 0.
+            if packed:
+                arc[j], bend[j], angle[j] = s[b], k[b], turn[b]
+                slope[j] = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
         for a in range(begin, left, starts):
             da = (k[a+1] - k[a-1]) / (s[a+1] - s[a-1])
+            # Net turn is independent of the best score and prior trends.
+            # Evaluate it on contiguous rows, then visit survivors in order.
+            if packed:
+                for j in range(len(ends)):
+                    w = arc[j] - s[a]
+                    nets[j] = net_turn(angle[j] - turn[a], w, k[a], bend[j], da, slope[j])
             span = cubic = lower = higher = 0.0
             for j, b in enumerate(ends):
-                if b > n - 2:
-                    break
-                w = s[b] - s[a]
-                db = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
-                net = turn[b] - turn[a] - w * (0.5 * (k[a] + k[b]) + w * (da - db) / 12)
+                if packed:
+                    net, db = nets[j], slope[j]
+                else:
+                    # Preserve the original precision of the endpoint arithmetic.
+                    w = s[b] - s[a]
+                    db = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
+                    net = net_turn(turn[b] - turn[a], w, k[a], k[b], da, db)
                 if abs(net) >= eps:
                     continue
+                w = s[b] - s[a]
                 # Relative to the last measured window starting at a,
                 # the change in residual turn is a quartic with value,
                 # slope and second derivative zero at a. In the shorter

@@ -7486,6 +7486,21 @@ def test_nested_bump_can_win_with_a_shared_right_endpoint(samples, score):
     assert C._bump(k, s, 1., best=short) == (short, 0)
 
 
+def test_bump_net_turn_keeps_the_sampled_right_endpoints():
+    # Only endpoint 7 clears the net turn check. The slope at 6 sees
+    # the last impulse and slopes from 8 onwards see the steep ramp.
+    # We visit all 47 ends. At 48 the stride doubles, visiting only
+    # even indices from 52 to 6.
+    s = np.arange(55.)
+    s[7:] = 6 + np.arange(1, 49) / 128
+    k = (s - 4) / 64
+    k[3:6] += [-1., 2., -1.]
+    k[9:] += 2 * (s[9:] - s[8])
+    for row in (k, -k):
+        assert C._bump(row[:-1], s[:-1], .5, best=np.nextafter(1., 0.)) == (1., 4)
+        assert C._bump(row, s, .5) == (0., 0)
+
+
 def test_bump_screen_keeps_a_winner_one_float_above_the_cutoff():
     # A symmetric bump on a linear trend. In exact arithmetic the swing
     # is one and the offset vanishes. Horner rounds the upper bound below
