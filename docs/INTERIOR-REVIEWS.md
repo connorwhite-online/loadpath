@@ -177,7 +177,7 @@ keep it down, six snaps in the lip, no screws.
 | the maker's | 30.2 cm³ | 2, and 4 screws | the plate slides into the hood | not read |
 | loadpath's, PETG | 24.0 cm³ | 2 | six snaps | 5.5 of 1.5 |
 
-78 of 78 readings. Most of the saving is the wall: 1.5 mm for the maker's 2. The underside differs on purpose: the maker's sliding plate
+78 of 79 readings on bac12537, same shape and weight: a 0.15 mm step deep behind a USB opening is the miss. Most of the saving is the wall: 1.5 mm for the maker's 2. The underside differs on purpose: the maker's sliding plate
 leaves a joint line and two grooves there, which a snapped case has no use for. It is not printed. The wall is the brief's and more than the
 loads ask for, and the snap bars bridge a 2.1 mm slit that wants a little support.
 
@@ -186,3 +186,18 @@ each got a needless tube. Drawn right, the board gets twelve side ribs that leav
 
 **The Raspberry Pi computer** went 7 mm off its nine socket holes, because any place with the holes somewhere in the computer's bounding box
 was as good as any other. It now goes where its maker put it (7fdd59b0), and one rib is all that holds it (#166).
+
+## 2027-01-01: whole products again (e642bf65)
+
+| product | plastic | score | by eye | cause, and the fix |
+|---|---|---|---|---|
+| pendant | 1.51 g | 87 of 90 | back half clean; the cover has a crowd of ribs by the light and motor, and a ragged pocket in the wall | the board has 0.04 to 0.11 mm of play and needs 0.36 (#166) |
+| watch | 7.1 g | 60 of 84 | back clean; the front holds now, 1.86 of 1.5 where its socket fingers read 0.69 (#203); each button's flange stands in a collar of plastic | its brief drew the button holes 2.3 mm deep in a 1.2 mm wall, so each got a tube. The score also asked the cover for screw holes, where the screws run through the back into the board, as the maker's do. 5a1b420a |
+| dev board case | 10.6 g | 57 of 60 | **not good**: the base is a block with a dish in it | its four snap straps were drawn 0.23 mm thick of 0.8, the strength mesh lost them, and the undesigned block was delivered. 206852cf |
+| Raspberry Pi computer | base only | stopped | the inside of its round corner is fluted, 0.29 mm deep in a 1.6 mm wall | what comes off beside a port was read off a coarse grid. cb4b1f16 |
+| room sensor | back only | stopped on loose crumbs | wavy webs behind four of the air sensor's ribs | 3113df62, 6b2b3d38 |
+
+![a snap's strap, before and after](images/interiors/devboard-snap-strap.png)
+
+57 of 60 was the score of a block. A part the designer gave up on should say so louder than a count does. None of these has been run again in
+full since its fix.
