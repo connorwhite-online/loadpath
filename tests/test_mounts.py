@@ -6,6 +6,7 @@ split box whose board and battery cannot move once the halves are on.
 
 Run: `python3 -m pytest tests/test_mounts.py`
 """
+import functools
 import math
 import sys
 from pathlib import Path
@@ -268,10 +269,20 @@ def test_a_lip_over_a_flat_back_stays_a_wall(tmp_path):
     ext = MeshShape(_box([-18, -24, -6], [18, 24, 6]))
     C = shells._Cut([0, 0, 1.0], -3.0, axis=(2, 1), at=-3.0)
     study = {"material": "pa12", "goal": {"safetyFactor": 1.5}}
-    s = shells._lip_size({}, ext, C, 1.0, 0.4, 1.0, study, {"force": 45.0}, "sls", 0.0)
-    assert s["width"] == 1.0 and s["ok"]
-    # ten times the load bends that, so it is thicker
-    assert shells._lip_size({}, ext, C, 1.0, 0.4, 1.0, study, {"force": 900.0}, "sls", 0.0)["width"] > 1.2
+    grid = functools.lru_cache(maxsize=None)(lambda h: shells._lip_grid(ext, C, 1.0, 0.4, h))
+
+    def sized(force):
+        def drawn(w, h, room=False):
+            m = shells._lip_mesh(ext, C, 1.0, 0.4, w, h, 1.5, [], room, grid=grid(h))
+            return m, 0, float(m.volume)
+        by = dict(C=C, t=1.0, c=0.4, grid=grid, seam={"force": force, "at": [0, 0, -4.5]}, study=study, pkind="sls", bars=[], goal=1.5)
+        s, m, room, _n, _full = shells._lip_size({}, drawn, 1.0, 0.4, by)
+        return s, shells._lip_read(m, room, s["width"], s["height"], **by)[1]["safetyFactor"]
+    s, sf = sized(45.0)
+    assert s["width"] == 1.0 and sf >= 1.5
+    # twenty times the load bends that, so it is thicker
+    thick, sf = sized(900.0)
+    assert thick["width"] > 1.2 and sf == pytest.approx(1.5, rel=0.1)
     m = shells._lip_mesh(ext, C, 1.0, 0.4, s["width"], s["height"], 1.5, [], room=False, step=0.25)
     ring = (2 * (36 - 2.8) + 2 * (48 - 2.8) - 4 * 1.0) * 1.0
     area = m.section(plane_origin=[0, 0, -2.5], plane_normal=[0, 0, 1]).to_2D()[0].area
