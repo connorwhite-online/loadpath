@@ -1076,8 +1076,9 @@ with one decode slowed from 6.20 to 5.26 panels/s.
 
 Each new sample at the height limit adds one column to the transposed
 constraint matrix. Update its QR factors to predict the next violation.
-If the new column is nearly dependent, a multiplier turns negative or
-the prediction finds no new violation, factor all active rows afresh.
+If the new column is nearly dependent or the prediction finds no new
+violation, factor all active rows afresh. When multipliers turn negative,
+try the single release described below before refactoring.
 The final net still needs a fresh Householder solve, nonnegative
 multipliers and a check of every sample. A free net still needs no QR.
 
@@ -1141,6 +1142,49 @@ reopened faces graded A+ individually, covering 88.68% of the area of
 the seven selected nodes. This checks no joins between trims.
 The largest triangle error upper bound was 1.99992 mm rounded up.
 The limit is 2 mm.
+
+### Predicting which height constraint releases first
+
+Adding a sample can make several active multipliers negative. Removing
+one constraint may restore all the others. If a multiplier would move
+from `w ≥ 0` to `v < 0`, it reaches zero at fraction `w / (w − v)`.
+Try deleting the column with the smallest such fraction, using the
+same rule as the full solve. The most negative proposal can reach
+zero later because it started farther from zero.
+
+Skip the prediction if the new contact itself has a negative multiplier.
+Accept the deletion only for predicting another violation, with all
+remaining multipliers nonnegative and the released ray strictly inside
+the tightened band. Otherwise solve the original active system afresh.
+The final constrained net still needs fresh QR and a full residual scan.
+
+Against `8c1a398f` on the joined polish command, the four windshield
+projections on 145 × 145 training rays needed 45 full factorizations,
+down from 135. Explicit orthogonal expansions fell from 64 to 19.
+Recomputing every pivot from scratch took 455 factorizations. All three
+paths requested the same 328 rows in order and produced identical
+height vectors and RMS values. Across 64 alternating warm pairs on one
+logical CPU, the four solves together took 119.73 → 95.81 ms median
+wall time. The median within-pair reduction was 18.8% (95% interval
+17.5–21.0%, resampling adjacent opposite-order pairs).
+
+All five STEP data sections, four zebra images and five deviation maps
+matched byte for byte. On the reopened windshield, RMS and p99 stayed
+at 0.2173 and 0.4607 mm on 768² independent cell centres. The same 412
+rays exceeded 0.5 mm. On 200,000 fresh random rays (PCG64 seed 23401,
+third window), p99 was 0.4610 mm and the peak was 0.5955 mm. All four
+intended panels kept A+ and the wiper control still failed on distance.
+
+Over 20 alternating pairs with shared compiled dependencies, median
+windshield fit time was 593 → 535 ms. Five windows with one decode,
+exports and routine checks took 1.270 → 1.241 s. The median paired
+changes were −7.8% and +0.7% (95% intervals −18.5% to +4.2% and
+−10.8% to +8.3%). Neither resolved an overall speed change.
+
+Across two passes of the disjoint `--reselect --fair` trim search in
+[CLASS-A.md](CLASS-A.md), both solvers agreed on all 436 projections.
+All 163 reopened faces retained A+ individually over 88.68% of the
+selected source area. They share no joins.
 
 ### Combining the sparse fairness terms
 

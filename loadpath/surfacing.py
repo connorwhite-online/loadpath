@@ -52,6 +52,8 @@ does:
   and on releases, rounded residuals and parallel constraints.
   Predicting a single release was checked against fresh QR on
   adjacent contacts and on the six Carrera windows through STEP.
+  Checked competing releases against fresh QR on coupled samples
+  and the joined Carrera windshield's quarter-cell projections.
   Bounded residuals checked against prescribed minimum-norm solutions,
   sparse Carrera samples and the same six reopened windows.
   Predicting fully binding residuals checked on opposite contacts
@@ -2855,6 +2857,14 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             raise ValueError("cannot resolve max_deviation multipliers")
         return candidate, y
 
+    def first_release(candidate, neg):
+        # Move from the current nonnegative multipliers toward the
+        # proposed ones until the first multiplier reaches zero.
+        old = weights[neg]
+        steps = old / (old - candidate[neg])
+        first = steps.argmin()
+        return neg[first], steps[first]
+
     def worst_error(heights):
         errors = evaluate(heights) - z
         return errors, np.argmax(np.abs(errors))
@@ -2981,15 +2991,15 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             try:
                 factors = qr_insert(*factors, rows[-1], n-1, which="col", rcond=margin)
                 candidate, y = multipliers(factors[1], rhs[:n])
-                # With just one negative multiplier, only that row
-                # can leave first. Try removing it without committing
-                # the release until the reduced solve confirms slack.
+                # Several multipliers can turn negative together, yet
+                # releasing the first may restore all the others. Try
+                # just that deletion and verify slack before committing.
                 drop = None
                 feasible = candidate.min() >= 0
                 if not feasible:
                     neg = np.flatnonzero(candidate < 0)
-                    if len(neg) == 1 and neg[0] < n-1:
-                        drop = neg[0]
+                    if neg[-1] < n-1:
+                        drop = neg[0] if len(neg) == 1 else first_release(candidate, neg)[0]
                         factors = qr_delete(*factors, drop, which="col", overwrite_qr=True)
                         reduced = np.concatenate((rhs[:drop], rhs[drop+1:n]))
                         candidate, y = multipliers(factors[1], reduced)
@@ -3048,12 +3058,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
                 if path is not None:
                     remember()
                 break
-            # Only advance until the first active multiplier reaches zero.
-            neg = np.flatnonzero(candidate < 0)
-            steps = weights[neg] / (weights[neg] - candidate[neg])
-            first = steps.argmin()
-            drop = neg[first]
-            weights[:n] += steps[first] * (candidate - weights[:n])
+            drop, step_size = first_release(candidate, np.flatnonzero(candidate < 0))
+            weights[:n] += step_size * (candidate - weights[:n])
             weights[drop:n-1] = weights[drop+1:n]
             rhs[drop:n-1] = rhs[drop+1:n]
             del ids[drop], rows[drop]

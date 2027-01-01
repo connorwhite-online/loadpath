@@ -1004,6 +1004,33 @@ def test_scattered_projection_predicts_one_release_only_if_the_old_site_has_slac
     np.testing.assert_array_equal(restored, h)
 
 
+def test_scattered_projection_predicts_the_first_of_two_competing_releases():
+    from scipy.linalg import lapack
+    from unittest.mock import patch
+
+    # Inserting site 2 drives (1, 1/2) toward (-2, -7/4). Site 1
+    # reaches zero first (2/9 vs 1/3), even though site 0 has the
+    # more negative proposal. Dropping site 1 restores site 0 to 1/10.
+    modes = np.eye(4)
+    modes[2] = [1/4, 3/16, 1/16, 0.]
+    modes[3, 2] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, 25/64 + target, -target])
+    args = np.zeros(4), z, 1., lambda h: h, np.eye(4).__getitem__, modes
+    with patch("scipy.linalg.qr_insert", side_effect=np.linalg.LinAlgError):
+        fresh, error = S._project_heights(*args)
+    path = []
+    with patch.object(lapack, "dgeqrf", wraps=lapack.dgeqrf) as factor:
+        h, rms = S._project_heights(*args, path=path)
+
+    # Only the initial and final contacts require full factorizations.
+    assert [call.args[0].shape[1] for call in factor.call_args_list] == [1, 3]
+    assert path[-1].ids == [0, 2]
+    assert abs(h[1] - z[1]) < target and abs(h - z).max() <= 1.
+    np.testing.assert_array_equal(h, fresh)
+    assert rms == error
+
+
 def test_scattered_projection_drops_two_contacts_before_expanding_the_orthogonal_factor():
     from unittest.mock import patch
     from scipy.linalg import lapack
