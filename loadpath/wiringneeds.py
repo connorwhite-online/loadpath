@@ -71,7 +71,7 @@ HOW = {"battery": "its two leads, or `joint: \"spring\"` for a holder's contacts
 _KIND = {"pouch-cell": "battery", "coin-cell": "battery", "can-cell": "battery", "can": "battery", "light-pipe": "optic", "plunger": "printed", "cover": "printed",
          "part": None, "port": "connector"}
 # words the parts-list reader leaves alone, since on a list they never stand by themselves
-_WORDS = {"usbc": "usb", "amp": "board", "amplifier": "board", "pi": "board", "trigger": "switch"}
+_WORDS = {"usbc": "usb", "port": "connector", "amp": "board", "amplifier": "board", "pi": "board", "trigger": "switch"}
 _PLUG = ((r"qwiic|stemma", "jst-sh"), (r"jst[-_ ]?ph|\bph[r-]", "jst-ph"), (r"jst[-_ ]?sh|\bsh[r-]", "jst-sh"), (r"jst[-_ ]?gh|\bgh[r-]", "jst-gh"),
          (r"u\.?[-_]?fl(?![a-z])|ipex", "u.fl"), (r"ffc|fpc|fh12|503480", "ffc"))
 AWG = {"jst-ph": (24, 32), "jst-sh": (28, 32), "jst-gh": (26, 30)}          # thickest, thinnest: SOURCES here and in plugroom.py

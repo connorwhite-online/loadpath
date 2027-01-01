@@ -153,6 +153,11 @@ def test_a_motor_on_the_parts_list_and_not_in_the_product_is_named(tmp_path):
     assert m["verdict"] == "unmeasured" and any("motor" in q["subject"] for q in m["rows"])
 
 
+def test_a_port_on_a_board_is_its_socket_and_asks_nothing():
+    n = W.needs([{"id": "board", "mass": 0.005}, {"id": "port", "installedOn": "board", "alignTo": {"opening": "usb"}}])
+    assert n["on"] == {"port": "board"} and not n["ask"] and not n["missing"]
+
+
 def test_the_evals_own_products_lack_nothing(tmp_path):
     pytest.importorskip("manifold3d")
     from loadpath.evals import products
