@@ -899,12 +899,19 @@ def _too_tall(sc, ref, at, room, need, out, skip):
     q = it["points"] @ at["R"].T + at["T"]
     short = {}
     bad = q[room(q) < need - _SLACK]            # what of it is in the way: that much has to come back, not the whole part
+    bad = bad if len(bad) <= 400 else bad[np.linspace(0, len(bad) - 1, 400).astype(int)]
+    far = np.arange(0.0, 12.01, 0.1)
+    back = {}                                   # mm each of those points would have to come back from that way
     for w in _DIRS:
-        back = -_unit(w)
-        for s in np.arange(0.0, 12.01, 0.1):
-            if room(bad + s * back).min() >= need - _SLACK:
-                short[w] = float(s)
-                break
+        ok = room((bad[None] - far[:, None, None] * _unit(w)).reshape(-1, 3)).reshape(len(far), -1) >= need - _SLACK
+        back[w] = np.where(ok.any(axis=0), far[np.argmax(ok, axis=0)], np.inf)
+    for w in _DIRS:
+        # short at both ends (a roof over its body, a floor under its leads): both count
+        other = back[("-" if w[0] == "+" else "+") + w[1]]
+        mine = back[w] <= other
+        mm = float(back[w][mine].max(initial=0.0) + other[~mine].max(initial=0.0))
+        if np.isfinite(mm) and mine.any():
+            short[w] = mm
     N = at["R"][:, 2] * (1.0 if it["part"]["side"] == "top" else -1.0)
     up = kicad._axis_str(N) if isinstance(kicad._axis_str(N), str) else None
     way = up if up in short else min(short, key=short.get) if short else None
@@ -1028,6 +1035,11 @@ def _to_opening(sc, ref, at, room, need, lay, others, out):
     M = _facing(sc, ref, out2, want)
     if M is None:
         f["none"] = "the board has no edge in line with the opening"
+        out["findings"].append(f)
+        return
+    if not it["movable"]:
+        f["fixed"] = True
+        _shift_opening(sc, ref, -d0 * u, out, f) if not turned else None
         out["findings"].append(f)
         return
     t = _takes(sc, f, moves={ref: M}, skip=others)
@@ -1465,7 +1477,7 @@ def _rank(f):
 def _why_not(sc, need, out, log):
     """The board has no place as it is: which one thing on it, moved, gives it one."""
     ports = [r for r, it in sc.items.items() if it["opening"]]
-    loose = [r for r, it in sc.items.items() if not it["opening"] and it["movable"]]
+    loose = [r for r, it in sc.items.items() if not it["opening"]]
     log("the board without its parts")
     core = sc.fits(cables=False, skip=loose)
     if core["ok"] or (core.get("R") is not None and sc.id not in core["blocked"]):
@@ -1584,6 +1596,10 @@ def _ports_read(sc, base, room, need, out):
 
 # --- in words, and in a picture ----------------------------------------------------------------------
 
+def _cap(t) -> str:
+    return t[:1].upper() + t[1:] + ("" if t.endswith(".") or not t else ".")
+
+
 def _onboard(b) -> str:
     if not b:
         return ""
@@ -1635,7 +1651,7 @@ def say(out) -> str:
         L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'])}.".replace("..", ".") + _onboard(f.get("board"))
                  + (f" But {f['cables']}." if f.get("cables") else ""))
     for f in out["notMoved"]:
-        L.append(f"Found, not moved: {f['why']} {'It is fixed.' if f.get('fixed') else f.get('none', '')}".replace("..", "."))
+        L.append(f"Found, not moved: {f['why'].rstrip('.')}. {'It is fixed.' if f.get('fixed') else _cap(f.get('none', ''))}".replace("..", "."))
     for q in out["questions"]:
         L.append("Asked: " + q["ask"])
     for c in out["case"]:
