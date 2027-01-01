@@ -404,6 +404,33 @@ def test_a_slat_between_drawn_slots_is_as_deep_as_the_wall():
     assert part.contains([[1.5, 3.0, 1.0], [1.5, 3.0, 1.5]]).tolist() == [True, False]
 
 
+def test_a_pocket_a_part_stands_in_keeps_its_side_walls():
+    """A watch's display fills the recess the exterior is drawn with: its sides are outside too."""
+    raw = _tray()
+    pocket = {"type": "box", "min": [-9, -8, -1], "max": [9, 8, 2.4]}
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], pocket]}
+    raw["skin"]["openings"] += [{"shape": pocket, "inward": "+z", "depth": 1.4}]
+    at = [[9.6, 0.0, 2.0]]
+    assert Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4).under(np.array(at))[0] == pytest.approx(2.0, abs=0.03)
+    raw["keepOut"] = (raw.get("keepOut") or []) + [{"id": "display", "bore": False, "shape": {"type": "box", "min": [-8.8, -7.8, 0], "max": [8.8, 7.8, 1.8]}}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    assert it.under(np.array(at))[0] == pytest.approx(0.6, abs=0.03)
+    assert solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)[0].contains(at)[0]
+
+
+def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():
+    """A watch's port reaches below the floor of its display's window, and stopped 0.02 mm from the window's side."""
+    raw = _tray()
+    pocket = {"type": "box", "min": [-29.0, -8, 4], "max": [29.0, 8, 15]}
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], dict(pocket, min=[-28.6, -8, 4], max=[28.6, 8, 15])]}
+    raw["skin"]["openings"] = [{"shape": dict(pocket, min=[-28.6, -8, 4], max=[28.6, 8, 15]), "inward": "-z", "depth": 1.4},
+                               {"shape": {"type": "box", "min": [30.02, -3, 0.5], "max": [32, 3, 6]}, "inward": "-x", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    at, port = np.array([[28.61, 0.37, 3.5], [28.61, 0.37, 5.0], [29.5, 0.0, 9.0], [27.0, 0.0, 2.0]]), it.openings[1]
+    film = it._films(port, [], raw["skin"]["openings"][1], 1.2)
+    assert [any(f.mesh.contains(at[k:k + 1])[0] for f in film) for k in range(4)] == [True, True, False, False]
+
+
 def test_a_hard_floor_pushes_where_the_shell_is_stiff():
     raw = _tray()
     raw["loadCases"][0]["loads"].append({"shape": {"type": "box", "min": [-31, -19, -0.5], "max": [31, 19, 1.0]},
