@@ -268,7 +268,8 @@ def facets(step) -> str:
     if not step.get("ok"):
         return f"not written, {step.get('why')}"
     n, a = step["faces"], step["area"]
-    return (f"{n.get('plane', 0)} planes and {n.get('cylinder', 0)} cylinders, and {n.get('facet', 0)} facets on "
+    return (f"{n.get('plane', 0)} planes, {n.get('cylinder', 0)} cylinders and {n.get('sphere', 0) + n.get('free', 0)} other curved faces, "
+            f"and {n.get('facet', 0)} facets on "
             f"{100 * a.get('facet', 0.0) / sum(a.values()):.0f}% of its surface, which have no grade")
 
 
