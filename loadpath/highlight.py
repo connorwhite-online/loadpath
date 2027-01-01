@@ -133,6 +133,8 @@ Higher-order quadrature for newly affected sections is checked against
 quintic bending integrals, rippled scans and dense STEP sections.
 The bending per projected cell is checked against tangent cross products
 and the reopened Carrera windshield under strip lights.
+The two directional bending terms were checked against the full nine
+derivatives on rectangular nets and STEP readback on six Carrera windows.
 Reusing the first height correction across triangle witnesses was checked
 against fresh projections and STEP readback on six Carrera windows.
 Strip widths at excess turns were checked against tangent cross products
@@ -276,10 +278,10 @@ class _TensorBasis:
         jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
-    def adjoint(self, rows):
+    def adjoint(self, rows, derivs=fairfit._DERIVS):
         """Apply the transpose to one or more sets of local derivatives."""
         rhs = np.zeros((*rows.shape[:-3], *self.poles))
-        for a, (i, j) in enumerate(fairfit._DERIVS):
+        for a, (i, j) in enumerate(derivs):
             rhs += self.u[i].T @ rows[..., a] @ self.v[j]
         return rhs
 
@@ -334,9 +336,14 @@ class _TensorBasis:
             rhs = self.adjoint(projected.reshape(*self.grid, width))
             del projected
 
+        return self._hessian(derivs, local), rhs.ravel()
+
+    def _hessian(self, derivs, local):
+        """Lift the local Gram matrices for the listed derivatives to pole space."""
         # Contract the shorter pole axis first. Its pair products occur
         # once per derivative pair, the longer ones only once per group.
         nu, nv = self.poles
+        width = len(derivs)
         local = local.reshape(*self.grid, width, width)
         if nu > nv:
             reversed_orders = [(j, i) for i, j in derivs]
@@ -345,7 +352,7 @@ class _TensorBasis:
             gram = self._gram(self.u, self.v, derivs, local)
         # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
         H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
-        return H + H.T, rhs.ravel()
+        return H + H.T
 
     def _gram(self, u, v, derivs, local):
         from scipy.linalg.blas import dgemm
@@ -534,7 +541,18 @@ def _smooth_sections(basis, jet, delta, weights, coverage):
     the variation residual. Backtracking still uses the original loss.
     """
     scale = weights * np.sqrt(coverage)
-    pure = [fairfit._DERIVS.index((3, 0)), fairfit._DERIVS.index((0, 3))]
+    orders = ((3, 0), (0, 3))
+    pure = [fairfit._DERIVS.index(order) for order in orders]
+
+    if isinstance(basis, _TensorBasis):
+        # Each residual depends on just its own third derivative. Perturb
+        # both together, preserving the complex-step rounding of _partials.
+        slope = (1e-30j * scale).imag * 1e30
+        error = slope * (basis @ delta)[:, pure] - jet[:, pure] * scale
+        rhs = basis.adjoint((error * slope).reshape(*basis.grid, 2), orders)
+        local = np.zeros((len(jet), 2, 2))
+        local[:, 0, 0], local[:, 1, 1] = (slope * slope).T
+        return basis._hessian(orders, local), rhs.ravel()
 
     def directional(values):
         return values[:, pure] * scale

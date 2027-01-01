@@ -6094,6 +6094,27 @@ def test_comb_repair_smooths_only_the_affected_directions():
             np.testing.assert_allclose(g, rhs, rtol=0, atol=1e-13 * abs(rhs).max())
 
 
+def test_comb_repair_two_derivatives_match_full_jet_on_both_axis_orders():
+    from loadpath import highlight
+
+    rng = np.random.default_rng(811)
+    for poles in ((7, 9), (9, 7)):
+        nodes, weights = highlight._quadrature(poles, 6)
+        transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+        basis = highlight._TensorBasis(poles, (58., 83.), nodes, transforms)
+        c, delta = rng.normal(size=(2, np.prod(poles)))
+        jet = basis @ c
+        weights *= np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+        for coverage in ([1., 0.], [.25, .75]):
+            def directional(values):
+                return values[:, [5, 8]] * (weights * np.sqrt(coverage))
+
+            expected = highlight._normal_equations(basis, directional, jet, delta, directional(jet).ravel())
+            actual = highlight._smooth_sections(basis, jet, delta, weights, coverage)
+            for reduced, full in zip(actual, expected):
+                np.testing.assert_array_equal(reduced, full)
+
+
 def test_comb_repair_integrates_bending_across_quintic_sections():
     from loadpath import highlight
 

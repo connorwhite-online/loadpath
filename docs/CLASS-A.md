@@ -10584,6 +10584,36 @@ and a worst triangle upper bound below 0.499918 mm. The two zebra sheets
 matched byte for byte. The staged 32-light peak stayed at 52.33 µrad/mm²
 and the field RMS at 8.73 µrad/mm².
 
+### Directional bending in comb repair
+
+During each proposal the solver holds the area weights and affected
+strip fractions fixed. Each bending residual then depends only on the
+pure third height derivative along its own axis. This reduces the local
+Gram matrix from 9 × 9 to a diagonal 2 × 2. The solver keeps the
+complex-step rounding for the two slopes and the original weights for
+the residual. Backtracking uses the same loss.
+
+The two-axis Carrera windshield fit assembled two such systems with
+`--triangle-precision .0001 --refine 4 --repair`. Replaying each on one
+CPU with warm basis products gave these medians against `d0dd788d`
+over 120 alternating pairs and eight separate allocation pairs.
+
+| Quadrature sites | Wall time, before → after | Peak traced allocation, before → after |
+|---:|---:|---:|
+| 441 | 0.973 → 0.271 ms | 846 → 587 KiB |
+| 1,764 | 2.049 → 0.378 ms | 1,725 → 690 KiB |
+
+The other five windows skipped repair. Across 48 pairs the six full
+fits including triangle checks took 675 → 687 ms. Switching just the
+bending routine inside one fitter saved time on bending in all 64
+pairs (3.67 → 0.95 ms), but the full fits took 675 → 705 ms. Neither
+run showed a clear overall speedup.
+
+All 18 paired STEP data sections matched across the three losses.
+All six two-axis windows stayed A+ at 11 grid settings with a worst
+triangle upper bound below 0.499931 mm. The 35° and 80° zebra images
+matched exactly. These are open faces with no tested joins.
+
 ### Reusing active height constraints
 
 When a projection has too many violations for one batch, selecting the
