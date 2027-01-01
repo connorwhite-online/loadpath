@@ -122,10 +122,10 @@ def write(out, door=False, length=None):
         # wall leaves them no room), to a plug at the board's near edge; the motor's go down to two pads. Where the board
         # has its plug and pads is this example's own choice
         by = {c["id"]: c for c in brief["components"]}
-        by["board"]["ports"] = [{"id": "batt", "at": [10.0, 13.0, 1.8], "direction": "+y"},
-                                {"id": "haptic", "at": [-15.0, 9.0, 0.8], "direction": "+z"}]
-        by["battery"]["ports"] = [{"id": "lead", "at": [8.0, 22.0, 3.0], "direction": "+z", "relief": 0.5}]
-        by["motor"]["ports"] = [{"id": "leads", "at": [-5.0, 0.0, -0.6], "direction": "-x"}]
+        by["board"]["ports"] = [{"id": "batt", "at": [10.0, 13.0, 1.8], "direction": "+y", "joint": "plug", "plug": "JST SH-2"},
+                                {"id": "haptic", "at": [-15.0, 9.0, 0.8], "direction": "+z", "joint": "solder"}]
+        by["battery"]["ports"] = [{"id": "lead", "at": [8.0, 22.0, 3.0], "direction": "+z", "relief": 0.5, "joint": "solder"}]
+        by["motor"]["ports"] = [{"id": "leads", "at": [-5.0, 0.0, -0.6], "direction": "-x", "joint": "solder"}]
         brief["wires"] = [{"id": "battery-lead", "from": "battery.lead", "to": "board.batt", "current": 1.0,
                            "cable": {"type": "bundle", "wires": 2, "awg": 28, "insulation": "silicone"}},
                           {"id": "motor-leads", "from": "motor.leads", "to": "board.haptic",
