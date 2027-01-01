@@ -8,8 +8,8 @@ address and date; a size read from a part's own code says so; anything else is "
     find(SimpleNamespace(n=1, name="LiPo 503035 500 mAh", text="", refs=[], mpn="", maker="", size=None, mass=None, file=None))
 
 What it knows: pouch cells by size code or by sheet, coin and round cells by code, 18650 holders, USB-C sockets, tactile, slide and key
-switches, EC11 encoders, coin vibration motors, a micro servo, small speakers, display panels bare and on their boards, charger, amplifier
-and sensor boards by number, magnets. A name that does not settle the part ("3.7V battery", "small speaker")
+switches, EC11 encoders, coin vibration motors, a micro servo, small speakers, axial fans, display panels bare and on their boards, charger, amplifier,
+microphone and sensor boards by number, small snap-action switches, magnets. A name that does not settle the part ("3.7V battery", "small speaker")
 comes back with nothing to place and the question to ask; a line about something else is None. So is a line with its own CAD (`file`).
 
 **Pouch cells.** 503035 is 5.0 x 30 x 35 mm: thickness in tenths, width, length, for the bare cell (EEMB). It does not always hold, so:
@@ -25,7 +25,13 @@ and a code may just be off (GM402535 is 4.5 mm). A pack is longer than its cell 
 glass or the socket at its own place, and what else stands on it as blocks. The glass is one figure and what lights up inside it another (the mouth
 is what lights up). Most makers' prints give no thickness, so 1.6 mm is assumed and says so. A board sold under many names (the 0.96 inch
 OLED with four pins, the TP4056 charger) is drawn as one seller's sheet has it, every figure assumed, with the question that settles it;
-a bare "0.96 inch OLED" or "0.91 inch OLED" may be the panel alone, so it stays a question.
+a bare "0.96 inch OLED" or "0.91 inch OLED" may be the panel alone, so it stays a question, and the question lists the sizes that were read for
+that name. Where a seller gives an outside and no drawing (an L298N board), a block of that size stands on a board without holes, and the holes are asked for.
+
+**What may be held.** A module's glass must not carry its board, so `Part.zones` marks it, a bare panel's window and the flat cable that leaves it. A speaker is
+held by its rim; the line between rim and cone is the opening its maker asks for in front of it (25.1 mm for a 28 mm speaker), and the room its cone needs is kept clear.
+
+**Fans.** The name cuts the depth: fans of 40 x 10 mm are 10.6 mm (Same Sky) and 11 mm (Noctua), so one known by its size alone is drawn as the deepest read.
 
 **Keys, knobs and slides.** A key switch's mouth is its stem and an encoder's its shaft: their caps are parts of their own. A slide switch's
 knob is drawn over the whole of its travel, 3.5 mm long for a 1.5 mm knob that moves 2, so that what is cut for it lets it move.
@@ -51,6 +57,7 @@ import math
 import os
 import re
 from functools import lru_cache
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -733,16 +740,64 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
     return p
 
 
+_INCH = re.compile(r"(?<![\d.])(\d{0,2}\.\d{1,2}|\d{1,2})\s*(?:-\s*)?(?:\"|”|″|''|INCH|IN\b|ZOLL)|(?<![\d.])(\d?\.\d{1,2}|\d\.\d)(?=\s*(?:TFT|OLED|LCD|IPS|ROUND))", re.I)
+
+
+def _inches(text):
+    """The diagonal a display's name gives, in inches, or None."""
+    m = _INCH.search(text)
+    return None if m is None else float(m[1] or m[2])
+
+
+@lru_cache(maxsize=1)
+def _sizes() -> list:
+    """Every display, speaker and fan whose outside was read, drawn here or not: [{"name", "maker", "kind", "inch", "tech", "size", "bare"}]."""
+    out = [dict(q, name=q["what"]) for q in _data()["sizes"]]
+    for e in _data()["parts"]:
+        d, name, maker = e["dims"], e["names"][0], e.get("maker", "")
+        if e["kind"] not in ("display", "speaker", "fan") or e["kind"] == "display" and not e.get("inch") or "closed" in d:
+            continue
+        p = _sheet(SimpleNamespace(n=1, name=name, text="", mpn="", maker=maker, refs=[], size=None, mass=None), name, e)
+        whole = [round(float(v), 1) for v in (p.solid.bounds[1] - p.solid.bounds[0])]
+        out.append({"name": "Adafruit " + name[3:] if name.startswith("ADA") else name if name.startswith(maker.split()[0]) else f"{name} ({maker.split(' (')[0]})", "kind": e["kind"], "inch": e.get("inch"),
+                    "tech": e.get("tech"), "size": whole, "bare": e["kind"] == "display" and e.get("shape") != "board"})
+    return out
+
+
+def _options(rows) -> tuple:
+    """(rows for `missing`, words): the sizes a name covers, each once."""
+    seen, out = set(), []
+    for q in rows:
+        k = tuple(sorted(q["size"]))
+        if k not in seen:
+            seen.add(k)
+            out.append({"name": q["name"], "size": list(q["size"])})
+    return out, "; ".join(f"{q['name']}, {' x '.join(f'{v:g}' for v in q['size'])} mm" for q in out)
+
+
 def _generic(line, text) -> Part | None:
-    """A common board sold under many names: drawn as one sheet has it, every figure assumed, with the question that settles it."""
+    """A common board sold under many names: drawn as one sheet has it, every figure assumed, with the question that settles it. `as` names the part here
+    whose drawing that is; `outside` is all its seller gives: a plain block of that size on a board, and no holes."""
     if getattr(line, "size", None):
         return None
     for e in _data()["generics"]:
         if not all(re.search(e[k], text, re.I) for k in ("like", "and", "and2") if k in e) or re.search(e["unless"], text, re.I):
             continue
-        ref = f"{e['why']}; {_ref(e['src'])}"
-        p = _board_part(line, e["dims"], e["kind"], Figure(None, "assumed", ref), Figure(e["grams"], "assumed", ref) if e.get("grams") else None)
-        p.missing.append({"what": "part number", "why": f"no maker's name: drawn as {e['why'].split(';')[0]}", "ask": e["ask"]})
+        ref, other = f"{e['why']}; {_ref(e['src'])}", []
+        dims, guess, ask = e.get("dims"), {}, e["ask"]
+        if "as" in e:
+            own = next(q for q in _data()["parts"] if e["as"] in q["names"])
+            dims, guess = own["dims"], {**own.get("scaled", {}), **own.get("guess", {})}
+            if own.get("inch"):
+                other, words = _options(q for q in _sizes() if q.get("inch") == own["inch"] and q.get("tech") == own["tech"] and not q.get("bare"))
+                ask = f"{ask} Sizes read here: {words}. Its number on its line of the list settles it."
+        elif "outside" in e:
+            w, h, top = e["outside"]
+            t = min(1.6, top / 2)
+            dims = {"board": [w, h], "t": t, "blocks": [[-w / 2 + 1, w / 2 - 1, -h / 2 + 1, h / 2 - 1, top - t]]}
+            guess = {"t": "a 1.6 mm board", "blocks": "what stands on it is not measured: the whole of it is taken as high as the tallest part, but for 1 mm round its edge"}
+        p = _board_part(line, dims, e["kind"], Figure(None, "assumed", ref), Figure(e["grams"], "assumed", ref) if e.get("grams") else None, {k: v for k, v in guess.items() if not isinstance(v, list)})
+        p.missing.append({"what": "part number", "why": f"no maker's name: drawn as {e['why'].split(';')[0]}", "ask": ask, **({"options": other} if other else {})})
         return p
     return None
 
@@ -893,19 +948,56 @@ def _disc(line, d, h, size, grams, hot) -> Part:
                  held=Figure("glue", "assumed", "how the Omi pendant's maker holds its four (loadpath/evals/interiors/omi.py)"))
 
 
+_FAN = re.compile(r"\bFANS?\b|\bBLOWER\b", re.I)
+_NO_FAN = re.compile(r"CONTROL|DRIVER|CABLE|GRILL|GUARD|FILTER|SCREW|\bHAT\b|\bSHIM\b|BLOWER", re.I)
+
+
+def _fan_size(line, text) -> Part | None:
+    """An axial fan named by its size (4010, 40 x 40 x 10 mm). The name cuts its depth to whole mm: the 40 x 10 ones read here are 10.6 and 11 mm deep, so
+    it is drawn as the deepest read of its name. A size no sheet here has is left to the list's own figures."""
+    if not _FAN.search(text) or _NO_FAN.search(text):
+        return None
+    m, own = re.search(r"(?<![\d.])(25|30|35|40|50|60|80|92)(06|07|08|10|15|20|25)(?!\d)", text), getattr(line, "size", None)
+    s3 = _SIZE3.search(text)
+    dims = sorted(float(v) for v in (own or (s3.groups() if s3 else []))) or ([float(m[2]), float(m[1]), float(m[1])] if m else [])
+    if len(dims) != 3 or dims[1] != dims[2]:
+        return None
+    near = [e for e in _data()["parts"] if e["kind"] == "fan" and e["dims"]["frame"] == dims[2] and -0.05 <= e["dims"]["deep"] - dims[0] <= 1.05]
+    if not near:
+        return None
+    e = max(near, key=lambda q: q["dims"]["deep"])
+    p = _sheet(SimpleNamespace(**{**{k: getattr(line, k, None) for k in ("n", "name", "text", "mpn", "maker", "refs", "mass")}, "size": None}), e["names"][0], {**e, "figure": "assumed"})
+    said = f"{dims[2]:g} x {dims[0]:g}"
+    _, words = _options(q for q in _sizes() if q["kind"] == "fan" and q["size"][0] == dims[2] and -0.05 <= q["size"][2] - dims[0] <= 1.05)
+    p.missing.append({"what": "part number", "why": f"{said} mm is a fan's name and not its depth: drawn as the deepest read here", "ask": f"Which fan is {p.name}? Sizes read here for it: {words}."})
+    return p
+
+
 def _unnamed(line, text) -> Part | None:
-    """A speaker or display that no sheet was read for: always a question."""
+    """A speaker, a fan or a display that no sheet was read for: always a question, with the sizes that were read for its name."""
     if getattr(line, "size", None):
         return None
-    if re.search(r"SPEAKER", text, re.I) and not re.search(r"MESH|GRILLE|AMP|WIRE|CABLE|DRIVER IC|BLUETOOTH", text, re.I):
-        return _ask(line, "speaker", "size", "the name does not say which speaker", "Which speaker is it? Its part number, or whether it is round "
-                    "or oblong, how wide, and how deep behind its front, in mm.")
-    if re.search(r"\bOLED\b|\bTFT\b|\bLCD\b|DISPLAY|GC9A01", text, re.I) and not re.search(r"DRIVER|CABLE|\bFPC\b|PORT|CONNECTOR|HDMI", text, re.I):
-        if re.search(r"(?<![\d.])0?\.91(?!\d)", text) and re.search("OLED", text, re.I):
-            return _ask(line, "display", "size", "a diagonal does not say if it is the bare panel or a board with the panel on it; the common board is " + _ref("er-oledm091"),
-                        "Is it the common 0.91 inch OLED board with four pins, 38 x 12 mm? If so say 38x12x2.8, or how thick yours is; else its outside and thickness in mm, and how far its lit area is from the end with the pins.")
-        return _ask(line, "display", "size", "a diagonal does not say if it is the bare panel or a board with the panel on it, nor where its glass sits",
-                    "Which display is it? Its part number, or its outside, thickness and visible area in mm, and whether it is on a board.")
+    name = re.sub(r"\bWITH\b.*|\bINCL.*", "", str(getattr(line, "name", "") or text), flags=re.I)        # "with 24-pin connector" is not what it is
+    more = lambda rows: (lambda o: ({"options": o[0]}, f" Sizes read here for it: {o[1]}." if o[0] else ""))(_options(rows))
+    across = re.search(r"(?<![\d.])(\d{2})\s*MM\b", text, re.I)
+    if re.search(r"SPEAKER", text, re.I) and not re.search(r"MESH|GRILLE|AMP|WIRE|CABLE|DRIVER IC|BLUETOOTH", name, re.I):
+        rows, words = more(q for q in _sizes() if q["kind"] == "speaker" and across and round(q["size"][0]) == int(across[1]))
+        p = _ask(line, "speaker", "size", f"{across[1]} mm across does not say how deep it is" if across else "the name does not say which speaker", "Which speaker is it? Its part number, or whether it is round "
+                 "or oblong, how wide, and how deep behind its front, in mm." + words)
+        p.missing[-1].update(rows if rows["options"] else {})
+        return p
+    if _FAN.search(name) and not _NO_FAN.search(name):
+        rows, words = more(q for q in _sizes() if q["kind"] == "fan" and across and q["size"][0] == int(across[1]))
+        p = _ask(line, "fan", "size", "a width does not say how deep it is" if across else "the name does not say how big it is", "Which fan is it? Its part number, or its width, depth and the spacing of its holes, in mm." + words)
+        p.missing[-1].update(rows if rows["options"] else {})
+        return p
+    if re.search(r"\bOLED\b|\bTFT\b|\bLCD\b|DISPLAY|E-?INK|E-?PAPER|GC9A01", text, re.I) and not re.search(r"DRIVER|CABLE|\bFPC\b|PORT|CONNECTOR|HDMI|INTERCONNECT|TABLET|PHONE", name, re.I):
+        inch, tech = _inches(text), "OLED" if re.search("OLED", text, re.I) else "TFT" if re.search(r"TFT|LCD|IPS|ST77|ILI9|GC9A", text, re.I) else None
+        rows, words = more(q for q in _sizes() if q["kind"] == "display" and inch and q.get("inch") == inch and tech in (None, q.get("tech")))
+        p = _ask(line, "display", "size", "a diagonal does not say if it is the bare panel or a board with the panel on it, nor where its glass sits",
+                 "Which display is it? Its part number, or its outside, thickness and visible area in mm, and whether it is on a board." + words)
+        p.missing[-1].update(rows if rows["options"] else {})
+        return p
     return None
 
 
@@ -1056,7 +1148,7 @@ def find(line) -> Part | None:
     text = _text(line)
     if getattr(line, "kind", None) in NOT_HERE:   # but for the few of those kinds that have a sheet
         return {"knob": _knob, "camera": _named}.get(line.kind, lambda *_: None)(line, text)
-    for look in (_named, _generic, _keys, _knob, _slide, _usb, _switch, _motor, _magnet, _cell, _unnamed):
+    for look in (_named, _generic, _fan_size, _keys, _knob, _slide, _usb, _switch, _motor, _magnet, _cell, _unnamed):
         p = look(line, text)
         if p is not None:
             return p
@@ -1065,7 +1157,6 @@ def find(line) -> Part | None:
 
 def _table() -> str:
     """Every part with a sheet: its outside, mass, and which of its figures are assumed."""
-    from types import SimpleNamespace
     rows, clean = [], 0
     for name, kind, maker in ((e["names"][0], e["kind"], e.get("maker", "")) for e in _data()["parts"]):
         p = find(SimpleNamespace(n=1, name=f"{maker} {name}", text="", mpn="", maker=maker,

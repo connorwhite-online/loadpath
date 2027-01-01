@@ -200,6 +200,93 @@ def test_common_boards_are_drawn_with_a_question_and_a_bare_diagonal_is_not_draw
     assert find(line("LiPo charger TP4056 micro USB")) is None
 
 
+def test_a_modules_drawing_closes_on_figures_that_were_not_used_to_draw_it():
+    """Each row: a distance printed on the drawing that the data file does not take in, against the part as it is built."""
+    def part(name):
+        p = find(line(name))
+        b, m = p.solid.bounds, next(q for q in p.mouths if q.use == "look")
+        pane = np.asarray(next(z for z in p.zones if z.id == "glass").outline) + next(z for z in p.zones if z.id == "glass").centre[:2]
+        lit = np.asarray(m.outline) + m.centre[:2]
+        return p, b, pane, lit, p.value("holes")
+    p, b, pane, lit, _ = part("MSP1308")
+    assert abs(lit[:, 1].min() - pane[:, 1].min() - 4.49) < 0.02 and abs(pane[:, 1].min() - b[0][1] - 5.0) < 0.02
+    p, b, pane, lit, _ = part("MSP1541")
+    assert abs(lit[:, 1].min() - pane[:, 1].min() - 5.24) < 0.02 and abs(pane[:, 0].max() - lit[:, 0].max() - 1.90) < 0.01
+    p, b, pane, lit, _ = part("MSP2008")
+    assert abs(b[1][1] - lit[:, 1].max() - 7.46) < 1e-3 and abs(pane[:, 0].max() - lit[:, 0].max() - 2.70) < 0.01 and abs(pane[:, 1].min() - b[0][1] - 4.66) < 0.01
+    p, b, pane, lit, holes = part("MSP1281")
+    assert abs(b[1][1] - lit[:, 1].max() - 2.82) < 0.01 and abs(b[1][1] - pane[:, 1].max() - 1.22) < 0.01 and abs(np.ptp(pane[:, 1]) - 38.10) < 0.01
+    assert abs(holes[0]["at"][1] - b[0][1] - 5.82) < 1e-3
+    for name, over, pitch in (("MSP2202", 4.45, 61.20), ("MSP2401", 4.30, 67.26), ("MSP2807", 5.60, 76.08), ("MSP3520", 5.80, 92.00), ("MSP1691", 3.46, 42.99)):
+        p, b, pane, lit, holes = part(name)
+        assert abs(b[1][2] - over) < 1e-3, name                      # its board and its screen, without what is behind
+        ys = [h["at"][1] for h in holes]
+        assert abs(max(ys) - min(ys) - pitch) < 1e-3, name
+    p = find(line("LED091W"))                                        # a bare panel: its window is not in its middle, and its cable leaves one end
+    w = next(z for z in p.zones if z.id == "window")
+    assert np.allclose([5.75 - np.asarray(w.outline)[:, 0].max(), 15 - np.asarray(w.outline)[:, 1].max()], [1.1, 1.1], atol=0.01)
+    assert p.value("glass") == [11.5, 30.0, 1.2] and p.value("window") == [5.584, 22.384] and p.value("cable") == {"width": 9.0, "out": 10.5, "thick": 0.1, "at": -1.15}
+
+
+def _inside(loop, other) -> bool:
+    from shapely.geometry import Polygon
+    return Polygon(other).buffer(1e-6).contains(Polygon(loop))
+
+
+def test_what_may_be_held_and_what_may_not():
+    from loadpath.partrecord import MAY
+    for name in EVERY:
+        p = find(line(name + (" battery" if name in ("AA", "AAA") else ""), maker="LiPol" if name == "LP503035" else ""))
+        ids = {z.id: z for z in p.zones}
+        for z in p.zones:
+            assert z.may in MAY and z.source is not None and all(_inside(q, z.outline) for q in z.inner), (name, z.id)
+            axis = "xyz".index(z.face[1])
+            assert z.id == "cable" or abs(p.solid.bounds[int(z.face[0] == "+")][axis] - z.centre[axis]) < 1e-3, (name, z.id)        # it is on the face it says
+        if p.kind in ("display", "speaker", "fan") and "mouth" not in {m["what"] for m in p.missing}:
+            shown, = [m for m in p.mouths if m.use in ("look", "sound", "air")]
+            at = np.asarray(shown.centre[:2])
+            assert any(z.may == "never" and _inside(np.asarray(shown.outline) * 0.999 + at, np.asarray(z.outline) + z.centre[:2]) for z in p.zones), name       # nothing may touch what is seen or heard
+        if p.kind == "speaker" and "rim" in ids:
+            assert ids["rim"].may == "hold" and ids["rim"].inner[0] == ids["cone"].outline and ids["cone"].clear > 0
+    k = {z.id: z for z in find(line("CMS-2847-048SP")).zones}
+    assert abs(np.ptp(np.asarray(k["cone"].outline)[:, 0]) - 25.1) < 1e-6 and k["cone"].clear == 0.6 and k["cone"].source.kind == "datasheet"
+    with pytest.raises(ValueError):
+        type(k["rim"])("x", "maybe", "+z", [0, 0, 0], [])
+
+
+def test_a_name_that_covers_several_sizes_lists_them():
+    for name, sizes in (('0.91" OLED', ([38, 12], [36, 12.5], [11.5, 30])), ("0.96 inch OLED", ([30, 30], [27.3, 27.8], [26.7, 19.3])), ('2.4" TFT 320x240', ([70.5, 43.3], [42.7, 77.2])),
+                        ("Speaker 28 mm 8 ohm", ([28, 28, 4.7], [28, 28, 5.4])), ("30mm fan", ([30, 30, 7.5],))):
+        p = find(line(name))
+        m = p.missing[0]
+        assert not p.placeable and "Sizes read here" in m["ask"], name
+        got = [q["size"] for q in m["options"]]
+        for s in sizes:
+            assert any(np.allclose(s, g[:len(s)], atol=0.06) for g in got), (name, s, got)
+    p = find(line('1.3" 240x240 ST7789 TFT'))                         # the chip and the size: drawn, all of it assumed, and still asked
+    assert p.placeable and {"size", "mass", "glass", "window"} <= {q["what"] for q in p.assumed} and len(p.missing[0]["options"]) >= 3
+    for name in ("fan screw M3", "fan controller", "Little Rubber Bumper Feet"):
+        assert find(line(name)) is None or find(line(name)).kind != "fan", name
+
+
+def test_a_fans_name_cuts_its_depth():
+    for name, k in (("4010 fan 5V", {}), ("cooling fan 40x40x10 mm", {"size": [40.0, 40.0, 10.0]})):
+        p = find(line(name, **k))
+        assert p.value("size") == [40, 40, 11] and p.figures["size"].kind == "assumed" and "10.6" in p.missing[0]["ask"]
+    p = find(line("CFM-2510B-150-300"))
+    assert len(p.value("holes")) == 3 and p.component["mount"]["holes"][0]["screw"] == "M2.5"        # one corner is where its wires leave
+    assert not p.solid.contains([[9.0, 0.0, 5.0]]).any() and p.solid.contains([[0.0, 0.0, 5.0]]).all()
+
+
+def test_a_sellers_outside_is_a_block_without_holes_and_the_holes_are_asked_for():
+    for name, size in (("L298N Dual H-Bridge Motor Driver", [44, 47, 28]), ("LM2596S Adjustable DC-DC Buck Converter", [43.6, 21, 13]), ("MPU6050 IMU", [20, 25, 7])):
+        p = find(line(name))
+        assert np.allclose(p.value("size"), size) and "mount" not in p.component and "holes" in p.missing[0]["ask"] and p.figures["size"].kind == "assumed", name
+    for name in ("L298N IC TO-220", "LM2596S-5.0 TO-263", "Adafruit MPU-6050 3886"):
+        p = find(line(name))
+        assert p is None or not p.missing, name
+
+
 def test_keys_knobs_and_slides():
     for name in ("MX brown switches", "Cherry MX compatible key switches", "Mechanical MX Switches"):
         assert find(line(name)).kind == "key-switch" and size(name)[:2] == [15.6, 15.6]
@@ -255,8 +342,8 @@ def test_the_data_file_says_where_everything_is_from():
     for s in d["sources"].values():
         assert s["doc"] and (s["url"].startswith("https://") or "manifest.json" in s["url"])
     used = set()
-    for e in d["parts"] + d["generics"]:
-        assert e["src"] in d["sources"], e["names"]
+    for e in d["parts"] + d["generics"] + d["sizes"]:
+        assert e["src"] in d["sources"], e
         used |= {e["src"], e.get("also", e["src"])}
         for how in e.get("scaled", {}).values():
             assert "scale" in how
