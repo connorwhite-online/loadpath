@@ -1362,6 +1362,13 @@ def main(argv=None):
                                                                    "model folder variables are read too)")
     kc.add_argument("--power", action="append", default=[], metavar="REF=W", help="a part's heat, e.g. U3=0.6")
     kc.add_argument("--height", action="append", default=[], metavar="REF=MM", help="a part's height off its face")
+    ba = sub.add_parser("board-advice", help="what a move of a connector, a tall part, a cable's socket or a screw hole would gain the "
+                                             "case, each tried by placing the board again; suggestions only, the board file is never "
+                                             "written (docs/KICAD.md)")
+    ba.add_argument("brief", help="the enclosure brief with the board in it (`loadpath schema enclosure`)")
+    ba.add_argument("--board", help="the board's component id, where there are several")
+    ba.add_argument("--fixed", default="", metavar="J1,U3", help="parts that may not move (one locked in KiCad never does)")
+    ba.add_argument("--out", default="loadpath-board-advice")
     it = sub.add_parser("interior", help="grade the inside of a finished product: every part held six ways, room for "
                                          "tolerances, ports lined up, assembly, walls; a section picture through each")
     it.add_argument("product", help="a product file (docs/INTERIOR.md) or the folder `loadpath enclosure --run` wrote")
@@ -1841,6 +1848,15 @@ def main(argv=None):
         return _tolstack(args)
     if args.cmd == "kicad":
         return _kicad(args)
+    if args.cmd == "board-advice":
+        from .boardadvice import refs, run
+        try:
+            out = run(args.brief, args.out, board=args.board, fixed=refs(args.fixed), on_progress=_progress)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
+        print(out["say"])
+        return 0
     if args.cmd == "interior":
         return _interior(args)
     if args.cmd == "enclosure":

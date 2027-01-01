@@ -1131,25 +1131,28 @@ def _smaller(sc, base, room, need, out):
             continue
         M, onboard = spots[0]
         f.update({"move": _move(sc, first, M), "_M": M, "board": onboard, "gain": {"form": {"along": way, "predicted": round(gain, 2), "measured": None}}})
-        got = None
-        for d in (cut - 0.1, cut - 0.1 - 0.25 * gain, cut - 0.1 - 0.5 * gain):
+        got, why, tried = None, "no straight length of the form to take out there", 0
+        for part in (1.0, 0.8, 0.6, 0.4):
+            d = spare + part * gain - 0.1
+            if d - spare <= least or tried == 2:
+                break
             form, info = _shorter(sc, way, d, anchored)
             if form is None:
-                f["gain"]["form"]["unmeasured"] = info
-                break
-            if sc.fits(form=form)["ok"]:
-                f["none"] = "the form can come in as far with the board as it is"
-                break
-            if sc.fits(form=form, moves={first: M})["ok"]:
+                continue                                       # not that much to take out in one piece: less of it
+            tried, why = tried + 1, "tried, and the shorter form did not take the changed board"
+            if _takes(sc, f, form=form, moves={first: M})["ok"]:
                 got = d
                 break
+        if got is not None and sc.fits(form=form, cables=False)["ok"]:
+            f["none"] = "the form can come in as far with the board as it is"
         if f.get("none"):
             out["looked"][-1]["left"] = f["none"]
             continue
         if got is not None:
             f["gain"]["form"].update({"measured": round(got - spare, 2), "mm3": round((got - spare) * _section(sc, way)), "shorterBy": round(got, 2)})
-        elif "unmeasured" not in f["gain"]["form"]:
-            out["looked"][-1]["left"] = "tried, and the shorter form did not take the changed board"
+        else:
+            # read, and not shown by doing it: no advice
+            out["looked"][-1]["left"] = f"unmeasured: {why}"
             continue
         out["findings"].append(f)
 
@@ -1253,19 +1256,21 @@ def _cables(sc, base, room, need, out):
                 continue
             save = (r0["way"] - r1["way"]) if r0.get("way") else None
             if (r0["ok"] and save is not None and save > HAND) or not r0["ok"]:
-                if best is None or r1["way"] < best[1]["way"]:
-                    best = (M, r1, way, straight - d)
+                # one with nothing in its way on the board before a shorter one that has
+                if best is None or (not _free(way), r1["way"]) < (not _free(best[2]), best[1]["way"]):
+                    best = (M, r1, way, straight - d, t)
         if best is None:
             out["looked"].append({"cable": w["id"], "ref": ref, "left": "no place on the board saves it more than a hand's length"})
             continue
-        M, r1, way, guess = best
+        M, r1, way, guess, _ = best
         f = {"kind": "cable", "ref": ref, "cable": w["id"], "move": _move(sc, ref, M), "_M": M, "board": way,
              "why": f"the lead {w['id']} comes to {_name(sc, ref)} from the other side" + (
                  f": {r0['way']:.0f} mm of way" if r0.get("way") else "") + ("" if r0["ok"] else f" ({'; '.join(r0['problems'])})")}
         f["gain"] = {"cable": {"id": w["id"], "way": {"before": r0.get("way"), "after": r1["way"]}, "length": {"before": r0.get("length"), "after": r1["length"]},
                                "tightestBend": {"before": r0.get("minBendRadius"), "after": r1["minBendRadius"], "allowed": r1["allowedBendRadius"]},
                                "predicted": round(guess, 1), "measured": None if not r0.get("way") else round(r0["way"] - r1["way"], 1)}}
-        f["_wire"] = r1["points"]
+        flat = lambda pts, at: ((np.asarray(pts) - at["T"]) @ at["R"])[:, :2]
+        f["_lines"] = ([(flat(r0["points"], base), "#c62828")] if r0.get("points") else []) + [(flat(r1["points"], best[4]), "#1b5e20")]
         out["findings"].append(f)
 
 
@@ -1303,6 +1308,7 @@ def _screws(sc, base, out):
     from shapely.geometry import Point
 
     from .enclosure import _GridShape, _hole_mount
+    from .fasteners import METRIC
     from .placement import _body
     lay = base["layout"]
     mine = {sc.id, *(x["id"] for x in sc.comps if x.get("installedOn") == sc.id)}
@@ -1315,17 +1321,45 @@ def _screws(sc, base, out):
 
     by = []
 
+    def own(h, xy, sleeve):
+        """What of the board itself is in the sleeve (on the `sleeve` face, 1 top or -1 bottom) or the head (on the other)."""
+        nom = float(h.get("diameter") or h["screw"][1:])
+        r_head = 0.5 * METRIC.get(h.get("screw"), (0, 1.8 * nom))[1] + 0.5
+        r_sl = max(0.5 * nom + max(1.5, 0.35 * nom), 0.5 * float(h.get("pad") or 0.0))
+        rows = []
+        for r, it in sc.items.items():
+            for face, rad, tall, what in ((sleeve, r_sl, float(mt.get("threadLength", 2.0 * nom)), "sleeve"), (-sleeve, r_head, nom, "head")):
+                z0, z1 = (sc.thick, sc.thick + tall) if face > 0 else (-tall, 0.0)
+                lo, hi = it["part"]["z"]
+                if min(hi, z1) - max(lo, z0) < 0.05:
+                    continue
+                if it["part"].get("footprint"):
+                    d = plans[r].distance(Point(xy))
+                else:                       # what stands on the board but is not in its file: its own surface, not the hull of its plan
+                    p = it["points"]
+                    p = p[(p[:, 2] > z0) & (p[:, 2] < z1)]
+                    d = float(np.linalg.norm(p[:, :2] - np.asarray(xy), axis=1).min()) if len(p) else np.inf
+                if d < rad - 1e-6:
+                    rows.append((rad - d, r, f"{r} is {d:.1f} mm from its middle, inside the {rad:.1f} mm its {what} takes"))
+        return sorted(rows, reverse=True)
+
     def trouble(h, xy):
         by.clear()
-        got, why = _hole_mount(c, {**mt, "holes": [{**h, "at": list(xy)}]}, lay, groups, {}, shapes, sc.exterior, sc.skin)
-        if got is None:
-            return why
-        ring = _screw_ring(h)
-        near = [(p.distance(Point(xy)), r) for r, p in plans.items() if p.distance(Point(xy)) < ring - 1e-6]
-        if not near:
-            return None
-        by[:] = [r for _, r in near]
-        return f"{min(near)[1]} is {min(near)[0]:.1f} mm from its middle, inside the {ring:.1f} mm its head and sleeve take"
+        first = None
+        for side in (None, 1.0, -1.0):                       # as the enclosure would, else from the other face
+            spec = {**mt, "holes": [{**h, "at": list(xy)}]}
+            if side is not None:
+                spec["side"] = (side * base["R"][:, 2]).tolist()
+            got, why = _hole_mount(c, spec, lay, groups, {}, shapes, sc.exterior, sc.skin)
+            if got is None:
+                return why
+            rows = own(h, xy, 1.0 if float(_vec(got["side"]) @ base["R"][:, 2]) > 0 else -1.0)
+            if not rows:
+                by.clear()
+                return None
+            if first is None:
+                first, by[:] = rows[0][2], [q for _, q, _ in rows]
+        return first
     for h in mt["holes"]:
         k = at.get((round(h["at"][0], 4), round(h["at"][1], 4)), h.get("ref"))
         why = trouble(h, h["at"])
@@ -1660,9 +1694,16 @@ def picture(out, path: str) -> str:
         if f:
             ax.add_patch(Patch(old, fc="#ef9a9a", ec="#c62828", lw=1.6, alpha=0.85, zorder=4))
             ax.add_patch(Patch(new, fc="#a5d6a7", ec="#1b5e20", lw=1.8, alpha=0.75, zorder=5))
+            for pts, col in f.get("_lines") or []:
+                ax.plot(*np.asarray(pts).T, color=col, lw=2.2, alpha=0.7, zorder=5)
+            if f.get("opening"):                            # where the opening is, seen from the board
+                at, o = out["_pose"], sc.mouths[f["opening"]]["shape"]
+                b = np.array(np.meshgrid(*np.asarray(o.bounds(), float).T)).reshape(3, -1).T
+                ax.add_patch(Patch(_hull(((b - at["T"]) @ at["R"])[:, :2]), fc="#ffcc80", ec="#e65100", lw=1.4, zorder=3))
+                ax.annotate(f["opening"], ((b - at["T"]) @ at["R"])[:, :2].max(axis=0), fontsize=7, color="#e65100", zorder=7)
             ax.annotate("", new.mean(axis=0), old.mean(axis=0), arrowprops={"arrowstyle": "->", "color": "#1b5e20", "lw": 1.8}, zorder=7)
             import textwrap
-            ax.set_title("\n".join(textwrap.wrap(f"{i}. {'hole ' if f['kind'] == 'hole' else ''}{f['ref']}: {_words(f['move'])}. " + _gained(f["gain"]), 62)), fontsize=8.5, loc="left")
+            ax.set_title("\n".join(textwrap.wrap(f"{i}. {'hole ' if f['kind'] == 'hole' else ''}{f['ref']}: {_words(f['move'])}. Gain: " + _gained(f["gain"]), 62)), fontsize=8.5, loc="left")
         else:
             ax.set_title("Nothing to suggest" if out["fits"] else "No change of the board helps", fontsize=9, loc="left")
         ax.set_aspect("equal")
