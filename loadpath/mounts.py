@@ -733,7 +733,7 @@ def _wall_across(job, view, part, d, reach, step=0.05) -> float:
     return job.facing[key]
 
 
-def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
+def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
     """A rib at an outline point, `w` mm deep past the gap, or (None, why)."""
     t, mesh = t or job.t, part.mesh
     tan = np.array([-n[1], n[0]])
@@ -763,10 +763,17 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     beside = None
     if view.shell.front:
         # the side wall it stands on, at the height of the ledge: not the floor over it (under a watch's display), which
-        # its top meets first (a stop hung from that floor, 2.3 mm short of the wall, #203)
+        # its top meets first (a stop hung from that floor, 2.3 mm short of the wall, #203), and where there is one a wall
+        # that is there over a root as deep as the ledge is thick: two ledges ended on the floor's edge, 0.9 mm of it, and
+        # read 0.59 on tetrahedra where the board is pressed on them
         r = np.arange(0.0, 8.01, 0.1)
-        at = [np.column_stack([p + r[:, None] * n + k_ * t * tan, np.full(len(r), sa - 0.5 * t)]) for k_ in (-0.45, 0.0, 0.45)]
-        hit = np.all([(view.read(view.solid, q) < 0.0) & (view.read(view.cut, q) > 0.0) for q in at], axis=0)
+
+        def walled(down):
+            at = [np.column_stack([p + r[:, None] * n + k_ * t * tan, np.full(len(r), sa - down * t)]) for k_ in (-0.45, 0.0, 0.45)]
+            return np.all([(view.read(view.solid, q) < 0.0) & (view.read(view.cut, q) > 0.0) for q in at], axis=0)
+        hit = walled(0.5)
+        root = hit & walled(1.0) & walled(1.5)
+        hit = root if root.any() and not near else hit
         if not hit.any():
             return None, "no wall under it"
         beside = float(r[int(np.argmax(hit))])
@@ -834,7 +841,8 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
             solid = solid & (rs > beside - 1e-6)
             on = np.nonzero(solid)[0]
             if not len(on) or rs[on[-1]] - rs[on[0]] < 0.25:
-                return None, "no wall under it"
+                why = "no wall under it"
+                continue
             first, end = int(on[0]), int(on[0] + np.argmin(np.append(solid[on[0]:], False)))
             rs, hi, xy, solid = rs[:end], hi[:end], xy[:end], solid[:end]
             f = lo = np.minimum(hi - t, sa - t - (rs - rs[0]))
@@ -885,6 +893,8 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         why = None
         break
     else:
+        if view.shell.front and not near:           # the outer wall is too far off for a ledge: on whatever it meets first
+            return _rib_at(job, view, part, p, n, w, seat, t, low, near=True)
         return None, locals().get("why") or "no room"
     # the side wall holds the rib's back up to where it rises to: only what
     # stands free above that bends

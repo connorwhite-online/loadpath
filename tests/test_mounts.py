@@ -601,6 +601,21 @@ def test_a_front_boards_ledges_stand_in_the_window_it_came_in_by():
     assert sum(q.get("count", 0) for q in r["parts"]["board"]["stops"]["-z"] if q["by"] == "seat") >= 4, r["warnings"]
 
 
+def test_a_front_boards_ledges_reach_the_outer_wall():
+    """Under a display's floor the first wall a ledge meets is that floor's own edge: a watch's ended there, 0.9 mm of it."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([36, 30, 14], True) - m3d.Manifold.cube([30, 23, 10], True).translate([0, 0, 3.9])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -6.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True,
+        cuts=[MeshShape(_box([-15, -11.5, -2.5], [15, 11.5, 8]))])
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board")
+    r = mounts.hold(ext, [board], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+    ends = [np.abs(f["pts"][:, :2]).max(0) for f in r["features"] if "pts" in f]
+    assert len(ends) >= 4 and all(x > 16.8 or y > 13.8 for x, y in ends)      # the wall is 1.2 mm of 18 and 15
+
+
 def test_a_parts_own_loads_reach_its_stops(monkeypatch, tmp_path):
     """A plug pulls a board by its socket: for a day its 20 N went into another field of the part, and its stops were
     sized for the board's weight (a room sensor's: 0.02 N)."""
