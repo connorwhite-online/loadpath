@@ -1386,16 +1386,21 @@ def _beside_kept(exterior, opening, cut, inward, depth: float):
         n = -air.face_normals                               # of the drawn surface, where the two meet
         met = (np.abs(face.exact_sdf(air.triangles_center)) < 1e-3) & (n @ a > -np.sqrt(0.5))
         out = (air.area_faces[met, None] * (n[met] - (n[met] @ a)[:, None] * a)).sum(axis=0)
-        if np.linalg.norm(out) > 1e-3:
-            # 0.02 mm past the sweep on every side, or films as thin as the files' rounding are cut between them
-            stay, w = sweep(MeshShape(air), -out, depth), np.cross(a, out / np.linalg.norm(out))
-            for v in (-a, a, w, -w):
-                stay = sweep(stay, v, 0.02)
-            kept += exact_manifold(stay)
+        if np.linalg.norm(out) <= 1e-3:
+            continue
+        # a plain block, not the surface offset: that traced every facet of the exterior, and films as thin as the files'
+        # rounding tore the part (the Pi 3 case's cover, 200,000 triangles)
+        out /= np.linalg.norm(out)
+        R = np.vstack([out, np.cross(a, out), a])
+        V = air.vertices @ R.T
+        lo, hi = V.min(axis=0) - 1.0, V.max(axis=0) + 1.0
+        lo[0] = (air.triangles[met & (n @ out > 0.5)].reshape(-1, 3) @ out).min() - depth
+        lo[2] += 1.0 - 0.02                                 # into the opening: two roundings of one face leave a film too
+        block = m3d.Manifold.cube(tuple(hi - lo)).translate(tuple(lo)).transform(np.hstack([R.T, np.zeros((3, 1))]))
+        kept += block if (O ^ block).volume() <= 0.021 * np.prod((hi - lo)[:2]) else block - O       # its end is not square
     if kept.volume() <= 0:
         return cut
-    left = [k for k in (on - kept).decompose() if k.volume() > 1e-3]          # not the rounding of the files' coordinates
-    return MeshShape(trimesh_from_manifold(O + m3d.Manifold.batch_boolean(left, m3d.OpType.Add)), "opening")
+    return MeshShape(trimesh_from_manifold(S - kept), "opening")
 
 
 def _file_times(spec, base_dir):
