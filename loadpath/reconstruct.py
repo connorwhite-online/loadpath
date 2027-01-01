@@ -72,6 +72,8 @@ class ReconstructOptions:
         self.skin_fillet = skin_fillet
         # Make the smoothed surface's curvature continuous (fairform.fair_iso).
         self.fair = fair
+        # ... and put it on a spline field's level, curvature continuous by construction (g2field.settle)
+        self.g2 = True
         # points (mm) where the surface smoothing is undone: reconstruct's
         # second pass, at contacts the first one left
         self.unsmooth = None
@@ -3136,6 +3138,11 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     elif o.taubin_iterations:
         smooth(iso)
         info["faired"] = o.fair
+        if o.fair and o.g2:
+            from .g2field import settle as onto_field
+
+            info["g2"] = onto_field(iso, domain.pitch / o.upsample, o.max_triangles,
+                                    list(study.design_space) + [r.shape for r in study.preserve])
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)
         _run_out_on_cylinders(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample)
