@@ -745,6 +745,22 @@ on development parts (a rod holder, a shelf bracket, a reducer duct):
      change of slope or curvature (`_run_out`). On a synthetic fillet the
      angle at the foot falls from 16 degrees to 1.9. Continuous curvature on
      the delivered mesh itself is not measured yet.
+   - *The cover's edge wandered along a boss's rim.* A fillet runs out onto a
+     drawn face almost side by side with it, so a hundredth of a millimetre
+     moved its edge by half a millimetre, back and forth over the rim. The
+     footprint of the body on the drawn faces is settled first now, with no
+     gap narrower than the blend, and stands out to a clean edge
+     (`reconstruct._cover`). Eleven coarse designs of five cases: the worst
+     ragged share of a kept region falls from 46% to 10%, mass within 3.1%.
+   - *The body folded where it was brought onto a boss's plane.* Each vertex
+     moved by its own normal, so a wall's foot stayed behind while the floor
+     beside it rose, and faces in one plane each moved it again: flakes
+     between a motor mount's pads. Wall and floor move together now, once
+     (`_snap_to_flat_faces`). Left: a small corner where the cover leaves the
+     rim of a boss, instead of running out along it.
+
+     ![Boss rims before and after](images/surface/boss-rims.png)
+
    - *One fillet size for every member.* The blend was a fixed 3 mm
      whatever met the boss. A shoulder's stress concentration is set by
      the radius over the member's thickness (Peterson: Kt about 1.4 at
