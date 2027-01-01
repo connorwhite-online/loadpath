@@ -34,6 +34,11 @@ They were written, and committed, before the reader had seen any of them. The si
 | openflaps-controller.csv, set aside | a split-flap display's board, EasyEDA | github.com/ivan-marchand/openflaps 60181be | MIT, Copyright (c) 2026 ivan-marchand | none |
 | dds1.md, set aside | a desk synthesizer, by hand | github.com/CaspiusLabs/DDS-1 5883018, README | MIT, Copyright (c) 2026 Caspius (CaspiusLabs) | the parts table only |
 | body-haptics.md, set aside | a haptic belt and its Raspberry Pi twin, by hand | github.com/MissCrispenCakes/On-body-haptics c61d416 | CERN-OHL-P-2.0, https://ohwr.org/cern_ohl_p_v2.txt | none |
+| gmdrec.csv, set aside second | a recorder's remote, KiCad | github.com/fijam/gmdrec 589fc44 | BSD-3-Clause, Copyright (c) 2021, fijam (text below) | none |
+| funbox.csv, set aside second | a guitar pedal, KiCad | github.com/GuitarML/FunBox c0409dd | MIT, Copyright (c) 2024 Keith Bloemer | none |
+| psboomerang.csv, set aside second | a game controller, KiCad with the maker's own words | github.com/thepolymatt/psboomerang 6b101a2 | CERN-OHL-S-2.0, https://ohwr.org/cern_ohl_s_v2.txt, Copyright (c) 2026 Unscripted Engineering, LLC | none |
+
+The three "set aside second" were labelled and committed after the first six had been read, and read only once what those showed had been mended.
 
 The MIT licence, which the lists marked so share:
 
@@ -55,7 +60,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The BSD 3-Clause License of bike-speedometer.md:
+The BSD 3-Clause License of bike-speedometer.md and gmdrec.csv:
 
 Copyright (c) 2025, Glatzel
 
