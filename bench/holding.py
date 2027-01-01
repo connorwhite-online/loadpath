@@ -14,8 +14,10 @@ same code from the same CAD (`loadpath.interior`'s columns and limits), per comp
 - margin: the plan's own least safety over its target (its rows' `checks`); the maker's parts carry none, so none is given;
 - plastic: mm^3 of the plan's features for it; and, read the same way for both, the plastic inside the wall that is nearer to
   this part than to any other, within REACH (this counts a lip or a snap that passes near it);
+- play: mm it can slide along x, y and z between the stops nearest to it each way, as drawn (a rattle; a maker's screwed board has 0.05);
 - touched: mm^2 of it with plastic within a stop's reach, by what that surface is (`zones`), and the share on a surface that
-  an engineer keeps off: glass, a pouch cell's sealed edge, a board's chips, a cone, a shaft.
+  an engineer keeps off: glass, a pouch cell's sealed edge, a board's chips, a cone, a shaft. A chip counts only where it meets the
+  plastic before the board's own stops that way do, or within FLEX of them: 0.4 mm over a wall the board never reaches is clearance.
 
 A zone is read off the shape: a board's plate is its two largest parallel faces under 2.1 mm apart, its bare rim 1.5 mm of
 them (`mounts.BEAR`). A merged board mesh does not say which body is a chip and which a connector: what faces away from the plate
@@ -34,6 +36,7 @@ sys.path.insert(0, ROOT)
 
 from loadpath import interior, mounts  # noqa: E402
 
+FLEX = 0.1             # mm a part may bend or tilt past its nearest stop (assumed)
 REACH = 6.0            # mm round a part within which plastic inside the wall is put down to it
 FACES = ("-x", "+x", "-y", "+y", "-z", "+z")
 KEEP_OFF = {           # {kind: {zone: why}}
@@ -191,6 +194,8 @@ def kind_of(d: dict, mesh) -> str:
     size = np.sort(np.ptp(mesh.bounds, axis=0))
     if k == "battery" and size[2] > 2.5 * size[1] and abs(size[0] - size[1]) < 0.1:
         return "can"                                  # a cylinder cell given as a mesh
+    if k == "battery" and abs(mesh.volume) < 0.7 * np.prod(np.ptp(mesh.bounds, axis=0)):
+        return "holder"                               # cells in a holder: no pouch, whose block is nearly full
     return k
 
 
@@ -214,6 +219,24 @@ def touched(mesh, plastic: list, reach: float, n: int = 12000):
             ok = g <= reach
             far[ray[ok]] = np.minimum(far[ray[ok]], g[ok])
     return P, N, mesh.area / n, far
+
+
+def nearest(N, far) -> dict:
+    """{way: mm to the nearest plastic a part faces that way}: where it stops (the 2nd percentile, past a ray that grazes an edge)."""
+    out = {}
+    for d in FACES:
+        on = (N[:, "xyz".index(d[1])] * (1 if d[0] == "+" else -1) > 0.7) & np.isfinite(far)
+        if on.sum() >= 3:
+            out[d] = float(np.percentile(far[on], 2))
+    return out
+
+
+def bears(N, far, first: dict) -> np.ndarray:
+    """Which points meet plastic as the part comes to rest on its nearest stop that way, or FLEX later."""
+    out = np.zeros(len(N), bool)
+    for d, g in first.items():
+        out |= (N[:, "xyz".index(d[1])] * (1 if d[0] == "+" else -1) > 0.7) & (far <= g + FLEX)
+    return out
 
 
 def patches(P, d: float = 1.0) -> int:
@@ -262,17 +285,21 @@ def read(r, wall: float, plan=None, feats=(), vol=None) -> dict:
         com = r.centre(g)
         base, zone, off, spots = {}, {}, 0.0, {}
         allP, allN, every = [], [], 0.0
+        hits = {i: touched(r.comps[i].mesh, [b.mesh for b in r.parts], top) for i in ids}
+        first = nearest(np.vstack([h[1] for h in hits.values()]), np.concatenate([h[3] for h in hits.values()]))
         for i in ids:
             m = r.comps[i].mesh
             kind = kind_of(r.comps[i].d, m)
-            P, N, each, far = touched(m, [b.mesh for b in r.parts], top)
+            P, N, each, far = hits[i]
             at = np.isfinite(far)
+            hit = at if kind == "battery" else bears(N, far, first)       # (a cell swells into what is only near it)
             z = zones(kind, i, m, P, N)
             for name in np.unique(z[at]):
                 on = at & (z == name)
                 key = name if i == g else f"{i}:{name}"
                 zone[key] = round(float(on.sum() * each), 1)
-                if name in KEEP_OFF.get(kind, {}) and not stuck(r.comps[i].d, name):
+                on &= hit
+                if name in KEEP_OFF.get(kind, {}) and not stuck(r.comps[i].d, name) and on.any():
                     off += float(on.sum() * each)
                     spots[key] = {"why": KEEP_OFF[kind][name], "places": patches(P[on]), "at": np.round(P[on].mean(axis=0), 1).tolist()}
             every += float(at.sum() * each)
@@ -293,6 +320,7 @@ def read(r, wall: float, plan=None, feats=(), vol=None) -> dict:
                "offCentre": [d for d in FACES if q["directions"][d].get("offCentre")],
                "swings": max([v for v in (q.get("turns") or {}).values() if isinstance(v, float)], default=None),
                "turnsFree": [k for k, v in (q.get("turns") or {}).items() if v == "free"],
+               "play": {a: round(max(first["-" + a] + first["+" + a], 0.0), 2) for a in "xyz" if {"-" + a, "+" + a} <= set(first)},
                "base": base, "touched": zone, "area": round(every, 1), "keepOff": round(off, 1), "keepOffAt": spots,
                "plastic": round(plastic[g], 0), "partVolume": round(sum(abs(float(r.comps[i].mesh.volume)) for i in ids), 0),
                "centre": np.round(com, 2).tolist()}
@@ -316,13 +344,15 @@ def _marked(r, g, top):
     """The component's meshes, and the spots where plastic stops it, green, or red on a surface to keep off."""
     import trimesh
     body, good, bad = [], [], []
+    hits = {i: touched(r.comps[i].mesh, [b.mesh for b in r.parts], top, 8000) for i in r.groups[g]}
+    first = nearest(np.vstack([h[1] for h in hits.values()]), np.concatenate([h[3] for h in hits.values()]))
     for i in r.groups[g]:
         m, d = r.comps[i].mesh, r.comps[i].d
         kind = kind_of(d, m)
-        P, N, each, far = touched(m, [b.mesh for b in r.parts], top, 8000)
+        P, N, each, far = hits[i]
         z = zones(kind, i, m, P, N)
         at = np.isfinite(far)
-        red = at & np.isin(z, [q for q in KEEP_OFF.get(kind, {}) if not stuck(d, q)])
+        red = (at if kind == "battery" else bears(N, far, first)) & np.isin(z, [q for q in KEEP_OFF.get(kind, {}) if not stuck(d, q)])
         body.append((m, PART))
         for on, where in ((at & ~red, good), (red, bad)):
             s = 0.5 * np.sqrt(each) * 1.3
@@ -387,7 +417,7 @@ def picture(path: str, g: str, builds: list, size=(640, 480)):
 
 def _title(name, g, who, row) -> str:
     return (f"{name} / {g}   {who}: {row['ways']} of 6 ways" + (f" + {row['declared']}" if row.get("declared") else "")
-            + (f", open {' '.join(row['open'])}" if row["open"] else "") + f"; plastic by it {row['plastic']:.0f} mm3"
+            + (f", open {' '.join(row['open'])}" if row["open"] else "") + "; slides " + ", ".join(f"{a} {v:g}" for a, v in row["play"].items()) + f" mm; plastic by it {row['plastic']:.0f} mm3"
             + (f" (drawn for it {row['drawn']:.0f}, {row['features']} features, margin {row['margin']})" if "drawn" in row else "")
             + f"; touched {row['area']:.0f} mm2" + (f", RED {row['keepOff']:.0f}" if row["keepOff"] >= 0.5 else ""))
 
@@ -438,7 +468,7 @@ def table(a: dict) -> str:
                 continue
             say.append(f"{a['name']:12s} {g:14s} {who:5s} {q['ways']}/6{'+' + str(q['declared']) if q['declared'] else '':7s} "
                        f"open {','.join(q['open']) or '-':12s} off {','.join(q['offCentre']) or '-':9s} swing {q['swings'] or 0:4.1f}"
-                       f"{' free ' + ','.join(q['turnsFree']) if q['turnsFree'] else ''} plastic {q['plastic']:5.0f}"
+                       f"{' free ' + ','.join(q['turnsFree']) if q['turnsFree'] else ''} play {','.join(f'{a}{v:g}' for a, v in q['play'].items())} plastic {q['plastic']:5.0f}"
                        + (f" drawn {q['drawn']:5.0f} n {q['features']:2d} margin {q['margin']}" if 'drawn' in q else "")
                        + f" part {q['partVolume']:.0f} | touched " + ", ".join(f"{k} {v:g}" for k, v in sorted(q["touched"].items(), key=lambda x: -x[1]))
                        + (f" | KEEP OFF {q['keepOff']:g}" if q["keepOff"] >= 0.5 else ""))
