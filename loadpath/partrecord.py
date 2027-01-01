@@ -61,7 +61,7 @@ class Mate:
 
     at: the middle of the face that comes to rest on the other part's: the top of a header's insulator, a socket's open end, a plug's
     front. pins: [x, y, z] of each contact there, for a header or its socket, in no order that means anything; pin1: the one that is
-    pin 1, or None where nothing says which end it is."""
+    pin 1, or None where nothing says which end it is. names: what each contact is, in the order of `pins`, "GND" or "+5V", where that is known."""
     id: str
     kind: str                       # "header", or the connector: "usb-c", "hdmi-d"
     face: str                       # the way it goes onto the other part, in the part's frame: "-z"
@@ -70,6 +70,7 @@ class Mate:
     pins: list = field(default_factory=list)
     pin1: list | None = None
     source: Figure | None = None
+    names: list = field(default_factory=list)
 
 
 MAY = ("hold", "bond", "never")

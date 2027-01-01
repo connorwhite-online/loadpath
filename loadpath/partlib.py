@@ -61,7 +61,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .partrecord import Figure, Mouth, Part, Zone
+from .partrecord import Figure, Mate, Mouth, Part, Zone
 
 __all__ = ["find", "known", "circle", "slot", "rounded", "outline_gap"]
 
@@ -105,9 +105,9 @@ def _pattern(name, tail=None):
 
 @lru_cache(maxsize=1)
 def _index() -> list:
-    """[(pattern, name, entry)], longest names first, so B3U-1000P-B is not read as B3U-1000P."""
+    """[(pattern, name, entry)], longest names first, so B3U-1000P-B is not read as B3U-1000P. A socket's own number goes before the name of what plugs into it."""
     rows = [(_pattern(n, e.get("tail")), n, e) for e in _data()["parts"] for n in e["names"]]
-    return sorted(rows, key=lambda r: -len(r[1]))
+    return sorted(rows, key=lambda r: (r[2]["kind"] != "socket", -len(r[1])))
 
 
 def known() -> list:
@@ -399,6 +399,15 @@ def _servo(d):
     s = _all([_box(-l / 2, l / 2, -w / 2, w / 2, 0, b), _box(-over / 2, over / 2, -w / 2, w / 2, z0, z0 + thick),
               _up(circle(tower), b - 0.05, t1, (x, 0)), _up(circle(hub), t1 - 0.05, top, (x, 0))])
     return s
+
+
+def _turned(rings):
+    """A body of revolution about z: [[across, height]] up its outside."""
+    import manifold3d as m3d
+
+    from .m3dcompat import cross_section
+    half = [[0.0, rings[0][1]], *[[a / 2, z] for a, z in rings]]
+    return m3d.Manifold.revolve(cross_section([np.array([p for k, p in enumerate(half) if k == 0 or p != half[k - 1]])], "positive"), 96)
 
 
 def _holder(d):
@@ -729,6 +738,12 @@ def _board_part(line, d, kind, size, grams=None, guess=None, hot=None) -> Part:
     screw = holes and max((k for k in METRIC if float(k[1:]) < holes["d"] - 0.05), key=lambda k: float(k[1:]), default=None)
     p = _part(line, kind, solid, size, grams, mouths, maxTemp=hot, thickness=Figure(t, "assumed", f"{said['t']}; {size.ref}") if "t" in said else Figure(t, size.kind, size.ref), **glass)
     p.zones = zones
+    if "pins" in d:                               # the contacts it plugs into another board by, out of its back
+        q, why = d["pins"], said.get("pins")
+        z = -q["stand"]
+        at = np.array(q["at"], float)
+        p.mates.append(Mate("pins", "header", "-z", [*(0.5 * (at.min(axis=0) + at.max(axis=0))).round(4).tolist(), z], True, [[x, y, z] for x, y in q["at"]],
+                            source=Figure(q["stand"], "assumed" if why else size.kind, f"{why}; {size.ref}" if why else size.ref), names=list(q["names"])))
     if "header" in d:
         p.figures["header"] = Figure(d["header"], size.kind, f"mm its pins stand behind its board if they are soldered on, which is not drawn here; {size.ref}")
     if holes:
@@ -1029,6 +1044,21 @@ def _sheet(line, name, e) -> Part:
         for f, z in (("+z", d["deep"]), ("-z", 0.0)):
             p.zones += [Zone("blades " + f, "never", f, [0.0, 0.0, z], front, clear=3.0, source=Figure(3.0, "assumed", "mm kept free over its blades; a fan's own sheet gives none")),
                         Zone("frame " + f, "hold", f, [0.0, 0.0, z], edge, [front], source=size)]
+    elif k in ("socket", "pin-header"):           # soldered to a board: its height is what is wanted of it, and how long it is where the number or the line says
+        m = re.search(_pattern(name, e["tail"]), _text(line))
+        got = m.groupdict() if m and all(m.groupdict().values()) else {}
+        two = re.search(r"(?<!\d)0?([12])\s*X\s*0*(\d{1,2})(?!\d)", _text(line), re.I)
+        rows, n = (2 if got["r"].upper() == "D" else 1, int(got["n"])) if got else (int(two[1]), int(two[2])) if two else (1, 1)
+        solid = _box(*(q * v / 2 for v in (n * d["pitch"] + d.get("over", 0.0), d["wide"][rows - 1]) for q in (-1, 1)), 0, d["high"])
+        p = _part(line, k, solid, size, grams or _moulded(solid), maxTemp=hot, pitch=Figure(d["pitch"], kind, ref), held=Figure("solder", "assumed", "soldered to its board"))
+        if not (got or two):
+            p.missing.append({"what": "contacts", "why": "its number does not say how many", "ask": f"How many contacts has {p.name}, as 2x04?"})
+    elif k == "motion-sensor":
+        solid = _turned(d["turned"])
+        across, z = d["lens"]
+        p = _part(line, k, solid, size, grams or Figure(solid.volume() / 1000 * 1.0, "assumed", "no mass published: 1.0 g/cm3, its sensor and its hollow lens together"),
+                  maxTemp=hot, held=Figure("solder", "assumed", "a board-mounted sensor: its leads are soldered"),
+                  turned=Figure([across, z], kind, f"mm its dome is across and how high over its board it starts, all of it round about the middle of its leads; {ref}"), stickout=Figure(d["stickout"], kind, f"mm of its lens that have to stand out of the housing; {ref}"))
     elif k == "basic-switch":
         solid = _basic(d)
         pl, pw, x, free = d["plunger"]
@@ -1071,7 +1101,7 @@ def _sheet(line, name, e) -> Part:
         if isinstance(how, list):                 # [value, why]
             p.figures[what] = Figure(how[0], "assumed", f"{how[1]}; {ref}")
             continue
-        if what in ("t", "active") and e.get("shape") == "board" or what in p.figures and p.figures[what].kind == "assumed":
+        if what in ("t", "active", "pins") and e.get("shape") == "board" or what in p.figures and p.figures[what].kind == "assumed":
             continue                              # already said on its thickness, its mouth or its holes
         v = d.get(what, d.get("cone", {}).get(what) if isinstance(d.get("cone"), dict) else None)
         p.figures[what] = Figure(v, "assumed", f"{how}; {ref}")

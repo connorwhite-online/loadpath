@@ -36,6 +36,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
 | `BOARD.screws` | `yes` or `no`: screw it down through its own holes with screws the list does not have; not needed to go on | yes; without an answer it is held by its edge |
 | `BOARD.watts` | W the whole board gives off; not needed to go on | nothing: no heat is checked |
+| `BOARD.plugs` | `J7=20x15x5; J9=HLK-LD2450`: a size or a name for each socket something is plugged into, or `none` for all. One question for the whole board | none |
 | `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
 | `PART.SOCKET.at` | which opening a socket the line names is in, where two would take it; where one does, that one is taken and listed | none: no plug pushes there |
 
@@ -57,6 +58,12 @@ the name it can still be answered by (`--answer filter.size=6x4x0.1`):
 | a line is no part to place | the list shows it: a second product with its own board and feet, a heading with a row number, a strap, rubber feet, a gasket with no size, a flexible circuit, a veneer |
 
 A part that takes room and has no size is always asked about.
+
+**What is in a board's sockets** ([sockets.py](../loadpath/sockets.py)). A board file has its sockets empty. For each on the inside the name it has (its value, its line of the list, the
+3D models its footprint shows) is looked for on the list and among the parts known here. A module with a maker's drawing is stood on it, contact on contact, the way round that puts its ground
+on the board's ground; a speaker, a cell or a display lies where it has room, and the lead to it is a row of `ends` in `product.json` (which connector, where its mouth is, the part at the other end).
+What was taken by name is listed under `board.J6` and can be answered there (`board.J6=none`). Two sockets on the same signals are for one of two modules: room is kept for either.
+Left alone are programming headers, jumpers, antenna sockets and a bought board's pins. A STEP of a board says what connectors it has and not where they are, so there only the cables are asked about.
 
 ## What it decides, and from what
 

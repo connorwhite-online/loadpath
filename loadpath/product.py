@@ -81,11 +81,30 @@ def _providers(lines, base_dir, notes):
         f = _get(line, "file")
         if not f or not str(f).lower().endswith(".kicad_pcb") or not hasattr(dev, "on_board") or not os.path.isfile(os.path.join(base_dir or "", f)):
             return None
-        on, _ = dev.on_board([k for k in lines if k is not line], f, base_dir=base_dir)
+        rest, opts = [k for k in lines if k is not line], _kicad_file(line, lines, base_dir)
+        on, _ = dev.on_board(rest, opts, known=_piece("sockets").soldered)
         notes.extend(f"{line.name}: {c['ref']} is {c['list']} on the list and {c['board']} on the board; the board's was kept" for c in on.conflicts)
         # its solid and its sockets are what is placed; `component.kicad`, the same board read again by enclosure, would be a second one
-        return dataclasses.replace(on.part, id="board", name=line.name, component={k: v for k, v in on.part.component.items() if k != "kicad"})
+        part = _piece("sockets").stand(on.part, opts, rest)
+        return dataclasses.replace(part, id="board", name=line.name, component={k: v for k, v in part.component.items() if k != "kicad"})
     return [kicad] + [m.find for m in (dev, lib) if m is not None] + [lambda line: board_step(line, base_dir)]
+
+
+def _kicad_file(line, lines, base_dir) -> dict:
+    """A line's .kicad_pcb as kicad.py takes it, with how high the sockets on it stand where the list has their maker's number."""
+    return {"file": os.path.abspath(os.path.join(base_dir or "", str(_get(line, "file")))), "heights": _piece("sockets").heights([k for k in lines if k is not line])}
+
+
+def _plugged(say, parts, rows, lines, base_dir):
+    """(parts, every inside connector of a board and what is at it): modules stood on the sockets made for them (sockets.py)."""
+    boards, text = {}, {}
+    for r, li in zip(rows, lines):
+        text.update(dict.fromkeys(r["became"], _get(li, "text") or _get(li, "name", "")))
+        if str(_get(li, "file") or "").lower().endswith(".kicad_pcb"):
+            boards.update({pid: _kicad_file(li, lines, base_dir) for pid in r["became"] if any(p.id == pid for p in parts)})
+        elif str(_get(li, "file") or "").lower().endswith((".step", ".stp")):
+            boards.update({p.id: {"step": os.path.join(base_dir or "", _get(li, "file"))} for p in parts if p.id in r["became"] and p.kind in ("board", "pcb")})
+    return _piece("sockets").fill(parts, boards, lines, text, say) if boards else (parts, [])
 
 
 def _slug(text, taken=()):
@@ -641,6 +660,9 @@ def _openings(say, parts, form, mesh, notes, lines=()):
     for r in res["matched"]:
         p = by[_get(r["part"], "id", r["part"])]
         m = r["mouth"] if isinstance(r["mouth"], Mouth) else next(m for m in p.mouths if m.id == r["mouth"])
+        if r.get("sure") is False and "lead" in p.figures:      # a speaker at the end of a board's wires lies anywhere: a hole it only might show in is asked about as before
+            res["idle"].append(r["opening"])
+            continue
         pairs.append((p.id, m, hole(r["opening"])))
         if r.get("sure") is False:
             notes.append(f"{p.id}: its {m.id} is taken to show in {pairs[-1][2]['id']}, but not for certain: {r.get('why', '')}")
@@ -912,6 +934,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     _whole_list(say, res)
     parts = _bodies(say, res, rows, use, material, process, float(mesh.area) * (skin or 0.0) * 1e-6)              # plastic at about 1 g/cm^3, as interiorlayout.Costs
     parts, stacks = _stacked(say, parts, rows, lines, mesh)
+    parts, ends = _plugged(say, parts, rows, lines, base_dir)
     screwed = _board_screws(say, parts, rows, lines)
     _too_big(say, parts, mesh, skin)
     pairs, holes, op_rep = _openings(say, parts, path, mesh, notes, lines)
@@ -1080,7 +1103,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
               "lines": rows, "skipped": [list(x) for x in getattr(lines, "skipped", [])], "parts": [{"id": p.id, "name": p.name, "kind": p.kind, "size": None if _size(p) is None else np.round(_size(p), 2).tolist(),
                                         **({"on": p.on} if p.on else {}), "figures": {k: dataclasses.asdict(f) for k, f in p.figures.items()},
                                         "mouths": [{"id": m.id, "face": m.face, "use": m.use, "connector": m.connector} for m in p.mouths]} for p in parts],
-              "stacks": stacks, "assumed": say.assumed, "missing": say.missing, "openings": op_rep, "sources": say.sources, "notes": notes,
+              "stacks": stacks, "ends": ends, "assumed": say.assumed, "missing": say.missing, "openings": op_rep, "sources": say.sources, "notes": notes,
               **({"lint": problems} if problems else {}), **({"brief": "product.brief.json"} if brief is not None else {})}
     if say.unused():
         raise ValueError(f"nothing asked for {', '.join(say.unused())}; the questions are {', '.join(sorted(say.known)) or 'none'}")
@@ -1134,7 +1157,7 @@ def _value(a):
         return ", ".join(map(str, v[:4])) + (f" and {len(v) - 4} more" if len(v) > 4 else "")
     if isinstance(v, dict):                 # the screws that close it, say: {"from": "-z", "size": "M2"}
         rest = [f"{k} {x}" for k, x in v.items() if k not in ("size", "from")]
-        return ", ".join([str(v["size"])] * ("size" in v) + [f"from the {_side_words(v['from'])}"] * ("from" in v) + rest)
+        return ", ".join(([_value({"value": v["size"], "what": ""})] if "size" in v else []) + ([f"from the {_side_words(v['from'])}"] if "from" in v else []) + rest)
     return _side_words(v)
 
 
@@ -1164,6 +1187,14 @@ def describe(report: dict) -> str:
     more = [f"; wait for an answer below: {waits}"] * bool(waits) + [f"; need no place, see Assumed: {apart}"] * bool(apart)
     out.append(f"The list, {len(report['lines'])} lines; go inside: {len(placed)}" + "".join(more))
     out += placed
+    by, out_ = {}, []
+    for e in report.get("ends") or []:
+        by.setdefault(e["board"], []).append(e)
+    for b, es in by.items():
+        on = [f"{e['to']} on {e['ref']}" + (f" (or {', '.join(e['insteadOf'])}, not both)" if e.get("insteadOf") else "") for e in es if e["how"] == "stands" and e.get("to", "none") != "none"]
+        lead = [f"{e['ref']} to {e['to']}" for e in es if e["how"] != "stands" and e.get("to", "none") != "none"]
+        out_.append("; ".join([f"plugged into {b}: {', '.join(on)}"] * bool(on) + [f"leads from {b}: {', '.join(lead)}"] * bool(lead)))
+    out += [f"  {q}" for q in out_ if q]
     out += [f"  {how}: {some(names)}" for how, names in quiet.items()]
     rest = [t for _, t, w in report.get("skipped", []) if t.strip(" |-:") and "header" not in w and w not in ("a heading", "a rule", "a code mark")]
     if rest:
