@@ -118,7 +118,7 @@ has no height, mass or socket for a part, the line's is taken and named with its
 References on one side only are reported, and so is a line that cannot be the footprint its reference names (0402 against 0805, HDMI
 against USB-C, a fan on U2): nothing is taken from it.
 
-A development board has no board file to give, only a name. `loadpath.devboards.find(line)` knows 26 (`loadpath/data/devboards.json`:
+A development board has no board file to give, only a name. `loadpath.devboards.find(line)` knows 32 (`loadpath/data/devboards.json`:
 Adafruit QT Py, Feather, ItsyBitsy and KB2040, Arduino Nano ESP32 and R4, XIAO ESP32S3 and nRF52840, Raspberry Pi Pico 2 W and Zero 2 W,
 ESP32-S3-DevKitC-1), each measured on its maker's own CAD or drawing, which the record names. A name that is nearly one ("XIAO ESP32S3
 Sense") or covers several ("Pico") comes back as a question. `python tools/devboards_from_cad.py --steps DIR --check` measures the

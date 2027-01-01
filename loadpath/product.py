@@ -636,7 +636,7 @@ def _openings(say, parts, form, mesh, notes, lines=()):
             elif str(v).strip().lower() in (*NONE, "closed"):
                 say.answers[q] = v
         got, v = say.ask(q, f"{p.name}: an opening for its {m.connector or m.id}", f"{r.get('why') or 'the form has none that fits it'}; it would be {size[0]:.1f} x {size[1]:.1f} mm",
-                         f"Nothing in the form lets a plug into the {kind} of {p.id}. Is it left closed in (none), or where is a hole to be cut: a side and a place on it, as {there or '-y@0,3.2'}?", m.use == "plug",
+                         f"The form has no hole for the {kind} of {p.id}. Is it left closed in (none), or where is a hole to be cut: a side and a place on it, as {there or '-y@0,3.2'}?", m.use == "plug",
                          there or "closed", "where the board's other ports put it" if there else "no opening: it stays closed in")
         if got and str(v).strip().lower() not in (*NONE, "closed"):
             side = re.match(r"\s*([+-][xyz])\s*(?:@(.*))?$", str(v))

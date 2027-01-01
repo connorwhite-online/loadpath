@@ -81,11 +81,14 @@ this was written, nothing in loadpath read a list, so every column was zero:
 |---|---|---|---|---|---|
 | TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 3 |
 | room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 3 |
-| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 4 |
-| Ubo Pod | 6 of 8 | 2 of 3 | 8.6 mm | 6 of 10 | 7 |
+| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 5 |
+| Ubo Pod | 6 of 8 | 3 of 3 | 8.6 mm | 9 of 10 | 4 |
 | Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 3 |
 
-The questions were 5, 5, 15, 10 and 5 until the same day (#248). The parts and openings are counted after the questions are answered. From the form and the list alone it is 9 of 16 parts and 11 of 27 openings.
+The questions were 5, 5, 15, 10 and 5 until the same day (#248); the Ubo's three boards are one stack since #247. The parts and openings are counted after the questions are answered. From the form and the list alone it was 9 of 16 parts and 11 of 27 openings before the stacks.
+
+Five more products that nobody had used here were kept apart and run once (#249, [heldout](../loadpath/evals/heldout/README.md)): 97 of 119 lines, 13 of 18 parts, 30 of 64
+openings once answered, and no plan that placed every part. Those are the numbers to expect on a new product.
 
 Each question was answered from the maker's documents where they do, else what was offered was accepted, and both are in `answers.json`; three sizes there (the
 watch's display, the multisensor's air sensor, no maker's figure read) are the ones our own interior cases assume. Every figure in all five briefs had its source.
