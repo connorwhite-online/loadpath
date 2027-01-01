@@ -49,6 +49,11 @@ What is asked, and where each limit comes from (SOURCES):
   straight out of the product, touches nothing that is there when it is
   driven. A bit is no wider than the head of its screw, so this is its room too.
 
+- *It holds the edges down* (`edges`, for a made part): a pull of 90 N (`held.pull` for another) on the edge farthest from what holds it
+  tips the part about the far side of what it lies on, against the screws by their distance from there, or bends it past its strength over the line it
+  hinges on. Less than that fails where the screws all stand in one line and nothing else stands over the part; with three or more holds not in a
+  line it is a weak corner, and warns.
+
 **Glue and tape** need a face to stick to: the area of the part that lies
 within a layer's thickness of another body. **A press fit** needs
 interference across it at the sizes the process leaves. Anything else that can be
@@ -58,7 +63,7 @@ is `unmeasured`; a snap's hook is read by its own check.
 Assumed: the parts stand where they are drawn, and the place of a hole is out by
 the same band as its size (a lid's free play lets it settle on a larger error
 that all its holes share). Not read: whether so many screws are enough for the
-load (jointcap.py), whether screws along one edge leave the other to lift, a
+load (jointcap.py), a pull taken up along the layers of a print or on a board, how far an edge bends before it breaks, a
 slot or any hole under 200 degrees round, the underside of a raised or an undercut head, a nut with no flats six round (square, press-in, tee), whether the
 part is strong enough round its nut. Checked in tests/test_fastened.py on posts and
 holes of known sizes, and on five makers' screwed products
@@ -70,7 +75,7 @@ import math
 
 import numpy as np
 
-__all__ = ["SOURCES", "fastenings", "driver_room", "refuted", "rows"]
+__all__ = ["SOURCES", "fastenings", "driver_room", "edges", "refuted", "rows"]
 
 SOURCES = {
     "thread": {"what": "a thread-forming screw in plastic: hole 0.8 of its diameter (0.70 to 0.88 by material), engaged at "
@@ -92,6 +97,8 @@ SOURCES = {
                       "ISO 10642:1997 https://cdn.standards.iteh.ai/samples/18737/b9949b6e0b564fe4b10fb4f8f7334fb9/ISO-10642-1997.pdf",
               "read": "2026-12-31"},
     "holes": {"what": "how far a hole comes out from its drawn size, by process", "from": "loadpath.fits.HOLES"},
+    "pull": {"what": "90 N for 10 s: what a child of up to three pulls with, hung on a part of a toy to see whether it comes off (EN 71-1, 8.4)",
+             "from": "https://www.centexbel.be/en/problem-solving/testing/tension-test-according-en71-1-ss84", "read": "2026-12-31"},
     "length": {"what": "a screw's length is js15 of its nominal", "from": "ISO 4759-1, ISO 286 (640 i)"},
     "layer": {"what": "the thickest layer of tape taken: a 1.1 mm foam tape (VHB 5952)", "from": "3M VHB data sheet"},
 }
@@ -114,6 +121,7 @@ SUNK = {"countersunk": {1.6: (3.6, 3.0), 2.0: (4.4, 3.8), 2.5: (5.5, 4.7), 3.0: 
                         6.0: (12.6, 11.3), 8.0: (17.3, 15.8), 10.0: (20.0, 18.3)},
         "countersunk socket": {3.0: (6.72, 5.34), 4.0: (8.96, 7.53), 5.0: (11.20, 9.43), 6.0: (13.44, 11.34), 8.0: (17.92, 15.24), 10.0: (22.40, 19.22),
                                12.0: (26.88, 23.12), 14.0: (30.80, 26.52), 16.0: (33.60, 29.01), 20.0: (40.32, 36.05)}}
+PULL = 90.0                      # N on a part's edge: SOURCES "pull"
 LAYER = 1.1                      # mm: SOURCES "layer"
 BARE_BOARD = 2.4                 # mm: thicker than this a component's hole is in more than a board (interiorfits)
 DRILL = 0.1                      # +- mm of a bought part's hole, in size and place (JLCPCB: +0.13, -0.08)
@@ -689,7 +697,7 @@ def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=N
     z0 = land[0]
     if seat is not None and abs(seat - z0) > d + 0.3:
         return no("fail", "head", f"no face under its head where it is given: the nearest in {first} is {abs(seat - z0):.1f} mm off")
-    info.update(headRadius=round(hr, 3), _z0=z0, seat=[round(float(v), 2) for v in line.T.T @ np.array([line.c[0], line.c[1], z0])])
+    info.update(headRadius=round(hr, 3), _z0=z0, _web=mid, seat=[round(float(v), 2) for v in line.T.T @ np.array([line.c[0], line.c[1], z0])])
     # nothing but these on its way to the thread
     names = [b for b, _ in chain]
     for b in read.body:
@@ -1025,6 +1033,135 @@ def driver_room(r, x, gone_at: dict, frees=None) -> dict | None:
     return {"verdict": "pass", "blocked": 0, "of": len(out), "why": f"a clear way straight in for the head and driver of each of its {len(out)} screws"}
 
 
+def _holds(read, s) -> float:
+    """N one screw holds along itself: the least of its thread's strip in plastic, the ring under its head sheared through its part, and its own
+    proof load (property class 4.8, what a screw is when nobody says)."""
+    from .boardscrews import head_shear, screw_area
+    from .fasteners import GRADES
+    from .jointcap import _SHEAR_OF_TENSILE, _STRIP_AREA
+    d, line = s["_d"], s["_line"]
+    best = [GRADES["4.8"][1] * screw_area(d)]
+    hold = _strength(read, s["into"])
+    if hold and not s.get("nut") and not s.get("insert"):
+        best.append(_SHEAR_OF_TENSILE * hold * _STRIP_AREA * math.pi * d * s["engaged"])
+    under, r = _strength(read, s["from"]), s["holes"][s["from"]]["diameter"] / 2
+    web = line.run(s["from"], r + 0.05, s["headRadius"], s["_web"], 0.5)
+    if under and web:
+        best.append(head_shear(2 * s["headRadius"], web[1] - web[0], _SHEAR_OF_TENSILE * under))
+    return min(best)
+
+
+def _strength(read, b):
+    """MPa of `b`'s material, or None."""
+    from .materials import material_from_spec
+    try:
+        return float(material_from_spec(read.body[b].d["material"]).strength)
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def edges(r, x) -> dict | None:
+    """Do the screws of part `x` hold its edges, or does one come up when it is pulled? For each way it can hinge (`_ways`) the pull is on its farthest
+    edge, away from what it is screwed to. It tips about the far side of what it lies on, which pulls on the screws by their distance from there; and
+    it bends over the last screw, or the last place another body stands over it, by its own section there. It fails where the screws stand in one line and nothing else
+    holds it, so that it swings about them, and warns where a corner past three or more holds is weak. {"verdict", "pull": N it takes, "toward"};
+    None where it is no part, or its sound screws do not all run one way."""
+    import trimesh
+    from .interior import Columns, _gaps, _Tri
+    f = fastenings(r).get(x) or {}
+    read = getattr(r, "_fast_read", None)
+    ss = [s for s in f.get("screws") or [] if s["verdict"] in ("pass", "warn")]
+    if not ss or read is None or read.body[x].role != "part":
+        return None
+    a = np.asarray(ss[0]["_a"], float)
+    out = -1 if all(s["from"] == x for s in ss) else 1 if all(s["into"] == x for s in ss) else 0                    # the way it would come off
+    if not out or any(abs(float(a @ s["_a"])) < 0.99 for s in ss):
+        return None
+    said = read.body[x].d.get("held")
+    pull = float(said.get("pull", PULL)) if isinstance(said, dict) else PULL
+    strong = _strength(read, x)
+    if strong is None:
+        return {"verdict": "unmeasured", "why": "give its `material`: whether its edges stay down when pulled depends on it", "needs": pull}
+    T = read.turn(a)
+    tri = {b: read.turned(b, a)[0] for b in read.body}
+    lo, hi = tri[x][:, :, :2].min(axis=(0, 1)), tri[x][:, :, :2].max(axis=(0, 1))
+    h = max(0.2, float((hi - lo).max()) / 150)
+    n = ((hi - lo) / h).astype(int) + 3
+    frame = {2: (lo[0] - 1.013 * h, lo[1] - 1.029 * h, h, int(n[0]) + 1, int(n[1]) + 1)}
+    mine = Columns.of(_Tri(tri[x]), 2, frame)
+    at = np.c_[frame[2][0] + h * (mine.cell % frame[2][3]), frame[2][1] + h * (mine.cell // frame[2][3])]
+    off = [b for b in read.body if b != x and x not in (read.body[b].d.get("installedOn"), _group(r, b))]
+    under = over = np.full(len(mine.cell), np.inf)
+    for b in off:
+        c = Columns.of(_Tri(tri[b]), 2, frame)
+        if len(c.cell):
+            under, over = np.minimum(under, _gaps(mine, c, -out)), np.minimum(over, _gaps(mine, c, out))
+    face = math.hypot(read.band(x, a)[2], max(read.band(b, a)[2] for b in off))
+    rest = at[under <= under.min() + TOUCH]                 # where it lies once the screws are tight
+    caught = at[over <= face]                               # where something stands over it, no farther off than two faces are out
+    pts, each = np.array([(T @ s["_at"])[:2] for s in ss]), np.array([_holds(read, s) for s in ss])
+    flat, worst = tri[x].reshape(-1, 3), None
+    mesh = trimesh.Trimesh(flat, np.arange(len(flat)).reshape(-1, 3))
+    for u in _ways(np.vstack([pts, caught]), flat[:, :2]):
+        end, foot, p = float((flat[:, :2] @ u).max()), float((rest @ u).min()), pts @ u
+        last = max(p.max(), float((caught @ u).max()) if len(caught) else -math.inf)
+        arm = np.maximum(p - foot, 0.0)
+        # a stiff part: the screws share by their distance from the foot, and the farthest gives first
+        tips = math.inf if last > p.max() + TOUCH else each.min() * float((arm ** 2).sum()) / max(arm.max() * (end - foot), 1e-9)
+        bends = _bends(mesh, u, last, strong) / max(end - last, 1e-9)
+        if worst is None or min(tips, bends) < worst[0]:
+            worst = min(tips, bends), "tips" if tips < bends else "bends", u, end - last
+    # one line of screws and nothing else: the part swings about it, and only the width of the heads is against that
+    inline = np.vstack([pts, caught])
+    inline = float(np.linalg.svd(inline - inline.mean(axis=0), compute_uv=False, full_matrices=False)[-1]) if len(inline) > 1 else 0.0
+    one_line = not len(caught) and inline <= max(s["headRadius"] for s in ss)
+    got, how, u, reach = float(worst[0]), worst[1], worst[2], float(worst[3])
+    toward = T.T @ np.array([*u, 0.0])
+    say = (f"its edge toward {[round(float(v), 2) for v in toward]}, {reach:.0f} mm past " + ("its one screw" if len(ss) == 1 else "the line its screws stand in")
+           if one_line else f"its weakest edge, {reach:.0f} mm past the last thing that holds it,")
+    why = f"{say} takes {got:.0f} N of pull" + ("" if got >= pull else f" and {pull:g} is asked: " + ("its screws give" if how == "tips" else "it breaks there"))
+    return {"verdict": "pass" if got >= pull else "fail" if one_line else "warn", "pull": round(got, 1), "needs": pull, "reach": round(reach, 1),
+            "oneLine": one_line, "toward": [round(float(v), 3) for v in toward], "why": why}
+
+
+def _ways(held, out) -> np.ndarray:
+    """The ways a part held at the points `held` comes up: square to each side of their hull, over which it hinges; both ways where they stand in
+    one line; square to the sides of the least box round its own outline `out` where there is one alone."""
+    from shapely.geometry import MultiPoint
+    hull = MultiPoint(held).convex_hull
+    if hull.geom_type == "Point" or hull.length < 1.0:
+        hull = MultiPoint(out).minimum_rotated_rectangle
+    ring = np.asarray((hull.exterior if hull.geom_type == "Polygon" else hull).coords)
+    d = np.diff(ring, axis=0)
+    u = np.c_[d[:, 1], -d[:, 0]] / np.linalg.norm(d, axis=1)[:, None]
+    mid = ring[:-1].mean(axis=0)
+    return u * np.where(((ring[:-1] - mid) * u).sum(axis=1) < 0, -1, 1)[:, None] if hull.geom_type == "Polygon" else np.vstack([u, -u])
+
+
+def _bends(mesh, u, last, strong) -> float:
+    """N mm that bend the part to its strength, up along z, across its section at `last` along `u`."""
+    cut = mesh.section([u[0], u[1], 0.0], [u[0] * last, u[1] * last, 0.0])
+    if cut is None:
+        return math.inf
+    to = np.eye(4)
+    to[0, :3], to[1, :3], to[2, :3] = (-u[1], u[0], 0.0), (0.0, 0.0, 1.0), (u[0], u[1], 0.0)
+    to[2, 3] = -last
+    area = first = second = 0.0
+    low, high = math.inf, -math.inf
+    for g in cut.to_2D(to_2D=to)[0].polygons_full:
+        for ring, sign in ((g.exterior, 1.0), *((i, -1.0) for i in g.interiors)):
+            p = np.asarray(ring.coords)
+            x0, y0, x1, y1 = p[:-1, 0], p[:-1, 1], p[1:, 0], p[1:, 1]
+            c = x0 * y1 - x1 * y0
+            k = sign * math.copysign(1.0, c.sum())
+            area, first, second = area + k * c.sum() / 2, first + k * ((y0 + y1) * c).sum() / 6, second + k * ((y0 ** 2 + y0 * y1 + y1 ** 2) * c).sum() / 12
+            low, high = min(low, p[:, 1].min()), max(high, p[:, 1].max())
+    if area <= 0:
+        return math.inf
+    mid = first / area
+    return strong * (second - area * mid ** 2) / max(high - mid, mid - low)
+
+
 def rows(r, steps, keep, closed, row, way_out) -> list:
     """The rows of `assembly` for what holds each component, and for the driver of each screw. `steps`: how the product was
     taken apart; `closed`: what already has a row for staying shut."""
@@ -1047,6 +1184,10 @@ def rows(r, steps, keep, closed, row, way_out) -> list:
         if w:
             out.append(row(f"{x}: driver", w["of"] - w["blocked"], w["verdict"], w["why"], unit="screws", limit={"min": w["of"]},
                            fix="open the way over the head, or drive it from the other side", fit="room", part=x, case="worst"))
+            e = edges(r, x)
+            if e:
+                out.append(row(f"{x}: edges", e.get("pull"), e["verdict"], e["why"], unit="N", limit={"min": e["needs"]}, fix="a screw, a hook or a tongue "
+                               "near that edge", fit="closes", part=x, case="worst"))
         elif q["verdict"] == "unmeasured":
             out.append(row(f"{x}: driver", None, "unmeasured", "no screw found to drive", fit="room", part=x, case="worst"))
     return out

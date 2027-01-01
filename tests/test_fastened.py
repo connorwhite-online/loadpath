@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from loadpath.evals.fits import box, mesh, rod
-from loadpath.fastened import driver_room, fastenings
+from loadpath.fastened import driver_room, edges, fastenings
 from loadpath.interior import _Reading, grade
 
 
@@ -236,3 +236,44 @@ def test_a_broken_edge_is_no_countersink_and_a_shallow_one_leaves_the_head_proud
     q = read(sunk(across=5.2, headShape="countersunk"))                                                   # the cone goes on to 6.3 mm
     assert q["verdict"] == "warn" and "0.5" in q["why"].split("proud")[0][-10:], q
     assert read(sunk(headShape="button", size="M2"))["verdict"] == "unmeasured"                              # no such head in ISO 7380
+
+
+def spread(at, thick=2.0, tongue=False, pull=None):
+    """A 40 x 30 lid held by an M2.5 at each of `at`, with or without a tongue of the tray over the middle of its far edge."""
+    tray, top = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)), box((40, 30, thick), (0, 0, 20))
+    for x, y in at:
+        tray = tray + rod(7, 18, (x, y, 2)) - rod(2.2, 12, (x, y, 8))
+        top -= rod(3.4, thick + 2, (x, y, 19))
+    if tongue:
+        tray += box((10, 2, 2 + thick), (15, 30, 19.5)) + box((10, 4, 2), (15, 28, 20.1 + thick))
+    p = lid(screws=[{"size": "M2.5", "head": [x, y, 20 + thick], "toward": "-z", "length": 8} for x, y in at])
+    for q, m in zip(p["parts"], (tray, top)):
+        q["shape"] = mesh(m)
+    if pull:
+        p["parts"][1]["held"]["pull"] = pull
+    return edges(_Reading(p, None), "lid")
+
+
+ROW, CORNERS = ((5, 5), (35, 5)), ((5, 5), (35, 5), (5, 25), (35, 25))
+
+
+def test_screws_along_one_edge_leave_the_other_to_lift():
+    e = spread(ROW)
+    # PA12 at 50 MPa in the 33.2 x 2 mm of lid left beside two 3.4 mm holes, 25 mm from the edge
+    assert e["verdict"] == "fail" and e["oneLine"] and e["toward"] == pytest.approx([0, 1, 0], abs=0.01), e
+    assert e["pull"] == pytest.approx(50 * 33.2 * 2 ** 2 / 6 / 25, rel=0.02)
+    assert spread(((5, 5),))["verdict"] == "fail"
+    assert spread(ROW, thick=4.0)["verdict"] == "pass" and spread(ROW, pull=20)["verdict"] == "pass"
+
+
+def test_screws_spread_round_or_a_tongue_opposite_hold_the_edges():
+    e = spread(CORNERS)
+    assert e["verdict"] == "pass" and not e["oneLine"] and e["reach"] == pytest.approx(5, abs=0.1), e
+    e = spread(ROW, tongue=True)
+    assert e["verdict"] != "fail" and not e["oneLine"] and e["reach"] < 10, e
+
+
+def test_the_edges_have_a_row_of_their_own():
+    rep = grade(lid(), fit_only=True)
+    row = next(r for m in rep["measures"] for r in m["rows"] if r["subject"] == "lid: edges")
+    assert row["verdict"] == "fail" and row["fit"] == "closes" and rep["fit"]["parts"]["lid"]["closes"] == "fail"
