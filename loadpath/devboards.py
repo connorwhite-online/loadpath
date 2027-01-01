@@ -35,7 +35,7 @@ import numpy as np
 
 from .partrecord import Figure, Mate, Mouth, Part
 
-__all__ = ["boards", "find", "on_board", "OnBoard", "part_of", "solid_of"]
+__all__ = ["boards", "find", "on_board", "OnBoard", "part_of", "screws_for", "solid_of"]
 
 FR4, COPPER = 1850.0, 8960.0          # kg/m3, as kicad.py weighs a board
 HEADER = {"insulator": 2.5, "pin": 6.0, "wide": 2.54, "square": 0.64, "tail": 1.5}      # mm, 2.54 mm pin header: kicad._HEIGHTS, IPC-A-610 leads
@@ -512,6 +512,89 @@ def part_of(board_id: str, line=None) -> Part:
     F.update({k: Figure("taken as said", "assumed", v) for k, v in assumed.items() if v not in told})
     return Part(id=board_id, name=str(_line(line, "name") or rec["name"]) if line is not None else rec["name"], kind="dev-board", solid=solid,
                 figures=F, mouths=mouths, component=comp, missing=missing, mates=_mates(rec, kind, src, headers))
+
+
+# ------------------------------------------------------------------ the screws for its holes
+_HEADS = re.compile(r"\b(?:button|pan|flat|cap|round|cheese|truss|wafer|countersunk|low[- ]profile|phillips|torx|hex|(?:hex )?socket)[\s-]*(?:head|cap|socket|drive)s?\b", re.I)
+_BOARD = re.compile(r"\b(pcbas?|pcbs?|(?:circuit |main ?|mother)?boards?)\b", re.I)
+_CASE = set("case housing enclosure shell lid cover back bottom top front base half halves body box seam closure".split())
+_PLAIN = set("the and with for into from through mount mounts mounting mounted printed print small large black white steel stainless brass nylon metal plastic part parts unit module "
+             "kit set pack type size length long short each screw screws bolt bolts nut nuts washer washers machine thread threaded inch style assembled included layer version".split())
+
+
+def _nouns(text) -> set:
+    """What a line is about: its words of three letters and more, one of several made the same, less those any line may have."""
+    return {w[:-1] if w.endswith("s") and not w.endswith("ss") else w for w in re.findall(r"[a-z]{3,}", str(text or "").lower()) if w not in _PLAIN} - _PLAIN
+
+
+def all_holes(part) -> tuple:
+    """(holes, thickness, why one is left out) of a board: every free round hole a screw passes, [{at, drill, screw, pad, ref}], `screw` the largest that passes."""
+    from .fasteners import METRIC
+    m = part.component.get("mount")
+    if isinstance(m, dict) and m.get("type") == "holes":
+        return m["holes"], m.get("thickness")
+    rows = [h for h in part.value("holes") or [] if "ref" not in h and "why" not in h] if part.kind == "board" else []                # a STEP's, which claim no screw
+    size = lambda d: max((k for k in METRIC if float(k[1:]) < d - 0.05), key=lambda k: float(k[1:]), default=None)                      # noqa: E731
+    return [{"at": h["at"], "screw": size(h["drill"]), "pad": 0.0, "drill": h["drill"], "ref": f"H{i + 1}"} for i, h in enumerate(rows) if size(h["drill"])], part.value("thickness")
+
+
+def screws_for(part, lines, own=None, closing=None) -> dict | None:
+    """What the list's screws say of a board's holes; None for a board with none.
+
+    {"mount": the brief's entry for screws through them, or None, "how": "given" | "assumed" | None, "why": words, "n": row, "whose": the part that has them, "size", "of"}.
+    A hole is where a screw can go, not proof that one goes from there into the housing: the four M2 holes of ESPHome's room sensor are its speaker box's. So the
+    list settles it, in this order: a row of screws said to be the board's; one said to be another part's that goes on the board; the row that closes the housing
+    (`closing`), when it names the board; a row that says nothing, of the holes' own size and enough for them, which is assumed; and with none of these no screw is drawn.
+    own: the board's line; lines: the whole list."""
+    from .fasteners import METRIC
+    holes, t = all_holes(part)
+    nuts = [h for h in part.value("nuts") or [] if h.get("screw")]
+    if not holes and not nuts:
+        return None
+    own_words = _nouns(_line(own, "name")) | {"pcb", "pcba", "board"} if own is not None else {"pcb", "pcba", "board"}
+    others = [(k, _nouns(_line(k, "name")) - own_words) for k in lines if k is not own and _line(k, "role") in ("place", "printed", "unknown", "on-board")]
+    spot, rows = {h["screw"] for h in holes} | {h["screw"] for h in nuts}, []
+    for li in lines:
+        th, text = _line(li, "thread"), _HEADS.sub(" ", str(_line(li, "text") or _line(li, "name") or ""))
+        if _line(li, "role") != "fastener" or not th or not re.search(r"\b(screws?|bolts?)\b", text, re.I) or re.search(r"\bwood\b|\bset screw", text, re.I):
+            continue
+        size = f"M{float(th[0]):g}"
+        fits = [h for h in holes if size in METRIC and float(th[0]) < h["drill"] - 0.05 and METRIC[size][1] > h["drill"] + 0.4]
+        words = _nouns(text)
+        # a word that is a case's as well as a part's ("speaker enclosure") is the part's only where the rest of its name is there too
+        whose = next((k for k, w in others if (w - _CASE) & words and _line(k, "role") != "on-board"), None)
+        blank = re.search(r"\bscrews\b", text, re.I) and (_line(li, "quantity") or 1) == 1                                             # "Speaker enclosure screws", and no number
+        rows.append({"li": li, "n": _line(li, "n"), "size": size, "long": th[1], "fits": fits, "board": bool(_BOARD.search(text) or words & (own_words - _CASE)), "whose": whose,
+                     "onto": whose is not None and bool(_BOARD.search(f"{text} {_line(whose, 'text') or ''}")), "enough": blank or (_line(li, "quantity") or 1) >= len(fits),
+                     "closes": li is closing or bool(re.search(r"\bclos(?:es?|ing|ure)\b", text, re.I)), "nuts": [h for h in nuts if h["screw"] == size]})
+
+    def mount(r, how, why):
+        m = {"type": "holes", "thickness": t, "holes": [{**{k: h[k] for k in ("at", "pad", "drill", "ref")}, "screw": r["size"]} for h in r["fits"]]}
+        if r["long"] and r["long"] - t >= float(r["size"][1:]):
+            m["threadLength"] = round(r["long"] - t, 2)
+        return {"mount": m, "how": how, "why": why, "n": r["n"], "whose": None, "size": r["size"], "of": len(r["fits"])}
+    said = lambda r: f"row {r['n']}: \"{str(_line(r['li'], 'text') or _line(r['li'], 'name'))[:90]}\""                                  # noqa: E731
+    short = lambda r: r["long"] and r["fits"] and r["long"] - t < float(r["size"][1:])                                                    # noqa: E731
+    none = {"mount": None, "how": None, "n": None, "whose": None, "size": next(iter(sorted(spot)), None), "of": len(holes)}
+    if not holes:
+        r = next((r for r in rows if r["closes"] and r["nuts"]), None)
+        return {**none, "of": len(nuts), "nuts": True, **({"how": "given", "n": r["n"], "why": said(r) + f"; its {len(nuts)} soldered {r['size']} nuts take them"} if r else
+                                                         {"why": f"{len(nuts)} {nuts[0]['screw']} nuts are soldered on it and no screw on the list is said to go in them"})}
+    for r in rows:
+        if r["board"] and not r["whose"] and not r["closes"] and r["fits"] and r["enough"] and not short(r):
+            return mount(r, "given", said(r))
+    for r in rows:
+        if r["onto"] and r["fits"] and r["size"] in spot:
+            return {**none, "how": "assumed", "whose": _line(r["whose"], "name"), "n": r["n"], "why": f"{said(r)}, as big as its holes, and {_line(r['whose'], 'name')} goes on the board"}
+    for r in rows:
+        if r["closes"] and r["fits"] and r["board"] and r["size"] in spot:
+            return {**none, "how": "assumed", "whose": "the screws that close the housing", "n": r["n"], "why": said(r)}
+    for r in rows:
+        if r["fits"] and not r["whose"] and not r["closes"] and not (_nouns(_HEADS.sub(" ", str(_line(r["li"], "text") or ""))) & _CASE) and r["enough"] and not short(r) and r["size"] in spot:
+            return mount(r, "assumed", f"{said(r)}: the list does not say what they hold; they are the size of its holes and enough for them")
+    few = next((r for r in rows if r["fits"] and not r["whose"] and not r["closes"] and (short(r) or not r["enough"])), None)
+    return {**none, "why": "the list has no screws for them" + ("" if few is None else f": row {few['n']}'s are {few['long']:g} mm long and the board is {t:g} thick" if short(few) else
+                                                               f": row {few['n']} has {_line(few['li'], 'quantity')} for {len(few['fits'])} holes")}
 
 
 # ------------------------------------------------------------------ a list beside its board

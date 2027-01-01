@@ -496,6 +496,38 @@ def _stacked(say, parts, rows, lines, mesh):
     return lib.stack(parts, text, np.ptp(mesh.bounds, axis=0), ask)
 
 
+def _board_screws(say, parts, rows, lines) -> None:
+    """Whether a board is held by screws through its own holes: only by screws the list has for it (devboards.screws_for). With none it is held by its edge, and the
+    question says which screws would do; `yes` and `no` go before all of it."""
+    lib = _piece("devboards")
+    of = {pid: li for r, li in zip(rows, lines) for pid in r["became"]}
+    closing = (_closing_screws(lines)[0] or (None,) * 3)[2]
+    for p in parts:
+        got = lib.screws_for(p, lines, of.get(p.id), closing) if lib is not None and p.on is None else None
+        if got is None:
+            continue
+        holes, t = lib.all_holes(p)
+        p.component = {k: v for k, v in p.component.items() if k != "mount"}
+        if "held" in p.component:                            # the list tapes or glues it
+            continue
+        id, size, k = f"{p.id}.screws", got["size"], f"{got['of']} x {got['size']}"
+        if got.get("nuts"):
+            p.figures["nuts"] = Figure(p.value("nuts"), "cad", f"{p.figures['nuts'].ref}; {got['why']}")
+            if got["how"] is None:
+                say.ask(id, f"{p.name}: screws for its nuts", got["why"], f"What goes in them? A row such as \"{k} screws, through the back into the board's nuts\" closes the housing with them", False)
+            continue
+        what, mount, ref = f"{p.name}: screws through its holes", got["mount"], Figure(None, "given" if got["how"] == "given" else "code", got["why"])
+        whole = mount or {"type": "holes", "thickness": t, "holes": [{q: h[q] for q in ("at", "screw", "pad", "drill", "ref")} for h in holes]}
+        taken = got["how"] == "given" and id not in say.answers or got["how"] == "assumed" and say.take(id, what, k if mount else f"none: they are {got['whose']}'s", got["why"])
+        if not taken:
+            how, v = say.ask(id, what, got["why"] + ("" if mount else ", so it is held by its edge"), f"Screw it down through them, with {k} to buy? yes or no", False, "yes",
+                             f"{size} is the largest ISO size through its holes, and the list has none for them")
+            mount = whole if how and str(v).strip().lower() not in NONE else None
+            ref = Figure(None, "given" if how == "given" else "code", f"{k}, which the list does not have")
+        if mount:
+            p.component["mount"], p.figures["mount"] = mount, ref
+
+
 def _too_big(say, parts, mesh, skin):
     """Parts no turn fits inside the form's own box, less its walls: said now, not after the layout search."""
     room = np.sort(np.ptp(mesh.bounds, axis=0) - 2 * (skin or 0.0))
@@ -878,6 +910,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     _whole_list(say, res)
     parts = _bodies(say, res, rows, use, material, process, float(mesh.area) * (skin or 0.0) * 1e-6)              # plastic at about 1 g/cm^3, as interiorlayout.Costs
     parts, stacks = _stacked(say, parts, rows, lines, mesh)
+    _board_screws(say, parts, rows, lines)
     _too_big(say, parts, mesh, skin)
     pairs, holes, op_rep = _openings(say, parts, path, mesh, notes, lines)
 
