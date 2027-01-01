@@ -58,3 +58,17 @@ def test_energy_adds_up_to_the_work_done():
     e = m.energy(u[:, 0], u[:, :1])[0]
     spring = float((hold * u[:, 0] ** 2).sum())
     assert float((e * phi).sum()) + spring == pytest.approx(float(F @ u[:, 0]), rel=0.03)
+
+
+def test_superlu_keeps_to_the_diagonal_on_a_wall():
+    """Springs of 1e7 in a wall of cut cells made SuperLU swap rows, and the swaps undid its ordering."""
+    import scipy.sparse as sp
+    from loadpath.wallfem import _LU
+
+    h = 1.6
+    m, P, phi, offset, w = _slab(24.0, 24.0, 1.2, 0.3, h)
+    k = m.matrix(phi, offset) + sp.diags(m.hold(phi * (P[..., 0] < w), 1e7), format="csr")
+    F = m.load(phi * (P[..., 0] > 24.0 - w), (0, 0, -1.0))[:, None]
+    fac = _LU(k)
+    assert np.abs((k + sp.triu(k, 1).T) @ fac.solve(F) - F).max() < 1e-7
+    assert np.array_equal(fac._lu.perm_r, fac._lu.perm_c)

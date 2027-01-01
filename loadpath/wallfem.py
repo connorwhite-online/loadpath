@@ -275,10 +275,11 @@ def _factor(k):
 
 
 class _LU:
-    """SuperLU where PARDISO is not installed."""
+    """SuperLU where PARDISO is not installed. It keeps to the diagonal: the matrix is positive definite, and the rows that SuperLU swaps
+    by default undo the ordering. A sensor puck's half, 74k unknowns, was still in its first factor after 10 minutes and at 4.9 GB; now 15 s."""
 
     def __init__(self, k):
-        self._lu = spla.splu((k + sp.triu(k, 1).T).tocsc(), permc_spec="MMD_AT_PLUS_A",
+        self._lu = spla.splu((k + sp.triu(k, 1).T).tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
                              options={"SymmetricMode": True})
         self.solve = self._lu.solve
 
