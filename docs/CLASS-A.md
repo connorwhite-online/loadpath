@@ -9090,6 +9090,15 @@ integrates exactly before area weighting. The full nonlinear loss
 still needs numerical integration. Require curvature variation to
 decrease under both the original three-point rule and the finer one.
 
+On that finer retry, smooth the bending carried by each projected
+cell. A steep cell covers more surface than a flat one. Let A be the
+ratio of surface area to projected area at the initial projection.
+For the U contribution to the proposal, integrate `(A h_uuu)²` over
+the projected scan, with the same rule for V. The ordinary proposal
+uses `A (h_uuu)²`. Keep A fixed during the solve so reducing the
+slope alone earns no credit. Both proposals still backtrack on the
+original curvature variation loss.
+
 Weight each excess turn by the width of its surface strip at the
 extremum. The angular excursion already includes arc length. Divide
 the area element by the section speed to get the width perpendicular
@@ -9329,6 +9338,25 @@ Six fits took 792 to 759 ms (median of 40 alternating warm pairs on
 one CPU with one BLAS thread, excluding STEP and grading). The finer
 retry used 1,764 integration sites instead of 441 but needed only one
 triangle check instead of four. Timing varied, with 26 faster pairs.
+
+Against `6249473c`, weighting the bending per projected cell changed
+only the four-step two-axis windshield among the 18 Carrera fits.
+On the reopened STEP face the peak across the same 257 sections
+and both directions fell from 0.876° to 0.713°. On the 129 offset
+cuts the peak fell from 0.902° to 0.716°. Taking the worse direction
+per cut, 84 readings fell and 45 rose. OpenCascade D2 at 1,048,577
+stations on the three earlier peak cuts and the new worst cut gave
+0.915° to 0.717°.
+
+The largest bump on 534 square grids fell from 0.733° to 0.728°,
+though the default rose from 0.372° to 0.377°. Across 32 lights, peak
+stripe variation fell from 17.62 to 17.07 µrad/mm² and RMS rose from
+3.6978 to 3.7018.
+Withheld RMS rose from 0.202941 to 0.202964 mm and the triangle
+upper bound fell from 0.499950 to 0.499931 mm. Resolving the bound
+to 0.00000001 mm gave 0.49993045 and 0.49992967 mm, respectively.
+Median time for six fits was 869 and 866 ms on one CPU, excluding
+STEP and grading. Each version won 20 of 40 alternating warm pairs.
 
 ## Refining the guarded angular fit
 
@@ -12295,6 +12323,8 @@ Before the finer repair, five forward cuts exceeded 1°, peaking at
 1.080° near (0.50009, 0.58984). At 65,537 stations only three did.
 With the finer repair, the same 65 forward cuts at 262,145 stations
 peaked at 0.904° and the reverse cuts at 0.902°.
+Weighting the bending per projected cell reduced these peaks to
+0.710° forward and 0.712° reverse.
 Across six windows, all 2,080 angles
 and locations matched the batched grid and bump calculation on `ed0404ca`.
 Streaming the derivatives for 65 full-span windshield U cuts at 262,145

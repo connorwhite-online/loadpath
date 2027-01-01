@@ -6132,12 +6132,24 @@ def test_comb_repair_resolves_new_sections_and_keeps_original_descent_check():
 
     with patch.object(classa, "face_metrics", visible), \
             patch.object(highlight, "_bracket_penalty", additional), \
+            patch.object(highlight, "_smooth_sections", wraps=highlight._smooth_sections) as smooth, \
             patch.object(paneltrim, "_regular_trim", wraps=paneltrim._regular_trim) as regular, \
             patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
         highlight.fit(points, refine_loss="repair", refine=3, **opts)
         first, ordinary, extra = solve.call_args_list
         spans = np.prod(np.subtract(opts["poles"], 5))
         assert [len(call.args[3].weights) for call in (first, ordinary, extra)] == [9*spans, 9*spans, 36*spans]
+        # Recover the surface area of a unit projected cell from the
+        # starting tangents. Only the new sections use it before squaring.
+        for solve_call, terms, order in zip((ordinary, extra), smooth.call_args_list, (3, 6), strict=True):
+            net = solve_call.args[0]
+            nodes, weights = highlight._quadrature(net.shape, order)
+            dx, dz = (highlight._matrix(net.shape, (60., 80.), nodes) @ net.ravel())[:, :2].T
+            one, zero = np.ones_like(dx), np.zeros_like(dx)
+            normal = np.cross(np.c_[one, dx, zero], np.c_[zero, dz, one])
+            area = np.linalg.norm(normal, axis=1, keepdims=True)
+            factor = area if solve_call is extra else np.sqrt(area)
+            np.testing.assert_allclose(terms.args[3], weights * factor, rtol=1e-13, atol=0)
         # Even a passing comb cannot admit a rise on the original rule.
         regular.return_value = True
         start = extra.args[0]

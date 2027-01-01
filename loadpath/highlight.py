@@ -131,6 +131,8 @@ Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
 Higher-order quadrature for newly affected sections is checked against
 quintic bending integrals, rippled scans and dense STEP sections.
+The bending per projected cell is checked against tangent cross products
+and the reopened Carrera windshield under strip lights.
 Strip widths at excess turns were checked against tangent cross products
 on a tilted graph and on rippled scans and the reopened Carrera windows.
 Shared turn gradients were compared with independent assemblies on
@@ -1000,10 +1002,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     try adding reversals revealed by bracketing a confirmation.
     Count these extra walks toward smoothing only where both directions
     reveal excess turns by bracketing alone. If this increases the
-    smoothing share, integrate the retry with six Gauss points per
-    span and require descent on the original rule too.
-    Retain the first retry if
-    the second increases the peak angle on the finest nested comb.
+    smoothing share, smooth the bending per projected cell using six
+    Gauss points per span and require descent on the original rule too.
+    Retain the first retry if the second increases the peak angle on
+    the finest nested comb.
     Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
     of curvature variation below its starting value. Shorten polishing
@@ -1442,6 +1444,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                                            ordinary=ordinary)
                                 if penalty is None:
                                     break
+                                new_sections = False
                                 if not augment:
                                     ordinary_coverage = coverage
                                 elif np.any(coverage > ordinary_coverage):
@@ -1450,6 +1453,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                     # derivative is quadratic along the walk but
                                     # still quintic across it, so its square needs
                                     # six Gauss points before area weighting.
+                                    new_sections = True
                                     sites, weights = _quadrature(poles, 6)
                                     retry_basis = _TensorBasis(poles, lengths, sites, inv)
                                     retry_loss = _GraphLoss(None, weights)
@@ -1464,7 +1468,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                 remaining -= 1
                                 bound = check
                                 retry = _refine(start, project, retry_basis, retry_loss, origin, Ts, transform,
-                                                1, None, certify, screen=retry_screen, turn_penalty=(penalty, coverage))
+                                                1, None, certify, screen=retry_screen,
+                                                turn_penalty=(penalty, coverage, new_sections))
                                 if retry is start:
                                     break
                                 face = trial_face(retry)
@@ -2877,13 +2882,15 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     for _ in range(count):
         H, g = equations(basis, residual, jet, c - centre, r)
         if turn_penalty is not None:
-            penalty, coverage = turn_penalty
+            penalty, coverage, new_sections = turn_penalty
             _penalize_turns(H, g, penalty, r @ r, c - centre)
-            # A screen cell covers more surface on a steep section.
-            # Freeze its area at the projected net so the proposal
-            # penalizes changes in curvature without rewarding a flatter slope.
+            # Ordinarily integrate squared bending over surface area.
+            # If both walks missed a reversal, penalize the bending
+            # carried by each projected cell. A steep cell represents
+            # more surface, so apply its area ratio before squaring.
+            # Freeze that ratio so flattening the slope earns no credit.
             area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
-            weights = residual.weights * np.sqrt(area)
+            weights = residual.weights * (area if new_sections else np.sqrt(area))
             smooth, rhs = _smooth_sections(basis, jet, c - centre, weights, coverage)
             H += smooth
             g += rhs
