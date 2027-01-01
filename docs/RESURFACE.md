@@ -327,10 +327,17 @@ the original corners. On a quadratic the interpolation error at fraction
 `t` scales with `t (1 − t)`. Either quarter gives a factor of 3/16, while
 the midpoint of a half-width interval gives 1/16. The mixed term is
 bilinear. Use one third of the RMS discrepancy as a second estimate of
-the reserve. Opposing curvatures can cancel, so keep the separate midpoint
-checks. If this estimate exceeds the coarse reserve but stays below the
-tolerance, try it first. Keep the original solve as a fallback if the
-tighter fit or its whole-face grade fails. Both use the same fitting rays.
+the reserve. On a saddle the two curvatures can cancel at all four
+interior sites. The two quarter stations on each cell edge isolate one
+direction at a time. For a third estimate, take the largest mean square
+per cell across its interior and each of its four edges, average those
+values across cells, then take the square root and divide by three.
+All 9,408 edge rays already belong to the fitting grid.
+
+Try each larger reserve below tolerance in descending order, keeping
+the coarse solve last. If a tighter fit or its whole-face grade fails,
+continue to the next band. These estimates assume locally quadratic
+heights. Keep the independent midpoint checks even on a successful fit.
 
 Require every expanded-grid error to be within tolerance. Screen open
 curvature walks in both directions at 12 through 36 stations and require
@@ -409,6 +416,37 @@ and 1.081 → 1.150 s in isolation. In 20 pairs each, median paired
 changes were +18.0% and +0.7% (95% intervals +12.0% to +39.7% and
 −6.8% to +20.0%, resampling as above). A rejected tighter fit can
 cost a second solve.
+
+#### Allowing for bends along cell edges
+
+Against `a8ef24d4`, the edge measurements increased the windshield
+reserve from 0.02253 to 0.02376 mm on the same 13 × 21 net. The first
+band passed. The other four STEP data sections matched byte for byte.
+Shifting the withheld centres or either set of withheld edge midpoints
+by 1 mm in separate runs failed validation each time without changing
+the fit or STEP geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.4688 → 0.4672 | 0.5616 → 0.5603 | 9 → 9 |
+| 50,000 benchmark rays | 0.4629 → 0.4618 | 0.5697 → 0.5685 | 31 → 31 |
+| 768 × 768 cell centres | 0.4622 → 0.4611 | 0.5937 → 0.5924 | 416 → 401 |
+| 200,000 random rays (PCG64 seed 23101, third window) | 0.4624 → 0.4612 | 0.6023 → 0.6011 | 152 → 147 |
+
+On the 768² grid, 15 rays came inside tolerance and none moved outside.
+The largest bump across the same five inspections grew from 0.406° to
+0.410°. All four faces stayed A+ and all 270,336 walks passed. The
+tighter fit cost some fairness. RMS stripe variation under 48 lights
+rose from 5.42 to 5.46 µrad/mm², the boundary peak from 37.04 to
+37.14 µrad/mm² and integrated squared third derivatives by 1.7%.
+
+Median CPU time for the refit alone was 85.7 → 89.6 ms in 40 warm
+pairs. The five-window batch took 1.093 → 1.165 s with separate
+packages and 1.065 → 1.066 s sharing compiled kernels. In 20 alternating
+pairs each on one logical CPU, median paired changes were −2.7% and
+−0.4% (95% intervals −7.3% to +19.6% and −9.7% to +11.1%, resampling
+as above). Neither run resolved a speed change. A rejected edge band
+can cost one extra solve.
 
 ### Constraining the polish on individual rays
 

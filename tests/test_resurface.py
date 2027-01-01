@@ -3502,6 +3502,42 @@ def test_panel_quarter_reserve_recovers_half_pitch_error_on_a_quadratic():
     assert panelfit._quarter_reserve(plane + u*u - v*v) == (1 - .5**2) / 4
 
 
+def test_panel_quarter_edges_expose_cancelling_curvatures():
+    from loadpath import panelfit
+
+    x, y = (np.sort(np.r_[a, panelfit._subcell_axis(a)]) for a in (np.arange(3.), np.arange(4.)))
+    u, v = x[:, None], y[None, :]
+    saddle = u*u - v*v + u*v
+    assert panelfit._quarter_reserve(saddle) == 0.
+    assert panelfit._quarter_reserve(saddle, edges=True) == 1/16
+
+    # Two different boundary edges affect two of the six cells. Take
+    # each cell's worst mean square before averaging across the grid.
+    z = np.zeros_like(saddle)
+    z[1:3, 0] = [3., -3.]
+    z[-1, -3:-1] = 3.
+    for scan in (z, z.T):
+        assert panelfit._quarter_reserve(scan) == 0.
+        np.testing.assert_allclose(panelfit._quarter_reserve(scan, edges=True), np.sqrt(2/6))
+
+
+def test_panel_refit_keeps_the_interior_and_coarse_bands_after_an_edge_trial():
+    from loadpath import panelfit
+
+    x, y = np.arange(13.), np.arange(15.)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        # The extra amplitude on grid lines vanishes at the interior quarters.
+        w = .75 + .15*np.cos(2*np.pi*v)**2
+        return .05*(u*u + v*v) + .002*u**3 + w*np.sin(2*np.pi*u)
+
+    trials = panelfit._refair(x, y, scan(x, y), 1., ((), ()), polish=True, sample=scan)
+    edge, interior, coarse = [fit for _, fit, _ in trials if fit.get("subcellRefit")]
+    assert coarse["interpolationRms"] < .75/3 < interior["interpolationRms"] < .9/3 < edge["interpolationRms"]
+    assert max(fit["subcellMax"] for fit in (edge, interior, coarse)) <= 1.
+
+
 def test_panel_refit_measures_a_ripple_hidden_at_coarse_stations_and_keeps_the_fallback():
     from loadpath import panelfit
 
