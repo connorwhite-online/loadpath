@@ -274,7 +274,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("charger", "tool", r"chargers?|power suppl(?:y|ies)|power adapters?|wall (?:adapter|wart|charger)s?|psu|power bricks?"),
     # made for this product
     ("printed", "printed", r"3d[- ]?print(?:s|ed|able)?(?: \w+)?|enclosures?|cases?|casing|housings?|shells?|covers?|lids?|bezels?|frames?|chassis|"
-                           r"brackets?|mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
+                           r"brackets?|(?<!surface[- ])mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
                            r"(?:front|back|top|bottom|left|right|upper|lower|rear)[- ](?:parts?|half|halves|sides?|pieces?)|laser[- ]?cut(?: \w+)?"),
     # takes room of its own
     ("battery", "place", r"batter(?:y|ies)|(?:battery )?cells?|li-?po|li-?ion|lipoly|lithium(?: polymer| ion)?|18650|21700|14500|10440|cr\d{4}|lr44|aaa?|ni-?mh"),
@@ -330,6 +330,7 @@ _ON_BOARD_HOLDER = re.compile(r"holder|retainer|clip|coin|smd|smt|keystone|buzze
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
 _ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
 _CUT = re.compile(r"\s*(?:[,;:(\[+|]|\s-\s|\s/\s|\bwith\b|\bw/|\bfor\b|\bto\b(?!-)|\bfrom\b|\bthat\b|\bwhich\b|\bon\b(?!/)|\bin\b|\binto\b|\bincl\w*\b|\bper\b|\bor\b)\s*", re.I)
+_GOES = re.compile(r"\b(?:for|to(?!-)|from|into|onto|used|between|along)\b", re.I)
 _COST = re.compile(r"^\W*(?:(?:estimated|est\.?|approx\.?|approximate) )?(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
 _CHARGE_BOARD = re.compile(r"\b(modules?|boards?|breakouts?|TP40\d\d|TP5\d{3}|MCP738\d\d|BQ2\d{3}\w*|IP5\d{3})\b", re.I)
 
@@ -413,13 +414,16 @@ _REFS_FIRST = re.compile(rf"({_REF}(?:\s*(?:[,&/]|and|-|\s)\s*{_REF})*)\s*[:\s,.
 
 def _mpn_words(text, kind=None):
     """The first word that reads as a part number: letters and figures together, not a size, a rating, a thread or a package."""
-    for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9_./+-]*[A-Za-z0-9]", text):
+    for tok in re.findall(r"[A-Za-z0-9](?:[A-Za-z0-9_./+#-]*[A-Za-z0-9])?(?:\([A-Z0-9]{1,4}\))*(?:[+#](?![A-Za-z0-9]))?", text):
+        if _CHIP_NAME.match(tok) or _IC_PACKAGE.fullmatch(tok) or re.search(r"_\d+(?:MM|POS|PIN|P)(?:_|$)|^B\d{4}$|^[DLWHT]\d+(?:\.\d+)?$", tok):
+            continue                                                # a drawing program's name for a footprint; a thermistor's B value; a length
         if re.fullmatch(r"\d{6,7}", tok) and kind == "battery":
             return tok                                              # a cell's own code
+        bare = re.sub(r"^(?:AT(?:tiny|mega|xmega)|nRF|STM)", "AT", tok)                                        # families written in small letters
         digits, letters = sum(c.isdigit() for c in tok), sum(c.isalpha() for c in tok)
         if not digits or len(tok) < 4 or _NOT_MPN.fullmatch(tok) and not re.fullmatch(r"[A-Z]{3,}\d", tok):
             continue
-        if letters < 1 and not re.fullmatch(r"\d{5,}-\d{3,}", tok) or sum(c.islower() for c in tok) > (1 if letters > 2 else 0):
+        if letters < 1 and not re.fullmatch(r"\d{5,}-\d{3,}", tok) or sum(c.islower() for c in bare) > (1 if letters > 2 else 0):
             continue
         if digits >= 2 or letters >= 3:
             return tok
@@ -513,6 +517,9 @@ def _table(rows, section, skipped, header=None):
         header, rows = rows[0][1], rows[1:]
     cols = _header(header) or [(None, None)] * len(header)
     column = lambda j: [r[1][j] if j < len(r[1]) else "" for r in rows]
+    if cols[0][0] == "supplier" and not {"name", "description", "comment", "mpn", "refs", "qty"} & {r for r, _ in cols} and rows:
+        skipped += [(n, " | ".join(cells), "a table of shops") for n, cells in rows]
+        return []
     fixed = []
     for j, (role, unit) in enumerate(cols):
         cells = column(j)
@@ -581,6 +588,8 @@ def _from_cells(n, by, units, raw, links, section, qty_column):
             line.name = rest
     if q is None and line.refs:
         q, note = len(line.refs), None
+    if q is None and not by.get("qty") and (many := re.match(r"\s*(\d{1,3})\s*[x×]\s+(?=[A-Za-z])", " ".join(by.get("spec", [])[:1] or by.get("description", [])[:1]))):
+        q, note = int(many.group(1)), None                          # "Fasteners | 4x M2 x 16 mm"
     if q is None:
         q, note = 1, note or ("no quantity on the list: read as 1" if qty_column or not by.get("qty") else None)
     elif line.refs and q != len(line.refs) and by.get("qty"):
@@ -668,7 +677,7 @@ def _sort(line, by=None):
     where = "its name"
     if noun is None or noun[0] == "board" and first("type") and re.fullmatch(r"\W*\w*\W*", body):
         for k in ("type", "description", "comment", "name", "spec", "footprint", "other", "material"):
-            find = _noun if k != "spec" else lambda t: _noun(_CUT.split(t)[0])       # "for the tablet bracket" is where it goes, not what it is
+            find = lambda t: _noun(_CUT.split(t)[0] if k == "spec" else _GOES.split(t)[0])       # "for the tablet bracket" is where it goes, not what it is
             got = next((g for g in (find(_plain(w).replace("_", " ")) for w in by.get(k, []) if w != name) if g), None)
             if got:
                 noun, where = got, f"its {k}"
@@ -680,8 +689,10 @@ def _sort(line, by=None):
                                                   r"|(?:pla|petg|abs|asa|tpu|pa12|pa6|nylon)(?:-[cg]f)?(?:\s*/\s*(?:pla|petg|abs|asa|tpu))*", w)), None)
     if made and role not in ("consumable", "tool") and not line.refs:
         return _set(line, "printed", "printed", f"made for this product: {made!r}")
-    if role == "printed" and any(re.fullmatch(r"cots|off[- ]the[- ]shelf|bought|purchased|buy", w) for w in alone):
-        return _set(line, "unknown", None, f"{word!r}, but bought and not made for this product", f"what is {name!r}, and how big is it if it goes inside?")
+    sold = line.maker and not re.search(r"(?i)\b(?:custom|self|own|home|diy|3-?d|print\w*|jlc\w*|pcbway|xometry|craftcloud|maker|made|various|generic|any|n/?a)\b", line.maker)
+    if role == "printed" and not drawn and not soldered and (any(re.fullmatch(r"cots|off[- ]the[- ]shelf|bought|purchased|buy", w) for w in alone) or sold or re.search(r"(?i)\boff[- ]the[- ]shelf\b", line.text)) \
+            and not re.search(r"(?i)\b(?:3-?d[- ]?print\w*|laser[- ]?cut|custom)\b", line.text):
+        return _set(line, "unknown", None, f"{word!r}, but bought and not made for this product" + (f", from {line.maker}" if sold else ""), f"what is {name!r}, and how big is it if it goes inside?")
     if role in ("place", "on-board") and where == "its name" and not line.refs and not _WEAK.match(word) and not re.search(r"\bpi\b", word, re.I):
         phrase = next((p for p in _phrases(body) if _head(p)), "")
         extra = _left_over(phrase, word)
@@ -714,7 +725,8 @@ def _sort(line, by=None):
         chip = bool(line.refs) and bool(re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0]) or where != "its name" and re.match(r"(?:U|IC|Q|D|R|C|L)\d", line.refs[0]))
         chip = chip or bool(line.refs and _CHIP_REF.match(line.refs[0])) or kind in ("mechanism", "magnet", "key") and where != "its name"     # a contact "spring loaded" is no spring
         foot = first("footprint")
-        fixed = _ON_PLUG.search(foot) and prefix not in _BODY_REF or _ON_BOARD_HOLDER.search(foot) and not (_ON_PLUG.search(foot) and prefix in _BODY_REF) or re.search(r"jack", foot, re.I)
+        pouch = kind == "battery" and re.search(r"(?i)\bli-?po\b|li-?ion|lithium|pouch|\d ?mAh", line.text)                              # a holder's footprint is for its cell, not the cell's own body
+        fixed = _ON_PLUG.search(foot) and prefix not in _BODY_REF or not pouch and _ON_BOARD_HOLDER.search(foot) and not (_ON_PLUG.search(foot) and prefix in _BODY_REF) or re.search(r"jack", foot, re.I)
         if kind in _LOOSE and not chip and not fixed:
             return _set(line, "place", kind, f"{said}; it plugs into the board that lists it" + (f" as {line.refs[0]}" if line.refs else ""))
         kept = kind if role in ("place", "on-board") else None
@@ -725,6 +737,10 @@ def _sort(line, by=None):
         return _set(line, "printed", "printed", "its name says it is made for this product")
     if role in ("place", "on-board") and re.match(r"\s*smd\b", body, re.I) or kind in _EITHER and _SOLDERED.search(line.text):
         return _set(line, "on-board", kind, f"{said}, and {_SOLDERED.search(line.text).group(0)!r} says it is soldered")
+    if kind == "led" and re.search(r"(?i)\b(?:strips?|rings?|matri(?:x|ces)|bars?|filaments?)\b", name):
+        return _set(line, "place", "led", f"{said}, in a body of its own")
+    if kind in ("led", "connector") and (re.search(r"\bCOB\b", line.text) or kind == "led" and re.search(r"(?i)\b(?:light(?:ing|s)?|lamps?|illumination)\b", " ".join([*by.get("type", []), leaf]))):
+        return _set(line, "unknown", "led", f"{said}, but the list has it as a light of its own, not as a part of a board", f"is {name!r} soldered to a board of the list, or held by the housing? Its size, if the housing holds it?")
     package = _IC_PACKAGE.search(line.text)
     if package and (role is None or kind in _EITHER or kind == "board" and re.search(r"driver|converter|amplifier|transceiver|controller|receiver|charger", word, re.I)) \
             and not re.search(r"\b(?:modules?|boards?|break-?outs?|adapters?)\b", line.text, re.I):
@@ -773,9 +789,10 @@ def _finish(line, by=None):
         line.capacity = float(cap.group(1).replace(",", "")) * (1 if cap.group(2) else 1000)
     by = by or {}
     if line.mpn is None and line.role in ("place", "on-board", "unknown"):
-        words = [w for k in ("comment", "type", "description") for w in by.get(k, [])]
+        about = [] if line.kind == "passive" and line.refs else [re.split(r"\.\s|;|\b(?:for|with|across|add|like|near|on|drives?)\b", w)[0] for w in by.get("description", [])]      # what else its words name is another part
+        words = [w for k in ("comment", "type") for w in by.get(k, [])] + about + ([re.split(r"[(;]|\.\s", w)[0] for w in by.get("spec", [])[:1]] if line.role == "place" else [])
         for w in (by.get("comment", []) if line.refs else []) + [line.name] + words:     # on a board's list the value names the chip
-            line.mpn = _mpn_words(_plain(w), line.kind)
+            line.mpn = _mpn_words(w, line.kind)                     # as written: a times sign's twin is a letter here, C0805X7R
             if line.mpn:
                 line.note("mpn", line.mpn, f"read out of {w!r}")
                 break
@@ -883,6 +900,9 @@ def _set_apart(lines):
 
 _NOT_PARTS = re.compile(r"\b(notes?|safety|warnings?|licen[cs]e|instructions?|steps?|assembly guide|overview|features|contents|changelog|"
                         r"credits|links|references|troubleshooting|wiring guide|where to buy)\b", re.I)
+# about the list, whatever part of its name it bears: "Component count summary", "What is NOT on this BOM", "Sourcing notes"
+_ABOUT_LIST = re.compile(r"\b(?:summary|not (?:on|in|part of|included)|suppliers|sourcing|budget|runtime|estimates?|breakdown)\b", re.I)
+_LIST_ITSELF = re.compile(r"\b(?:boms?|bill of materials|parts? list)\b", re.I)
 _PARTS_HEAD = re.compile(r"\b(boms?|bill of materials|bill|parts?(?: list)?|components?|materials|hardware|electronics|electrical|"
                          r"mechanical|fasteners|screws|tools|consumables|shopping list|(?:what )?you(?:'| wi)?ll need|requirements|vitamins)\b", re.I)
 
@@ -967,6 +987,17 @@ def _rule_row(s):
     return bool(re.fullmatch(r"\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*", s)) and "|" in s
 
 
+def _paragraphs(blocks):
+    """Runs of two or more rows of words with nothing between them."""
+    runs = []
+    for b in blocks:
+        if b[0] == "line" and runs and runs[-1][-1][2] == b[2] - 1:
+            runs[-1].append(b)
+        elif b[0] == "line":
+            runs.append([b])
+    return [r for r in runs if len(r) > 1]
+
+
 def _read_document(text):
     """Markdown or plain lines: headings, tables, bullets, and lines that stand alone."""
     src = text.splitlines()
@@ -1025,6 +1056,10 @@ def _read_document(text):
         else:
             blocks.append(("line", section(), i + 1, t))
         i += 1
+    for run in _paragraphs(blocks) if any(b[0] == "table" for b in blocks) else []:        # sentences over several rows, beside a table
+        if any(len(b[3].split()) > 8 for b in run) and not any(_quantity_words(_strip_marks(b[3])[0])[0] for b in run):
+            skipped += [(b[2], _strip_marks(b[3])[0], "a remark") for b in run]
+            blocks = [b for b in blocks if b not in run]
     # where the document has a parts-list heading, only what stands under one is the list
     under = lambda sec: bool(sec) and bool(_PARTS_HEAD.search(sec))
     scoped = any(under(b[1]) and b[0] != "line" for b in blocks) and any(b[1] for b in blocks)
@@ -1039,7 +1074,8 @@ def _read_document(text):
         leaf = (b[1] or "").split(" > ")[-1]
         counted = {"name", "qty"} <= {c for c, _ in _header(rows[0][1]) or []} if b[0] == "table" else _quantity_words(_strip_marks(b[-1])[0])[0] is not None and _noun(_plain(b[-1])) is not None
         aside = _NOT_PARTS.search(leaf) and not _PARTS_HEAD.search(leaf) or leaf.endswith("?") and "need" not in leaf.lower()
-        why = "not under the parts list's heading" if scoped and not under(b[1]) and not counted else f"under {leaf!r}" if aside else None
+        about = _ABOUT_LIST.search(leaf) and (not _LIST_ITSELF.search(leaf) or re.search(r"\bsummary|\bnot\b", leaf, re.I)) and not counted
+        why = f"under {leaf!r}, which is about the list" if about else "not under the parts list's heading" if scoped and not under(b[1]) and not counted else f"under {leaf!r}" if aside else None
         if why:
             skipped += [(n, " | ".join(c), why) for n, c in rows]
             continue
@@ -1329,7 +1365,7 @@ def resolve(lines, base_dir=None, providers=None, choose=None) -> dict:
             built = options[0]
             assumed.append({"line": None, "part": None, "what": "way to build it", "value": built, "from": f"the first of {len(options)} the list gives"})
             missing.append({"line": None, "part": None, "what": "way to build it", "why": f"the list gives {len(options)}: {'; '.join(options)}", "ask": "which of them is this one?"})
-    left = sorted(n for n, words, why in getattr(lines, "skipped", ()) if why in ("a remark", "not under the parts list's heading") and _noun(_plain(_strip_marks(words)[0])))
+    left = sorted(n for n, words, why in getattr(lines, "skipped", ()) if (why in ("a remark", "not under the parts list's heading") or why.endswith("about the list")) and _noun(_plain(_strip_marks(words)[0])))
     if left:
         assumed.append({"line": left[0], "part": None, "what": "left out", "value": left, "from": "rows that name a part but read as remarks, or stand outside the parts list"})
     soldered = [k for k in lines if k.role == "on-board" and k.fitted]
