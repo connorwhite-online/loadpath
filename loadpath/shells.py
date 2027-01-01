@@ -1700,23 +1700,25 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
-               split, base_dir, wanted, gives: dict | None = None) -> dict | None:
+               split, base_dir, wanted, gives: dict | None = None, seen: dict | None = None) -> dict | None:
     """The fewest, lowest lip snaps (`_bar`) that hold the seam in a drop:
     {"bar", "sides", "sites", "row"}, or None where none fits. Where a post as
     thin as its bar takes more of the seam than a crowded product has free, a
     stouter one: it does not bend out of the tooth's way as the bar does, so
     it may be as thick as the room the bar needs for that. (A thicker bar did not help the room sensor: it is longer
     too, 1.17 at 1.25 mm against 1.28.) gives: the bars
-    stay stiff and the other half's wall rides over them (`_wall_snaps`)."""
+    stay stiff and the other half's wall rides over them (`_wall_snaps`). seen: kept by the caller for one cut, the inner wall
+    along it: the same for every bar tried, and read each time it was over half of a watch's search."""
+    seen = {} if seen is None else seen
     lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
     w, best = max(min_member, float(lip.get("width") or 0.0)), None
     S = {**S, "lipRoot": float(lip.get("root", 1.5))}
     if gives:
         return _lip_snaps_of(w, w, ext, C, t, frames, s, total, comps, S, 0.0, allow, seam, o, study, pkind, build,
-                             min_member, margin, base_dir, wanted, gives)
+                             min_member, margin, base_dir, wanted, gives, seen=seen)
     for more in (0.0, 0.5, 1.0):
         got = _lip_snaps_of(w, w + more * defl, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build,
-                            min_member, margin, base_dir, wanted)
+                            min_member, margin, base_dir, wanted, seen=seen)
         if got and (best is None or got["key"] < best["key"]):
             best = got
         if best and best["row"]["ok"]:
@@ -1725,7 +1727,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
 
 
 def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
-                  base_dir, wanted, gives: dict | None = None) -> dict | None:
+                  base_dir, wanted, gives: dict | None = None, seen: dict | None = None) -> dict | None:
     """`_lip_snaps` with bars `w` thick on posts `foot` thick. Where no bar
     that holds finds its sites, the strongest that does is given with what
     it holds."""
@@ -1753,13 +1755,13 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     levels = np.arange(0.0, 8.01, 0.25)
     normals, O = np.array([f.u for f in frames]), np.array([f.o for f in frames])
     # the bar may stand on either half; for the cover's the cut is looked at from the other side
-    halves = {}
+    halves, walls = {}, {} if seen is None else seen
     for on in ("base", "cover"):
         nn = np.asarray(C.n, float) * (1.0 if on == "base" else -1.0)
         fr = [_Frame(f.o, f.u, np.cross(nn, f.u), nn) for f in frames]
         up = [_Frame(f.o, f.u, f.w, -nn) for f in fr]                            # S up into the half it goes into
         halves[on] = (nn, up, fr, 1 if (fr[1 % m].o - fr[0].o) @ fr[0].w > 0 else -1,      # which way s runs along w
-                      np.array([_wall_profile(ext, f, t, levels) for f in up]))
+                      walls[on] if on in walls else walls.setdefault(on, np.array([_wall_profile(ext, f, t, levels) for f in up])))
     S = {**S, "deflection": defl}
     line = _BarLine(O, normals, c, w)
 
@@ -3041,9 +3043,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 gives = {"by": (y - c_target) + math.sqrt(sum(v * v for k_, v in band.items() if k_ != "lipPlay")),
                          "across": allow["strain"]}
 
+                seen = {}
+
                 def lip_snaps(w_, *wall):
                     return _lip_snaps(bare, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build, w_,
-                                      margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted, *wall)
+                                      margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted, *wall, seen=seen)
                 got = None
                 # as thick as the process forms a wall; only where nothing holds at that, as thin as the brief lets a member be
                 told = isinstance(split.get("lip"), dict) and split["lip"].get("width")
