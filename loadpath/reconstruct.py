@@ -2337,7 +2337,15 @@ def _smooth_surface(iso, domain: Domain, xphys: np.ndarray, iterations: int, kee
         if back.any():
             for _ in range(2):
                 back = lap @ back
-            iso.vertices = v + n * back[:, None]
+            # Each vertex goes out by its own amount, which left a thin member's end as bare facets (the motor mount's side posts,
+            # issue #224): round it again with steps that shrink nothing (Taubin's), easing out over HOLD_SPREAD rings.
+            w = (back > 1e-3).astype(float)
+            for _ in range(HOLD_SPREAD):
+                w = np.maximum(w, lap @ w)
+            v = v + n * back[:, None]
+            for k in range(HOLD_ROUNDS):
+                v = v + w[:, None] * (lamb if k % 2 == 0 else -nu) * (lap @ v - v)
+            iso.vertices = v
     if keep_out:
         # The field fades to nothing half a cell short of every keep-out, so
         # the unsmoothed surface stands clear of it; smoothing can carry it
@@ -2500,6 +2508,7 @@ def _umbrella(mesh):
     return csr_matrix((w, (np.concatenate([row, lone]), np.concatenate([col, lone]))), shape=(n, n))
 
 
+HOLD_ROUNDS = 20     # smoothing steps over what that hold moved
 HOLD_SPREAD = 10     # averaging passes over the smoothing's shift before _smooth_surface holds a member
 THIN = (1.5, 2.5)    # member half-thickness (cells): Taubin below the first, shrinking above the second
 
