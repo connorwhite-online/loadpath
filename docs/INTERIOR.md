@@ -133,6 +133,7 @@ in `loadpath.interior.SOURCES` and in each report.
 | play across a seat | floor to 2 x floor | derived; Formlabs' 0.2 to 0.4 mm for SLS faces that mate agrees |
 | USB-C face inside the wall | 0.2 mm, at most 0.45 | USB-IF compliance document 1.2, pages 46 and 59 |
 | thinnest wall | by process and material | `processcheck.RULES`, Materialize's table (`dfm_reference`); milled: Hubs, 0.5 mm metal, 1.0 mm plastic |
+| a milled corner, slot, bore or undercut | a 2.5 mm cutter, 4 diameters out of its nut, makes it as drawn; past that warns, and a slot past 30 fails | Hubs, by `interiormill.py` (below) |
 | skin flat on the bed | 0.5 mm | Prusa's own 0.4 mm nozzle profiles, `bottom_solid_min_thickness` |
 | rigid plain wall, whole product | 2 mm | Sculpteo, MJF PA12: 2 mm for rigidity |
 | thickest plain wall, one part | 3 mm | Materialise, SLS PA12: 2 to 3 mm for a hollowed model |
@@ -211,6 +212,11 @@ including the socket. The same ten of 23 judged readings fail before and after
 adding these measurements. The SLS support volume is zero and the housing
 uses 52,210 mm³. No conventional shell was supplied for that run.
 
+A part with `"process": "milling"` (also an enclosure's milled halves) is read by `interiormill.py`, from a mesh and from all six sides. Each
+feature a plain cutter leaves is in `findings`, with its place, its size in mm and the fix: inside corners (a warning, with how much stays in them), slots and bores
+too narrow for their depth, and undercuts (a warning where a T-slot cutter has 4 times their depth of room, else a fail). One part alone:
+`python -m loadpath.interiormill half.stl --material 6061-t6`. Draft on a cast half is not read here.
+
 The measure also fails support that no straight line reaches from outside the
 part (1 mm³, as for trapped powder; building along `build`, or the best axis
 when none is given: every maker's part reads 0, the smartwatch back's wide lip
@@ -228,7 +234,7 @@ the same way with the same limits (2026-12-31):
 | smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
 | multisensor (FDM, snap fit) | 36 of 37 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
 | TinyWATCH S3 (FDM, screws and a hook) | 58 of 59 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
-| Omi pendant (milled cups round a resin frame) | 65 of 67 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| Omi pendant (milled cups round a resin frame) | 98 of 101 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; three 0.9 mm bores in the upper cup, under the 1 mm Hubs drills. The lower cup has nothing past a mill, and 16 places past a plain cutter: its four 0.5 mm snap grooves take a T-slot cutter |
 | Ubo Pod (milled frame, printed cover) | not scored in full | 1.69 mm | material, lumps and walls of the printed parts pass |
 
 The makers' products hold every component; the puck holds none. Reading them
@@ -242,7 +248,7 @@ fails: a plug with the largest allowed overmould stops at the wall.
 
 How far a seat's shelf gives under the part on it (the
 strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, two leads in
-each other's way (`wires.py` lays an enclosure's own), draft on milled parts, and any
-material limit for metal.
+each other's way (`wires.py` lays an enclosure's own), draft on milled and cast metal parts, and how slender a
+milled wall may stand.
 The skin is never cut: the exterior is the designer's, and a part through
 it fails the check instead.

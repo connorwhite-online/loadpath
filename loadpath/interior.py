@@ -427,7 +427,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
     for pid, p in parts.items():
         # the plain shell skinribs.py sized for this half, if one was written
         plain = os.path.join(out_dir, pid.replace("shell", "conventional", 1), "conventional.json")
-        found.append({"id": pid, "shape": os.path.abspath(p), "process": study.get("process"),
+        found.append({"id": pid, "shape": os.path.abspath(p), "process": study.get("process") or ("milling" if study.get("milling") else None),
                       "material": study.get("material"),
                       **({"baseline": json.load(open(plain))} if os.path.exists(plain) else {})})
     if not found:
@@ -1249,11 +1249,28 @@ def _process(b):
     return pr.get("type") if isinstance(pr, dict) else pr
 
 
+MILLED = ("machining", "milling", "cnc")
+
+
+def wall_limit(material) -> float:
+    """The thinnest wall a mill leaves in this material, mm (Hubs' feasible figure)."""
+    from .dfm_process import LIMITS, RESIN_WALLS
+    return LIMITS["machining"]["wall-plastic" if str(material).lower() in RESIN_WALLS else "wall-metal"][1]
+
+
+def too_thin(mesh, need: float) -> dict:
+    """Where a part is thinner than `need` mm, as `processcheck` reads a wall: `unformed` lists the pieces."""
+    from .processcheck import _choose_pitch, _grid, _walls as forming_ball
+    from .shapes import MeshShape
+    pitch = _choose_pitch(mesh.extents, need)
+    grid, origin = _grid(mesh, np.eye(3), None, pitch)
+    return forming_ball(grid, pitch, origin, need, keep_points=True, sdf=MeshShape(mesh).exact_sdf if mesh.is_watertight else None)
+
+
 def _walls(r: _Reading) -> dict:
     """Thickness where a wall faces an axis squarely, by surface area."""
-    from .processcheck import RULES, rules_for, _choose_pitch, _grid, _walls as forming_ball
+    from .processcheck import RULES, rules_for
     from .dfm_reference import limits
-    from .shapes import MeshShape
     rows = []
     for b in r.parts:
         ts, ws, ats = [], [], []
@@ -1281,9 +1298,8 @@ def _walls(r: _Reading) -> dict:
         mat = b.d.get("material")
         mat = mat.get("name") if isinstance(mat, dict) else mat
         ref = limits(pr, mat) if pr else None
-        if pr in ("machining", "milling", "cnc"):
-            from .dfm_process import LIMITS, RESIN_WALLS
-            ref = {"minWall": LIMITS["machining"]["wall-plastic" if str(mat).lower() in RESIN_WALLS else "wall-metal"][1]}
+        if pr in MILLED:
+            ref = {"minWall": wall_limit(mat)}
         skin = False
         if pr in RULES or ref:
             if pr in RULES:
@@ -1291,10 +1307,7 @@ def _walls(r: _Reading) -> dict:
                 need = rules_for(pr, mat)["minWall"]
             else:
                 need = ref["minWall"]
-                pitch = _choose_pitch(b.mesh.extents, need)
-                grid, origin = _grid(b.mesh, np.eye(3), None, pitch)
-                w = forming_ball(grid, pitch, origin, need, keep_points=True,
-                                 sdf=MeshShape(b.mesh).exact_sdf if b.mesh.is_watertight else None)
+                w = too_thin(b.mesh, need)
                 bad = w.get("unformed") or []
                 left = [u for u in bad if not (pr == "fdm" and _on_the_bed(r, b, u["_points"]))]
                 if len(left) < len(bad):
@@ -1331,6 +1344,9 @@ def _making(r: _Reading) -> dict:
         pr, mat = b.d.get("process"), b.d.get("material")
         pr = pr.get("type") if isinstance(pr, dict) else pr
         mat = mat.get("name") if isinstance(mat, dict) else mat
+        path = b.d.get("step") or b.d.get("shape")
+        path = path.get("path") if isinstance(path, dict) else path
+        exact = isinstance(path, str) and path.lower().endswith((".step", ".stp"))
         if pr in POWDER:
             rows.append(_row(b.id, 0., "info", rules_for(pr, mat)["note"], unit="mm^3"))
         elif pr in ("fdm", "sla", "dlp", "lpbf"):
@@ -1352,11 +1368,21 @@ def _making(r: _Reading) -> dict:
                              + ("" if "build" in b.d else ", the best way") if v >= 1.0 else
                              f"building along {way}, a straight tool reaches every support", unit="mm^3", limit={"max": 1.0},
                              fix="open the space under it, or slope its underside to 45 degrees"))
+        elif pr in MILLED and not (pr == "machining" and exact):
+            from .interiormill import read
+            if not b.mesh.is_volume:
+                rows.append(_row(b.id, None, "unmeasured", "a milled part is read as one closed solid, and this mesh is not one"))
+                continue
+            got = read(b.mesh, mat, walls=False)                     # its walls have a row of their own, in `walls`
+            found, n = got["features"], got["counts"]
+            first = {"at": found[0]["at"], "fix": found[0]["fix"]} if found else {}
+            rows.append(_row(b.id, n["fail"], "fail" if n["fail"] else "warn" if found else "pass",
+                             f"{n['fail']} places past what a mill can do, {n['warn']} past a plain cutter; {found[0]['why']}" if found else
+                             "a plain cutter makes all of it as drawn", unit="places", limit={"max": 0}, findings=found,
+                             sources=got["sources"], **first))
         elif pr in ("moulding", "machining", "sheet"):
             from .dfm_process import check
-            path = b.d.get("step") or b.d["shape"]
-            path = path.get("path") if isinstance(path, dict) else path
-            if not isinstance(path, str) or not path.lower().endswith((".step", ".stp")):
+            if not exact:
                 rows.append(_row(b.id, None, "unmeasured", "supply a STEP solid" + (" to measure draft" if
                                  pr == "moulding" else "")))
                 continue
