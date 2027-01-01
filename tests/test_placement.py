@@ -293,13 +293,18 @@ def test_an_opening_over_an_edge_ends_where_it_is_drawn():
     from loadpath.spec import skin_openings
     import trimesh
     from loadpath.shapes import MeshShape
-    block = MeshShape(trimesh.creation.box(bounds=[[0, 0, 0], [30, 20, 12]]))
+    from shapely.geometry import box as rect
+    solid = trimesh.creation.extrude_polygon(rect(0, 0, 30, 12).buffer(-3).buffer(3), 20)      # long edges rounded, 3 mm
+    solid.apply_transform([[1, 0, 0, 0], [0, 0, -1, 20], [0, 1, 0, 0], [0, 0, 0, 1]])
+    block = MeshShape(solid)
     L = trimesh.boolean.union([trimesh.creation.box(bounds=[[10, 8, 10], [33, 11, 14]]),
                                trimesh.creation.box(bounds=[[28, 8, 9], [33, 11, 14]])], engine="manifold")
     cut, = skin_openings([{"shape": MeshShape(L), "inward": "-z", "depth": 1.7}], block)
     side, roof = [[29.9, 9.5, 8.0], [28.6, 9.5, 8.0]], [[15, 9.5, 9.0], [25, 9.5, 9.0]]
     assert (cut.exact_sdf(np.array(side)) > 0).all()            # the wall under the vent's end, 1.5 deep, is whole
     assert (cut.exact_sdf(np.array(roof)) < 0).all()            # and it still goes on through the roof
+    wall = trimesh.boolean.difference([solid, trimesh.creation.box(bounds=[[1.5, 1.5, 1.5], [28.5, 18.5, 10.5]]), cut.mesh], engine="manifold")
+    assert sum(abs(q.volume) > 1e-3 for q in wall.split(only_watertight=False)) == 1           # no slivers cut loose
     plain, = skin_openings([{"shape": {"type": "box", "min": [10, 8, 11], "max": [15, 11, 14]}, "inward": "-z", "depth": 1.7}], block)
     assert abs(plain.bounds()[0][2] - 9.3) < 1e-9
 
