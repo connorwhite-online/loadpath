@@ -200,7 +200,7 @@ def _meets(m, at, axis, flat) -> bool:
 def read_board_step(path, id="board", name=None) -> Part | None:
     """The board in a STEP file as a Part in the file's own frame, or None for a file with one body. A big export takes a minute or two, once."""
     p = _read(os.path.abspath(path), os.path.getmtime(path))
-    return None if p is None else replace(p, id=id, name=name or p.name, figures=dict(p.figures), mouths=list(p.mouths), component={}, missing=[], mates=list(p.mates))
+    return None if p is None else replace(p, id=id, name=name or p.name, figures=dict(p.figures), mouths=list(p.mouths), component=dict(p.component), missing=list(p.missing), mates=list(p.mates))
 
 
 @lru_cache(maxsize=8)
@@ -265,6 +265,9 @@ def _read(path, _when) -> Part | None:
         part.figures["left out"] = Figure(f"{specks + len(loose)} small bodies", "assumed", f"solids under {SPECK:g} mm^3 or standing free in {os.path.basename(path)}: chip resistors and the like")
     part.figures.update({**places, "thickness": Figure(round(float(hi[n] - lo[n]), 3), "cad", os.path.basename(path))})
     part.mouths = _mouths(ports, lo, hi, n, os.path.basename(path))
+    ports = [{"id": m.id, "at": list(m.centre), "direction": m.face} for m in part.mouths if m.connector]
+    part.component = {"ports": ports} if ports else {}                       # where a lead ends; the mouth is where its plug comes in
+    part.missing = [{"what": "watts", "why": "a STEP file says nothing of power, so no heat is checked", "ask": "How many watts does the whole board give off in use?"}]
     part.mates = mates + [Mate(f"{m.id}-plug", m.connector, m.face, m.centre, True, source=m.source) for m in _mouths(plugs, lo, hi, n, os.path.basename(path))]
     return part
 

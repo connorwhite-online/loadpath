@@ -552,7 +552,11 @@ def screws_for(part, lines, own=None, closing=None) -> dict | None:
     if not holes and not nuts:
         return None
     own_words = _nouns(_line(own, "name")) | {"pcb", "pcba", "board"} if own is not None else {"pcb", "pcba", "board"}
-    others = [(k, _nouns(_line(k, "name")) - own_words) for k in lines if k is not own and _line(k, "role") in ("place", "printed", "unknown", "on-board")]
+    # each other line by every cell of its row, since the thing's own name is not always in the column read as one; then, less surely, by any word of its name
+    rest = [k for k in lines if k is not own and _line(k, "role") in ("place", "printed", "unknown")]
+    cells = [(k, c.strip(), _nouns(c) - own_words) for k in rest for c in str(_line(k, "text") or _line(k, "name") or "").split("|")]
+    cells = [(k, c, w) for k, c, w in cells if w - _CASE]
+    named = [(k, str(_line(k, "name")), (_nouns(_line(k, "name")) - own_words) - _CASE) for k in rest]
     spot, rows = {h["screw"] for h in holes} | {h["screw"] for h in nuts}, []
     for li in lines:
         th, text = _line(li, "thread"), _HEADS.sub(" ", str(_line(li, "text") or _line(li, "name") or ""))
@@ -561,11 +565,10 @@ def screws_for(part, lines, own=None, closing=None) -> dict | None:
         size = f"M{float(th[0]):g}"
         fits = [h for h in holes if size in METRIC and float(th[0]) < h["drill"] - 0.05 and METRIC[size][1] > h["drill"] + 0.4]
         words = _nouns(text)
-        # a word that is a case's as well as a part's ("speaker enclosure") is the part's only where the rest of its name is there too
-        whose = next((k for k, w in others if (w - _CASE) & words and _line(k, "role") != "on-board"), None)
+        whose, its = next(((k, c) for k, c, w in cells if w <= words), None) or next(((k, c) for k, c, w in named if w & words), (None, None))
         blank = re.search(r"\bscrews\b", text, re.I) and (_line(li, "quantity") or 1) == 1                                             # "Speaker enclosure screws", and no number
         # says: words that are about something, so the row is not silent: "2 for the adjustable dovetail mount"
-        rows.append({"li": li, "says": bool(words - own_words), "n": _line(li, "n"), "size": size, "long": th[1], "fits": fits, "board": bool(_BOARD.search(text) or words & (own_words - _CASE)), "whose": whose,
+        rows.append({"li": li, "says": bool(words - own_words), "n": _line(li, "n"), "size": size, "long": th[1], "fits": fits, "board": bool(_BOARD.search(text) or words & (own_words - _CASE)), "whose": its,
                      "onto": whose is not None and bool(_BOARD.search(f"{text} {_line(whose, 'text') or ''}")), "enough": blank or (_line(li, "quantity") or 1) >= len(fits),
                      "closes": li is closing or bool(re.search(r"\bclos(?:es?|ing|ure)\b", text, re.I)), "nuts": [h for h in nuts if h["screw"] == size]})
 
@@ -586,7 +589,7 @@ def screws_for(part, lines, own=None, closing=None) -> dict | None:
             return mount(r, "given", said(r))
     for r in rows:
         if r["onto"] and r["fits"] and r["size"] in spot:
-            return {**none, "how": "assumed", "whose": _line(r["whose"], "name"), "n": r["n"], "why": f"{said(r)}, as big as its holes, and {_line(r['whose'], 'name')} goes on the board"}
+            return {**none, "how": "assumed", "whose": r["whose"], "n": r["n"], "why": f"{said(r)}, as big as its holes, and the list has the {r['whose']} on the board"}
     for r in rows:
         if r["closes"] and r["fits"] and r["board"] and r["size"] in spot:
             return {**none, "how": "assumed", "whose": "the screws that close the housing", "n": r["n"], "why": said(r)}

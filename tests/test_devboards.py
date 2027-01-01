@@ -381,6 +381,16 @@ def test_a_hole_gets_a_screw_only_from_the_list(rows, how, screwed, whose):
         assert got["mount"].get("threadLength") == (round(long - got["mount"]["thickness"], 2) if long else None)
 
 
+def test_the_room_sensors_four_holes_are_its_speaker_boxs():
+    """Its maker's list and board file (evals/bom): the speaker box's own four screw holes lie on them within 0.05 mm, in evals/interiors/multisensor.py's frame."""
+    from loadpath.bom import read_bom
+    lines = read_bom(os.path.join(os.path.dirname(devboards.__file__), "evals", "bom", "lists", "multisensor.csv"))
+    at = [(-20.25, -8.3), (9.6, 21.4), (-10.25, 21.4), (14.25, -8.3)]
+    p = devboards.Part("board", "b", "pcb", component={"mount": {"type": "holes", "thickness": 1.58, "holes": [{"at": list(q), "screw": "M2", "pad": 4.4, "drill": 2.2, "ref": f"MH{i}"} for i, q in enumerate(at)]}})
+    got = devboards.screws_for(p, lines, next(k for k in lines if k.file))
+    assert got["mount"] is None and got["whose"] == "Speaker enclosure" and "M2x6mm" in got["why"]
+
+
 def test_a_part_numbers_own_figures_are_asked_for(tmp_path):
     from loadpath.partrecord import Figure, Part
     f = tmp_path / "b.kicad_pcb"
