@@ -20,9 +20,10 @@ DATA = Path(__file__).parent / "data" / "bom"
 LISTS = {"omi-bom": "omi-bom.csv", "marpy-bom": "marpy-bom.md", "open-book-a1": "open-book-a1.md", "starkpad-bom": "starkpad-bom.md",
          **{k: f"{k}.csv" for k in ("singularitron", "task-light-board", "task-light", "gbpp", "rowing-light", "mp3-player", "sesame-board", "flappyino")}, "bike-speedometer": "bike-speedometer.md", "arcdice": "arcdice.md",
          **{k: f"{k}.csv" for k in ("t3k-pedal", "16n", "nova-modem", "openflaps-controller", "gmdrec", "funbox", "psboomerang")}, "dds1": "dds1.md", "body-haptics": "body-haptics.md",
-         "lipsync": "lipsync.csv", "chatterbox": "chatterbox.csv", "hexblocks": "hexblocks.md", "prospect": "prospect.md"}
+         "lipsync": "lipsync.csv", "chatterbox": "chatterbox.csv", "hexblocks": "hexblocks.md", "prospect": "prospect.md", "chibi": "chibi.md", "shortwave-radio": "shortwave-radio.csv", "mochi40": "mochi40.csv"}
 # rows of a document that read as parts and are none: what it says about its files and spreadsheet, and two tools our key forgot (Helping Hands, Safety Glasses)
 STRAY = {"body-haptics": 8}
+ASKED = {"mochi40": 1}          # "Reset Swtich": a misspelt name is asked about, not guessed
 
 
 
@@ -78,7 +79,7 @@ def score(name):
 def test_published_list_is_sorted_as_by_hand(name):
     s = score(name)
     assert not s["dropped"] and not s["wrong"] and len(s["extra"]) <= STRAY.get(name, 0), s
-    assert s["right"] == s["rows"], s
+    assert s["right"] + s["asked"] == s["rows"] and s["asked"] == ASKED.get(name, 0), s
     for field, (right, of) in s["fields"].items():
         assert right >= of - 1, (field, s["misread"])
 
@@ -392,8 +393,10 @@ def test_another_source_for_a_part_is_not_a_second_part():
 @pytest.mark.parametrize("row, role", [
     ("Header lead 150 to male headers,1,,", "cable"), ("Luer lock connector,1,,", "place"), ("Mouth tip,2,Consumable,", "consumable"), ("CAN transceiver,1,,SN65HVD230DR", "on-board"), ("CAN transceiver module,1,,", "place"),
     ("Pull-ups,6,,10kΩ 0603", "on-board"), ("Ball joint,6,,6072K35", "unknown"), ("Crank arm,6,custom printed,", "printed"), ("AC-DC adapter 9 V,1,,", "tool"), ("PCB shipping,1,,", None), ("Dynamixel XL330,6,,", "place"),
+    ("Dynamixel cable,5,,", "cable"), ("IMU,1,,QMI8658 (integrated on T4-S3)", "on-board"), ("SBC,1,,Raspberry Pi 5", "place"), ("MCU + display,1,,LilyGo T4-S3", "place"), ("LEDs,1,,SK6812 RGBW (strip or ring)", "place"),
+    ("TPA6132A2RTE Headphone Amplifier,1,,", "on-board"), ("Headphone Amplifier,1,,", "place"), ("SMA Connector Edge Mount,5,,", "on-board"), ("M3 Fasteners,5,,", "fastener"), ("Waveshare RP2040 Zero,1,,", "place"),
 ])
-def test_what_four_new_lists_got_wrong(row, role):
+def test_what_seven_new_lists_got_wrong(row, role):
     roles, gone, _ = _sorted("Item,Qty,Type,Part number\n" + row + "\nGrommet,1,,\n")
     assert list(roles.values())[:-1] == ([role] if role else []), (roles, gone)
 

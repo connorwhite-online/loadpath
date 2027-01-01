@@ -270,6 +270,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("insert", "fastener", r"inserts?|(?:heat[- ]?set|threaded|brass|knurled)(?: \w+)? inserts?"),
     ("washer", "fastener", r"washers?|shims?|circlips?|e-?clips?"),
     ("standoff", "fastener", r"stand[- ]?offs?|spacers?|pcb pillars?"),
+    ("hardware", "fastener", r"fasteners?"),
     ("pin", "fastener", r"(?:dowel|alignment|locating|guide) ?pins?|dowels?|rivets?|threaded rods?"),
     # runs between parts
     ("cable", "cable", r"cables?|wires?|cords?|leads?|pigtails?|harness(?:es)?|jumpers?|wiring|extension(?:s|(?: cable| lead)s?)?|ffcs?"),
@@ -287,7 +288,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("charger", "tool", r"chargers?|a[cd][-/ ]dc(?: \w+)? adapt[eo]rs?|power suppl(?:y|ies)|power adapters?|wall (?:adapter|wart|charger)s?|psu|power bricks?"),
     # made for this product
     ("printed", "printed", r"3d[- ]?print(?:s|ed|able)?(?: \w+)?|enclosures?|cases?|casing|housings?|shells?|covers?|lids?|bezels?|frames?|chassis|"
-                           r"brackets?|(?<!surface[- ])(?<!panel[- ])(?<!pcb[- ])mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
+                           r"brackets?|(?<!surface[- ])(?<!panel[- ])(?<!pcb[- ])(?<!edge[- ])(?<!board[- ])mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
                            r"(?:front|back|top|bottom|left|right|upper|lower|rear)[- ](?:parts?|half|halves|sides?|pieces?)|laser[- ]?cut(?: \w+)?"),
     # takes room of its own
     ("battery", "place", r"batter(?:y|ies)|(?:battery )?cells?|li-?po|li-?ion|lipoly|lithium(?: polymer| ion)?|18650|21700|14500|10440|cr\d{4}|lr44|aaa?|ni-?mh"),
@@ -295,11 +296,11 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("display", "place", r"displays?|tablets?|(?:smart)?phones?|(?:am)?oleds?|lcds?|tfts?|e-?paper|e-?ink|(?:touch ?)?screens?|touch ?panels?|(?:lcd|oled|display|tft|e-?ink|e-?paper|epd)(?: \w+)? panels?|led matri(?:x|ces)"),
     ("speaker", "place", r"speakers?|loud ?speakers?|buzzers?|beepers?|exciters?|transducers?|earpiece"),
     ("microphone", "place", r"microphones?|mics?"),
-    ("motor", "place", r"motors?|servos?|dynamixels?(?: \w+)?|steppers?|solenoids?|actuators?|fans?|blowers?|pumps?|tactors?|haptics?|lra|erm|gear ?motors?"),
+    ("motor", "place", r"motors?|servos?|dynamixels?|steppers?|solenoids?|actuators?|fans?|blowers?|pumps?|tactors?|haptics?|lra|erm|gear ?motors?"),
     ("camera", "place", r"cameras?|lens(?:es)?"),
     ("sensor", "place", r"sensors?|imus?|accelerometers?|gyro(?:scope)?s?|magnetometers?|thermometers?|barometers?|load cells?|gps(?: receiver)?|encoders? modules?|pir"),
     ("board", "place", r"boards?|pcbs?|pcbas?|modules?|break-?outs?(?: boards?)?|dev ?kits?(?: \w\d)?|dev(?:elopment)? boards?|proto-?boards?|perf-?boards?|shields?|hats?|"
-                       r"feather ?wings?|arduino(?: \w+)?|raspberry pi(?: \w+){0,2}|(?:orange|banana|rock|nano) ?pi(?: \w+)?|esp32(?!\S*(?:wroom|wrover|mini-1))(?:-\w+)*|esp8266|"
+                       r"feather ?wings?|arduino(?: \w+)?|raspberry pi(?: \w+){0,2}|sbcs?|single[- ]board computers?|(?:orange|banana|rock|nano) ?pi(?: \w+)?|esp32(?!\S*(?:wroom|wrover|mini-1))(?:-\w+)*|esp8266|"
                        r"nodemcu|feather|xiao|qt ?py(?:[- ]\w+)?|itsybitsy(?: \w+)?|seeeduino(?: \w+)?|teensy(?: [\d.]+)?|(?:pi )?pico(?: w)?|pro micro|"
                        r"nucleo|(?:micro)?controllers?|(?:buck|boost|step[- ](?:up|down)|dc-dc)?(?: \w+)? ?converters?|(?:motor |h-bridge |servo |display )?drivers?|amplifiers?|"
                        r"transceivers?|receivers?|transmitters?|card (?:readers?|modules?)|rf ?id readers?|readers?|hubs?|relays?|pcb sets?"),
@@ -366,6 +367,9 @@ _IC_PACKAGE = re.compile(r"(?<![A-Za-z0-9])(?:SOT|SOD|SOIC|[A-Z]{0,3}SOP|[LTV]{0
 _BARE_CHIP = re.compile(r"(?<![A-Za-z0-9])(?:SN(?:55|65|75)[A-Z]{2,5}\d{2,4}[A-Z]*D[A-Z]{0,3}|AT(?:mega|tiny|MEGA|TINY)\d+[A-Z]*-[A-Z]{1,4}\d?|(?:SN)?74(?:HCT?|LVC?|AHCT?|AC|LS|LVC\dG)\d+\w*|CD4\d{3}\w*|1N\d{4}\w*|2N\d{4}\w*|BC\d{3}\w?|IRF\w?\d+\w*|AO34\d\d\w?|"
                         r"(?:RC|AC|CC|C|CRCW|GRM|GCM|CGA|TCC)\d{3,4}[A-Z]\w{4,}\S*|CL(?:05|10|21|31|32)[A-Z]\d{3}\w+|ERJ-?\d\w{5,}|SS[1-5]4|BAT54\w?|L78\w+|LM78\w+|AMS1117\S*|AP2112\S*|ULN200\d\w*|NE555\w?|LM358\w?|USBLC6\S*|SK6812\S*|WS2812\S*)(?![A-Za-z0-9])")
 
+# Texas Instruments' ordering numbers end in the package: TPA6132A2RTE, TPS61202DRCR
+_ORDERED = re.compile(r"(?<![A-Za-z0-9])(?:TPA|TPS|TLV|TXB|TXS|OPA|INA|DRV|ADS|BQ|LM|LP|PCM)\d{3,5}[A-Z]?\d?(?:DBV|DCK|DDC|DGK|DGN|DRB|DRC|DRL|DRV|DSG|DSK|PWP?|RGE|RHL|RGT|RSE|RTE|RUK|RVC)[RT]?(?![A-Za-z0-9])")
+
 
 def _chip(text):
     """What makes the words a chip part and nothing else, or None: a value with nothing beside it but its rating and package, or the name a drawing program gives one."""
@@ -395,7 +399,7 @@ def _phrases(text):
 
 _AFTER = re.compile(r"(?i)(?:pairs?|sets?|kits?|packs?|assembl(?:y|ies)|assortment|pins?|strips?|rolls?|spools?|reels?|prints?|units?|types?|class|iron|ohms?|tails?|"
                     r"white|black|red|green|blue|yellow|orange|clear|arrays?|grey|gray|silver|gold|optional|comes?|loose|spare|spares|large|small|long|short|mini|micro|nano|"
-                    r"left|right|male|female|single|dual|double|round|square|raw|custom|generic|version|series|model|suitable|used|using|like|prototyping|and|the|each|see|x)")
+                    r"left|right|male|female|single|dual|double|round|square|raw|custom|generic|version|series|model|edge|angled|mount(?:ed|ing)?|suitable|used|using|like|prototyping|and|the|each|see|x)")
 
 
 def _left_over(phrase, word):
@@ -611,6 +615,9 @@ def _from_cells(n, by, units, raw, links, section, qty_column):
         q, rest = _quantity_words(name)
         if q is not None:
             line.name = rest
+    if q is None and not by.get("qty") and (many := re.search(r"(?<=\S)\s+[x×]\s?(\d{1,3})\s*$", get("mpn"))):
+        q, note = int(many.group(1)), None                          # "Servo | SG90 x4"
+        by["mpn"] = [get("mpn")[:many.start()], *by["mpn"][1:]]
     if q is None and line.refs:
         q, note = len(line.refs), None
     if q is None and not by.get("qty") and (many := re.match(r"\s*(\d{1,3})\s*[x×]\s+(?=[A-Za-z])", " ".join(by.get("spec", [])[:1] or by.get("description", [])[:1]))):
@@ -707,8 +714,10 @@ def _sort(line, by=None):
         body = body.replace("_", " ")                               # KiCad's names: USB_C_Receptacle
     noun = _noun(re.sub(r"\.(stl|step|stp|3mf|obj)\b", " ", re.sub(r"(?<=[a-z])_(?=[a-z])", " ", body)))
     where = "its name"
+    if noun and noun[1] == "on-board" and not soldered and re.search(r"\s\+\s", body):          # "MCU + display", one part number: what shows or takes room is what it is
+        noun = next((h for h in map(_noun, re.split(r"\s\+\s", body)) if h and h[1] == "place"), noun)
     if noun is None or noun[0] == "board" and first("type") and re.fullmatch(r"\W*\w*\W*", body):
-        for k in ("type", "description", "comment", "name", "spec", "footprint", "other", "material"):
+        for k in ("type", "description", "comment", "name", "mpn", "spec", "footprint", "other", "material"):
             find = lambda t: _noun(_CUT.split(t)[0] if k == "spec" else _GOES.split(t)[0])       # "for the tablet bracket" is where it goes, not what it is
             got = next((g for g in (find(_plain(w).replace("_", " ")) for w in by.get(k, []) if w != name) if g), None)
             if got:
@@ -756,7 +765,8 @@ def _sort(line, by=None):
     said = f"{where}: {word!r}" if noun else ""
     leaf = section.split(" > ")[-1]
     if re.search(r"\bprint(?:ed|able)? (?:parts?|pieces?|components?|files?|items?)\b|\bto print\b|\b3-?d[- ]?print(?:s|ed|ing)?\W*$|^print(?:s|ed|ing)?\W*$|\bstls?\b", leaf, re.I) \
-            and not re.search(r"\bnon-?print", leaf, re.I) and (role not in ("fastener", "consumable", "tool") or kind == "standoff" and not thread):
+            and not re.search(r"\bnon-?print", leaf, re.I) and (role not in ("fastener", "consumable", "tool") or kind == "standoff" and not thread) \
+            and not (role == "place" and re.search(r"/|&|,|\band\b", leaf)):             # "Mechanical / 3D printing" holds both
         return _set(line, "printed", "printed", f"listed under {section!r}")
     if re.fullmatch(r"\W*(?:(?:required|needed|other) )?tools?(?: (?:needed|required|used|list))?\W*", leaf, re.I) and role not in ("consumable", "fastener"):
         return _set(line, "tool", "tool", f"listed under {section!r}")
@@ -792,20 +802,24 @@ def _sort(line, by=None):
         if kind in ("battery", "display", "speaker", "motor", "camera") and re.match(r"(?:J|P|CN|X|CON)\d", line.refs[0] if line.refs else "") and _ON_PLUG.search(foot):
             line.plug = kind
         return _set(line, "on-board", kept, f"soldered: the list gives it " + (f"reference {line.refs[0]}" if line.refs else "a footprint"))
+    if role in ("place", None) and not line.refs and (inside := re.search(r"(?i)\b(?:integrated|built[- ]?in)\b(?: (?:on|in|into|to)\b[^|,;)]*)?", " ".join([name, *by.get("mpn", []), *by.get("maker", [])]))):
+        return _set(line, "on-board", kind, f"{inside.group(0).strip()!r}: the list says it is part of another")
     if re.search(r"\b3-?d[- ]?print(ed|s)?\b|\blaser[- ]?cut\b", name, re.I) and role not in ("consumable", "tool", "fastener"):
         return _set(line, "printed", "printed", "its name says it is made for this product")
     if role in ("place", "on-board") and re.match(r"\s*smd\b", body, re.I) or kind in _EITHER and (by_it := _SOLDERED.search(line.text)) and not ("pcb" in alone and by_it.group(0).lower() == "pcb"):
         return _set(line, "on-board", kind, f"{said}, and {_SOLDERED.search(line.text).group(0)!r} says it is soldered")
-    if kind == "led" and (re.search(r"(?i)\b(?:strips?|rings?|matri(?:x|ces)|bars?|filaments?)\b", name) or re.search(r"(?i)\b(?:neopixel|led|ws28\d\d\w?)s? (?:strips?|rings?|matri(?:x|ces)|bars?|sticks?)\b", line.text)):
+    if kind == "led" and (re.search(r"(?i)\b(?:strips?|rings?|matri(?:x|ces)|bars?|filaments?)\b", " ".join([name, *by.get("mpn", [])])) or re.search(r"(?i)\b(?:neopixel|led|ws28\d\d\w?)s? (?:strips?|rings?|matri(?:x|ces)|bars?|sticks?)\b", line.text)):
         return _set(line, "place", "led", f"{said}, in a body of its own")
     if kind in ("led", "connector") and (re.search(r"\bCOB\b", line.text) or kind == "led" and re.search(r"(?i)\b(?:light(?:ing|s)?|lamps?|illumination)\b", " ".join([*by.get("type", []), leaf]))):
         return _set(line, "unknown", "led", f"{said}, but the list has it as a light of its own, not as a part of a board", f"is {name!r} soldered to a board of the list, or held by the housing? Its size, if the housing holds it?")
-    package = _IC_PACKAGE.search(line.text) or line.mpn and _BARE_CHIP.fullmatch(line.mpn)
+    package = _IC_PACKAGE.search(line.text) or line.mpn and _BARE_CHIP.fullmatch(line.mpn) or _ORDERED.search(line.text)
     if package and (role is None or kind in _EITHER or kind == "board" and re.search(r"driver|converter|amplifier|transceiver|controller|receiver|charger", word, re.I)) \
             and not re.search(r"\b(?:modules?|boards?|break-?outs?|adapters?)\b", line.text, re.I):
         return _set(line, "on-board", kind if kind in _EITHER else "semiconductor", f"its package, {package.group(0)!r}, is a chip's: it is soldered to a board")
     if role is None and (chip := next((c for c in (_chip(w.replace("µ", "u").replace("μ", "u")) for w in [name, *by.get("description", []), *(w for w in by.get("mpn", []) if re.search(rf"Ω|\u2126|(?i:ohm)|[pnuµm]F\b|\b{_CHIP_SIZE}\b", w)), *by.get("other", [])]) if c), None)):
         return _set(line, "on-board", "passive", f"{chip!r} is the value or the package of a chip part")
+    if role is None and _BOARD_MAKER.search(name) and (mcu := re.search(r"(?<![A-Za-z0-9])(?:RP20[45]0|RP235\d|STM32\w*|nRF5\d+|SAM[DE]\d+|ESP32\S*)", name)):
+        return _set(line, "place", "board", f"{mcu.group(0)!r} by {_BOARD_MAKER.search(name).group(0)}, who sells it on a board")
     if role is None and _BARE_CHIP.search(line.text):
         return _set(line, "on-board", "semiconductor", f"{_BARE_CHIP.search(line.text).group(0)!r} is a bare chip")
     if kind in ("connector", None) and re.search(r"\bAWG\b", line.text):
@@ -872,7 +886,7 @@ def _together(lines):
     table = [k for k in lines if getattr(k, "_by", None)]
     if len([k for k in loose if k in table]) >= max(3, len(table) / 4) and not any(k.refs for k in lines):
         for k in table:
-            if k.role == "place" and k.kind in _EITHER and not re.search(r"\bpanel\b|\bmount", k.text, re.I):
+            if k.role == "place" and k.kind in _EITHER and not re.search(r"\bpanel\b|\bmount|\brocker\b|\btoggle\b", k.text, re.I) and (k.kind != "antenna" or re.search(r"(?i)\b(?:chip|ceramic|pcb)\b", k.text)):
                 k.inferred = "the list also buys the board's resistors and chips, so it is soldered there"
                 _set(k, "on-board", k.kind, f"{k.why}; {k.inferred}")
     drawn = [k for k in table if k.refs and k._by.get("footprint")]
@@ -883,7 +897,7 @@ def _together(lines):
     chips = [k for k in lines if k.role == "on-board" and k.kind in ("passive", "semiconductor", "led") and not k.refs]
     if bare and not any(k.refs for k in lines if k.role == "on-board"):
         for k in lines:
-            if k.role == "unknown" and k.kind is None and len(chips) > 2 and (ic := _CHIP_FAMILY.search(k.name)) and not _OFF_BOARD.search(k.text):
+            if k.role == "unknown" and k.kind is None and len(chips) > 2 and (ic := _CHIP_FAMILY.search(k.name)) and not _OFF_BOARD.search(k.text) and not _BOARD_MAKER.search(k.name):
                 k.inferred = f"{ic.group(0)!r} is a chip's number, and the list has the bare board {bare.name!r} on row {bare.n} and {len(chips)} lines of chips to solder to it"
                 _set(k, "on-board", "semiconductor", k.inferred)
             through = k.kind in ("switch", "button", "usb", "jack") or k.kind == "knob" and not re.search(r"\bknobs?\b", k.name, re.I) or k.kind == "key" and not re.search(r"\bcaps?\b|keycaps?", k.name, re.I) \
@@ -951,7 +965,8 @@ def _other_sources(lines):
 
 
 # numbers of chips that are sold as little boards too, under the same name: only a list that buys a board's other chips settles which
-_CHIP_FAMILY = re.compile(r"(?<![A-Za-z0-9])(?:STM32[A-Z]\d{3}\w+|STM8\w+|ATSAM\w+|RP20[45]0|CH32\w+|CH340\w?|CP210\d\S*|FT23\d\w*|nRF5\d{3,4}\S*|(?:TPS|TLV|LP|BQ|TP|MCP|MAX|LTC?|LM|AP|DRV|TXB|TXS|PCA|TCA|ADS|PCM|INA|MP|ME|SY|XC|HT|AT24|W25Q|TMC|CAT|SN)\d{3,}[\w./-]*)")
+_CHIP_FAMILY = re.compile(r"(?<![A-Za-z0-9])(?:STM32[A-Z]\d{3}\w+|STM8\w+|ATSAM\w+|RP20[45]0|CH32\w+|CH340\w?|CP210\d\S*|FT23\d\w*|nRF5\d{3,4}\S*|(?:TPS|TLV|LP|BQ|TP|MCP|MAX|LTC?|LM|AP|DRV|TXB|TXS|PCA|TCA|ADS|PCM|INA|MP|ME|SY|XC|HT|AT24|W25Q|TMC|CAT|SN|Si|PE)\d{3,}[\w./-]*)")
+_BOARD_MAKER = re.compile(r"(?i)\b(?:waveshare|seeed|adafruit|sparkfun|pimoroni|lilygo|wemos|lolin|dfrobot|m5stack|weact)\b")          # they sell boards, not chips
 _BARE_BOARD = re.compile(r"\b(?:pcbs?|printed circuit boards?|circuit boards?|mother ?boards?|main ?boards?)\b", re.I)
 _OWN_BOARD = re.compile(r"\b(?:modules?|break-?outs?|dev\w*|arduino|esp32\S*|raspberry|pico|teensy|feather|xiao|drivers?|chargers?|proto\w*|perf\w*|assembled|pcba|adapters?|amplifiers?|flex\w*)\b", re.I)
 _OFF_BOARD = re.compile(r"\b(?:panel|chassis|bulkhead|threaded|wired|leads?|cables?|extension|rocker|toggle|arcade|modules?|break-?outs?|boards?|waterproof|vandal|illuminated|snap-?in|(?:1[6-9]|2\d|30) ?mm)\b|\bmount(?!\w*\s+on\b)", re.I)
@@ -1273,7 +1288,7 @@ def _add_words(lines, n, words, section, details, links):
 def _keep(lines, got, row):
     if isinstance(got, str):
         lines.skipped.append((row[0], " | ".join(str(v) for v in row[3].values()), got))
-    elif not got.refs and got.size is None and (pieces := _plus(got.name)):
+    elif not got.refs and got.size is None and not got.mpn and (pieces := _plus(got.name)):
         for p in pieces:
             for k in _words_line(got.n, p, got.section):
                 k.quantity, k.raw, k.fitted = k.quantity * got.quantity, dict(got.raw), got.fitted
@@ -1335,7 +1350,7 @@ def _read_delimited(text):
             flush()
             header = (n, r)
             out.skipped.append((n, ", ".join(r), "a table's header"))
-        elif above or len(filled) == 1 and len(header[1]) > 2 and (_noun(_plain(filled[0])) is None or filled[0].endswith(":")):
+        elif above or len(filled) == 1 and len(header[1]) > 2 and (_noun(_plain(filled[0])) is None or filled[0].endswith(":") or re.search(r"(?i)\boptions\W*(?:\(.*\))?\W*$", filled[0])):
             flush()
             section = re.sub(r"\s{2,}.*", "", words[0] if above else filled[0]).rstrip(":")
             out.skipped.append((n, ", ".join(filled), "a heading"))
