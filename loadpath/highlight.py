@@ -858,6 +858,12 @@ def _repair_screen(repaired):
     baseline = {}
 
     def preserves(polished, grid=None):
+        # Once a visible trial has lost to a clean default comb, the
+        # next backtrack can lose on a single bump. Fixed grids and
+        # already visible baselines still need the actual peak angles.
+        if grid is None and None in baseline and baseline[None] < classa.KINK_DEG:
+            if classa._visible_panel_bump(polished):
+                return False
         after, = classa.face_metrics(polished, grid=grid)
         if after["singular"] or after["extrema"] > after["extremaLimit"]:
             return False
@@ -1289,12 +1295,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     # Spreading a local peak out can add a curvature turn
                     # elsewhere. Check before committing a triangle bound.
                     face = trial_face(candidate)
+                    # A recurring bump can rule out the polish before
+                    # walking all four fixed grids again.
+                    if inspect is not None and not inspect(face):
+                        return False
                     comb.origin[axis] = candidate[0, 0]
                     comb.A[:, :, axis] = candidate - comb.origin[axis]
-                    if not _regular_trim(face, nested_comb=True, evaluator=comb,
-                                         bracket_turns=refine_loss != "repair"):
-                        return False
-                    return inspect is None or inspect(face)
+                    return _regular_trim(face, nested_comb=True, evaluator=comb,
+                                         bracket_turns=refine_loss != "repair")
 
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,

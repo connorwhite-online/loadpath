@@ -157,6 +157,8 @@ The Bernstein bounds for windows sharing either endpoint are checked
 against individual window scores, near ties and the joined Carrera grids.
 The Horner screen is checked against expanded cubic integrals on
 uneven sections, nearly tied scores and the joined Carrera grids.
+Early bump rejection during polish is checked against full adaptive
+reports on near-edge lobes and the guarded Carrera windshield trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
@@ -456,6 +458,7 @@ INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is no
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
 SPAN_STATIONS = 4                      # comb stations per shortest knot span (`_comb_stations`)
 MIN_STATIONS = 12                      # ... and never fewer across a face
+_BUMP_REFINEMENT = 4                   # double twice on a sublimit bump
 EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
 
 CLASSES = {
@@ -6061,18 +6064,25 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
     return D, ends, combs
 
 
+def _report_needs_strips(e, m, n):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # A polynomial grid needs five temporary XYZ derivatives. A rational
+    # grid holds all ten homogeneous products until the quotient finishes.
+    scalars = len(_DERIV) * 4 if e.rational else 5 * 3
+    return scalars * m * n * e.A.itemsize > _BASIS_CACHE_MAX_ENTRY
+
+
 def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
     """Keep scalar comb grids and section ends for a dense spline report."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     m, n = len(us), len(vs)
-    # A polynomial grid needs five temporary XYZ derivatives. A rational
-    # grid holds all ten homogeneous products until the quotient finishes.
+    if not _report_needs_strips(e, m, n):
+        return None
     row_bytes = n * e.A.itemsize
     if e.rational:
-        if len(_DERIV) * 4 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
-            return None
         from .surfacing import _grid_quotient_kernel
 
         quotient = _grid_quotient_kernel()
@@ -6081,8 +6091,6 @@ def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
         orders = _DERIV
         channels = 4 + 3  # homogeneous inputs plus separate Cartesian results
     else:
-        if 5 * 3 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
-            return None
         orders = [key for key in _DERIV if key not in ((2, 1), (1, 2))]
         channels = 3
     # Split only the batch axis to preserve the rounding of each V product.
@@ -6415,7 +6423,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             seg = SP * h
             if not checks_only and form is None and reference is None:
                 # Both directions compete for one marker on this face and grid.
-                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump)
+                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump, np.inf)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
             # A complete open row is one uninterrupted stretch. Use the
@@ -6515,7 +6523,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                                    "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
-        if grid is None and per_span < 4 * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+        if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
             # The lobes set a bump's size, and one beside the face's edge can
             # fall within a station or two of it: three windshield fits read
             # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump
@@ -6936,11 +6944,12 @@ def _bump(k, s, eps, lap=0, best=0.0):
 
 
 @njit(cache=True)
-def _worst_bump(K, speed, steps, closed, eps, best=0.0):
+def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
     """`_bump` over the rows of a comb grid: (rad, row, station). A trimmed
     row is read stretch by stretch, a closed one with its first half again
     after its end, so that a bump at the seam is whole. Return (best, 0, 0)
-    unless a row strictly beats the previous direction's score."""
+    unless a row strictly beats the previous direction's score. A veto
+    can stop at the first winning stretch that reaches stop_at."""
     row = at = 0
     n = K.shape[1]
     # A strong bump near either edge can rule out windows farther in.
@@ -6969,8 +6978,59 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0):
                 value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, cutoff)
                 if value > cutoff:
                     best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
+                    if stop_at != np.inf and value >= stop_at:
+                        return best, row, at
             start = stop + 1
     return best, row, at
+
+
+def _visible_panel_bump(face):
+    """Prove a default comb failure, or defer to the full face report.
+
+    Any positive bump on a coarse grid means the report either fails
+    there (turns or bump) or checks the next grid. A fine-grid witness
+    alone is insufficient: every preceding grid needs a positive bump.
+    """
+    if not hasattr(_regular_comb_grid, "py_func") or not _jit_errors_ok():
+        return False
+    panel = _single_panel(face)
+    if panel is None or not panel.rectangle:
+        return False
+    e = panel.evaluator
+    if not isinstance(e, _BSplineFace) or e.rational or e.wrap is not None:
+        return False
+    eps = np.radians(KINK_DEG)
+    factor = 1
+    while factor <= _BUMP_REFINEMENT:
+        axes = _comb_stations(panel, factor * MIN_STATIONS, factor * SPAN_STATIONS)
+        g = len(axes[0])
+        # Use exactly the report's products. Leave strip evaluation,
+        # singular limits and possible closed sections to the grader.
+        if _report_needs_strips(e, g, g):
+            return False
+        D, combs, _ = _report_grid(e, *axes)
+        if combs is None:
+            return False
+        # On the last grid only a visible bump matters. The search
+        # beats its cutoff strictly, so include equality at the limit.
+        last = factor == _BUMP_REFINEMENT
+        cutoff = np.nextafter(eps, 0.) if last else 0.
+        for ax, (speed, curvature) in enumerate(combs):
+            points = D[0, 0].reshape(g, g, 3).swapaxes(ax, 1)
+            closed = np.linalg.norm(points[:, 0] - points[:, -1], axis=1) <= CLASSES["A"]["G0"]
+            if closed.any():
+                return False
+            K = curvature.reshape(g, g).swapaxes(ax, 1)
+            SP = np.ascontiguousarray(speed.reshape(g, g).swapaxes(ax, 1))
+            value, _, _ = _worst_bump(K, SP, np.diff(axes[ax]), closed, eps, cutoff, eps if last else 0.)
+            if value >= eps:
+                return np.degrees(value) >= KINK_DEG
+            if not last and value > 0:
+                break
+        else:
+            return False
+        factor *= 2
+    return False
 
 
 def _open_comb_peak(K, seg, eps, *, bracket=False, stop_on_excess=False):

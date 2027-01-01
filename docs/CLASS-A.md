@@ -9156,6 +9156,23 @@ to 0.46204 mm and the triangle upper bound rose from 0.499926 to
 fell from 1,250 to 1,141 ms over 16 alternating warm pairs on one CPU
 with one BLAS thread, excluding STEP and grading.
 
+After a polish loses to a clean default comb on bump angle, a later
+trial can stop at the first confirmed violation. A finer grid counts
+only if each coarser grid has a positive bump. Otherwise the grader
+might never reach it. Passing trials still need the full report and
+all four fixed grids.
+
+Against `115dc01b`, the two-axis windshield needed 11 full face
+reports instead of 16 with four steps and 15 instead of 36 with six.
+Windshield median wall time fell from 361 to 340 ms at four steps
+and from 588 to 484 ms at six. Reversing the starting order gave
+354 → 335 and 582 → 490 ms respectively (16 alternating warm pairs
+each on one CPU with one BLAS thread, excluding STEP and grading).
+Across six windows at four steps the saving was smaller and noisier
+(560 → 544 and 553 → 544 ms). The STEP data sections, comb grades
+and zebra pixels matched at each budget. The 1,025-station bump
+on the two-axis windshield remains 1.043°.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

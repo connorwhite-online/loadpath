@@ -7319,6 +7319,18 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
 
 
+def test_bump_veto_includes_equality_without_moving_the_report_peak():
+    eps = np.radians(C.KINK_DEG)
+    # Rows are searched from alternating ends. The far edge is just
+    # visible, but a full report must still find the larger middle row.
+    k = np.array([0., 0., 0., -1., 2., -1., 0., 0., 0.])
+    below = np.nextafter(eps, 0.)
+    rows = np.outer([below, 2*eps, eps], k)
+    grid = rows, np.ones_like(rows), np.ones(8), np.zeros(3, bool), eps
+    assert C._worst_bump(*grid, below, eps) == (eps, 2, 4)
+    assert C._worst_bump(*grid) == (2*eps, 1, 4)
+
+
 @pytest.mark.parametrize("rows", [4, 5])
 def test_bump_search_keeps_the_first_row_and_stretch_on_ties(rows):
     # The far edge is visited before the middle. The middle row has

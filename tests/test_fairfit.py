@@ -5979,6 +5979,47 @@ def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
     assert highlight._repair_screen(larger)(visible, 143)
 
 
+def test_comb_repair_stops_on_a_repeated_visible_bump_only():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, surfacing
+
+    x, y = np.meshgrid(800*surfacing._greville(12, 5), 60*surfacing._greville(6, 5), indexing="ij")
+
+    def face(height, transpose=False):
+        z = np.zeros_like(x)
+        z[6] = height
+        net = np.stack((x, y, z), -1)
+        return surfacing.Surface(net.swapaxes(0, 1) if transpose else net, 5, 5).face()
+
+    clean, visible = face(2.2), face(2.3)
+    # The extra lobe crosses the limit only on the second refinement.
+    report, = classa.face_metrics(visible)
+    assert report["grid"] == 113 and report["bump"]["deg"] >= classa.KINK_DEG
+    screen = highlight._repair_screen(clean)
+    assert not screen(visible) and screen(clean)
+    assert highlight._repair_screen(visible)(visible)
+    if not hasattr(classa._regular_comb_grid, "py_func"):
+        return
+    with patch.object(classa, "face_metrics", wraps=classa.face_metrics) as full:
+        assert not screen(visible) and not screen(face(2.3, transpose=True))
+        full.assert_not_called()
+        assert screen(clean)
+        full.assert_called_once()
+
+    # A visible fine grid does not license skipping the adaptive
+    # trigger on the preceding grid. An unresolved strip also defers.
+    original = classa._worst_bump
+
+    def missing_lobe(k, *args):
+        return (0., 0, 0) if len(k) == 57 else original(k, *args)
+
+    with patch.object(classa, "_worst_bump", missing_lobe):
+        assert not classa._visible_panel_bump(visible)
+        assert screen(visible)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 1):
+        assert not classa._visible_panel_bump(visible)
+
+
 def _comb_repair_scan():
     x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
     points = np.stack((x, .4*np.sin(x/6)*np.cos(y/9), y), -1)
@@ -7903,6 +7944,7 @@ if __name__ == "__main__":
               test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations,
               test_comb_repair_polish_checks_visible_bumps_even_with_one_turn,
               test_comb_repair_smooths_only_the_affected_directions,
+              test_comb_repair_stops_on_a_repeated_visible_bump_only,
               test_comb_repair_retries_a_visible_bump_within_the_step_budget,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
