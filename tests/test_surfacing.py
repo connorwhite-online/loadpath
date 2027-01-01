@@ -4082,17 +4082,29 @@ def test_repair_brackets_hidden_reversals_without_inflating_span_coverage():
         combs = ((speed.repeat(n), k.repeat(n)), (np.ones(9*n), np.zeros(9*n)))
         args = surface, (1., 1.), axes, np.eye(x.size)
         coverage = np.zeros(2)
+        saved = {}
+        reused_coverage = np.zeros(2)
         with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
-            ordinary, angles = highlight._bracket_penalty(*args, excess=True)
+            ordinary, angles = highlight._bracket_penalty(*args, excess=True, ordinary=saved)
             with patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
                 augmented = highlight._bracket_penalty(*args, excess=True, coverage=coverage, augment=True)
+            with patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as new_leg:
+                reused = highlight._bracket_penalty(*args, excess=True, coverage=reused_coverage,
+                                                    augment=True, ordinary=saved)
         assert len(ordinary) == len(angles) == n
         if n == 19:
             # 38 rows exceed the 36-pole budget. The ordinary proposal
             # is still available, without a traversal-dependent subset.
             assert augmented is None
+            assert reused is None
             continue
         rows, values = augmented
+        # The same section needs a new leg going forward even though
+        # its reverse walk has already supplied a gradient.
+        assert [call.args[-2:] for call in new_leg.call_args_list] == [(6, 7)]*n
+        np.testing.assert_array_equal(reused[0], rows)
+        np.testing.assert_array_equal(reused[1], values)
+        np.testing.assert_array_equal(reused_coverage, coverage)
         np.testing.assert_array_equal(coverage, [1., 0.])
         np.testing.assert_allclose(rows[:n], ordinary)
         np.testing.assert_array_equal(values[:n], angles)

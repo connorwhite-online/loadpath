@@ -9234,6 +9234,17 @@ and triangle bounds matched for all 18 fits. The 35° and 80° zebra
 pixels matched too. Three of the 65 crosswise windshield sections
 still exceeded 1° at 65,537 stations, with a peak of 1.246°.
 
+Both retries use the same projected surface. Keep the first retry's
+ordinary gradients by axis, walk direction and section until the second
+retry finishes. Assemble the full matrix before changing basis to keep
+the same rounding. On the pinned windshield the second retry needed
+four new gradients alongside 122 saved ones. Against `7e2ab5ad`, building
+both penalties took 10.20 ms instead of 16.56 ms (medians of 64 warm
+alternating pairs on one CPU with one BLAS thread). Both matrices,
+angles and section weights matched exactly. Two runs of 16 pairs each
+showed no clear change in total fit time for the windshield or all six
+windows. All 18 reopened fits retained the same poles and grades.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

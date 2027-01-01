@@ -127,6 +127,8 @@ area of that projection. Checked against tangent cross products on
 a rippled scan and the six reopened Carrera windows.
 Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
+Shared turn gradients were compared with independent assemblies on
+mixed walks and the reopened Carrera windows.
 Reusing the accepted retry's bump readings is checked against fresh
 comb reports on a near-edge bump and six reopened Carrera windows.
 Polish rollback is checked against shorter fits of the reopened Carrera
@@ -1373,6 +1375,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             graph[:, :, 2] = start
                             walks = (np.linspace(0, 1, _MIDPOINT_GRID),)*2
                             projection = S.Surface(graph, 5, 5)
+                            # Both retries start on this same projection.
+                            ordinary = {} if remaining > 1 else None
                             # Preserve the ordinary retry as a fallback. A
                             # bracket can reveal an extra reversal but its
                             # correction may worsen the fine-grid bump.
@@ -1381,7 +1385,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                     break
                                 coverage = np.zeros(2)
                                 penalty = _bracket_penalty(projection, lengths, walks, transform,
-                                                           excess=True, coverage=coverage, augment=augment)
+                                                           excess=True, coverage=coverage, augment=augment,
+                                                           ordinary=ordinary)
                                 if penalty is None:
                                     break
                                 remaining -= 1
@@ -1400,6 +1405,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                     break
                                 heights = retry
                                 inspect = _repair_screen(face, protect_retry=True, peaks=peaks)
+                            del ordinary
                         polished = []
 
                         def preserve(h):
@@ -1865,14 +1871,15 @@ def _walk_lengths(speed_rows, t, step):
 
 
 def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False,
-                     coverage=None, augment=False):
+                     coverage=None, augment=False, ordinary=None):
     """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
     In excess mode the ordinary walks determine coverage and whether
     to retry. With augment=True, require additional local corrections
     on sections where only the bracketed walk exceeded the allowance.
-    Leave the smoothing weight unchanged.
+    Leave the smoothing weight unchanged. An optional ordinary row
+    cache belongs to one fixed projection, span and pair of axes.
     """
     from . import classa
 
@@ -1902,6 +1909,17 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
             _, revisit = classa._count_open_rows(K, ds, active, eps, limit, not excess or augment)
             for r, bracket in revisit:
                 if not excess and not bracket:
+                    continue
+                if ordinary is not None and (axis, step, r) in ordinary:
+                    # This walk already exceeded the allowance after the
+                    # rest test. It cannot also supply a bracket-only leg.
+                    if not bracket:
+                        saved = ordinary[axis, step, r]
+                        if len(primary) + len(extra) + len(saved) > z.size:
+                            return
+                        primary.extend(saved)
+                        if coverage is not None:
+                            coverage[axis] += 1
                     continue
                 k, d = K[r], ds[r]
                 # Bracketing can start the next leg one sample before
@@ -1940,6 +1958,10 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                     # curvature energy of one transverse section.
                     unit = eps*np.sqrt(shape[1-axis])
                     terms.append(((row.T if axis else row).ravel()/unit, value/unit))
+                if ordinary is not None and not bracket:
+                    # Retain rows before the transform. Changing the size
+                    # of the matrix product can change its rounding.
+                    ordinary[axis, step, r] = primary[-len(legs):]
     if primary and (not augment or extra):
         primary.extend(extra)
         rows, angles = zip(*primary)
