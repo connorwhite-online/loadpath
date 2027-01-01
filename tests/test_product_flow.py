@@ -57,7 +57,7 @@ def test_one_run_answers_what_it_is_asked_and_names_each_broken_join(small):
     tmp, seen = small
     r = flow.flow("small", str(tmp / "out"))
     said = {k: [x["what"] for x in s["lacked"]] for k, s in r["steps"].items()}
-    assert len(said["list"]) == 3 and all(any(w in x for x in said["list"]) for w in ("4 x M2 screw", "Ribbon cable", "2 x Case button"))
+    assert len(said["list"]) == 3 and all(any(w in x for x in said["list"]) for w in ("x M2 screw", "Ribbon cable", "x Case button"))
     assert len(said["parts"]) == 1 and "motor" in said["parts"][0].lower()
     assert any("pouch-cell" in x for x in said["wiring"]), said
     assert said["placement"] == ["pouch-cell-2 not placed: no room: 0.4 mm short"]

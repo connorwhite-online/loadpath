@@ -44,7 +44,7 @@ AREAS = ("parts list", "boards and wiring", "placement", "interiors", "surfaces"
 # what takes or gives current, by the kind the list's reader gives a part; a board's own sockets and soldered parts come with it
 POWERED = ("battery", "cell", "display", "speaker", "microphone", "motor", "camera", "sensor", "board", "pcb", "switch", "antenna", "pogo", "contact", "led")
 OWN = {"case", "lid", "base", "body", "cover", "shell", "housing", "enclosure", "front", "back", "top", "bottom"}       # words of a printed line that is the housing itself
-APART = {"button", "buttons", "key", "keys", "pipe", "ring", "pad", "pads", "mount", "bracket", "speaker", "gasket", "veneer", "keypad", "diffuser"}
+APART = {"mounts", "button", "buttons", "key", "keys", "pipe", "ring", "pad", "pads", "mount", "bracket", "speaker", "gasket", "veneer", "keypad", "diffuser"}
 SEAM = ("halves", "seam", "the lip", "snap", "cover", "screws")
 
 
@@ -114,16 +114,17 @@ def read_list(rep: dict, asked: dict) -> dict:
     """Steps list, parts, openings and brief, from what `loadpath product` wrote."""
     lines, placed = rep["lines"], {p["id"]: p for p in rep["parts"]}
     s = {"list": {"handedOn": {"lines": len(lines), **{r: sum(x["role"] == r for x in lines) for r in sorted({x["role"] for x in lines})}}, "lacked": []}}
-    # what the list says and the brief has no place for: neither the closing nor the wiring ever hears of it
+    # what the list says and the brief does not: neither the closing nor the wiring ever hears of it
     for x in lines:
-        n = f"{x.get('quantity') or 1:g} x {x['name']}"
+        n = f"row {x['n']}, {x.get('quantity') or 1:g} x {x['name']}"
         if x["role"] == "fastener":
-            s["list"]["lacked"].append(lack("parts list", f"{n}: a fastener on the list does not reach the brief; the closing picks its own or none"))
+            if not (rep["sources"].get("split.screws") or {}).get("ref", "").startswith(f"row {x['n']}:"):
+                s["list"]["lacked"].append(lack("parts list", f"{n}: a fastener on the list does not reach the brief"))
         elif x["role"] == "cable":
             s["list"]["lacked"].append(lack("parts list", f"{n}: a cable on the list does not reach the brief; nothing lays it"))
-        elif x["role"] == "printed" and not _housing(x["name"]):
+        elif x["role"] == "printed" and not _housing(x.get("says") or x["name"]):
             s["list"]["lacked"].append(lack("interiors", f"{n}: a printed part that is not a half of the housing; nothing designs it"))
-    gone = [x for x in lines if x["role"] == "place" and not x["became"]]
+    gone = [x for x in lines if x["role"] == "place" and not x["became"] and x.get("left") != "not placed" and not x.get("within")]      # "not placed": known to need no room
     s["parts"] = {"handedOn": {"parts": [{k: p.get(k) for k in ("id", "kind", "size")} for p in rep["parts"]]},
                   "lacked": [lack("parts list", f"{x['name']}: {x.get('left') or 'no body'}, so the product has none") for x in gone]}
     op = rep["openings"]
@@ -138,7 +139,15 @@ def read_list(rep: dict, asked: dict) -> dict:
     return s
 
 
-def read_boards(rep: dict, brief: dict) -> dict:
+def _holes(path: str) -> int | None:
+    """Screw holes in a board's own .kicad_pcb; None where the board came as something else, which nothing reads holes from."""
+    if not path.endswith(".kicad_pcb") or not os.path.isfile(path):
+        return None
+    from ..kicad import load_board
+    return sum(bool(h["screw"]) for h in load_board({"kicad": {"file": path}})["holes"])
+
+
+def read_boards(rep: dict, brief: dict, base: str) -> dict:
     """Steps boards and wiring: what the brief has of each board and of each lead."""
     comp = {c["id"]: c for c in brief["components"]}
     s = {"boards": {"handedOn": {}, "lacked": []}, "wiring": {"handedOn": {"wires": len(brief.get("wires") or [])}, "lacked": []}}
@@ -147,7 +156,12 @@ def read_boards(rep: dict, brief: dict) -> dict:
             continue
         c, src = comp[p["id"]], ((rep["sources"].get(f"components.{p['id']}.shape") or rep["sources"].get(f"components.{p['id']}.size") or {}))
         has = {"body": "shape" if "shape" in c else "a plain box", "from": src.get("ref") or src.get("kind"), "ports": sum(m["connector"] is not None for m in p["mouths"]),
-               "watts": c.get("watts"), "screwed": bool(c.get("mount") == "holes" or c.get("kicad"))}
+               "watts": c.get("watts"), "screwed": bool((c.get("mount") or {}) == "holes" or isinstance(c.get("mount"), dict) and c["mount"].get("type") == "holes" or c.get("kicad"))}
+        holes = _holes(os.path.join(base, str(src.get("ref"))))
+        if holes is not None:
+            has["holes"] = holes
+            if holes and not has["screwed"]:
+                s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: its file has {holes} screw holes and the brief does not say so, so nothing is screwed there"))
         s["boards"]["handedOn"][p["id"]] = has
         if "shape" not in c:
             s["boards"]["lacked"].append(lack("boards and wiring", f"{p['id']}: a plain box, with none of the parts, sockets or holes on it"))
@@ -233,7 +247,7 @@ def flow(name: str, out: str, run: bool = False, truth: str | None = None, hand:
     brief = _json(os.path.join(made, "product.brief.json"))
     if brief is None or not rep["ready"]:
         return _keep(row, out)
-    row["steps"].update(read_boards(rep, brief))
+    row["steps"].update(read_boards(rep, brief, os.path.dirname(c["list"])))
     log, ends = os.path.join(made, "log", "enclosure"), os.path.join(enc, "checks.json" if run else "enclosure.json")
     old = _json(os.path.join(out, "flow.json")) or {}
     if again and os.path.isfile(ends):                     # OUT holds this run already
