@@ -12,6 +12,19 @@ A prototype (#270): `write` makes the file and says how it stands to the deliver
   apart are one (`_levels`).
 - Where a mount stands on the wall, a blend of the same section runs along the edge and turns round its outer corners (`blends`).
   BRepFilletAPI makes none of these feet: legs of 0.6 mm by posts 1.2 mm wide, two runs closer than that.
+
+The desk hub of evals/products, 2027-01-02 (failing joins of `loadpath surface-check`, all of them: gaps G0, creases G1, curvature kinks;
+corners: the STL's corners over 0.03 mm off; `write`'s own seconds on a shared 4-core box):
+
+    half                 joins, halfstep's file   joins here    faces   MB           corners   s
+    base (no ribs)        270 / 4,339 / 139        1 / 72 / 141   562    4.8 -> 0.75   5 %       65
+    cover (snap pockets)  207 / 2,367 / 136        2 / 3 / 172    271    2.3 -> 0.4    18 %      20
+    7 x 3 crossing ribs   1,559 / 15,431 / 286     0 / 0 / 619    1,018  18.7 -> 2.2   23 %      77
+
+The kinks are the designer's own rounds (an arc meets a flat), and a blend or a rib turning round one of them or round a sharp corner.
+Not built as skinribs.solid has it: a rib going on over the wall round a recess (it ends there), the round in plan where two ribs cross
+(here a sharp inside corner; 0.28 mm), a rib keeping clear of a part's room, a blend onto a recess's wall, one beside another closer than
+both (left sharp), draft, and what `joined_up` closes.
 """
 from __future__ import annotations
 
