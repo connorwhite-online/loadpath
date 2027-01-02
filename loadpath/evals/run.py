@@ -846,6 +846,18 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
 SPREAD_STARTS = (0.8, 1.25)
 
 
+def export_tried(outcomes, out: str, name: str) -> list:
+    """Every part the search tried, as <out>/tried/<case>-<its place in the row's trace>-<mass>g.stl (--keep-tried): a part
+    refused on one check can then be read again without running the search again."""
+    os.makedirs(os.path.join(out, "tried"), exist_ok=True)
+    made = []
+    for i, o in enumerate(outcomes):
+        if o.mesh is not None:
+            made.append(os.path.join(out, "tried", f"{name}-{i}-{o.report['mass']:.1f}g.stl"))
+            o.mesh.export(made[-1])
+    return made
+
+
 def run_case(path, out: str, tier: str = "full", critic: str | None = None, spread: bool = False) -> dict:
     """Run one case: `path` is a case file, or a generated case dict. With
     `spread`, a safety-factor case is searched again from other starting
@@ -899,6 +911,8 @@ def run_case(path, out: str, tier: str = "full", critic: str | None = None, spre
         if result.best is not None or result.outcomes:
             o = result.outcomes[result.best if result.best is not None else -1]
             o.mesh.export(os.path.join(out, f"{name}.stl"))
+            if os.environ.get("LOADPATH_KEEP_TRIED") == "1":
+                export_tried(result.outcomes, out, name)
             render_views(o.mesh, os.path.join(out, f"{name}.png"), study,
                          title=f"{name}: {o.report['mass']:.1f} g, SF {o.report['safetyFactor']:.2f}")
             if critic:
@@ -1234,6 +1248,7 @@ def main(argv=None):
     p.add_argument("--spread", action="store_true",
                    help="search each safety-factor case again from other starting fractions and report how far "
                         "its massAtTarget moves (row spread; about 3x the time)")
+    p.add_argument("--keep-tried", action="store_true", help="also save every part the search tried, in <out>/tried")
     p.add_argument("--critic", choices=["anthropic", "agent"], help="vision critic on interface close-ups")
     p.add_argument("--baseline", help="an earlier scorecard.json to diff against")
     p.add_argument("--tolerance", type=float, default=0.05, help="massAtTarget growth that counts as a regression")
@@ -1289,6 +1304,8 @@ def main(argv=None):
         from .corpus import generate, seeds
         files += [generate(s) for s in seeds(args.corpus)]
     os.makedirs(args.out, exist_ok=True)
+    if args.keep_tried:
+        os.environ["LOADPATH_KEEP_TRIED"] = "1"     # (the cases run in processes of their own)
     if args.jobs is None:
         # full: two at a time. With the AMG coarse-factor leak fixed (fem.py)
         # a robot-arm case peaks near 2 GB, and two ran the suite in 1 h 50 min
