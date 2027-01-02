@@ -2178,6 +2178,29 @@ def test_mesh_zebra_smoothing_keeps_unique_edge_weights_and_tracks_face_edits():
     assert check()[0, 5] == 1
 
 
+def test_mesh_zebra_smoothing_alternates_private_buffers_in_vertex_order():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A doubled self-edge, a nonuniform fan and an isolated vertex.
+    mesh = SimpleNamespace(vertices=np.zeros((6, 3)),
+                           edges_unique=np.array([[0, 1], [0, 3], [0, 4], [1, 2], [3, 3]]))
+    graph = Q._zebra_adjacency(mesh)
+    normals = np.random.default_rng(138).normal(size=mesh.vertices.shape)
+    normals.flags.writeable = False
+    original = normals.tobytes()
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", normals.nbytes - 1):
+        for steps in (1, 2, 3, 6):
+            expected = Q._smooth(graph, normals, steps)
+            with patch.object(Q, "_smooth", wraps=Q._smooth) as fallback:
+                actual = Q._smooth_zebra(graph, normals, steps)
+                assert fallback.called == (Q._zebra_smooth_kernel() is None)
+            assert actual.tobytes() == expected.tobytes()
+            assert not np.shares_memory(actual, normals)
+            assert normals.tobytes() == original
+
+
 def test_mesh_zebra_smoothing_respects_custom_edges():
     from types import SimpleNamespace
 

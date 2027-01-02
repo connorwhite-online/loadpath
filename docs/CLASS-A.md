@@ -9790,6 +9790,22 @@ a closer view of the nose the complete still peaked at 230.34 →
 separate `tracemalloc` measurements. Compiling and checking the
 reflection loop once took another 300 ms with the rasterizer warm.
 
+For a new mesh camera view, `zebra_image` and `ZebraView.from_mesh`
+smooth the vertex normals again. When the packed normals exceed the
+2 MiB workspace budget, a compiled loop sums the three components
+and edge weights together in vertex order. Each pass reads the
+previous pass and writes a separate buffer. Small meshes and runs
+without Numba keep the sparse matrix product.
+
+On the Carrera mesh (372,145 vertices), two smoothing passes took
+23.18 → 11.28 ms with peak traced allocations of 38.77 → 17.86 MB
+(24 alternating warm pairs on one CPU). The first call including
+compilation took 405 ms with the compiler runtime already warm.
+Over 36 camera positions at 960 × 540 with one sample per pixel,
+complete stills took 2.78 → 2.35 s in total. Every image matched
+byte for byte, as did all 704 frames of the separate stripe sweeps.
+Changing only the lights on a prepared view already skips smoothing.
+
 Dense mesh zebra views skip the barycentric test where the stored
 depth already beats or ties a lower bound for the triangle. Using
 the nearest vertex alone would lose samples just outside a corner.

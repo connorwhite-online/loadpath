@@ -128,7 +128,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked compact sample owners against 64-bit IDs on the Carrera
   mesh and six reopened STEP panels, including silhouette tiles.
   Compared zebra smoothing with the unique-edge graph on the Carrera
-  and on duplicate, collapsed and non-manifold triangles.
+  and on duplicate, collapsed and non-manifold triangles. Checked
+  fused normal smoothing against sparse matrix products on the same
+  meshes, including isolated vertices and repeated passes.
   Checked blocked mesh reflection angles against full-frame reflection
   on the Carrera, sparse masks and oblique perspective views.
   Checked reuse of the private normal buffer for orthographic rays and
@@ -3025,6 +3027,56 @@ def _zebra_adjacency(mesh):
     return graph
 
 
+@lru_cache(maxsize=1)
+def _zebra_smooth_kernel():
+    """Accumulate all three normal components and the degree in one CSR walk."""
+    from .raster import njit
+
+    @njit(cache=True, boundscheck=True)
+    def smooth(indptr, indices, weights, normals, iterations):
+        # Alternate private buffers so every row sees the previous pass.
+        first = np.empty_like(normals)
+        second = np.empty_like(normals) if iterations > 1 else first
+        for step in range(iterations):
+            out = first if step % 2 == 0 else second
+            for i in range(len(normals)):
+                x = y = z = degree = 0.
+                for p in range(indptr[i], indptr[i + 1]):
+                    j = indices[p]
+                    w = weights[p]
+                    degree += w
+                    x += w * normals[j, 0]
+                    y += w * normals[j, 1]
+                    z += w * normals[j, 2]
+                # A self-edge counts twice. An isolated vertex keeps
+                # half its normal, just as in _smooth.
+                if degree == 0.:
+                    degree = 1.
+                out[i, 0] = .5 * normals[i, 0] + .5 * x / degree
+                out[i, 1] = .5 * normals[i, 1] + .5 * y / degree
+                out[i, 2] = .5 * normals[i, 2] + .5 * z / degree
+            normals = out
+        return out
+
+    return smooth if hasattr(smooth, "py_func") else None
+
+
+def _smooth_zebra(graph, normals, iterations):
+    from operator import index
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    iterations = index(iterations)
+    if iterations <= 0:
+        return normals
+    # Avoid compiling for small meshes that fit the usual workspace.
+    if (normals.nbytes > _BASIS_CACHE_MAX_ENTRY and normals.flags.c_contiguous
+            and normals.shape == (graph.shape[0], 3)):
+        kernel = _zebra_smooth_kernel()
+        if kernel is not None:
+            return kernel(graph.indptr, graph.indices, graph.data, normals, iterations)
+    return _smooth(graph, normals, iterations)
+
+
 def _mesh_zebra_samples(mesh, camera, normals, *, k=1, offsets=None):
     """Rasterize and interpolate without clay shading buffers."""
     from .raster import Camera, _raster
@@ -3085,7 +3137,7 @@ def _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern):
     offsets = _zebra_offsets(camera, k, sample_pattern)
     normals = np.asarray(mesh.vertex_normals, float)
     if smooth:
-        normals = _smooth(_zebra_adjacency(mesh), normals, smooth)
+        normals = _smooth_zebra(_zebra_adjacency(mesh), normals, smooth)
     values, mask = _mesh_zebra_samples(mesh, camera, normals, k=k, offsets=offsets)
     return values, mask, _zebra_sensor(camera, k), offsets
 
