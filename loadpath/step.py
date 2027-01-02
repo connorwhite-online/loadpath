@@ -1087,7 +1087,7 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     surfs = []
     for q in cutters:
         _shape_surfaces(q, surfs)
-    surfs = [s for s in surfs if s.kind == "cylinder"]
+    surfs = [s for s in surfs if s.kind == "cylinder"] + [q for q in cutters if hasattr(q, "uv")]
     keys, geo = {}, {}
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
@@ -1096,6 +1096,12 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     lab = islands(mesh, lab, ISLAND, geo, tol=LABEL_TOL)
     V = np.asarray(mesh.vertices, float)
     F = np.asarray(mesh.faces, np.int64)
+    for lk, s in geo.items():
+        if hasattr(s, "uv") and s.turns:                     # (no angle on its axis: a triangle at it or over it stays a facet)
+            i = np.flatnonzero(lab == lk)
+            u = _uv(s, V[F[i]].reshape(-1, 3))[:, 0].reshape(-1, 3) - _uv(s, V[F[i]].mean(axis=1))[:, :1]
+            wide = np.abs(u - 2 * np.pi * np.round(u / (2 * np.pi))).max(axis=1) > np.pi / 4
+            lab[i[wide | ~s.inside(V)[F[i]].all(axis=1)]] = 0
 
     # every triangle a planar face, all sharing their edges and vertices
     tri = Poly_Triangulation(len(V), len(F), False)
@@ -1155,6 +1161,9 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     sector = np.full(len(F), -1)
     for lk, s in geo.items():
         on = lab == lk
+        if not getattr(s, "turns", True):
+            sector[on] = 0
+            continue
         u = _uv(s, C[on])[:, 0]
         sector[on] = np.floor((u + np.pi) / (2 * np.pi / 3)).clip(0, 2).astype(int)
     same = same & (sector[A[:, 0]] == sector[A[:, 1]])
@@ -1168,13 +1177,20 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
         s = geo[int(lab[tris[0]])]
         try:
             region_faces.append(_cylinder_region(s, tris, V, F, faces, ends))
-            region_tri.append(int(tris[0]))
+            region_tri.append(tris)
             keep[tris] = False
         except _Crossing as e:
             # the triangles at the crossing stay facets, the rest is tried again
             tries += 1
             rest = tris[~np.isin(F[tris], e.verts).any(axis=1)]
             if not e.verts or tries > 200 or len(rest) == len(tris):
+                if hasattr(s, "uv") and len(tris) > 12 and tries <= 200:     # halves of it, to leave out only where it goes wrong
+                    q = _uv(s, C[tris])
+                    q = q[:, int(np.ptp(q[:, 0]) * np.ptp(V[F[tris]].reshape(-1, 3), axis=0).max() < np.ptp(q[:, 1]))]
+                    for half in (tris[q <= np.median(q)], tris[q > np.median(q)]):
+                        if len(half):
+                            work += _joined(half, A, same)
+                    continue
                 fell.append(f"{len(tris)} triangles: {e}")
                 continue
             if len(rest):
@@ -1187,21 +1203,32 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     # one solid per separate body: one shell holding several closed
     # surfaces is not a valid solid (fragments are dropped by the caller)
     body_of = trimesh.graph.connected_component_labels(A, node_count=len(F))
-    groups = {}
+    groups, curved = {}, {}
     for i in np.flatnonzero(keep):
         if faces[i] is not None:
             groups.setdefault(int(body_of[i]), []).append(faces[i])
     for f, t in zip(region_faces, region_tri):
-        groups.setdefault(int(body_of[t]), []).append(f)
+        curved.setdefault(int(body_of[t[0]]), []).append((f, t))
     bb = BRep_Builder()
     solids = []
-    for k in sorted(groups):
-        shell = TopoDS_Shell()
-        bb.MakeShell(shell)
-        for f in groups[k]:
-            bb.Add(shell, f)
-        shell.Closed(True)
-        sol = BRepBuilderAPI_MakeSolid(shell).Solid()
+    for k in sorted({*groups, *curved}):
+        flat, on = groups.get(k, []), curved.get(k, [])
+        for again in range(4):
+            shell = TopoDS_Shell()
+            bb.MakeShell(shell)
+            for f in (*flat, *(f for f, _ in on)):
+                bb.Add(shell, f)
+            shell.Closed(True)
+            sol = BRepBuilderAPI_MakeSolid(shell).Solid()
+            if (read := BRepCheck_Analyzer(sol)).IsValid():
+                break
+            # a curved face that is right alone and not beside its neighbours: its triangles are facets again
+            bad = [not read.IsValid(f) for f, _ in on]
+            if again == 3 or not any(bad):
+                break
+            fell += [f"{len(t)} triangles: not valid beside its neighbours" for (_, t), b in zip(on, bad) if b]
+            flat = flat + [faces[i] for (_, t), b in zip(on, bad) if b for i in t if faces[i] is not None]
+            on = [q for q, b in zip(on, bad) if not b]
         if not BRepCheck_Analyzer(sol).IsValid():
             sol = _sew_slits(shell) or sol
         if not BRepCheck_Analyzer(sol).IsValid():
@@ -1209,7 +1236,7 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
             fx.Perform()
             sol = fx.Solid()
         if not BRepCheck_Analyzer(sol).IsValid():
-            raise RuntimeError(f"the solid from the cut mesh is not valid (body {k}, {len(groups[k])} faces)")
+            raise RuntimeError(f"the solid from the cut mesh is not valid (body {k}, {len(flat) + len(on)} faces)")
         solids.append(sol)
     if len(solids) == 1:
         solid = solids[0]
@@ -1226,6 +1253,17 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
         notes.append({"warning": f"{len(fell)} stretch(es) of cutter surface would not make a face on the "
                                  "exact cylinder and are facets in the file", "why": fell[:5]})
     return solid
+
+
+def _joined(tris, A, same):
+    """The triangles `tris` in connected pieces, over the pairs `A` that are `same`."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    sub = A[np.isin(A, tris).all(axis=1) & same]
+    i = np.searchsorted(tris := np.sort(tris), sub)
+    _, c = connected_components(sp.coo_matrix((np.ones(len(i)), (i[:, 0], i[:, 1])), shape=(len(tris),) * 2), directed=False)
+    return [tris[c == k] for k in range(c.max() + 1)]
 
 
 def _first_vertex(e):
@@ -1305,6 +1343,12 @@ def _cylinder_region(s, tris, Vx, F, faces, ends):
             if a == a0:
                 break
         loops.append(loop)
+    if hasattr(s, "uv") and len(loops) > 1:
+        # two loops that touch at a corner: valid here, and crossing once a reader has laid the edges on the surface again (a pendant's
+        # cover, its solid valid and its file not): the triangles there stay facets, and the two are one opening
+        at = [a for lp in loops for a in {a for a, _ in lp}]
+        if twice := [a for a in set(at) if at.count(a) > 1]:
+            raise _Crossing("two of its loops touch at a corner", twice)
     T = Vx[F[tris]]
     tn = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
     # the part's outside against the surface's own normal (a bore): the loops
@@ -1327,33 +1371,39 @@ def _cylinder_region(s, tris, Vx, F, faces, ends):
             P.append((p.X(), p.Y(), p.Z()))
         P = np.array(P + [P[0]])
         UV = _uv(s, P)
-        UV[:, 0] = np.unwrap(UV[:, 0])
-        if abs(UV[-1, 0] - UV[0, 0]) > np.pi:
-            raise RuntimeError("a loop wraps the cylinder")
-        if ref is None:
-            ref = float(UV[:, 0].mean())
-        UV[:, 0] += 2 * np.pi * np.round((ref - UV[:, 0].mean()) / (2 * np.pi))   # holes inside the outer loop
+        if getattr(s, "turns", True):
+            UV[:, 0] = np.unwrap(UV[:, 0])
+            if abs(UV[-1, 0] - UV[0, 0]) > np.pi:
+                raise RuntimeError("a loop wraps the cylinder")
+            if ref is None:
+                ref = float(UV[:, 0].mean())
+            UV[:, 0] += 2 * np.pi * np.round((ref - UV[:, 0].mean()) / (2 * np.pi))   # holes inside the outer loop
+        # where the chord runs in between: no straight line of a turned surface's (u, v), least of all near its axis
+        mid = None
+        if getattr(s, "turns", False):
+            mid = np.stack([_uv(s, P[:-1] + t * (P[1:] - P[:-1])) for t in (1 / 3, 2 / 3)], 1)
+            mid[:, :, 0] += 2 * np.pi * np.round((UV[:-1, None, 0] - mid[:, :, 0]) / (2 * np.pi))
         wire = TopoDS_Wire()
         bb.MakeWire(wire)
         for k, (a, b_) in enumerate(loop):
             e, rev = edge[(a, b_)]
-            p, q = UV[k], UV[k + 1]
-            if rev:
-                p, q = q, p
-            d = q - p
-            L = float(np.hypot(*d))
-            if L < 1e-12:
+            Q = UV[[k, k + 1]]
+            if float(np.hypot(*(Q[1] - Q[0]))) < 1e-12:
                 raise RuntimeError("a degenerate seam edge")
-            c0, c1 = BRep_Tool.Range_s(e)
-            poles = Array1_gp_Pnt2d(1, 2)
-            poles.SetValue(1, gp_Pnt2d(float(p[0]), float(p[1])))
-            poles.SetValue(2, gp_Pnt2d(float(q[0]), float(q[1])))
+            if mid is not None:
+                (a0, a3), (q1, q2) = Q, mid[k]
+                Q = np.array([a0, (-5 * a0 + 18 * q1 - 9 * q2 + 2 * a3) / 6, (2 * a0 - 9 * q1 + 18 * q2 - 5 * a3) / 6, a3])
+            if rev:
+                Q = Q[::-1]
+            n = len(Q)
+            poles = Array1_gp_Pnt2d(1, n)
+            for i, q in enumerate(Q):
+                poles.SetValue(i + 1, gp_Pnt2d(float(q[0]), float(q[1])))
             knots, mults = Array1_double(1, 2), Array1_int(1, 2)
-            knots.SetValue(1, float(c0))
-            knots.SetValue(2, float(c1))
-            mults.SetValue(1, 2)
-            mults.SetValue(2, 2)
-            pc = Geom2d_BSplineCurve(poles, knots, mults, 1)
+            for i, c in enumerate(BRep_Tool.Range_s(e)):
+                knots.SetValue(i + 1, float(c))
+                mults.SetValue(i + 1, n)
+            pc = Geom2d_BSplineCurve(poles, knots, mults, n - 1)
             bb.UpdateEdge(e, pc, face, EDGE_TOL)
             bb.Add(wire, e.Oriented(TopAbs_REVERSED) if rev else e)
         bb.Add(face, wire)
