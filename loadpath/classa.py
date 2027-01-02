@@ -5613,6 +5613,32 @@ def _edge_locations(offsets, edges, fields):
     return locations
 
 
+def _rounded_away(S, DA, DB, faces, g2, visible):
+    """The sites where a face has run out to a point and the jump in curvature read there is no more than its own last digits, as a mask,
+    or None. A blend that turns round an outer corner comes to a point where its legs run out, and a curvature across it is a
+    second derivative over its width there squared: 1e-12 mm off a desk hub's tips controls right to 4 units in the last place read as 1e11
+    stripes. Only what those digits alone can make (20 of them, a quintic's second difference, at the part's size) is left out, where that hides
+    a stripe; a larger jump counts, as does every other site, and an edge with no other keeps them all."""
+    from OCP.BRepTools import BRepTools
+    out, wide = None, {}
+    for D, side in ((DA, 0), (DB, -1)):
+        su, sv = D[1, 0], D[0, 1]
+        least = np.linalg.norm(np.cross(su, sv), axis=1) / np.maximum(np.maximum(np.linalg.norm(su, axis=1), np.linalg.norm(sv, axis=1)), 1e-300)
+        for i in np.flatnonzero(least < 1e-4):
+            f = S["edges"][int(np.searchsorted(S["offsets"], i, side="right") - 1)][4][side]
+            if f not in wide:
+                a, b, c, d = BRepTools.UVBounds_s(getattr(faces[f], "face", faces[f]))
+                wide[f] = max(b - a, d - c)
+            digits = 20 * np.finfo(float).eps * np.abs(D[0, 0][i]).max() / max(least[i] * wide[f], 1e-150) ** 2
+            if digits > visible and g2[i] <= digits:
+                out = np.zeros(len(su), bool) if out is None else out
+                out[i] = True
+    for a, b in zip(S["offsets"], S["offsets"][1:]) if out is not None else []:
+        if out[a:b].all():
+            out[a:b] = False
+    return out
+
+
 def _measure_edges(S, size, ev, kref=None, *, params=None):
     faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
@@ -5664,6 +5690,9 @@ def _measure_edges(S, size, ev, kref=None, *, params=None):
     scale = COMB_HEIGHT * size / kref
     combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
     jump = g2 * size / STRIPE_PITCH
+    if (point := _rounded_away(S, DA, DB, faces, g2, visible)) is not None:
+        for values in (g2, g2rel, share, g3, kink, combk, jump):
+            values[point] = 0.0
     fields = {"G0": g0, "G1": g1, "G2": g2, "G2rel": g2rel, "G2share": share, "G3": g3,
               "stripeKink": kink, "stripeJump": jump, "combKink": combk}
     locations = _edge_locations(S["offsets"], edges, fields)
