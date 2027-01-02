@@ -1,6 +1,10 @@
 # ci-group: analysis
 """What an enclosure's shell is counted at before it is drawn, and what lands once it is (#234)."""
 
+import importlib.util
+import os
+import types
+
 import numpy as np
 import pytest
 
@@ -153,3 +157,40 @@ def test_the_second_half_is_designed_for_the_first_as_it_came_out_and_the_first_
         return told
     assert design(0.008, bare) == [("base", None), ("cover", 0.008)]
     assert design(bare, 0.008) == [("base", None), ("cover", round(bare, 6)), ("base", 0.008)]
+
+
+def test_the_audit_gives_a_drawn_half_back_by_function():
+    """A tray with a rib, a boss and a lip drawn at known sizes: the cells come out within 1% of each."""
+    trimesh = pytest.importorskip("trimesh")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("enclosure_grams", os.path.join(here, "bench", "enclosure_grams.py"))
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    from loadpath.shapes import trimesh_from_manifold
+
+    def box(lo, hi):
+        return shape_from_spec({"type": "box", "min": lo, "max": hi})
+    ext = box([0, 0, 0], [40, 30, 12])
+    boss, lip = box([8, 8, 1.2], [12, 12, 7.2]), box([1.2, 1.2, 9], [2.4, 28.8, 12])
+    rib = box([19.4, 1.2, 1.2], [20.6, 28.8, 4.2])
+    man = ext.to_manifold() - box([1.2, 1.2, 1.2], [38.8, 28.8, 13]).to_manifold()
+    for q in (boss, lip, rib):
+        man = man + q.to_manifold()
+    study = types.SimpleNamespace(raw={"skin": {"thickness": 1.2}}, base_dir=None, design_space=[ext], preserve=[
+        types.SimpleNamespace(id="mount-board", shape=boss), types.SimpleNamespace(id="lip", shape=lip)])
+    report = {"wall": 1.2, "ribWidth": 1.2, "ribHeight": 3.0, "ribPlanes": [[0, 20.0, 3.0]]}
+    # (the audit's wall follows the closed outside, so an open top's rim counts as wall as well)
+    lo, full = audit.cells(trimesh_from_manifold(man), 0.2)
+    assert full.sum() * 0.008 == pytest.approx(man.volume(), rel=0.01)
+    P = lo + (np.argwhere(full) + 0.5) * 0.2
+    of, _ = audit.classify(study, report, P)
+    n = {f: int((of == i).sum()) * 0.008 for i, f in enumerate(audit.FUNCTIONS)}
+    assert n["mounts"] == pytest.approx(96.0, rel=0.01)
+    assert n["ribs"] == pytest.approx(1.2 * 3.0 * 27.6, rel=0.01)
+    assert n["lip"] == pytest.approx(1.2 * 1.8 * 27.6, rel=0.01)      # its top 1.2 mm lies in the outside's own skin
+    assert n["filler"] < 0.01 * man.volume()
+    # a cell is in the solid by its middle: on a grid that does not fall on the faces the wall's last layer is still the wall
+    lo, full = audit.cells(trimesh_from_manifold(man), 0.17)
+    P = lo + (np.argwhere(full) + 0.5) * 0.17
+    at = audit.classify(study, report, P, 0.17)[0]
+    assert (at == audit.FUNCTIONS.index("filler")).mean() < 0.01
