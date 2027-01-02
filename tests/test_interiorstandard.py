@@ -214,6 +214,12 @@ def test_a_lip_left_in_stubs_is_seen():
     got = row(two)
     assert (got["verdict"], got["value"]) == ("fail", 2) and min(q["length"] for q in got["pieces"]) < 2.5 and 0.8 < got["cover"] < 0.95
     assert row(two, lip=False)["verdict"] == "info"
+    # a rib of the part, as wide as such a stub is long, that ends at the wall there is none
+    got = row(two, tooth=box((1.2, 4, 1.2), (23.4, 2.4, 10)))
+    assert got["verdict"] == "fail" and max(q["thick"] for q in got["pieces"]) > 2.5
+    gap = box((10, 6, 9), (20, 0, 10))
+    got = row(gap, tooth=box((1.2, 4, 1.2), (24.4, 2.4, 10)))
+    assert (got["verdict"], got["value"]) == ("pass", 2) and min(q["length"] for q in got["pieces"]) < 2.5
     # caught by a hook it slides no way at all, and is read along the way it comes off all the same (a maker's watch was read sideways)
     got = row(None, tooth=box((4, 1.2, 0.8), (28, 1.4, 10.8)), notch=box((4.4, 0.9, 1.2), (27.8, 1.2, 10.6)))
     assert got["verdict"] == "pass" and got["cover"] > 0.97
