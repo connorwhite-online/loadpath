@@ -120,12 +120,13 @@ def write(out, door=False, length=None):
     if not door:
         # the leads: the cell's pair folds up beside its end, as a cell's taped-back leads do (straight out, the rounded
         # wall leaves them no room), to a plug at the board's near edge; the motor's go down to two pads. Where the board
-        # has its plug and pads is this example's own choice
+        # has its plug and pads is this example's own choice, and so are the pads' widths and the plug: a Molex PicoBlade, whose
+        # maker publishes what pulls it off (leadset.SOURCES), where JST's SH sheet does not
         by = {c["id"]: c for c in brief["components"]}
-        by["board"]["ports"] = [{"id": "batt", "at": [10.0, 13.0, 1.8], "direction": "+y", "joint": "plug", "plug": "JST SH-2"},
-                                {"id": "haptic", "at": [-15.0, 9.0, 0.8], "direction": "+z", "joint": "solder"}]
-        by["battery"]["ports"] = [{"id": "lead", "at": [8.0, 22.0, 3.0], "direction": "+z", "relief": 0.5, "joint": "solder"}]
-        by["motor"]["ports"] = [{"id": "leads", "at": [-5.0, 0.0, -0.6], "direction": "-x", "joint": "solder"}]
+        by["board"]["ports"] = [{"id": "batt", "at": [10.0, 13.0, 1.8], "direction": "+y", "joint": "plug", "plug": "PicoBlade-2"},
+                                {"id": "haptic", "at": [-15.0, 9.0, 0.8], "direction": "+z", "joint": "solder", "pad": 2.0}]
+        by["battery"]["ports"] = [{"id": "lead", "at": [8.0, 22.0, 3.0], "direction": "+z", "relief": 0.5, "joint": "solder", "pad": 2.0}]
+        by["motor"]["ports"] = [{"id": "leads", "at": [-5.0, 0.0, -0.6], "direction": "-x", "joint": "solder", "pad": 1.5}]
         brief["wires"] = [{"id": "battery-lead", "from": "battery.lead", "to": "board.batt", "current": 1.0,
                            "cable": {"type": "bundle", "wires": 2, "awg": 28, "insulation": "silicone"}},
                           {"id": "motor-leads", "from": "motor.leads", "to": "board.haptic",

@@ -82,6 +82,21 @@ def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
     assert np.ptp(r[r < 39.5]) < 0.05
 
 
+def test_no_needle_tilts_out_of_the_outside(tmp_path):
+    """A long side joined to a short edge at its far corner by one triangle: 0.05 mm high on a puck, 48 long, it stood 40 degrees to the
+    face it lies in and was seen as a dotted line in every picture."""
+    V = np.array([[-30, -18, 0], [30, -18, 0], [30, 18, 0], [-30, 18, 0], [-30, -18, 14], [30, -18, 14], [30, 18, 14], [-30, 18, 14], [29.8, -17.95, 14.0]])
+    F = [[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 8], [0, 8, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 8, 7], [8, 6, 7], [8, 5, 6]]
+    trimesh.Trimesh(V, F, process=False).export(tmp_path / "body.stl")
+    it = Interior(study_from_dict(_tray(designSpace={"type": "mesh", "path": "body.stl"}), base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    m = solid(it, Ribs(1.2, 1.2, []), pitch=0.5)[0]
+    c, n = m.triangles_center, m.face_normals
+    long = m.edges_unique_length[m.faces_unique_edges].max(1) > 20
+    side = long & (c[:, 1] < -17.9) & (c[:, 2] < 13.9) & (m.area_faces > 1e-3)
+    assert side.any() and np.degrees(np.arccos(np.clip(-n[side, 1], -1, 1))).max() < 5
+
+
 def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     """A pad in the air has to have webs; one that stands on the floor is tried without."""
     tray.crossed(tray.layout(pitch=9.0), None)
