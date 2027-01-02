@@ -1,6 +1,6 @@
 {
  "name": "enclosure-band-pod",
- "description": "The pod of a fitness band, one piece of SLS TPU 88A over a rigid sensor back: board, cell and coin motor placed, all in through the back window; soft to pinch and the cell cushioned in a 1.2 m fall (feel).",
+ "description": "The pod of a fitness band in SLS TPU 88A, a base and a cover that loadpath splits it into and closes with what its planner picks: board, cell and coin motor each held; soft to pinch and the cell cushioned in a 1.2 m fall (feel), each half carrying its own share.",
  "enclosure": {
   "product": "band-pod"
  },
