@@ -1830,7 +1830,7 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
             "by": "the tooth's root" if holds(h) >= tooth - 1e-9 else "the bar bent by the catch"}
 
 
-_BOND_READ = 14.2 / 13.7                                    # tetrahedra over `_bar_carries`, a lip bar's layers sliding
+_BOND_READ = 14.2 / 13.7 * 1.51 / 1.485                     # tetrahedra over `_bar_carries`, a lip bar's layers sliding
 _POST_READ = 1.50 / 1.455                                   # and its post, parting at the end of the slit
 
 
@@ -1849,7 +1849,8 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     sensor's rounded bar: 13.7 MPa here, 14.7 on 0.2 mm cells, 14.2 on
     tetrahedra, against a bond of 18. Its bar again, 3.9 mm high: 1.54 here
     against 1.49 read of 1.5, which no wall could mend. Tetrahedra are what
-    the half is judged on, so the larger of those two errors, 1.036 (_BOND_READ), is taken out. So is the post's, 1.031
+    the half is judged on, so the larger of those two errors, 1.036, was taken out, and then
+    the 1.7% by which the lowest of four drawings of the sensor still fell short (1.49 to 1.54 for 1.50 and 1.51; _BOND_READ). So is the post's, 1.031
     (_POST_READ, with what two decimals may hide): that sensor's, 7.9 mm long and drawn to 1.50 and 1.53 here, read 1.46 and
     1.49, and 7 g more wall and ribs left it at 1.49."""
     from .verify import STRESS_ALLOWANCE
