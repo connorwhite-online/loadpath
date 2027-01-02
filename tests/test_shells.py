@@ -980,3 +980,19 @@ def test_a_lip_trimmed_beside_a_rib_stays_on_its_root(at):
     big = [q for q in got.decompose() if q.volume() > 0.01]
     assert len(whole.decompose()) == 1 and len(big) == 3, [q.volume() for q in big]
     assert m.volume() - 2.5 < got.volume() <= m.volume() + 1e-3
+
+
+def test_a_groove_just_under_the_cut_leaves_no_film_in_the_cover():
+    """A watch's front had a flap 2.7 mm wide and 0.3 thick along each end: the top of the wall round the strap's channel in its back."""
+    import manifold3d as m3d
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    groove = m3d.Manifold.cylinder(60, 4, circular_segments=96).rotate([0, 90, 0]).translate([-30, 7, 6])
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 20, 20]).translate([-20, -10, 0]) - groove))
+    high, low = (shells._Cut.plane([0, 0, 1], z) for z in (11.0, 13.0))
+    film = manifold_from_trimesh(shells._seam_film(ext, high, 1.2, 1.2, "cover"))      # the wall round it is up to z 11.2
+    lo, hi = film.bounding_box()[:3], film.bounding_box()[3:]
+    assert lo[0] < -18 and hi[0] > 18 and lo[1] == pytest.approx(5.4, abs=0.3) and hi[1] == pytest.approx(8.4, abs=0.4)
+    assert lo[2] < 11.0 and 11.2 < hi[2] < 11.5
+    assert shells._seam_film(ext, high, 1.2, 1.2, "base") is None and shells._seam_film(ext, low, 1.2, 1.2, "cover") is None

@@ -1406,6 +1406,48 @@ class _Bare:
         return self._off(p, np.array(self.ext.exact_sdf(p, **kw), float))
 
 
+def _seam_film(ext, cut, t, least, side, step=0.1):
+    """What one half's skin would be over the other half's wall: a sheet thinner than `least` on the cut, its far side inside,
+    as a closed mesh to cut away, or None. Where a groove in the outside runs just past the cut, the wall round it stands
+    a little proud of the cut: a watch's front had two flaps 38 x 2.7 mm and 0.3 thick of the back's strap channel.
+    side: "base" or "cover". The thin edge of a wall that leans is narrower than `least` and stays."""
+    import manifold3d as m3d
+    from scipy.ndimage import binary_dilation, distance_transform_edt
+    from skimage import measure
+
+    from .shapes import trimesh_from_manifold
+    if not cut.planar:
+        return None
+    (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=4 * step)
+    U, V = np.arange(u0, u1 + step, step), np.arange(v0, v1 + step, step)
+    uu, vv = (q.ravel() for q in np.meshgrid(U, V, indexing="ij"))
+    way = 1.0 if side == "base" else -1.0
+    d = ext.sdf(cut.point(uu, vv, np.full(len(uu), 0.02 * way)))
+    wall, film, high = (d < 0) & (d > -t), np.zeros(len(uu), bool), np.zeros(len(uu))
+    on = np.flatnonzero(wall)
+    for S in np.arange(0.05, least, 0.05):
+        q = ext.sdf(cut.point(uu[on], vv[on], np.full(len(on), S * way)))
+        film[on[q <= -t]], high[on[q <= -t]] = True, S   # into the hollow
+        on = on[(q > -t) & (q < 0)]                      # (and what comes out at the outside is the product's own edge)
+    film, wall = film.reshape(len(U), len(V)), wall.reshape(len(U), len(V))
+    deep = distance_transform_edt(film) * step > 0.5 * least
+    if not deep.any():
+        return None
+    film &= distance_transform_edt(~deep) * step < 0.5 * least + step
+    top = float(high.reshape(film.shape)[deep].max()) + 0.1     # (no higher: a stop may stand there)
+    # out over the hollow beside it, so that its own edge leaves nothing; not into the wall that stays
+    film = binary_dilation(film, iterations=3) & ~(wall & ~film)
+    off = (distance_transform_edt(~film) - distance_transform_edt(film)) * step
+    rings = [np.asarray(measure.approximate_polygon(q, 1.0))[:-1] * step + [u0, v0] for q in measure.find_contours(off, 0.0)]
+    plan = m3d.CrossSection([q for q in rings if len(q) > 2], m3d.FillRule.EvenOdd)
+    if plan.is_empty():
+        return None
+    at = cut.point(0.0, 0.0)                             # (from under the cut, where there is nothing of this half)
+    frame = np.column_stack([cut.point(1.0, 0.0) - at, cut.point(0.0, 1.0) - at, cut.point(0.0, 0.0, way) - at, at])
+    m = plan.extrude(top + 0.1).translate((0.0, 0.0, -0.1)).transform(frame)
+    return trimesh_from_manifold(m)
+
+
 def _across(ext, cut, t, c, h, U, V):
     """mm across the cut from the lip's outer face at each (U, V), inside
     negative: the narrowest outline the cover's wall has over the height h,
@@ -3460,6 +3502,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 keep.append({"id": c["id"], "shape": c["spec"], "bore": False, "body": True,
                              "insertFrom": path or C.name(1 if side == "base" else -1)})
         pres += copy.deepcopy(pads[side])
+        film = _seam_film(ext, C, t, min_member, side)
+        if film is not None:
+            _write_closed(film, os.path.join(cad, f"seam-film-{side}.stl"), "the sheet of skin left on the cut")
+            keep.append({"id": "lip-film", "shape": {"type": "mesh", "path": f"cad/seam-film-{side}.stl"}, "bore": True,
+                         "cutsPreserve": True})     # (a bore: it comes off the skin too)
         if lip is not None:
             if side == "base":
                 pres.append({"id": "lip", "shape": {"type": "mesh", "path": "cad/lip.stl"}})
