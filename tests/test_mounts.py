@@ -1282,6 +1282,10 @@ def test_what_stands_nearer_takes_the_push():
     seats = [{"p": np.array([20.0 * i, q, 0]), "d": j * z} for i in (-1, 1) for q in (0.0, 60.0) for j in (1, -1)]
     f = mounts.reactions([c(10.0), c(51.7, -1)] + seats, 19.0 * x, [0, 10.0, 0], mu=0.2)["f"]
     assert f[0] > 2 * f[2:].max()
+    # and a push down on them is shared as it is without the walls: one of a watch's posts took 29 N, where five had shared it
+    down = [q for q in seats if q["d"][2] < 0]
+    f = mounts.reactions([c(10.0), c(51.7, -1)] + down, -20.0 * z, [0, 25.0, 0], mu=0.2)["f"]
+    assert f[2:].max() < 0.4 * 20.0 and f[:2].max() < 0.1
 
 
 def test_two_holders_closer_than_a_wall_become_one():

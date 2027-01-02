@@ -408,13 +408,18 @@ def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None)
         P, E = np.array([c["p"] for c in contacts], float), np.array([c["d"] for c in contacts], float)
         apart = np.linalg.norm(P[:, None] - P[None], axis=2)
         each = each * np.sqrt(((apart <= np.maximum(near[:, None], near[None])) & (E @ E.T > 0.9)).sum(axis=1))
-    # (each^2 f^2 / 2 + stiffness x gap x f, its square completed)
-    # a contact with no gap rubs over the least of them before the part is stopped; free, a board's posts and the ribs on top of it
-    # were squeezed against each other, 11 N and more, for the friction that gave
+    times = len(D) // n
+    wide = np.tile(each, times)
+    f, _ = nnls(np.vstack([A, eps * np.diag(wide)]), np.concatenate([b, np.zeros(len(D))]))
     gap = np.array([float(c.get("gap") or 0.0) for c in contacts])
-    gap = np.where(gap > 0, gap, mu * gap[gap > 0].min() if (gap > 0).any() else 0.0)
-    play = _STIFF * gap / (each * f0)
-    f, _ = nnls(np.vstack([A, eps * np.diag(np.tile(each, len(D) // n))]), np.concatenate([b, -eps * np.tile(play, len(D) // n)]))
+    if (gap > 0).any():
+        # each^2 f^2 / 2 + stiffness x gap x f, its square completed. What the part rests on, square to all that, stays as loaded
+        # without the gaps, five times as stiffly: free, a board's posts and the ribs on top of it were squeezed against each
+        # other, 11 N and more, for the friction that gave; and priced by its gap, one post of a watch's five took everything
+        E = np.array([c["d"] for c in contacts], float)
+        rests = np.tile((gap == 0) & (np.abs(E @ E[gap > 0].T).max(axis=1) < 0.5), times)
+        aim = np.where(rests, 5.0 * wide * f, -_STIFF * np.tile(gap / (each * f0), times))
+        f, _ = nnls(np.vstack([A, eps * np.diag(np.where(rests, 5.0, 1.0) * wide)]), np.concatenate([b, eps * aim]))
     return {"f": f.reshape(-1, n).sum(axis=0) * f0, "left": float(np.linalg.norm(A @ f - b)),
             "push": -(f[:, None] * D).reshape(-1, n, 3).sum(axis=0) * f0}
 
@@ -4514,8 +4519,19 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                         [{"region": f"mount-{pid}", "force": _r(F, 3), "at": _r(part.com, 3)}]
                     continue
                 got = reactions([c for _, c in cs], F, part.com, M, mu=FRICTION)
+                edge = {}                                   # {way: the places of the wall the part's edge leans on, and what each takes}
+                for (_f, c), x, push in zip(cs, got["f"], got["push"]):
+                    if c["what"] == "wall" and x >= 0.01 * max(size, 1e-3):
+                        edge.setdefault(tuple(np.round(c["d"], 3)), []).append((np.asarray(c["p"], float), x, push))
+                for on in edge.values():
+                    if len(on) > 1:
+                        # one hard straight edge: this is the push and where its middle is, and the sizing solves for where along
+                        # the wall it bears, which is where the wall is stiff (solid beside a room sensor's vents, 1 mm bars between them)
+                        q, x = np.array([o[0] for o in on]), np.array([o[1] for o in on])
+                        rows_.append({"region": "skin", "force": _r(sum(o[2] for o in on), 4), "at": _r(x @ q / x.sum(), 3), "distribution": "flat",
+                                      "shape": {"type": "box", "min": _r(q.min(axis=0) - 1.5), "max": _r(q.max(axis=0) + 1.5)}})
                 for (f, c), x, push in zip(cs, got["f"], got["push"]):
-                    if x < 0.01 * max(size, 1e-3):
+                    if x < 0.01 * max(size, 1e-3) or c["what"] == "wall" and len(edge[tuple(np.round(c["d"], 3))]) > 1:
                         continue
                     if f is not None:
                         # a step left out (`_no_step`): the floor under it carries the part

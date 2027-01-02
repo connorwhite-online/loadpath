@@ -131,6 +131,11 @@ def _tied(C, w, A, b, on):
     return q
 
 
+def _hard(load) -> bool:
+    """Whether a load is something hard and flat pushing (with a moment only on a shape of its own: it is about the middle of that)."""
+    return load.distribution == "flat" and (not np.any(load.moment) or load.shape is not None)
+
+
 def _push(C, w, A, b, even):
     """Least 1/2 p'Cp + p'w with A p = b and p >= 0, from the even push (primal active set): the push of a hard
     flat floor. Returns p and which tiles it pushes on."""
@@ -772,13 +777,16 @@ class Interior:
                             # left out, a watch's back lost 20 N of the plug's push
                             w = on_skin & (d <= d[on_skin].min() + self.w)
                     w = w.astype(float)
+                    if _hard(ld):                           # the edge of a part that leans on the wall
+                        flats.append(self._tiles(w, ld.force, ld.shape, ld.moment))
+                        continue
                     f += m.load(w, ld.force, ld.moment)
                     continue
                 if sh is None or ld.shape is not None:
                     sh = ld.shape
                 d, w = weight(sh)
-                if ld.distribution == "flat" and not np.any(ld.moment):
-                    flats.append(self._tiles(w, ld.force, sh))
+                if _hard(ld):
+                    flats.append(self._tiles(w, ld.force, sh, ld.moment))
                     continue
                 f += m.load(w, ld.force, ld.moment)
             F.append(f)
@@ -806,9 +814,10 @@ class Interior:
         self.counted = held > self.band
         self.skin_solid = solid
 
-    def _tiles(self, w, force, shape):
+    def _tiles(self, w, force, shape, moment=(0.0, 0.0, 0.0)):
         """The face a hard floor pushes on in about _TILES tiles: the nodal force of one newton on each,
-        their centres, and the resultant (the even push's own, which keeps the case in balance)."""
+        their centres, and the resultant (the even push's own, which keeps the case in balance; one with a `moment` about the
+        middle of its box goes through the point that gives)."""
         from .shapes import Box
 
         on, sub = np.nonzero(w)
@@ -838,8 +847,16 @@ class Interior:
             boxes.append(Box(a, b))
         # held to the even push's force and the point it goes through
         fit = np.vstack([np.ones(len(kind)), (np.array(centres) - lo[across]).T])
-        return {"unit": sp.hstack(units, format="csc"), "fit": fit, "sum": size * (fit @ share), "even": size * share, "n": n,
-                "boxes": boxes}
+        total, even = size * (fit @ share), size * share
+        if np.any(moment):
+            from scipy.optimize import nnls
+            through = 0.5 * (blo + bhi) + np.cross(n, np.asarray(moment, float)) / size
+            total = size * np.append(1.0, (through - lo)[across])
+            # the evenest push that goes through it, to start from
+            tight = 1e4 * np.diag(1.0 / np.maximum(np.append(1.0, (hi - lo)[across]), 1e-9))
+            even = nnls(np.vstack([tight @ fit, np.eye(len(share))]), np.concatenate([tight @ total, even]))[0]
+            total = fit @ even                              # (to the last digit; a point past the outermost tiles comes back to them)
+        return {"unit": sp.hstack(units, format="csc"), "fit": fit, "sum": total, "even": even, "n": n, "boxes": boxes}
 
     def landed(self, pushes):
         """The study with each hard floor's push written out tile by tile, for a reader that takes forces."""
@@ -849,7 +866,7 @@ class Interior:
 
         cases = []
         for case, ps, flats in zip(self.study.load_cases, pushes, self.flats):
-            loads = [ld for ld in case.loads if ld.distribution != "flat" or np.any(ld.moment)]
+            loads = [ld for ld in case.loads if not _hard(ld)]
             loads += [Load(None, box, q * f["n"]) for f, p in zip(flats, ps) for box, q in zip(f["boxes"], p) if q > 0]
             cases.append(replace(case, loads=loads))
         return replace(self.study, load_cases=cases) if any(self.flats) else self.study

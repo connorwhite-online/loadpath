@@ -53,6 +53,22 @@ def test_the_free_edge_of_a_rib_is_held_to_its_buckling_height():
     assert 0.43 * np.pi ** 2 * 1900.0 / (12 * (1 - 0.39 ** 2)) * (1.2 / h) ** 2 == pytest.approx(29.0)
 
 
+def test_an_edge_leans_where_the_wall_is_stiff():
+    """A board's straight edge on the side wall of a tray, its push's middle off the edge's: what the tiles of wall take adds up to that
+    push through that point, none of them pulls, and the free rim takes less than the wall down by the floor."""
+    d = _tray()
+    d["loadCases"][0]["loads"] = [{"region": "skin", "force": [0, 20, 0], "at": [3.0, 17.4, 6.0], "distribution": "flat",
+                                   "shape": {"type": "box", "min": [-12, 16, 1.5], "max": [12, 18.5, 12]}}]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    push = it.read(1.2, [], it.bases, grads=False)["floor"][0][0]
+    at = np.array([0.5 * (np.asarray(b.lo) + b.hi) for b in it.flats[0][0]["boxes"]])
+    assert push.min() >= 0 and push.sum() == pytest.approx(20.0)
+    assert (push @ at / 20.0)[[0, 2]] == pytest.approx([3.0, 6.0], abs=0.15)
+    assert sum(float(ld.force[1]) for ld in it.landed([[push]]).load_cases[0].loads) == pytest.approx(20.0)
+    assert push[at[:, 2] < 4].sum() > 1.3 * push[at[:, 2] > 9.5].sum()
+
+
 def test_a_half_that_holds_nothing_is_read_too():
     """A flat lid has no mount in it (a debug box's cover): its wall is still pushed and read."""
     d = _tray(preserve=[], keepOut=[])
