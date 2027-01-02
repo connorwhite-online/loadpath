@@ -6643,6 +6643,71 @@ def test_wrapped_ripple_follows_the_original_nonuniform_steps():
     assert C._ripple(None, steps, offset=wrapped, closed=True) == (0., 0., 0.)
 
 
+def test_closed_ripple_follows_the_crest_through_every_seam():
+    # Trapezoidal primitives of dk, each centred on the ring, are
+    # [0,-10,4,-2,0,2,-4,10] and off. Crossings flank site 0 at ±4/3.
+    dk = np.array([-40., 20., 8., -20., 24., -20., 8., 20.])
+    off = np.array([6., 1., -2., -1., -2., -1., -2., 1.])
+    for seam in range(8):
+        def lap(x):
+            a = np.roll(x, seam)
+            return np.append(a, a[0])
+        for d, o in ((lap(dk + 2.), None), (None, lap(off + 3.))):
+            peak, at = C._ripple(d, np.ones(8), offset=o, closed=True, locate=True)
+            np.testing.assert_allclose(peak, (4*np.pi**2*6/(16/3), 6., 16/3))
+            assert at == seam
+
+    # The smallest usable ring still has three sites on its positive arc.
+    row = .002*np.array([1., 2., 1., -4., 1.])
+    peak, at = C._ripple(None, np.ones(4), offset=row, closed=True, locate=True)
+    np.testing.assert_allclose(peak, (4*np.pi**2*.004/4.8, .004, 4.8))
+    assert at == 1
+
+    # Unequal intervals, a zero at each crossing and no extra sample
+    # at the seam. Equal positive and negative areas on the two arcs.
+    row = np.array([2., 1., 0., -1., -2., -1., 0., 1., 2.])
+    ds = np.array([1., 2., 1., 1., 1., 2., 1., 1.])
+
+    def read(**kw):
+        return C._ripple(None, ds, offset=row, closed=True, **kw)
+
+    assert read(shortest=5.)[1:] == (2., 10.)
+    assert read(shortest=np.nextafter(5., np.inf)) == read(floor=2.) == (0., 0., 0.)
+    assert C._ripple(np.full(9, 0.1), ds, closed=True, locate=True) == ((0., 0., 0.), None)
+
+
+def test_closed_reference_ripple_on_a_reopened_cylinder():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_CylindricalSurface
+    from OCP.gp import gp_Ax3
+
+    h = np.pi / 4
+    g = Geom_CylindricalSurface(gp_Ax3(), 1/h)
+
+    def profile(points, values):
+        x, y, z = points.T
+        i = np.rint(np.abs(np.arctan2(y, x))/h).astype(int)
+        return .001*(1-z*z) * np.take(values, i)
+
+    def reference(points, tangents):
+        return (h + profile(points, [-40, 20, 8, -20, 24])) * (1 - tangents[:, 2]**2)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ring.step")
+        SU.write_step(BRepBuilderAPI_MakeFace(g, 0., 2*np.pi, -1., 1., 1e-7).Face(), path)
+        for direct in (False, True):
+            if direct:
+                reference.offset = lambda p: profile(p, [6, 1, -2, -1, -2])
+            report = C.check_file(path, grid=9, reference=reference, detail=True)
+            m, = report["faceMetrics"]
+            r = m["ripple"]
+            np.testing.assert_allclose([r["um"], r["mm"], r["deg"]], [6., 16/3, np.degrees(.0045*np.pi**2)])
+            assert m["simple"] and m["wiggle"] and not report["pass"]
+            assert r["closed"] and r["axis"] == "u" and r["point"] == [1.27, 0., 0.]
+            assert report["worst"]["wiggle"]["point"] == r["point"]
+
+
 def test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -7309,6 +7374,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
+         test_closed_ripple_follows_the_crest_through_every_seam, test_closed_reference_ripple_on_a_reopened_cylinder,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,
          test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,
          test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet,

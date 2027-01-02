@@ -7825,6 +7825,39 @@ stayed the same. At minimum 129, checking all six windows took
 1,078 → 1,102 ms (12 alternating warm pairs, one logical CPU).
 The repeat shared the CPU with another job and took 2,152 → 2,184 ms.
 
+### Reference ripples on a complete loop
+
+An intact closed section repeats one station at the STEP seam.
+An open quadratic fit there can absorb a real crest or cut it in
+two. For a loop, the only quadratic with periodic value and slope
+is a constant. Subtract the mean offset weighted by arc length. For
+curvature data, also remove the mean curvature difference and mean
+slope before their respective trapezoidal integrations so each
+primitive closes. Walk from crossing to crossing, keeping the last
+leg back to the first site and counting each station once. Open
+sections and runs separated by trims keep the open quadratic fit.
+
+At unit millimetre pitch, the eight offsets
+`[6, 1, −2, −1, −2, −1, −2, 1]` µm have a crest of 6 µm between
+crossings at ±4/3 mm. The 1° check detected it at three of eight
+seam placements on `ed4943d0`. It now reads 2.545° at all eight,
+also from the corresponding sampled curvature. See
+`python -m pytest tests/test_classa.py -k 'closed_ripple or closed_reference_ripple'`.
+
+On the pinned Carrera, fit a circle to alternate sites on the 60-site
++X rear tire ring described below. Linearly interpolate the measured
+radial offsets in angle and extend this profile along the axis of a
+STEP cylinder of the fitted radius. Rotate the seam by 6° per run,
+holding the physical stations fixed, and reopen at grid 61. With
+one station pitch as reference resolution, the worst turn ranged
+from 0.420° to 0.684° and found the correct circumferential crest
+53/60 times. All 60 now read 0.485° at that crest. Each passed
+before and after. At the initial seam, median inspection time was
+30.7 → 29.9 ms over 30 alternating warm pairs on one logical CPU.
+The six sewn body windows retained all 96 mesh-reference readings.
+The ring check measures a single profile extended along the axis.
+It gives no continuity grade for the tire or its joins.
+
 ### Following a trimmed reference section across a seam
 
 On a closed iso-curve the last sample repeats the first. When a trim

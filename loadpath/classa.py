@@ -456,6 +456,8 @@ Combined form and reference checks were tested with known ripples
 on a reopened Carrera roof cell.
 Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
+Intact rings were checked against periodic offsets and their integrated
+curvature profiles under rotations of the STEP seam.
 Shared mirror samples were checked against separate projections on
 a notched face and reopened Carrera panels in two parameterizations.
 """
@@ -5997,7 +5999,9 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     normal offset the face adds, takes out the best quadratic (a constant
     curvature misfit, the deviation gate's business), and reads each
     half-wave between sign changes of what is left: amplitude a over a
-    wavelength of twice its length. A sine ripple a sin(2 pi s / L) turns
+    wavelength of twice its length. On a complete loop only a constant
+    quadratic is periodic. Centre each integral in arclength and follow
+    half-waves through the seam. A sine ripple a sin(2 pi s / L) turns
     its comb by 4 pi^2 a / L from crest to trough, so the half-wave is
     visible when that reaches the same KINK_DEG the extrema walk uses:
     no new constant, and at L = 40 mm the line sits at 18 um, between the
@@ -6826,12 +6830,81 @@ def _ripple_peak(s, r, floor, shortest, crest=None):
     return best
 
 
+@njit(cache=True)
+def _ring_ripple(values, ds, integrate, floor, shortest):
+    """One lap, excluding the repeated endpoint but keeping its incoming leg."""
+    empty = (0.0, 0.0, 0.0)
+    n = len(values) - 1
+    # Three sites on one side of the mean and at least one on the other.
+    if n < 4:
+        return empty, -1
+    s = np.empty(n + 1)
+    s[0] = 0.
+    for i in range(n):
+        s[i+1] = s[i] + ds[i]
+    if s[n] <= 0:
+        return empty, -1
+
+    # A periodic primitive exists only for a zero-mean integrand. Remove
+    # the trapezoidal arc mean before each integration and from the offset.
+    # Subtract the datum first so even a large uniform bias cancels exactly.
+    r = values[:-1].astype(np.float64)
+    for order in range(2 if integrate else 0, -1, -1):
+        r -= r[0]
+        area = 0.
+        for i in range(n):
+            area += (r[i-1] + r[i]) * ds[(i-1) % n]
+        r -= area / (2 * s[n])
+        if order:
+            prev = r[0]
+            r[0] = 0.
+            for i in range(1, n):
+                step = (prev + r[i]) * ds[i-1] / 2
+                prev = r[i]
+                r[i] = r[i-1] + step
+
+    # Start after a sign change, wherever the seam is. A sampled zero
+    # between opposite signs ends the lobe exactly at that station.
+    sites = np.flatnonzero(r)
+    first = -1
+    for k in range(len(sites)):
+        if (r[sites[k-1]] < 0) != (r[sites[k]] < 0):
+            first = k
+            break
+    if first < 0:
+        return empty, -1
+
+    best, at = empty, -1
+    start = top = sites[first]
+    for k in range(first, first + len(sites)):
+        i, j = sites[k % len(sites)], sites[(k+1) % len(sites)]
+        if abs(r[i]) > abs(r[top]):
+            top = i
+        if (r[i] < 0) == (r[j] < 0):
+            continue
+        # Extend from the first and last nonzero sites to the bounding
+        # crossings. Never count a zero plateau as added crest width.
+        a, b = r[start], r[i]
+        left = ds[(start-1) % n] * a / (a - r[start-1])
+        right = ds[i] * b / (b - r[(i+1) % n])
+        width = (s[i] - s[start] if i >= start else s[n] - s[start] + s[i]) + left + right
+        amp = abs(r[top])
+        if (i-start) % n + 1 >= 3 and amp > floor and width >= shortest:
+            L = 2.0 * width
+            turn = 4.0 * np.pi ** 2 * amp / L
+            if turn > best[0]:
+                best, at = (turn, amp, L), top
+        start = top = j
+    return best, at
+
+
 def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, locate=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
     unbroken run, after the best quadratic in arclength (a constant
     curvature misfit) is taken out of the offset (`face_metrics`). A
+    complete ring uses the periodic fit and integrals in `_ring_ripple`. A
     half-wave needs three samples to be read at all (two give no crest),
     and one no taller than `floor` (mm, the reference's own noise) cannot
     be told from the reference's lumps, so neither counts; nor does one
@@ -6842,9 +6915,12 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, loca
     reading and the winning crest's station in the original sample order."""
     best = (0.0, 0.0, 0.0)
     at = None
-    crest = np.empty(1, np.intp) if locate else None
     values = dk if offset is None else offset
     ok = ~np.isnan(values)
+    if closed and ok[:-1].all():
+        best, i = _ring_ripple(values, seg, offset is None, floor, shortest)
+        return (best, None if i < 0 else int(i)) if locate else best
+    crest = np.empty(1, np.intp) if locate else None
     if ok.all():
         runs = ((values, seg[:len(values) - 1], range(len(values))),)
     elif closed:
