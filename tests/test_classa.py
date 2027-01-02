@@ -6456,6 +6456,33 @@ def test_trimmed_comb_callbacks_keep_the_full_tangent_grid():
             assert actual[key] == baseline[key]
 
 
+def test_reference_noise_keeps_the_station_minimum_on_every_face():
+    # A 10 mm reference wave over the right plane vanishes at each
+    # of 12 stations. The requested eight steps per wave resolve it.
+    shape = _shell([_graph(lambda x, y: 0., x0, x0 + 110, 0, 10).face() for x0 in (0, 110)])
+    k = 2 * np.pi / 10
+
+    def phase(points):
+        return k * np.maximum(points[:, 0] - 110, 0.)
+
+    def reference(points, tangents):
+        a = phase(points)
+        slope = .01 * k * (1 - np.cos(a)) * np.sin(a)
+        second = .01 * k**2 * (np.cos(a) - np.cos(2*a))
+        return second * tangents[:, 0]**2 / (1 + slope**2)**1.5
+
+    reference.noise = .001
+    for offsets in (False, True):
+        if offsets:
+            reference.offset = lambda points: -.005 * (1 - np.cos(phase(points)))**2
+        result = C.check(shape, reference=reference, refine_grid=89, detail=True)
+        flat, wave = sorted(result["faceMetrics"], key=lambda m: m["ripple"]["deg"])
+        assert flat["grid"] == wave["grid"] == 89
+        assert not flat["wiggle"] and wave["wiggle"]
+        assert wave["ripple"]["deg"] > C.KINK_DEG
+        assert result["class"] == "none"
+
+
 def test_mesh_comb_samples_once_per_face_grid():
     from unittest.mock import patch
 
@@ -7175,6 +7202,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_fallback_searches_past_nearby_centroids,
          test_mesh_form_prefers_a_plane_only_at_equal_distance,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
+         test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,

@@ -6456,7 +6456,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     # side effects and still get every original call in order.
     mesh = form if reference is None else reference if form is None else None
     share = _can_share_mesh_samples(mesh)
-    for fi, face in enumerate(faces):
+
+    def measure(fi, face):
+        """Append one reading and return the panel only if it needs a finer grid."""
+        nonlocal size, gap
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
@@ -6492,7 +6495,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     us, vs, uv, inside = local
         kept = inside.size if panel.rectangle else np.count_nonzero(inside)
         if kept < 3:
-            continue
+            return None
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
         D = ends = combs = rates = None
@@ -6650,7 +6653,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 KR = np.where(np.isnan(K), np.nan, KR)
                 KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
                 ref_ = _comb_sections(KR, seg, closed, eps, True)
-                floor = float(getattr(reference, "noise", 0.0))
+                noise = float(getattr(reference, "noise", 0.0))
                 shortest = 2.0 * float(getattr(reference, "resolution", 0.0))
                 if hasattr(reference, "offset"):
                     # what the face adds, read as its distance off the reference: a point comb aliases a
@@ -6658,10 +6661,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest, closed=closed[r])
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest, closed=closed[r])
                                for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
@@ -6696,7 +6699,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
-            continue
+            return None
 
         def location(i):
             xyz = point(i) if point is not None else D[0, 0][i]
@@ -6716,6 +6719,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
         if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+            return panel
+        return None
+
+    # Release the derivative and comb grids before refining this panel
+    # or sampling the next face. Only the small reading survives in out.
+    for fi, face in enumerate(faces):
+        panel = measure(fi, face)
+        if panel is not None:
             # The lobes set a bump's size, and one beside the face's edge can
             # fall within a station or two of it: three windshield fits read
             # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump

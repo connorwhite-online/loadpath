@@ -6651,6 +6651,30 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Keeping the requested density on each reference comb
+
+With `reference` and no explicit `grid`, `check` applies the
+`refine_grid` minimum to each face. Previously the reference noise
+allowance in mm replaced the station count after the first face. On two
+110 mm planes, 12 stations missed a 10 mm reference wave on the
+second plane entirely. At the requested 89 stations the offset test
+read 3.28° and failed the unchanged 1° limit.
+
+Against `c6beafa2`, checking six reopened four-face Carrera windows
+against their source meshes at minima 12, 33, 65 and 129 matched
+separate face readings in 96 of 96 cases, up from 42. At 65, each
+window went from 67, 16, 16, 16 stations per axis to 67 on all four
+faces. Both windshield ripple readings above 1° fell below the
+limit. The other five windows still failed against the mesh.
+
+Median wall time for all six rose from 196 to 384 ms and from 189 to
+365 ms on repeat. With a fixed `grid=65`, reports matched and timings
+varied (447 to 419 ms, then 365 to 384 ms). Each run used ten alternating
+warm pairs on one logical CPU, excluding STEP input and mesh setup.
+Releasing each face's grids before sampling the next reduced peak
+traced allocations from 24.74 to 19.46 MB for the four-face windshield
+at `grid=513` without a reference.
+
 ### Skipping exterior samples in curvature combs
 
 The regular spline calculation now skips normals, curvatures and rates
