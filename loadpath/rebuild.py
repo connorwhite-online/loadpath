@@ -596,20 +596,22 @@ def _best_part(prev_out: str) -> tuple[str, dict]:
     return os.path.join(prev_out, os.path.basename(o["stl"])), r
 
 
-def verify_under(study_raw: dict, mesh_path: str, base_dir: str, mesh=None) -> dict:
+def verify_under(study_raw: dict, mesh_path: str, base_dir: str, mesh=None, tets: bool = False) -> dict:
     """The reading `loadpath run` gives a part against an edited study, so the keep check and the search
     agree: the design grid (build_domain, as the run builds it), the search's own analysis (study._attempt), then
     the finer confirm read of the pick (study._confirm), whose margin is the one a delivered part carries; the
     study is read the way the previous run settled it (carried_study: grid, build direction). `loadpath
     verify` read the wall bracket's previous part at 1.21 at x2.2 where the run read it 0.97: no build
     direction (so no layer-bond limit, which governs there) and one read at a coarser cell.
-    `mesh`: read this trimesh in the place of the part at `mesh_path` (explaindiff's what-ifs)."""
+    `mesh`: read this trimesh in the place of the part at `mesh_path` (explaindiff's what-ifs).
+    `tets`: a part that passes is read on tetrahedra too, as the run reads what it delivers (`tets` in the answer),
+    and one they refuse does not pass on the grid's word (study._hold_refusals)."""
     import trimesh
 
     from . import quick
     from .domain import build_domain
     from .spec import study_from_dict
-    from .study import _confirm_cells, _margin, contact_band
+    from .study import _confirm_cells, _margin, contact_band, tet_margin
     from .verify import SEARCH_SHELL_CELLS, verify_part
 
     study = study_from_dict(quick.study(study_raw), base_dir=base_dir)
@@ -627,8 +629,13 @@ def verify_under(study_raw: dict, mesh_path: str, base_dir: str, mesh=None) -> d
                           min_pitch=0.3 * domain.pitch, contact_band=band,
                           max_pitch=min(domain.pitch, 0.9 * ap) if ap else domain.pitch)
     m = _margin(study, rep)
-    return {"margin": m, "passes": None if m is None else bool(m >= ACCEPT_LO and rep.get("bodies", 1) <= 1),
-            "report": rep, "study": study, "mesh": mesh}
+    got = {"margin": m, "passes": None if m is None else bool(m >= ACCEPT_LO and rep.get("bodies", 1) <= 1),
+           "report": rep, "study": study, "mesh": mesh}
+    if tets and got["passes"]:
+        got["tets"] = t = tet_margin(study, mesh, rep, band)
+        if t["refused"]:
+            got.update(margin=t["margin"], passes=False)
+    return got
 
 
 # The study keys whose edits verify_under answers for: strength, stiffness and the drawn geometry (misfit). An edit
@@ -835,7 +842,7 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
     elif unread and "domain" in stages:
         why = f"the keep check does not judge an edit of {', '.join(unread)}: the previous part is not kept"
     else:
-        keep = verify_under(new, part, base_dir)
+        keep = verify_under(new, part, base_dir, tets=not unread)
         m = keep["margin"]
         if unread:
             keep["passes"] = False
@@ -853,7 +860,7 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
         rec.update(policy={"tier": "keep", "why": why}, stagesRecomputed=["verify"],
                    mass={"before": prev_o["mass"], "after": rep["mass"]},
                    cases={"before": _cases(prev_o), "after": _cases(rep)},
-                   validator={"passes": True, "margin": keep["margin"]},
+                   validator={"passes": True, "margin": keep["margin"], "tets": keep.get("tets")},
                    geometry={"added": 0.0, "removed": 0.0, "unchangedShare": 1.0, "regions": []})
         rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
         return _finish(out, rec)
@@ -889,7 +896,7 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
                            stagesRecomputed=["optimize", "mesh", "verify"],
                            mass={"before": prev_o["mass"], "after": rep["mass"]},
                            cases={"before": _cases(prev_o), "after": _cases(rep)},
-                           validator={"passes": True, "margin": keep["margin"]},
+                           validator={"passes": True, "margin": keep["margin"], "tets": keep.get("tets")},
                            geometry={"added": 0.0, "removed": 0.0, "unchangedShare": 1.0, "regions": []})
                 rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
                 return _finish(out, rec)
