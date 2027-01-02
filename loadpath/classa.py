@@ -7007,6 +7007,24 @@ def _form_at(k, s, a, b, w, da, db, i):
 
 
 @njit(cache=True)
+def _added_dominates(k, s, a, b, w, da, db, lobes, margin):
+    """Prove the added curvature at the lobes and start spans more than the cubic."""
+    low = high = 0.
+    for i in lobes:
+        added = k[i] - _form_at(k, s, a, b, w, da, db, i)
+        low, high = min(low, added), max(high, added)
+    change = high - low
+    if change <= abs(k[b] - k[a]):
+        return False
+    # For the same rounded t in [0, 1], the exact Hermite cubic lies
+    # between its four Bernstein controls. Allow one guard per end
+    # for rounding those controls and evaluating the expanded basis.
+    p, q = k[a] + w * da / 3, k[b] - w * db / 3
+    lower, upper = min(k[a], p, q, k[b]), max(k[a], p, q, k[b])
+    return upper - lower + margin < change
+
+
+@njit(cache=True)
 def _form_dominates(k, s, blocks, a, b, w, da, db, lobes=None):
     """Prove a sampled form range exceeds the entire added curvature range."""
     # A cubic can turn back to the same curvature at both ends. The
@@ -7246,10 +7264,16 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     # Reject before overwriting swing: a shorter window
                     # may still need the previous trend at its endpoint.
                     if b - a >= _FORM_MIN_SPAN and np.isfinite(turn[-1]):
-                        if blocks is None:
-                            blocks = _curvature_blocks(k)
-                        if _form_dominates(k, s, blocks, a, b, w, da, db, (left, mid, right)):
-                            continue
+                        # A lower bound on the added range can also settle
+                        # the comparison. Still measure the actual swing,
+                        # offset and winner in the original order.
+                        lobes = (left, mid, right)
+                        checked_form = _added_dominates(k, s, a, b, w, da, db, lobes, 2 * guard * scale)
+                        if not checked_form:
+                            if blocks is None:
+                                blocks = _curvature_blocks(k)
+                            if _form_dominates(k, s, blocks, a, b, w, da, db, lobes):
+                                continue
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
                         swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
@@ -7261,11 +7285,11 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     # If it just won, compare curvature before expanding
                     # the integral. A loss still leaves the padded Horner
                     # range available to shorter windows.
-                    checked_form = form_first
                     if (2 * (min(-low, high) + margin) - abs(net) <= best
-                            or (checked_form and _bump_is_form(k, s, a, b, w, da, db))):
+                            or (form_first and not checked_form and _bump_is_form(k, s, a, b, w, da, db))):
                         span, cubic, lower, higher = w, c3, low - margin, high + margin
                         continue
+                    checked_form = checked_form or form_first
                     form_first = False
                 # A possible winner needs the original rounding, even on ties.
                 # Evaluate the turn left by the cubic at independent

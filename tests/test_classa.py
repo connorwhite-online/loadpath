@@ -7388,6 +7388,24 @@ def test_bump_form_uses_interior_stations_when_endpoint_curvatures_match():
         assert not C._bump_is_form(k, s, *args)
 
 
+def test_bump_form_controls_bound_interior_turns_and_leave_room_for_rounding():
+    # The trend peaks at 3/4 with both inner Bernstein controls at 1.
+    # Comparing only the endpoints would miss the turn entirely.
+    n = C._FORM_MIN_SPAN
+    s = np.linspace(0., 4., n + 1)
+    t = s / 4
+    lobes = n//8, n//2, 3*n//4
+    margin = 256 * np.finfo(float).eps * 4**2 * 1.5
+    for sign in (1., -1.):
+        args = 0, n, 4., sign*.75, -sign*.75
+        for span in (.5, .75, np.nextafter(1., 2.), 1.25):
+            k = sign * (3*t*(1-t))
+            k[lobes[0]] -= sign*.25
+            k[lobes[1]] += sign*(span - .25)
+            assert C._added_dominates(k, s, *args, lobes, margin) == (span == 1.25)
+            assert C._bump_is_form(k, s, *args) == (span < .75)
+
+
 def test_long_bump_beats_cutoff_by_one_float_on_a_sloping_form():
     # The outer window spans 4096 unit intervals. After removing the
     # linear form the three impulses cancel in both turn and offset,
