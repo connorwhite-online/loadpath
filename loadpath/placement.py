@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import itertools
 import time
+from itertools import chain
 
 import numpy as np
 
@@ -242,6 +243,22 @@ class _Overlap:
         return c[tuple(slice(v) for v in self.n - cells.shape + 1)]
 
 
+# what a brief may say of a part without giving it a front and a back: what it is, and rules in the product's own axes (`face`
+# of alignTo and under is the part's: line_rule turns it, and `same` compares where it lands). Anything not named here, a
+# cable's port, a board's antenna or screw holes or a field added later, may lie in the part's own frame
+_NO_FRONT = {"id", "shape", "size", "center", "mass", "watts", "maxTemp", "conductivity", "place", "rotate", "against", "near",
+             "through", "margin", "installedOn", "kind", "tolerance", "growth", "external", "tilt", "pathTolerance",
+             "alignTo", "alignTo.opening", "alignTo.face", "alignTo.recess", "under", "under.at", "under.direction", "under.face",
+             "under.gap", "held", "held.by", "held.note", "mount", "mount.type", "mount.side", "mount.thickness"}
+
+
+def _has_front(c: dict) -> bool:
+    """Whether a part's brief says, or may say, something in the part's own frame."""
+    said = set(c) | {f"{k}.{q}" for k, v in c.items() if isinstance(v, dict) and k != "shape" for q in v}
+    m = c.get("mount")
+    return bool(said - _NO_FRONT) or (m.get("type") if isinstance(m, dict) else m) not in (None, True, False, "ribs", "cradle")
+
+
 class _Group:
     def __init__(self, gid, members, meshes, masses, rules, rot, margin):
         self.id = gid
@@ -267,6 +284,43 @@ class _Group:
         self.swell = None                      # (kit axis, mm, the way it is held) or None
         self.volume = float(sum(abs(meshes[m].volume) for m in members))
         self._shapes = None
+        self._same = {}
+
+    def same(self, a, b) -> bool:
+        """Whether the turns a and b, each (R, its line rule), are one: every solid in the same place on exact distances, to
+        the micron a clearance is read to (`_refine`), at the points it is read at (`_dense`) and the middle of each edge; the
+        same room kept round it and the same point on its line; and nothing said of a part in its own frame."""
+        (R, lr), (S, ls) = a, b
+        if any(_has_front(c) for _, c in self.rules):
+            return False
+        if (lr is None) != (ls is None) or lr is not None and (
+                any(lr[k] != ls[k] for k in ("member", "kind")) or np.abs(lr["fp"] - ls["fp"]).max() > 1e-3):
+            return False
+        Q = np.asarray(S).T @ np.asarray(R)
+        key = tuple(np.round(Q, 9).ravel() + 0.0)
+        if key not in self._same:
+            self._same[key] = all(self._onto(sh, Q) for sh in self.shapes())
+        A, B = np.array(self.kept(R)), np.array(self.kept(S))
+        off = np.abs(A[:, None] - B[None]).max(axis=2)
+        return self._same[key] and max(off.min(axis=0).max(), off.min(axis=1).max()) <= 1e-3
+
+    def once(self, orientations) -> list:
+        """The turns less those that are one with a turn before them (`same`)."""
+        out = []
+        for x in orientations:
+            if not any(self.same(x[1:], y[1:]) for y in out):
+                out.append(x)
+        return out
+
+    @staticmethod
+    def _onto(sh, Q) -> bool:
+        """Whether the solid turned by Q lies on itself, each way round."""
+        V = np.asarray(sh.mesh.vertices)
+        if any(np.abs(f(V @ Q.T) - f(V)).max() > 1e-3 for f in (lambda v: v.min(axis=0), lambda v: v.max(axis=0))):
+            return False
+        p = np.vstack([_dense(sh.mesh, 0.6), V[sh.mesh.edges_unique].mean(axis=1)])
+        return all(np.abs(sh.exact_sdf(q @ T)).max() <= 1e-3
+                   for q in (p[::max(len(p) // 200, 1)], p) for T in (Q.T, Q))
 
     def shapes(self):
         if self._shapes is None:
@@ -608,11 +662,13 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         the middle of its room; the number is the mm a gap must be for
         anything still to come to go into it."""
         ranked = {} if ranked is None else ranked
+        if judge is None:                # (cables and antennas know one end from the other)
+            orientations = g.once(orientations)
         if not ranked:
             rank_positions(g, orientations, occ_state, placed, slack, max(K, most), ranked, snug)
         out = []
         for ri, R, lr in orientations:
-            T, cost, live, took = ranked[ri]
+            T, cost, live, took, _ = ranked[ri]
             # best few for this orientation, spread apart
             while len(took) < K:
                 i = int(np.argmax(live)) if len(live) else 0
@@ -644,13 +700,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         held, seated = held_axes(g)
         all_runs = _runs(np.minimum(room_base, occ_state) <= 0, G.h) if len(held) < 3 and not snug else None
         for ri, R, lr in orientations:
-            ranked[ri] = (np.zeros((0, 3)), np.zeros(0), np.zeros(0, bool), [])
+            ranked[ri] = (np.zeros((0, 3)), np.zeros(0), np.zeros(0, bool), [], None)
             own = own_cells(g, ri, R)
             if own is None:
                 continue
             A, o_c, V, as_ = own
-            if snug and judge is None and lr is None and as_[0] != ri:
-                continue            # the same place again: with no cable to it, no matter which end is which
             mg = g.margin
             where = (lr["opening"], lr["recess"], lr["fit"]) if lr is not None and lr["kind"] == "alignTo" else None
             if where in rooms:
@@ -695,13 +749,14 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                 shut.size - np.count_nonzero(shut))
                 on, short_, free_ = seen[mg]
                 # more part than room left: nowhere
-                ks = np.argwhere(on.of(A) < 0.5) if np.count_nonzero(A) <= free_ else np.zeros((0, 3), int)
+                goes = on.of(A) < 0.5 if np.count_nonzero(A) <= free_ else np.zeros((0, 0, 0), bool)
+                ks = np.argwhere(goes)
                 # (to a millionth: the transforms' own rounding is not to say which of two like positions comes first)
                 by = 0.0
                 if slack and len(ks):
                     by = np.round(costs.open(g, short_.of, A)[tuple(ks.T)] if snug
                                   else np.maximum(short_.of(A)[tuple(ks.T)], 0.0), 6)
-                fits[where, mg, as_] = [ks, by, None, None]
+                fits[where, mg, as_] = [ks, by, None, None, goes]
             fit = fits[where, mg, as_]
             ks, short = fit[:2]
             if len(ks) == 0:
@@ -712,7 +767,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             cost = w_center * np.linalg.norm(com - cav_centre, axis=1) + short
             if all_runs is not None:
                 if fit[2] is None or not np.allclose(V, fit[2], rtol=0, atol=1e-9):
-                    fit[2:] = V, costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
+                    fit[2:4] = V, costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
                 cost = cost + fit[3]
                 before = placed["__moment__"]
                 cost = cost + costs.spin(before + costs.mass[g.id] * (com - costs.centre)) - costs.spin(before)
@@ -766,7 +821,20 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     d = _axis_vec(com_rule["low"])
                     cost = cost - w_com * (cm @ d)
             idx = np.argsort(cost)[:K * apart]
-            ranked[ri] = (T[idx], cost[idx], np.ones(len(idx), bool), [])
+            ranked[ri] = (T[idx], cost[idx], np.ones(len(idx), bool), [], (fit[4], o_c))
+
+    def one_place(pocket, a, b) -> bool:
+        """Whether a part goes straight from a to b with its clearance, so both lie in the one pocket and `_settle` moves it
+        to the one place from either. pocket: where its turn fits on the grid (`rank_positions`). A point on the way is
+        shut when every cell round it is: a place is off the grid by up to a cell."""
+        goes, o_c = pocket
+        ka, kb = ((x - G.lo + o_c) / G.h for x in (a, b))
+        n = int(np.ceil(np.abs(kb - ka).max())) + 1
+        at = np.floor(ka + np.linspace(0.0, 1.0, n)[:, None] * (kb - ka)).astype(int)
+        at = at[:, None] + np.indices((2, 2, 2)).reshape(3, -1).T
+        on = ((at >= 0) & (at < goes.shape)).all(axis=2)
+        at = np.clip(at, 0, np.array(goes.shape) - 1)
+        return bool((on & goes[tuple(np.moveaxis(at, 2, 0))]).any(axis=1).all())
 
     def stamp(occ, g, R, t):
         return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
@@ -959,7 +1027,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     if rim is None or g.rim is not None or not rim.near:
                         continue
                     g.rim = rim
-                nxt = []
+                nxt, pockets = [], {}
                 for si, s in enumerate(states):
                     placed = dict(s["centres"])
                     placed["__mass__"] = s["mass"]
@@ -972,6 +1040,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                        1 if turned == 3 else 4 * widen, slack,
                                        ranked.setdefault((si, slack, turned, g.rim is not None, g.swell and g.swell[1]), {}),
                                        thin if snug else None)
+                    kept_ = ranked[si, slack, turned, g.rim is not None, g.swell and g.swell[1]]
+                    pockets.update({(id(s), R.tobytes()): kept_[ri][4] for ri, R, _ in orientations if ri in kept_})
                     # and the very place it is asked to sit, which the grid rules out where it has less play than half a cell
                     cands += [(cands[0][0] if cands else 0.0, ri, R, t, lr) for ri, R, lr in orientations if (t := _asked(lr, op_shapes)) is not None]
                     if not cands:
@@ -1046,12 +1116,27 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                             "mass": mass, "com": sum(gbid[k].mass * c for k, c in com.items()) / max(mass, 1e-12),
                             "moment": costs.given + sum(costs.mass[k] * (c - costs.centre) for k, c in com.items())}
 
-                pend = []
+                def taken(s, R, t):
+                    """Whether the beam has the layout this one settles into (snug, each stays in the corner it was put in)."""
+                    pocket = None if snug else pockets.get((id(s), R.tobytes()))
+                    return pocket is not None and any(
+                        s is s2 and R is R2 and one_place(pocket, t, x["poses"][g.id][1]) for s2, R2, x in held_by)
+
+                def keep(x, *more):
+                    st = admit(*x, *more)
+                    if st is not None:
+                        new_states.append(st)
+                        held_by.append((x[0], x[2], st))
+
+                pend, later, held_by = [], [], []
                 tried_at = []
                 seen_, twins, short_ = [], [], []
-                for s, cost, R, t, lr in nxt:
+                for late, (s, cost, R, t, lr) in chain(((False, x) for x in nxt), ((True, x) for x in later)):
                     if len(new_states) >= beam or len(pend) >= 2 * beam:
                         break
+                    if not late and taken(s, R, t):
+                        later.append((s, cost, R, t, lr))       # only when nothing else fills the beam
+                        continue
                     t, fits = _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes,
                                       s["poses"], groups_by_id=gbid, rules_g=g.rules)
                     if not fits:
@@ -1077,9 +1162,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                             continue
                         seen_.append((s, half, off, cost))
                     if judge is None:
-                        st = admit(s, cost, R, t, lr)
-                        if st is not None:
-                            new_states.append(st)
+                        keep((s, cost, R, t, lr))
                         continue
                     # with a judge, a few more than the beam are judged (cables laid),
                     # ranked with its cost in, and only then asked whether they can be assembled
@@ -1095,16 +1178,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 for x in twins:
                     if len(new_states) >= beam:
                         break
-                    st = admit(*x)
-                    if st is not None:
-                        new_states.append(st)
+                    keep(x)
                 pend.sort(key=lambda x: x[0])
-                for _, s, cost, R, t, lr, occ, poses in pend:
+                later = []
+                for late, (_, *x, occ, poses) in chain(((False, x) for x in pend), ((True, x) for x in later)):
                     if len(new_states) >= beam:
                         break
-                    st = admit(s, cost, R, t, lr, occ, poses)
-                    if st is not None:
-                        new_states.append(st)
+                    if not late and taken(x[0], x[2], x[3]):
+                        later.append((0.0, *x, occ, poses))
+                        continue
+                    keep(x, occ, poses)
                 if slack and not rimmed:
                     tight = (together, short_)
                     if snug:
@@ -1266,12 +1349,21 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
     gb = {g.id: g for g in groups}
     layouts = []
-    states = states[:max(2, beam - 1)]
     env = (exterior, skin, op_shapes, fixed, given_shapes)
     holds = (gb, access, judge, given_shapes, room_base, stamp, occ0, G)
+
+    def as_one(a, b) -> bool:
+        """Whether two settled layouts have every part in one place: no further apart than the cell places are told apart by."""
+        return a.keys() == b.keys() and all(
+            np.abs(a[k][1] - b[k][1]).max() < G.h and (np.allclose(a[k][0], b[k][0]) or judge is None and gb[k].same(
+                (a[k][0], None), (b[k][0], None))) for k in a)
+
+    settled, been = [], []
     for s in states:
         before = {k: (R, t.copy()) for k, (R, t) in s["poses"].items()}
         _settle(s, gb, free, costs, heat, byid, meshes, env)
+        if any(as_one(s["poses"], x) for x in been):
+            continue                # before its way in is asked again: 4 s to the 0.1 of settling, for a speaker
         moved = [k for k, (R, t) in s["poses"].items() if np.linalg.norm(t - before[k][1]) > 0.02]
         if moved:
             ways = _settled_holds(s["poses"], before, *holds)
@@ -1279,8 +1371,15 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 s["poses"] = before
             else:
                 s["ways"] = ways
+        been.append(dict(s["poses"]))
         if getattr(access, "straight", None) is not None:
             _straighten(s, gb, free, costs, heat, byid, meshes, env, access.straight, holds)
+        if any(as_one(s["poses"], x["poses"]) for x in settled):
+            continue
+        settled.append(s)
+        if len(settled) >= max(2, beam - 1):
+            break
+    states = settled
     if groups:
         read_faces()
     for s in states:

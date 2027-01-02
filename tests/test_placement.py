@@ -125,6 +125,39 @@ def test_a_beam_keeps_different_layouts():
     assert np.abs(a - b).max() > 0.4
 
 
+def test_turns_that_put_the_same_solid_in_the_same_place_are_one():
+    """A box a half turn round is the same box; one with a chamfer, a socket off its middle or a hole is not, however small,
+    nor one that says something in its own frame (a cable's port, a board's screw holes)."""
+    box = _box((30, 16, 6))
+    notch = _box((0.3, 20, 0.3)).rotate((0, 45, 0)).translate((15, 0, 3))
+    port = _box((2, 6, 2), (15, 0.02, 0))
+
+    def turns(solid, **said):
+        g = placement._Group("a", ["a"], {"a": _solid(solid).mesh}, {}, [("a", {"id": "a", "rotate": "any", **said})], [], 0.3)
+        return len(g.once([(i, R, None) for i, R in enumerate(placement.rotations("any"))])), g
+    n, g = turns(box, against="-z", mount={"side": "+x"})
+    assert n == 6
+    assert [turns(b)[0] for b in (box - notch, box + port, box - port)] == [24, 24, 24]
+    assert turns(_box((8, 8, 8)))[0] == 1
+    assert turns(box, ports=[{"id": "p", "at": [15, 0, 0], "direction": "+x"}])[0] == 24
+    # what the table does not name, a field added later or a new key of a known one, keeps every turn
+    for said in ({"mount": {"type": "holes"}}, {"mount": "holes"}, {"mount": {"side": "+x", "tab": "+y"}}, {"hotFace": "+z"}):
+        assert turns(box, **said)[0] == 24
+    # room to swell on the side away from its seat is the product's; on a line, the point that lies on it has to be the same
+    I, half = np.eye(3), np.diag([-1.0, -1.0, 1.0])
+    line = lambda y: {"member": "a", "kind": "under", "fp": np.array([0.0, y, 3.0])}          # noqa: E731
+    g.swell = (2, 0.6, np.array([0.0, 0.0, -1.0]))
+    assert g.same((I, line(0.0)), (half, line(0.0))) and not g.same((I, line(0.1)), (half, line(-0.1)))
+    assert not g.same((I, None), (half, line(0.0)))
+
+
+def test_a_beam_is_not_filled_with_one_layout_turned_round():
+    """Both layouts kept for two slabs used to be the same solids in the same places, one of them the other way round."""
+    comps = [{"id": k, "size": s, "mass": 0.03, "rotate": "any"} for k, s in (("a", [30, 16, 6]), ("b", [20, 12, 5]))]
+    one, two = placement.place(_solid(_box((60, 40, 20))), comps, skin=1.0, pitch=1.0, margin=0.5)["layouts"][:2]
+    assert max(np.abs(np.subtract(one["components"][k]["bounds"], two["components"][k]["bounds"])).max() for k in "ab") > 0.1
+
+
 def test_a_part_with_less_play_than_a_cell_still_goes_in():
     """0.15 mm of play all round, 0.1 asked, on 0.7 mm cells: the grid cannot
     see it, the exact distances can."""
