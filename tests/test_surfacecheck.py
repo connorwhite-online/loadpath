@@ -3240,6 +3240,46 @@ def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
             check(2.**45, phase, -angles, cam.up)
 
 
+def test_zebra_view_releases_idle_angles_and_indices_before_replacing_them():
+    from unittest.mock import patch
+    from weakref import ref
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, x*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    list(view.sweep(2, 17.5))
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+    lookup, project = Q._stripe_lookup, Q._stripe_angles
+
+    def reindex(angles, **kw):
+        assert angles is old_angles() and old_shader() is None
+        return lookup(angles, **kw)
+
+    with patch.object(Q, "_stripe_lookup", reindex):
+        pending = view.sweep(2, 42.)
+        next(pending)
+    expected = view.image(42., phase=np.pi)
+    held = ref(view._index[2])
+    # A paused iterator owns its shader through the light change.
+    view.image(23., axis=cam.up)
+    assert held() is not None and old_angles() is not None
+    np.testing.assert_array_equal(next(pending), expected)
+    assert list(pending) == []
+    assert held() is None and old_angles() is None
+
+    view.image(23., axis=cam.up, phase=.1)
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+
+    def relight(rays, axes):
+        assert old_angles() is None and old_shader() is None
+        return project(rays, axes)
+
+    with patch.object(Q, "_stripe_angles", relight):
+        view.image(23., axis=cam.right)
+
+
 def test_zebra_view_scales_angles_in_blocks_when_indexing_a_new_light():
     from unittest.mock import patch
     from loadpath import surfacing

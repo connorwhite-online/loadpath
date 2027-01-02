@@ -9510,6 +9510,19 @@ medians of 18 alternating pairs on a prepared view, excluding compilation.
 Across six reopened panels and two additional windshield resolutions,
 both paths matched direct RGB shading byte for byte on all 768 images.
 
+When the light changes, `ZebraView` releases the previous angles and
+phase index before projecting new angles. Changing only the stripe
+density keeps the angles. A paused sweep holds its own shader until
+it finishes or is discarded, so it can resume after either change.
+
+On the same windshield at 1920 × 1080 with four samples per pixel,
+rotating the light over six stills reduced peak allocations from
+55.30 to 37.06 MB. Six two-frame sweeps fell from 62.15 to 43.91 MB.
+These `tracemalloc` peaks include the lighting cache and exclude the
+prepared visibility and rays. Median times over 16 alternating pairs
+changed by at most 1% for both rotations. All 1,280 frames checked on
+six reopened panels, including interleaved sweeps, matched direct shading.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all

@@ -26,6 +26,7 @@ catch a phantom ridge or a lump before anyone looks:
   `zebra_sweep` for moving stripes and `ZebraView` to change light axes
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
+  Checked light and density changes with both idle and paused sweeps.
   Compared one-off RGB shading with and without a warm scan kernel
   against direct shading at byte transitions and on those six panels.
   Compared fixed-camera patch rejection with full tessellation on
@@ -2522,9 +2523,12 @@ class ZebraView:
         last = self._last
         if last is not None and last[0] == key:
             return last[1]
+        # Both entries can hold the old angles. Drop them before
+        # projecting the next light. Live sweeps own their shaders.
+        del last
+        self._last = self._index = None
         angles = _stripe_angles(self._rays, light)
         self._last = (key, angles)
-        self._index = None
         return angles
 
     def _shader(self, light, stripes, *, repeat):
@@ -2541,6 +2545,9 @@ class ZebraView:
             if last[2] is not None:
                 return last[2]
             repeat = True
+        # Keep the angles but release idle bins before indexing a new density.
+        del last
+        self._index = None
         shade = _stripe_lookup(angles, stripes=stripes) if repeat else None
         self._index = (angles, key, shade)
         if not repeat:
