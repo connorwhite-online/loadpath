@@ -1714,7 +1714,10 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         big[0] = False
         if big.any():
             near = distance_transform_edt(~big[lost]) * step < rad
-            F = np.where(near[:, :, None], np.maximum(F, opened[:, :, None]), F)
+            # (of its foot only what stood under that: cut as wide as this looks, a groove 0.3 mm deep ran round the end of a desk hub's lip
+            # behind it, into the wall, which squaring the end off did not reach)
+            open_ = near & (plan < 0)
+            F = np.where(np.where(Sx > 0, open_[:, :, None], near[:, :, None]), np.maximum(F, opened[:, :, None]), F)
     # a stub between two gaps shorter along the wall than the lip is thick guides nothing and is too thin to make
     lab, n_ = label(F < 0)
     size = np.bincount(lab[:, :, (Sx > s0) & (Sx < s1)].ravel(), minlength=n_ + 1) * step ** 3

@@ -689,6 +689,61 @@ def drawn(mesh, notes=None):
     return out
 
 
+def _eased(solid):
+    """A mount of ours with each plain round that fills a square corner beside one of its flats drawn anew as the curve that leaves it, and the
+    way across, with no curvature (`_blade`'s, EASE radii long): in front of the round by 0.02 of its radius at most, behind it nowhere. (The
+    four window corners of a desk hub's straps, rounds of 1.85 mm, each ended in two breaks of the stripes.) Where the round ends on an edge
+    0.2 mm past its quarter, the curve ends there, and its other leg is as much longer. One with no room for it stays."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Vec
+
+    from .step import shape_valid
+    beside, x = _by_edge(solid), np.linspace(0.0, 1.0, 101)
+    for f in [f for f in _all(solid, "face") if _type(f) == "GeomAbs_Cylinder"]:
+        c = BRepAdaptor_Surface(f).Cylinder()
+        o, R, way = _p3(c.Axis().Location()), c.Radius(), c.Axis().Direction()
+        w, flat, ends = np.array([way.X(), way.Y(), way.Z()]), [], []
+        for e, F in beside:
+            a, b = _ends(e)
+            if len(F) != 2 or not any(q.IsSame(f) for q in F) or abs(abs((b - a) @ w) - np.linalg.norm(b - a)) > 1e-6:
+                continue
+            g, t = next((q for q in F if not q.IsSame(f)), f), sorted(((a - o) @ w, (b - o) @ w))
+            out = a - o - ((a - o) @ w) * w
+            tangent = _type(g) == "GeomAbs_Plane" and np.linalg.norm(out + R * _amid(g)[1]) < 2e-3
+            (flat if tangent else ends).append((_amid(g)[1] if tangent else None, g, out, *t))
+        if len(flat) + len(ends) != 2 or not flat:
+            continue
+        (n, g, _, lo, hi), (_m, k, out, *t) = (*flat, *ends)[:2]
+        m = -(out - (out @ n) * n) / max(np.linalg.norm(out - (out @ n) * n), 1e-9)
+        past = float(out @ n)                                # (how far past its quarter the round goes on)
+        if abs(out @ m + R) > 0.01 * R + 2e-3 or past < -2e-3 or max(abs(t[0] - lo), abs(t[1] - hi)) > 1e-4:
+            continue
+        v, short = o - R * (n + m) + lo * w, EASE * R if len(flat) == 2 else min(EASE * R, R + past)
+        for long_ in np.arange(1.0, 1.4, 0.01) * EASE * R:
+            if np.hypot(np.maximum(R - long_ * _ease(x), 0), np.maximum(R - short * _ease(1 - x), 0)).max() < (1 + 1e-4) * R:
+                break
+        else:
+            continue
+        need = [(_Face(g), v + (long_ + 0.02) * m)] + [(_Face(k), v + (short + 0.02) * n)] * (len(flat) == 2)
+        if not all(on(p + q * (hi - lo) * w) for on, p in need for q in (0.05, 0.5, 0.95)):
+            continue
+        go = gp_Vec(*(float(q) for q in (hi - lo) * w))
+        block = _slab(_flat4(v, long_ * m, short * n), (hi - lo) * w)
+        # (the corner filled square, then the air cut out of it: joined to what was left of the mount, OpenCascade made no solid of the curve's piece)
+        air = _bool("cut", block, [_solidify(BRepPrimAPI_MakePrism(_blade(v, m, n, (long_, short)), go).Shape())])
+        new = _all(_unify(_bool("cut", _bool("fuse", solid, [block]), [air])), "solid")
+        if len(new) == 1 and shape_valid(new[0]) and abs(volume(new[0]) - volume(solid)) < 0.05 * R * R * (hi - lo):
+            solid = new[0]
+    return solid
+
+
+def _flat4(p, u, v):
+    """The face p, p + u, p + u + v, p + v."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    return BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakePolygon(*(_p(q) for q in (p, p + u, p + u + v, p + v)), True).Wire(), True).Face()
+
+
 # ---- the half ----------------------------------------------------------------------------------------------------------
 
 def _tm(shape):
@@ -1082,24 +1137,12 @@ def build(study, report, notes=None, smooth=True):
                 meshes[i] = trimesh_from_manifold(solid)
                 meshes[i].merge_vertices()
     cut += [q for k in study.keep_out if k.cuts and k.bore for q in drawn(_tm(k.shape), notes)]
-    each = [drawn(_snapped(m, levels), notes) for m in meshes]
-    # (one drawn right through the wall ends within it: its own facets' round and the exterior's, 0.4 degrees apart, met in a crease outside)
-    within, skinned = hull.moved(0.4 * wall).solid(), _bool("cut", body, [room])
-    each = [[_held_in(q, within, skinned) for q in qs] for qs in each]
+    each = [[_eased(q) for q in drawn(_snapped(m, levels), notes)] for m in meshes]
     mounts = [q for qs in each for q in qs]
     # what stands in a pocket behind the skin keeps its edges (skinribs.solid: a fillet there was cut off at the pocket's sides)
     bare = [q for m, qs in zip(meshes, each) if _in_pocket(m, ext, skin, into) for q in qs]
     mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall, b) for q in _all(_bool("common", m, [body]), "solid")]
     return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "inner": inner, "wall": wall, "far": far, "unmade": unmade}
-
-
-def _held_in(mount, within, wall):
-    """`mount` without what it has past `within`, where that is all in the wall anyway."""
-    over = _bool("cut", mount, [within])
-    if volume(over) < 1e-6 or volume(_bool("cut", over, [wall])) > 1e-5:
-        return mount
-    got = _all(_bool("common", mount, [within]), "solid")
-    return got[0] if len(got) == 1 else mount
 
 
 def _in_pocket(m, ext, skin, into):
