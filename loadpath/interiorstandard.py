@@ -882,6 +882,29 @@ def _straightened(p, tol):
     return p[sorted(keep)]
 
 
+def _runs(p, turn=30.0, most=2.0, least=5) -> list[tuple]:
+    """`_teeth` of one straightened edge line `p`."""
+    out = []
+    if len(p) < least + 2:
+        return out
+    d = np.diff(p, axis=0)
+    n = np.linalg.norm(d, axis=1)
+    x = np.cross(d[:-1], d[1:]) / (n[:-1] * n[1:])[:, None]
+    bent = (np.linalg.norm(x, axis=1) > np.sin(np.radians(turn))) & (n[:-1] < most) & (n[1:] < most)
+    # (about one normal, within 45 degrees: round the corners of a pendant's stepped 1 mm stop an edge turns about three)
+    size = np.linalg.norm(x, axis=1)
+    back = bent[:-1] & bent[1:] & (np.einsum("ij,ij->i", x[:-1], x[1:]) < -np.sqrt(0.5) * size[:-1] * size[1:])
+    run = 0
+    for j, yes in enumerate(np.r_[back, False]):
+        if yes:
+            run += 1
+            continue
+        if run + 1 >= least:
+            out.append((run + 1, float(n[j - run:j + 2].sum()), [round(float(q), 1) for q in p[j - run // 2]]))
+        run = 0
+    return out
+
+
 def _teeth(mesh, sharp=25.0, turn=30.0, most=2.0, least=5) -> list[tuple]:
     """[(teeth, mm long, at)] of the ragged runs of a mesh's sharp edges:
     each edge line, straightened to TOOTH, turning back `least` times or more
@@ -912,21 +935,7 @@ def _teeth(mesh, sharp=25.0, turn=30.0, most=2.0, least=5) -> list[tuple]:
             continue
         used[i] = True
         p = _straightened(v[walk(b, a)[::-1][:-2] + walk(a, b)], TOOTH)
-        if len(p) < least + 2:
-            continue
-        d = np.diff(p, axis=0)
-        n = np.linalg.norm(d, axis=1)
-        x = np.cross(d[:-1], d[1:]) / (n[:-1] * n[1:])[:, None]
-        bent = (np.linalg.norm(x, axis=1) > np.sin(np.radians(turn))) & (n[:-1] < most) & (n[1:] < most)
-        back = bent[:-1] & bent[1:] & (np.einsum("ij,ij->i", x[:-1], x[1:]) < 0)
-        run = 0
-        for j, yes in enumerate(np.r_[back, False]):
-            if yes:
-                run += 1
-                continue
-            if run + 1 >= least:
-                out.append((run + 1, float(n[j - run:j + 2].sum()), [round(float(q), 1) for q in p[j - run // 2]]))
-            run = 0
+        out += _runs(p, turn, most, least)
     return sorted(out, key=lambda q: -q[1])
 
 

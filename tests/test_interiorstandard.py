@@ -2,6 +2,7 @@
 """loadpath.interiorstandard on boxes whose skin, lump, channel, closure and plate deflection are known."""
 import math
 
+import numpy as np
 import pytest
 
 from test_interior import box, m, row, tm, tray
@@ -366,6 +367,14 @@ def test_the_blended_foot_of_a_wide_gap_is_no_slot(gap, verdict):
     p = product(shell(1.5) + one.translate((30, 20, 1.4)) + one.translate((31.2 + gap, 20, 1.4)), [BLOCK])
     p["parts"][0]["process"] = "sls"
     assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
+
+
+def test_an_edge_round_the_corners_of_a_stepped_stop_is_no_saw():
+    # the 1 mm wide stop of a pendant's board, as its edges run: down, along, up, across and out
+    p = np.array([[7.12, -5.52, -1.68], [7.12, -5.52, -0.3], [8.48, -6.69, -0.3], [8.53, -6.74, 0.27], [8.16, -7.2, 0.28],
+                  [8.61, -7.71, 0.81], [9.06, -7.65, 1.71], [8.86, -7.5, 1.77]])
+    assert not std._runs(p)
+    assert std._runs(np.array([[0.8 * x, 0.1 * x, 0.5 * (x % 2)] for x in range(8)]))
 
 
 @pytest.mark.parametrize("tall, count", [(0.0, 0), (0.15, 0), (0.5, 1)])
