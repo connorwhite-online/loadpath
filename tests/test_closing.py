@@ -111,3 +111,14 @@ def test_a_lid_that_catches_alike_two_ways_comes_off_the_one_it_meets_first():
     base += box((0.82, 2, 1), (1.38, 2.6, 0))
     off = _off(lid, base)
     assert off["way"] == "+z" and off["first"] <= 0.1, off
+
+
+def test_a_part_with_no_room_to_give_is_not_asked_its_strain(monkeypatch):
+    """A dev board case's base had nowhere to go behind one of four catches: it was held still in the whole solve, and the reading of
+    the finished case ended in KeyError: 'shell-base'."""
+    from loadpath import closing
+    monkeypatch.setattr(closing._Side, "room", lambda self, p, own, most: 0.0 if getattr(self, "id", "lid") == "base" else 9.0)
+    monkeypatch.setattr(closing._Side, "bent", lambda self, *a: None)                 # so the whole parts are asked
+    monkeypatch.setattr(closing, "_whole", lambda sides, *a: {s.id: (0.001, 0.0) for s, _ in sides})
+    q = read(hooked())["lid: bends"]
+    assert q["verdict"] == "pass" and q["value"] == pytest.approx(0.1)

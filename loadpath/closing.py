@@ -700,11 +700,17 @@ def _bends(r, x, cs, solids, comps, acc, more) -> dict:
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"])) * c["most"] / c["undercut"]
         q, both = max(free, key=lambda z: z["use"]), ", both parts giving"
-        for z in (z for e in cs for z in e["tried"] if z["strain"] is None):       # the worst of the whole solve, for a hook not asked alone
+        # the worst of the whole solve, for a hook not asked alone. A part with no room behind this catch was held still in that solve
+        # and has no strain in it, though it may be the one that bends at another (a dev board case's base)
+        for z in (z for e in cs for z in e["tried"] if z["strain"] is None and z["side"].id in got):
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"]))
     drawn = q["use"] * c["undercut"] / c["most"]
     v = "pass" if q["use"] <= 1 else "warn" if drawn <= 1 / OF_YIELD else "fail" if got is not None else "unmeasured"
+    dumb = next((e for e in left if not any(z["strain"] is not None and z["room"] >= e["undercut"] - SAG for z in e["tried"])), None)
+    if got is not None and v in ("pass", "warn") and dumb is not None:
+        return _row(name, None, "unmeasured", f"{said(q, c, q['strain'], both)}; the catch at {dumb['at'].round(1).tolist()} was not read: "
+                    "only a part held still here could bend there", at=dumb["at"].round(2).tolist(), case=case, **more)
     return _row(name, 100 * max(q["strain"]), v, said(q, c, q["strain"], both), unit="%", limit={"max": round(100 * q["allow"][0], 2)},
                 at=at, fix="a longer or thinner hook, or less undercut", case=case, gives=c["most"] / q["use"], needs=c["most"], **more)
 
