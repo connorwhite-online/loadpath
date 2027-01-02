@@ -217,5 +217,10 @@ a drop landed on one (cd7c61da). Run again in full it reads
 73 of 85, back 4.70 g and front 2.23 g, both halves holding, and still no working product: the ledges under its board were shaped round the
 solder joints with no play, so the board could not be put in (012e207b). Its front also kept a flap 0.3 mm thick, the top of a wall the seam
 cut just over a groove (3174ed4e). The score called its window shut by those ledges, which stand behind the display (bb82bdf9). By eye the
-back is a clean ribbed tray; each button in the front still stands on a heap of overlapping posts (#166). The Raspberry Pi computer and
-the room sensor have not been run again yet.
+back is a clean ribbed tray; each button in the front still stands on a heap of overlapping posts (#166).
+
+**The watch a second time, 78 of 88** (2c800167): back 4.86 g at 4.76, front 2.16 g at 2.50, the posts gone and the board with its play. Two
+fails were the score's own: it kept the back still and asked the front to rise past the board, though the back comes off and the board
+after it (e65da69b), and it read the front's ledges as stubs of the back's lip (1ffc1bab). Left: two ledges 2.7 mm apart with closed
+pockets between them, a lumpy front wall (17.5% of it, limit 15), the lower buttons' play, which the exterior sets, and the USB socket
+1.9 mm inside its opening, which the maker's has too.

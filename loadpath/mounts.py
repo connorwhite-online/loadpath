@@ -444,7 +444,10 @@ class _View:
         for a in shell.cuts:
             w = job.space.volume(a.sdf)
             self.cut = w if self.cut is None else np.minimum(self.cut, w)
-        self.wall_avoid = None
+        self.wall_avoid = self.holes = None
+        for a in [*shell.ports, *(() if shell.front else shell.cuts)]:
+            w = job.space.volume(a.sdf)
+            self.holes = w if self.holes is None else np.minimum(self.holes, w)
         for a, own in [(a, 0.0) for a in shell.avoid] + [(a, CLEAR) for a in [*shell.ports, *(() if shell.front else shell.cuts)]]:
             w = job.space.volume(a.sdf) + own
             self.wall_avoid = w if self.wall_avoid is None else np.minimum(self.wall_avoid, w)
@@ -774,7 +777,7 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
     something is in the way of that (or `low`), 1 mm up the part's edge."""
     got, why = _rib_at(job, view, part, p, n, w, seat, t, low=low)
     # (not for a motor past the seam: it shakes about its middle, and a pendant's on four such stops could turn; it is glued instead)
-    if not low and got is None and why in ("another part or its way in", "a clip's room", *([_SEAM] if part.kind != "motor" else [])):
+    if not low and got is None and why in ("another part or its way in", "a clip's room", "an opening beside it", *([_SEAM] if part.kind != "motor" else [])):
         got, again = _rib_at(job, view, part, p, n, w, seat, t, low=True)
         if got is None and seat and why == again == _SEAM:
             # the seam takes any stop there: the step alone, for a part whose end stands level with it (a dev board's radio
@@ -962,8 +965,14 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
             continue
         # the face that stops the part, and what it sits on, have to be left
         # once the seam is cut (a room sensor's ribs lost theirs and counted, #192)
-        if view.shell.loses(view.world(pts[((r_ > gd - 0.05) & (r_ < gd + 0.6) & (pts[:, 2] > sa)) | (r_ <= 0)])).any():
+        met = pts[((r_ > gd - 0.05) & (r_ < gd + 0.6) & (pts[:, 2] > sa)) | (r_ <= 0)]
+        if view.shell.loses(view.world(met)).any():
             why = _SEAM
+            continue
+        # and where a hole is cut: behind one that the exterior draws, the grid reads the room as wall (a Raspberry Pi's three
+        # stops stood behind its network and USB holes, and were cut away)
+        if (view.read(view.holes, met) < 0.0).any():
+            why = "an opening beside it"
             continue
         why = None
         break

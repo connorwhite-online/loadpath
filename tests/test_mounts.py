@@ -112,13 +112,15 @@ def test_a_check_just_short_of_its_goal_is_not_met():
     assert short["sf"] == 1.5 and mounts._met(short) < 1.0 <= mounts._met(good)
 
 
-def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=(), hole=None):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
-    `floor`, `top`: the battery's faces, over the box's floor at -7.8 and under the board's 0."""
-    from loadpath.shapes import MeshShape
-    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+    `floor`, `top`: the battery's faces, over the box's floor at -7.8 and under the board's 0.
+    `hole`: a box the exterior itself draws as open."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = _box([-25, -17, -9], [25, 17, 9])
+    ext = MeshShape(ext if hole is None else trimesh_from_manifold(manifold_from_trimesh(ext) - manifold_from_trimesh(hole)))
 
     class Wall:
         def __init__(self, sg):
@@ -372,6 +374,17 @@ def test_nothing_is_drawn_where_a_plugs_slot_is_cut():
     assert any((m ^ manifold_from_trimesh(slot)).volume() > 1.0 for m in free["meshes"].values())
     assert all((m ^ manifold_from_trimesh(slot)).volume() < 0.05 for m in r["meshes"].values())
     assert not r["parts"]["board"]["open"] and not r["parts"]["board"]["unbalanced"], r["warnings"]
+
+
+def test_no_stop_stands_behind_a_hole_the_exterior_draws():
+    """Three stops of a Raspberry Pi stood behind its network and USB holes, less than a wall from its edge: there the room
+    read as wall, and the cut took them away."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    drawn, cut = _box([-16, -18, -2], [16, -12.3, 7]), _box([-16, -18, -2], [16, -11.05, 7])
+    _parts, r = _held(hole=drawn, ports=[MeshShape(cut)])
+    gone = manifold_from_trimesh(cut)
+    stops = [c for f in r["features"] if f["part"] == "board" for c in f["contacts"] if c["what"] != "press"]
+    assert stops and not any((gone ^ manifold_from_trimesh(_box(c["p"] - 0.3, c["p"] + 0.3))).volume() > 1e-3 for c in stops)
 
 
 def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
