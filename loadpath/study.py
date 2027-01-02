@@ -636,6 +636,12 @@ def _nearest_region(study: Study, at) -> str | None:
     return f"{best[1]!r}" + (f" ({best[0]:.1f} mm away)" if best[0] >= 0.5 else "")
 
 
+def _remedies(study: Study, report: dict, case: dict, short: float) -> list[str]:
+    from .remedy import remedies
+
+    return remedies(study, report, case, short)
+
+
 def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[str, bool]:
     """What the whole design space reads as one solid block, in words, and
     whether the goal is out of reach inside it.
@@ -703,7 +709,8 @@ def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[
                       # 1 / area where it is pulled or sheared, so the two bracket what it needs
                       f"For the section there to carry it as it stands it needs {(need / sf) ** 0.5:.2g}x "
                       f"the depth along the load if it bends, {need / sf:.2g}x the area if it is "
-                      "pulled or sheared")
+                      "pulled or sheared. What would carry it instead: "
+                    + "; or ".join(_remedies(study, report, w, need / sf)))
                    if hard else ", inside what two readings of one part differ by"))
     if not parts:
         m = report.get("margin")
