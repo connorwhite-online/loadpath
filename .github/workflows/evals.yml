@@ -102,6 +102,9 @@ jobs:
       # exterior: libigl, for the generated-mesh products of the enclosure
       # cases (the wrap and the skin's exact distance)
       - run: pip install -e ".[render,crosscheck,exterior]"
+      # an enclosure's halves are delivered as STEP too: without OCP none is written and their surface is not read
+      - if: startsWith(matrix.case, 'enclosure-')
+        run: pip install "cadquery-ocp>=8.0"
       # the case's result is in its scorecard (the summary job fails the
       # run); this job fails only when the case could not run at all
       - env:
