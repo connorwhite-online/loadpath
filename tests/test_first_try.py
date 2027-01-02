@@ -372,6 +372,27 @@ def test_a_thin_wall_is_cut_cells_on_the_studys_own_grid():
     assert _thin_warnings(check_study(_lid(0.6)))   # ... which still leaves it under a cell
 
 
+def test_a_load_on_a_thin_wall_pins_nothing_behind_it():
+    """A floor pushes on a lid whose 1.5 mm skin is cut cells of this grid:
+    the skin is drawn and carries it, so what is behind it stays the
+    optimizer's (290 cells of a lining as thick as the member were fixed
+    there). The same push on a bare block of the interior still gets its
+    block: a force acts on material or not at all."""
+    from loadpath.domain import _fraction, build_domain
+
+    def undrawn(region):
+        raw = dict(_lid(1.5, maxElements=4000), minMember=3.0)
+        raw["loads"] = [{**region, "shape": _box([-30, -20, 4.0], [30, 20, 9.5]), "force": [0, 0, -60]}]
+        st = study_from_dict(raw)
+        d = build_domain(st, cut_walls=True)
+        drawn = _fraction([r.shape for r in st.preserve], d.mesh.elem_centers(), d.pitch)
+        assert d.walls is not None and abs(np.asarray(d.loads[0]).reshape(-1, 3).sum(axis=0)[2] + 60) < 1e-6
+        return int((d.preserve & (drawn < 0.02)).sum())
+
+    assert undrawn({"region": "skin"}) == 0
+    assert undrawn({}) > 1000
+
+
 def test_the_constrained_method_reads_a_cut_wall_at_its_own_sub_cells():
     """constrained._Averaged reads a thin wall's stress where the wall is,
     from the cut cell's own kinematics (its bending lives in the condensed
