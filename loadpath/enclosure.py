@@ -267,6 +267,14 @@ def _r(v, n=4):
     return np.round(np.asarray(v, float), n).tolist()
 
 
+def _as_surface(exterior):
+    """An exterior written as solids added and cut, as the surface it is: what stands round an opening and is no wall is told by the
+    faces the opening cuts (placement._Rim), and a box less its port had none to ask. Its board was held, by the plan, by a lining
+    round the port that it stood 0.85 mm inside of."""
+    from .shapes import Boolean, MeshShape, trimesh_from_manifold
+    return MeshShape(trimesh_from_manifold(exterior.to_manifold())) if isinstance(exterior, Boolean) else exterior
+
+
 def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
     """skin.openings that take the skin's bead round an opening off where a
     part needs that room (placement._Rim): the part there, grown by its
@@ -529,7 +537,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     b, boards = expand_brief(brief, base_dir, out_dir)
     cad = os.path.join(out_dir, "cad")
     ext_spec = _shape_spec(b["exterior"], base_dir, one=True)
-    exterior = _fine_mesh_shape(ext_spec, None)
+    exterior = _as_surface(_fine_mesh_shape(ext_spec, None))
     lo, hi = exterior.bounds()
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
     centre = _inner_centre(exterior, lo, hi)

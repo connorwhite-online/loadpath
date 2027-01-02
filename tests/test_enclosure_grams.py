@@ -203,3 +203,20 @@ def test_the_summary_says_what_a_wall_no_load_needs_costs():
            "retention": {"ok": True}, "interior": {"ok": True, "summary": "9 of 9"}}
     ok, said = _headline(out)
     assert ok and said.endswith("; cover: no load needs the 1.2 mm wall")
+
+
+def test_an_exterior_written_as_solids_has_the_lining_round_its_port_told_too():
+    """A dev board's case is a box less its openings: with no faces to ask, its port kept a lining that stood 0.85 mm into the board,
+    and the plan left out the peg that holds the board down, as that "wall" stopped it first."""
+    from loadpath.enclosure import _as_surface
+    from loadpath.placement import _Rim
+    port = {"type": "box", "min": [-6.2, -2.75, 3.8], "max": [6.2, -0.35, 10.5]}
+    solid = shape_from_spec({"type": "subtract", "shapes": [{"type": "box", "min": [-15.6, -1.75, 0], "max": [15.6, 46.2, 12]}, port]})
+    sh = shape_from_spec(port)
+    ops = {"port": {"shape": sh, "region": sh}}
+    board = np.array([[6.7, 0.0, 5.0], [-6.7, 0.3, 5.0]])
+    told = _Rim(_as_surface(solid), 1.0, ops)
+    assert told.room(board, solid.sdf(board)) == pytest.approx([0.75, 1.05], abs=0.01)
+    assert not _Rim(solid, 1.0, ops).near
+    kept = shape_from_spec(port)
+    assert _as_surface(kept) is kept

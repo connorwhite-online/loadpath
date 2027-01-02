@@ -288,7 +288,8 @@ class _Scene:
         self.comps = self._ports(comps)
         byid = self.byid = {c["id"]: c for c in self.comps}
         b = brief
-        self.exterior = _fine_mesh_shape(_shape_spec(b["exterior"], base_dir, one=True), None)
+        from .enclosure import _as_surface
+        self.exterior = _as_surface(_fine_mesh_shape(_shape_spec(b["exterior"], base_dir, one=True), None))
         sk = b.get("skin", 1.0)
         self.skin = float(sk["thickness"] if isinstance(sk, dict) else sk)
         lo, hi = (np.asarray(v, float) for v in self.exterior.bounds())
