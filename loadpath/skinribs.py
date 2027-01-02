@@ -2070,8 +2070,9 @@ def hanging(study, mesh, least: float) -> list:
     strength check that takes minutes and hardly settles on such a part (#203). Checked on a block on a neck of 0.5
     and of 1 (tests), and by its silence on the sensor puck's and the watch's halves."""
     from PIL import Image, ImageDraw
-    from scipy.ndimage import center_of_mass, distance_transform_edt, find_objects, label
+    from scipy.ndimage import center_of_mass, find_objects, label
 
+    from .edtops import edt
     from .shapes import manifold_from_trimesh
     man, s = manifold_from_trimesh(mesh), 0.15 * least
     box = np.array(man.bounding_box())
@@ -2084,8 +2085,16 @@ def hanging(study, mesh, least: float) -> list:
             q = (np.asarray(ring) - lo[:2]) / s - 0.5
             ImageDraw.Draw(im).polygon([(y, x) for x, y in q], fill=1)
             full[:, :, k] ^= np.asarray(im)
-    tag, _count = label(distance_transform_edt(full) * s - 0.5 * s >= 0.35 * least, np.ones((3, 3, 3)))
-    many = np.bincount(tag.ravel())
+    # (a few layers at a time, each with the three past it that a cell's answer can hang on: read whole, a desktop computer's
+    # base of 0.8 mm walls took over 12 GB, and the run died of a figure for its report)
+    core = np.zeros(n, bool)
+    for k in range(0, n[2], 24):
+        a = max(k - 4, 0)
+        core[:, :, k:k + 24] = (edt(full[:, :, a:k + 28]) * s - 0.5 * s >= 0.35 * least)[:, :, k - a:k - a + 24]
+    del full
+    tag, count = label(core, np.ones((3, 3, 3)))
+    del core
+    many = sum(np.bincount(layer.ravel(), minlength=count + 1) for layer in tag)
     many[0] = 0
     out = []
     boxes = find_objects(tag)
