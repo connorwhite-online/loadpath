@@ -1331,11 +1331,13 @@ def _home_ribs(job, view, part, drop_g):
             got = near
     bars = sum(not _firm(view, f) for f in got[2]) if view.shell.ports and part.kind != "motor" else 0
     weak = bool(got[2]) and got[1] < 1.0 and part.kind != "motor"
-    if bars or weak:
-        new = _rounds(job, view, part, drop_g, corners=True)
-        on = sum(not _firm(view, f) for f in new[2]) if bars else 0
+    for beside in (False, True) if weak and part.loads else (False,) if bars or weak else ():
+        new = _rounds(job, view, part, drop_g, beside=beside, corners=True)
+        on = sum(not _firm(view, f) for f in new[2]) if view.shell.ports else 0
         if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and new[1] > got[1] + 0.02):
-            got = new
+            got, bars = new, on
+        if got[1] >= 1.0:
+            break
     return got[2], got[3]
 
 
