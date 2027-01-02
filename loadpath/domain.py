@@ -2185,6 +2185,8 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     pres_el = pinned(pres_el)
     if walls:
         lining = pres_el & ~bare
+        if wall_el is not None:
+            pres_el, lining = bare, None        # the wall is in this grid with its own stiffness (thinwall.py), and carries what acts on it
 
     found = _found_symmetry(study, mesh, dims, pres_el, bc, loads, weights, spreads)
     mirror = {}
