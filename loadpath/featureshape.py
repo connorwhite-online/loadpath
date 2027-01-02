@@ -47,6 +47,11 @@ edge, by a gap as high as it stands off, and that gap is as large as what it cov
 curtain, pi D h = pi D^2 / 4 at h = D / 4; half a long rib's width). Nearer, it shuts that much of the hole. Not seen: the turn itself costs
 pressure too, whether the air finds its way on from there, and what is drawn behind a vent (a mount, a shelf), which is taken as meant.
 
+A cut that only takes the skin's bead round an opening off (`rim`: the lining that follows a port's own walls, standing where the board
+goes) is a tool, not a hole: it is drawn past the skin into the cavity, and a wall may stand there. Read as a hole it was 2.96 mm off in a
+searched sensor puck with nothing in the bead's place, and failed both halves of the ribbed one. The search keeps the bead's own place
+clear (spec._skin_and_rooms); what a part needs of it is that part's keep-out.
+
 What it does not see: a vent over an edge that ends too far along the second wall (enclosure.exterior_check reads the outside there);
 a hole of another shape behind an edge that is right, and, where no exterior is given, a torn mouth.
 """
@@ -332,7 +337,8 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
              fittings=None) -> list[dict]:
     """Every opening of a skin, body by body: [{"id", "ok", "drawn", "bodies", "lost": [at, ..], "outline", **read()}], the worst
     body's reading. `given`: [{"id", "shape": a Shape or trimesh, "inward", "depth"}], and
-    "behind": a Manifold of what lies behind a part that fills it, which nobody looks at; `exterior`: the solid outside, a trimesh or MeshShape
+    "behind": a Manifold of what lies behind a part that fills it, which nobody looks at, and "rim": no hole but a cut that takes the
+    skin's bead round one off, so it is wall that may be missing and has no outline to read; `exterior`: the solid outside, a trimesh or MeshShape
     ("drawn": it draws the opening itself); None where it is not known: then the opening's own shape is what is meant and a torn
     mouth cannot be told from a curved face, so only what is missing at every depth counts. `within`: the half of it (a Manifold) that
     `parts` are to fill, where they are not the whole. `fittings`: what the study itself draws besides the skin (a rail's lip in an
@@ -360,6 +366,8 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
     if skin is not None and within is not None:
         skin = skin ^ within
     for o, d, own in cuts:
+        if o.get("rim"):
+            continue
         got = []
         for b, c, drawn in own:
             hole = (b + c) - skin if skin is not None else c
@@ -449,7 +457,7 @@ def of_study(study, part, kept=None, fittings=None) -> list[dict]:
         of = of if isinstance(of, list) else [of]
         whole = ds[0] if of == [None] else shape_from_spec(of[0], base) if len(of) == 1 else Union([shape_from_spec(q, base) for q in of])
         ext = whole if isinstance(whole, MeshShape) else MeshShape(trimesh_from_manifold(exact_manifold(whole)))
-        given = [{"id": o.get("id") or f"opening-{i}", "inward": o.get("inward", "+z"), "depth": o.get("depth"),
+        given = [{"id": o.get("id") or f"opening-{i}", "inward": o.get("inward", "+z"), "depth": o.get("depth"), "rim": o.get("rim"),
                   "shape": shape_from_spec(o["shape"], base)} for i, o in enumerate(sk["openings"])]
         rows = openings({"part": part}, given, ext, acc, within=exact_manifold(ds[0]) if whole is not ds[0] else None, cutter=cutter,
                         fittings=fittings)

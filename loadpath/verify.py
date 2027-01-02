@@ -674,6 +674,19 @@ def _depth_in(inter, body_man, samples=20_000):
     return float(d[j]), [round(float(v), 3) for v in pts[j]]
 
 
+def keep_out_intrusion(study, designed) -> float:
+    """mm3 of what the program designed (the part less what is drawn) that stands in the study's keep-outs.
+
+    An opening's own cut is not among them where its outline is read (featureshape): that reading holds the edge to the process's
+    accuracy, and by volume the 0.01 mm two roundings of one cut leave along the vents of a Near-DAP were 1.4 mm3 of the 1 mm3 a
+    delivery may have. Nor is the place of a bead taken off round an opening: a rib may cross there (skinribs), and the part it was
+    taken off for has a keep-out of its own. Ribs there counted 9.5 mm3 on the same cover. Nor the room behind a vent
+    (featureshape.behind)."""
+    skip = ("air", "cut") if len(study.design_space) == 1 else ("air",)
+    keep = _union([r.shape for r in study.keep_out if r.opening not in skip])
+    return float((designed ^ keep).volume()) if keep is not None else 0.0
+
+
 def body_intrusion(study, part, tol: float = BODY_TOL) -> dict:
     """Every real part's body (keepOut "body": true) against the delivered
     part, all of it, drawn and designed: two solids cannot share space.
@@ -2562,7 +2575,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         # intrudes.
         pres_eff = drawn_kept(study)
         designed = part - pres_eff if pres_eff is not None else part
-        report["keepOutIntrusion"] = float((designed ^ keep).volume()) if keep is not None else 0.0
+        report["keepOutIntrusion"] = keep_out_intrusion(study, designed)
         filled = filled_clearances(study)
         if filled:
             report["filledClearances"] = filled
