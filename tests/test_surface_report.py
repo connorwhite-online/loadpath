@@ -93,7 +93,7 @@ def test_a_step_is_graded_as_surface_check_grades_it(tmp_path, monkeypatch):
     s = read(st, part, step=f)
     assert s["ok"] is True and s["checks"]["step"] == "nothing to read", s      # facets: read on the mesh
     monkeypatch.setattr(step, "_faces_report", lambda *a: {"smoothArea": 1.0})
-    monkeypatch.setattr(classa, "check_file", lambda p: {
+    monkeypatch.setattr(classa, "check_file", lambda p, **k: {
         "failures": [{"metric": "G1", "value": 0.4, "unit": "deg", "limit": 0.1, "edge": 7, "faces": [1, 2], "point": [1, 2, 3]},
                      {"metric": "wiggle", "value": 5, "unit": "extrema", "limit": 3, "face": 4, "point": [4, 5, 6]},
                      {"metric": "flat", "value": 0.1, "unit": "mm", "limit": 0.01, "point": [7, 8, 9], "pieces": 3, "flatness": 0.1, "area": 90.0}],
