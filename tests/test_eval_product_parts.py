@@ -11,6 +11,11 @@ from loadpath.evals import products as P
 trimesh = pytest.importorskip("trimesh")
 
 
+def _through(mesh, at, axis):
+    """Whether a straight line at `at` along `axis` passes the part without meeting it."""
+    return not mesh.ray.intersects_any([np.asarray(at, float) - 100 * np.eye(3)["xyz".index(axis)]], [np.eye(3)["xyz".index(axis)]])[0]
+
+
 def _measures(solid, want):
     np.testing.assert_allclose(np.ptp(P._tm(solid).bounds, axis=0), want, atol=0.02)
 
@@ -49,3 +54,17 @@ def test_remote_parts_measure_what_their_sheets_say():
 def test_band_pod_parts_measure_what_their_sheets_say():
     _measures(P._pouch_cell(), [26.0, 18.5, 3.7])
     _measures(P._coin_motor(), [4.0 + 12.2, 8.0, 2.9])
+
+
+def test_tool_grip_parts_measure_what_their_sheets_say_and_can_be_screwed_down():
+    """The switch's holes go through; the motor's threads are open from its face and 4 mm deep."""
+    _measures(P._motor(), [16.4 + 37.8 + 6.9, 27.7, 27.7])
+    _measures(P._trigger_switch(), [3.5 + 6.5 + 1.0, 5.8, 12.8])
+    _measures(P._motor_board(), [25.4, 6.37, 17.78])
+    s = P._tm(P._trigger_switch())
+    assert _through(s, [0, 0, 3.25], "y") and _through(s, [0, 0, -3.25], "y")
+    m = P._tm(P._motor())
+    at = 8 * np.array([np.sin(np.radians(12)), np.cos(np.radians(12))])
+    for q in (at, -at):
+        hit = m.ray.intersects_location([[30.0, *q]], [[-1.0, 0, 0]], multiple_hits=False)[0]
+        assert abs(hit[0][0] + 4.0) < 0.01

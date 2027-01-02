@@ -252,6 +252,45 @@ def _coin_motor():
             + _box((0, -1.25, 0), (9.0, 1.25, 0.2)) + _box((12.2 - 3.7, -2.7, 0), (12.2, 2.7, 0.2)))
 
 
+def _motor():
+    """Mabuchi RS-380SH, 3 to 9 V, for cordless drills and screwdrivers, 71 g, its shaft along +x and its face at x = 0: 27.7 across and 37.8
+    long, a 10.0 boss 2.6 out of each end, a 2.3 shaft to 16.4 from the face, two M2.6 x 0.45 threads 16.0 apart that take 4.0 mm of
+    screw, and two 2.8 x 0.4 terminals 22.6 apart, 6.9 out of its back: page 15 of
+    mikrocontroller.net/attachment/641472/Mabuchi_Motors_Complete.pdf. The threads are drawn at their 2.2 mm core and stood 12 degrees off
+    the vertical, as there."""
+    import manifold3d as m3d
+    m = _cyl((-37.8, 0, 0), "+x", 37.8, 13.85, 96) + _cyl((-40.4, 0, 0), "+x", 43.0, 5.0) + _cyl((0, 0, 0), "+x", 16.4, 1.15, 24)
+    m -= m3d.Manifold.batch_boolean([_cyl((-4.0, 8 * np.sin(a), 8 * np.cos(a)), "+x", 5.0, 1.1, 24)
+                                     for a in np.radians((12.0, 192.0))], m3d.OpType.Add)
+    return m + _box((-37.8 - 6.9, -1.4, 11.1), (-37.7, 1.4, 11.5)) + _box((-37.8 - 6.9, -1.4, -11.5), (-37.7, 1.4, -11.1))
+
+
+def _trigger_switch():
+    """Omron D2F, 3 A, 0.5 g, its plunger toward +x and its length along z, its mounting holes' line at x = 0: 12.8 x 5.8 x 6.5, 5.0 of it over
+    that line; two 2.0 holes through it 6.5 apart, 3.15 from its ends; a plunger 1.2 x 2.9, 6.0 over the line when free (it works at 5.5,
+    0.5 in), 5.2 from the far hole; three terminals 0.9 x 0.4, 3.5 long, 5.08 apart: pages 4 and 5 of
+    shop.cpu.com.tw/upload/2012/03/d2f-series-en.pdf."""
+    import manifold3d as m3d
+    s = _box((-1.5, -2.9, -6.4), (5.0, 2.9, 6.4)) + _box((4.9, -1.45, 3.25 - 5.2 - 0.6), (6.0, 1.45, 3.25 - 5.2 + 0.6))
+    s -= m3d.Manifold.batch_boolean([_cyl((0, -4, z), "+y", 8, 1.0, 24) for z in (-3.25, 3.25)], m3d.OpType.Add)
+    return s + m3d.Manifold.batch_boolean([_box((-5.0, -0.2, z - 0.45), (-1.4, 0.2, z + 0.45)) for z in (-5.08, 0.0, 5.08)], m3d.OpType.Add)
+
+
+def _motor_board():
+    """Adafruit 5648, a MOSFET driver for a motor, 3 to 30 V, 1.5 A (3 A for a moment), 2.4 g, its underside at y = 0 and its parts toward
+    -y. 25.4 x 17.78 x 1.57: the motor's two spring clamps open toward +x, with a 2.5 mounting hole each side of them, 2.54 from the
+    edges; its JST PH socket (V+, GND, In; 2 A) opens toward -x; its four 1.0 mm solder holes stand along its lower edge. The clamps, the
+    socket and its pins, and the diode at their own places: read off Adafruit's STEP of it (github.com/adafruit/Adafruit_CAD_Parts, MIT,
+    commit 0be074c1) and its guide (learn.adafruit.com/adafruit-mosfet-driver/pinouts); what is under 1.2 mm tall is left out. Its page
+    gives 7.2 mm over all, 0.8 more than the STEP."""
+    import manifold3d as m3d
+    b = m3d.Manifold.batch_hull([_cyl((x, y, 0), "+z", 1.57, 2.54) for x in (2.54, 22.86) for y in (2.54, 15.24)])
+    b -= _cyl((22.86, 2.54, -1), "+z", 4, 1.25, 24) + _cyl((22.86, 15.24, -1), "+z", 4, 1.25, 24)
+    b += _box((11.1, 4.94, 1.5), (24.2, 12.84, 6.07)) + _box((0.44, 3.94, 1.5), (8.04, 13.84, 6.37)) + _box((8.0, 6.6, 1.5), (9.04, 11.2, 4.92))
+    b += _box((8.77, 14.43, 1.5), (11.81, 17.07, 2.69)) + _box((10.77, 3.24, 1.5), (14.37, 4.9, 2.92))
+    return b.translate((-12.7, -8.89, 0)).rotate((90, 0, 0))
+
+
 # ---------------------------------------------------------------- products
 
 def remote(out):
@@ -441,33 +480,40 @@ def tool_grip(out):
     ext, Ls = _generated(clean, out, "tool-generated.glb", seed=7,
                          holes=((0.0, 17.0, 0.0, 2.0), (-40.0, -14.0, -60.0, 3.0)))
     f = {"nose": _stl(nose, out, "nose.stl"), "plug": _stl(plug, out, "charge-port.stl")}
-    motor = _cyl((-19.0, 0, 0), "+x", 38.0, 13.5) + _cyl((19.0, 0, 0), "+x", 12.0, 2.5)
-    f["motor"] = _stl(motor, out, "motor.stl")
+    f |= {"motor": _stl(_motor(), out, "motor.stl"), "trigger": _stl(_trigger_switch(), out, "trigger.stl"),
+          "board": _stl(_motor_board(), out, "board.stl"), "cell": _stl(_man(_listed("INR18650-35E").solid), out, "cell.stl")}
     return {
         "name": "tool-grip",
         "description": "The body of a cordless rotary tool in PA12 (MJF) from a generated mesh: a barrel with "
                        "the shaft out through its nose, a handle with a charge port at its foot, a clamshell "
-                       "split. Parts: a 27 mm motor, an 18650 cell in the handle, a trigger switch where the "
-                       "finger falls, a 40 x 16 mm controller board. Drops on every side, a hard grip.",
+                       "split. Parts: a 27.7 mm motor on two face screws, an 18650 cell in the handle, a trigger "
+                       "switch where the finger falls, a 25.4 x 17.8 mm motor driver board. Drops on every side, a hard grip.",
         "exterior": {"path": ext, "scale": Ls, "up": "+y", "place": "keep"}, "skin": 1.5,
         "openings": [{"id": "nose", "shape": f["nose"], "inward": "-x"},
                      {"id": "charge-port", "shape": f["plug"], "inward": "+z"}],
         "components": [
-            {"id": "motor", "shape": f["motor"], "mass": 0.095, "rotate": "none",
-             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5}, "ports": [_port("tabs", [-19.0, 0.0, 6.0], "-x")]},
-            {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 65.0, "r": 9.2},
-             "mass": 0.046, "rotate": "none", "against": "-z", "ports": [_port("leads", [0.0, 0.0, 32.5], "+z")]},
+            {"id": "motor", "shape": f["motor"], "mass": 0.071, "rotate": "none",
+             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5},
+             # a terminal each side of its back: the pair is drawn from where it meets, behind the boss between them
+             "ports": [_port("tabs", [-41.2, 0.0, 0.0], "-x")]},
+            {"id": "cell", "shape": f["cell"], "mass": 0.050, "rotate": "none", "against": "-z", "ports": [_port("leads", [0.0, 0.0, 32.9], "+z")]},
             # where the index finger falls: on the front of the handle
             # just under the barrel, pressed toward the palm
-            {"id": "trigger", "size": [7.0, 8.0, 12.0], "mass": 0.004, "rotate": "none",
-             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}, "ports": [_port("leads", [0.0, 4.0, 3.0], "+y")]},
-            {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"],
-             # flat on one face, each toward its part: the motor's over the top edge, the other two under the bottom one
-             "ports": [_port("motor", [5.0, 2.3, 3.0], "+z"), _port("batt", [-14.0, 2.3, -4.0], "-z"),
-                       _port("trigger", [-4.0, 1.8, 0.0], "-z")]}],
-        "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 4.0),
-                  _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 4.0),
-                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01, length=30)],
+            {"id": "trigger", "shape": f["trigger"], "mass": 0.0005, "rotate": "none",
+             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0},
+             # along its row of terminals and up: straight back is the cell
+             "ports": [_port("leads", [-4.0, 1.1, 5.1], "+z")]},
+            # in the tail, behind the motor: AWG 22 leads do not turn from the motor's back into the clamps in less than 30 mm
+            {"id": "board", "shape": f["board"], "mass": 0.0024, "rotate": "none", "against": "-x",
+             # where the board has them (_motor_board): the motor in the two clamps, the cell and the trigger in two each of the four
+             # holes along its lower edge, flat on its face. Its JST PH socket stays empty: against the tail there is no room for the
+             # plug and the turn behind it. Which hole is which is not read
+             "ports": [_port("motor", [11.6, -3.5, 0.0], "+x", "spring"), _port("batt", [2.5, -2.9, -7.0], "-z"),
+                       _port("trigger", [-2.5, -2.5, -7.0], "-z")]}],
+        # 1.5 A is what the board gives for long (3 A for a moment), less than this motor can ask for under load
+        "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 1.5),
+                  _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 1.5),
+                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01)],
         "assembly": ["cell", "board", "trigger", "motor"],
         # screwed from one side, as power tools are: the handle is too full
         # of cell, and its wall too round, for snaps at both ends
@@ -609,7 +655,8 @@ PRODUCTS = {"remote": remote, "band-pod": band_pod, "speaker": speaker, "tool-gr
 # whose each component is; None for one that is drawn, because nothing sold fits it. A door, back or cover belongs to the product and is not here
 MAKERS = {
     "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"},
-    "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F"}}
+    "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F"},
+    "tool-grip": {"motor": "Mabuchi RS-380SH", "cell": "Samsung INR18650-35E", "trigger": "Omron D2F", "board": "Adafruit 5648"}}
 
 
 def write(name: str, out: str) -> str:
