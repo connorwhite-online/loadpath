@@ -608,6 +608,8 @@ write a pass yourself or change a limit after seeing a result.
   resin the lighter part must also pass the process check where the
   search's does (walls, trapped powder, warp): the lightest that does is
   kept, and `methodChoice.constrainedUnmakeable` lists the ones set aside.
+  Where its part is over 20% lighter on a small part, the search's other grids are not run
+  (`methodChoice.gridsSkipped`).
   `methodChoice.idleCompliance` is the share of the search's compliance
   spent on load cases far under the worst case's deflection. With two or
   more load cases the search weights them by what binds: from its second

@@ -1515,16 +1515,20 @@ def pitch_starts(study: Study) -> int:
     return 3 if cell_cap(study) <= PITCH_STARTS_MAX_CELLS else 1
 
 
-def _run_pitches(study: Study, starts: int, on_progress, should_stop) -> StudyResult:
+def _run_pitches(study: Study, starts: int, on_progress, should_stop, first: StudyResult | None = None) -> StudyResult:
     """The search on `starts` grids, PITCH_STEP coarser each; the result of
     the grid whose lightest part passes (or of the first grid when none
-    does), with every grid's pick in result.starts."""
+    does), with every grid's pick in result.starts. `first`: the first
+    grid's result, where it has been searched already."""
     import dataclasses
 
     p0 = float(study.pitch) if study.pitch else build_domain(study, cut_walls=True).pitch
     studies = [dataclasses.replace(study, pitch=p0 * (1.0 + PITCH_STEP * k)) for k in range(starts)]
     t0 = time.time()
-    results = _parallel(studies, on_progress, should_stop)
+    results = _parallel(studies if first is None else studies[1:], on_progress, should_stop)
+    if first is not None:
+        results = [first, *results]
+        t0 -= first.seconds
     rows = []
     for st, r in zip(studies, results):
         o = r.outcomes[r.best] if r.best is not None else None
@@ -1599,8 +1603,8 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
         if study.goal.method == "auto":
             # the search (with its restarts and pitch starts), then perhaps
             # the constrained method once
-            r = _run_auto(study, on_progress, should_stop,
-                          search=lambda st: _run_restarts(st, on_progress, should_stop))
+            r = (_run_auto_staged if _one_grid_first(study) else _run_auto)(
+                study, on_progress, should_stop, search=lambda st: _run_restarts(st, on_progress, should_stop))
         else:
             r = _run_restarts(study, on_progress, should_stop)
         return _castability(_build_sim(_print_tolerance(_slice(_process_checks(r, on_progress), on_progress), on_progress), on_progress), on_progress)
@@ -2217,6 +2221,62 @@ def _run_auto(study: Study, on_progress=None, should_stop=None, search=None) -> 
     finally:
         if spec is not None:
             spec.cancel()
+
+
+# What another grid's search can take off the first one's part: on 15 of 16 cases 20% or less, on 12 of them nothing
+# (the lightest of pitches 1, 1.01 and 1.02 against the first, bench/results/pitch_starts.json)
+GRID_GAIN = 0.2
+
+
+def _one_grid_first(study: Study) -> bool:
+    """Whether the search's other grids wait for the constrained method (_run_auto_staged): only where the study left
+    the grids to loadpath and that method can apply. A joint that holds the body (mate.joint_holds) keeps the
+    search's part always, so its grids start together."""
+    return (study.raw.get("resolution") or {}).get("pitchStarts", "auto") == "auto" and study.goal.restarts <= 1 \
+        and pitch_starts(study) > 1 and _constrained_applies(study) and not joint_holds(study)
+
+
+def _run_auto_staged(study: Study, on_progress=None, should_stop=None, search=None) -> StudyResult:
+    """goal.method auto on several grids: the search on the first, the constrained method against its part, and the
+    search on the other grids only when they could still matter.
+
+    The constrained method takes nothing from the searches; their part is only what it is weighed against. So where
+    its part is lighter than the first grid's by more than another grid has been seen to gain (GRID_GAIN), the other
+    grids are not run. Otherwise they are, and the lightest part of all is kept: what the three grids first would have
+    given. The shelf bracket (39.6 g from one grid, 19.7 constrained): 86 minutes on three grids, 37 this way, the
+    same part. An explicit resolution.pitchStarts runs every grid at once."""
+    import dataclasses
+
+    raw = dict(study.raw, resolution=dict(study.raw.get("resolution") or {}, pitchStarts=1))
+    r = _run_auto(dataclasses.replace(study, raw=raw), on_progress, should_stop, search)
+    r.study = study
+    choice = r.choice or {}
+    n = pitch_starts(study)
+    bounds = [o.report for o in r.outcomes if o.report.get("bound")]
+    won = choice.get("method") == "constrained"
+    if won and choice["constrainedMass"] <= (1.0 - GRID_GAIN) * (choice.get("searchMass") or 0.0):
+        r.choice = dict(choice, gridsSkipped=n - 1)
+        return r
+    if any(b["bound"].get("outOfReach") for b in bounds) or any(o.optimizer.get("asDrawn") for o in r.outcomes) \
+            or (should_stop is not None and should_stop()):
+        return r
+    st = dataclasses.replace(study, goal=dataclasses.replace(study.goal, method="search"))
+    block = next((b for b in bounds if b.get("margin") is not None), None)
+    if block is not None:
+        st = dataclasses.replace(st, raw=dict(st.raw, **{_BOUND_KEY: {
+            "margin": float(block["margin"]), "passes": float(block["margin"]) >= 1.0}}))
+    both = _run_pitches(st, n, on_progress, should_stop, first=r)
+    both.study = study
+    if both is r:
+        return r
+    if "constrainedMass" in choice:     # tried against a heavier part than this one, and no lighter than it
+        mass = _weigh(both.outcomes[both.best].report) if both.best is not None else choice.get("searchMass")
+        both.choice = dict(choice, method="search", searchMass=mass)
+        if won:
+            both.choice["reason"] = f"another grid's search part, {mass:.1f} g, against constrained {choice['constrainedMass']:.1f} g"
+        return both
+    # another grid's part: whether the constrained method is for it is asked again
+    return _run_auto(study, on_progress, should_stop, search=lambda _st: both)
 
 
 def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> StudyResult:
