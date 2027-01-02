@@ -1120,7 +1120,7 @@ def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     shape = du.shape
     member = (dm < 0).reshape(-1)
     du = du.reshape(-1).copy()
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             if design and float(_min_sdf(design, (np.asarray(at, float) + step * np.asarray(n, float))[None])[0]) > 0:
                 continue
@@ -1159,7 +1159,7 @@ def _past_rims(sd, preserve, design, keep_out, sdfs, step, reach, back=0.5, seat
         taken |= sdfs.min(design)[near] > 0
     if len(keep_out):
         taken |= sdfs.min(keep_out)[near] < 0
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             at, n = np.asarray(at, float), np.asarray(n, float)
             s = (p - at) @ n
@@ -1191,7 +1191,7 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
     millimetre: it wandered, worst along a boss's rim, which it crossed back and forth (torn crescents up to a millimetre deep under a face a
     washer sits on: 58% of the bell crank's pivot rim). So the cover's footprint on the drawn faces is settled first, with no gap in it that
     has no room for a fillet of the blend's radius `r`: a strip left bare between the cover and the rim is covered when it is narrower than
-    `r`, and one between two members on the same boss when it is narrower than two of them. A face no member reaches stays bare and exact. The
+    `r`, and one between two members on the same boss, beside such a rim, when it is narrower than two of them. A face no member reaches stays bare and exact. The
     cover then leaves the drawn face at an angle, never as a skin thinner than a cell."""
     shape = du.shape
     ext, past = sd.reshape(-1).copy(), np.zeros(sd.size, bool)
@@ -1214,15 +1214,21 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
         return ext + inset
 
     # up to the rim, straight along the face's normal: a strip left bare over the cover
-    under = seen.reshape(-1).copy()
+    under, beside = seen.reshape(-1).copy(), np.zeros(sd.size, bool)
     for i, q, _, n in _past_rims(sd, preserve, design, keep_out, sdfs, step, r, back=r / step):
         up = (sdfs.pts[i] - q) @ n
+        beside[i] = True
         for h in np.arange(0.0, r, step):
             under[i] |= seen.reshape(-1)[_cells_at(q + h * n, sdfs, shape, step)] & (up >= h)
     under = under.reshape(shape) & band
-    # and between members: closed by a ball of the blend's radius along the face
+    # and between members: closed by a ball of the blend's radius along the face, but only within `r` of such a rim. Further off, and at a
+    # seat with room beside it, a gap is the body's own and stays open: closed there, the wall past the seat bridged two members 7 mm apart
+    # with a strap 2 mm thick and 6 mm wide over a wall bracket's screw head (3% of the part).
     bare = band & (edt(~under) * step > r)
     into = edt(~bare) * step - r if bare.any() else np.full(shape, np.inf)
+    gap = band & ~under & ~beside.reshape(shape)
+    if gap.any():
+        into = np.minimum(into, edt(~gap) * step)
     reach = (8.0 if high.any() else 2.0 * COVER_START) * step       # past the ends of the clips below
     e = np.where(into > 0, np.minimum(into, reach), -np.minimum(edt(~seen) * step, reach))      # mm inside the footprint's edge
     # smoothed along the face, then carried out from it
@@ -1653,6 +1659,69 @@ def _distance_to(mesh, dist, origin, step):
     return out
 
 
+def _pieces(shapes):
+    """`shapes` with each union of separate pieces (the eight bosses one servo mounts on, one region) as those pieces, for what is done
+    face by face: read as one shape it has no flat face and no cylinder, and its bosses came out with none of the work on their rims. A
+    union whose pieces touch stays whole: its pieces' faces are not all its own."""
+    from .shapes import Union
+
+    out = []
+    for sh in shapes:
+        b = [s.bounds() for s in sh.shapes] if isinstance(sh, Union) else []
+        apart = all((np.asarray(b[i][1]) < b[j][0]).any() or (np.asarray(b[j][1]) < b[i][0]).any()
+                    for i in range(len(b)) for j in range(i))
+        out += _pieces(sh.shapes) if b and apart else [sh]
+    return out
+
+
+def _seat_clearances(study, domain=None, xphys=None, level=0.5):
+    """Clearances (they cut the designed material, nothing drawn) over the seats a keep-out stands on: a boss's end face under a screw's
+    driver, a hub's face on a servo's horn. Where the keep-out leaves only a ring of the face narrower than a member can be, whatever grows
+    onto that ring is a film with a knife edge on one side and a wandering line on the other; the keep-out is taken out to the boss's own
+    rim instead, as a spot face is, as far as it reaches. Not where the body stands round three quarters of the ring or more: that is a
+    counterbore already, and wider it would only thin the wall (the motor mount's feet: safety factor 7.3 to 6.2)."""
+    import copy
+
+    from .shapes import Cylinder
+
+    out = []
+    grid = None if domain is None else np.pad(domain.full_grid(np.asarray(xphys, float)), 1)
+    ring = float(study.min_member or 3.0)
+    for reg in study.preserve:
+        if reg.id == "skin":
+            continue
+        for sh in _pieces([reg.shape]):
+            if not isinstance(sh, Cylinder):
+                continue
+            for at, n in ((sh.p0, -sh.axis), (sh.p1, sh.axis)):
+                u = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+                u /= np.linalg.norm(u)
+                t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+                around = np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(n, u)
+                rho = sh.r * np.sqrt((np.arange(8) + 0.5) / 8)
+                disk = (rho[:, None, None] * around).reshape(-1, 3)
+                for r in study.keep_out:
+                    def over(s, at=at, n=n, sh=sh, r=r, disk=disk, around=around):
+                        rim = r.shape.sdf(at + s * n + sh.r * around)
+                        return (r.shape.sdf(at + s * n + disk) < 0).mean() > 0.5 and rim.max() < ring and rim.max() > 1e-3
+                    if over(-0.25) or not over(0.25):          # (through the face: a bore in a ring, not what stands on a seat)
+                        continue
+                    if grid is not None:
+                        up = at + 0.5 * domain.pitch * n + (sh.r + 0.5 * domain.pitch) * around
+                        stands = ndimage.map_coordinates(grid, ((up - domain.origin) / domain.pitch + 0.5).T, order=1) > 0.5 * level
+                        if stands.mean() > 0.75 or not stands.any():
+                            continue
+                    far = 0.25
+                    while far < 200.0 and over(far + 0.25):
+                        far += 0.25
+                    c = copy.copy(r)
+                    c.id, c.shape, c.bore = f"{r.id}-seat", Cylinder(at, at + (far + 0.25) * n, sh.r), False
+                    c.cuts, c.cuts_declared, c.body, c.wall = False, False, None, None
+                    out.append(c)
+                    break
+    return out
+
+
 def _flat_faces(shape):
     """The flat faces of a preserved shape, as (point, outward normal,
     lateral) with lateral(p) the distance from p's projection to the face
@@ -1734,7 +1803,7 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float, proud: floa
     edges = coo_matrix((np.linalg.norm(v[u[:, 0]] - v[u[:, 1]], axis=1) + 1e-12, u.T), shape=(len(v), len(v))).tocsr()
     edges = edges + edges.T
     planes = []                                               # (coplanar faces as one: one by one, each moved it again)
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             same = next((p for p in planes if p[1] @ n > 1.0 - 1e-9 and abs((at - p[0]) @ n) < 1e-6), None)
             if same:
@@ -1793,7 +1862,7 @@ def _run_out_on_cylinders(mesh, preserve, step: float):
 
     d0 = FOOT_SINK * step
     width = FOOT_RISE * step
-    for sh in preserve:
+    for sh in _pieces(preserve):
         if not isinstance(sh, Cylinder):
             continue
         v = np.asarray(mesh.vertices, float)
@@ -3048,6 +3117,12 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     import manifold3d as m3d
 
     o = opts or ReconstructOptions()
+    seats = _seat_clearances(study, domain, xphys, o.level)
+    if seats:
+        import copy
+
+        study = copy.copy(study)
+        study.keep_out = list(study.keep_out) + seats
     mesh_block = (getattr(study, "raw", None) or {}).get("mesh") or {}
     if mesh_block:
         # a study's own say over the delivered surface: bigger blends read as grown, not assembled
