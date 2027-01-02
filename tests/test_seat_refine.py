@@ -125,3 +125,53 @@ def test_a_part_the_coarse_mesh_took_apart_is_read_where_it_is_whole(monkeypatch
     first = {"safetyFactor": 7e-5, "elementSize": 1.5, "cases": [{"name": "push", "deflection": 400.0}]}
     got = crosscheck.settle(study, part, first)
     assert calls == pytest.approx([1.0, 0.75]) and got["safetyFactor"] == 2.5 and got["convergence"]["settled"]
+
+
+@pytest.mark.parametrize("left_open", [False, True])
+def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, left_open):
+    # the turret: voxel 2.11 for 2, tets 1.59 on the pick and short on the next one up, delivered on the voxels. Here
+    # the tets always fall short: measured under the goal, or at it and counted lower for not having settled
+    from loadpath.spec import study_from_dict
+
+    beam = {"designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 10, 20]}], "material": "pa12",
+            "supports": [{"shape": {"type": "box", "min": [0, 0, 0], "max": [1, 10, 20]}}],
+            "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [59, 0, 8], "max": [60, 10, 12]},
+                                                    "force": [0, 0, -20]}]}],
+            "goal": {"safetyFactor": 2.0, "method": "search", "confirm": "tet"}, "maxIterations": 5,
+            "resolution": {"maxElements": 400, "pitchStarts": 1}}
+    monkeypatch.setattr(st, "_MAX_SEARCH_RUNS", 3)
+    monkeypatch.setattr(st, "_TET_EXTRA_RUNS", 1)
+    monkeypatch.setattr(st, "_TET_DISAGREE", 0.0)     # (the beam is strong: 1.8 is under half its voxel reading)
+    monkeypatch.setenv("LOADPATH_CONFIRM_CELLS", "3000")
+    monkeypatch.setattr(st._TetPrefetch, "submit", lambda *a, **k: None)
+    monkeypatch.setattr(st, "_settled", lambda study, o, cc, band: cc)
+
+    def short(study, mesh, **k):
+        conv = {"convergence": {"settled": False, "read": 2.05, "readings": [], "stopped": "x"}} if left_open else {}
+        return {"safetyFactor": 1.8, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **conv,
+                "cases": [{"name": "tip", "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
+                           "maxDisplacement": 0.1}]}
+
+    monkeypatch.setattr(crosscheck, "crosscheck", short)
+    res = st.run_study(study_from_dict(beam))
+    tets = [o for o in res.outcomes if "tetCheck" in o.report or (o.report.get("confirm") or {}).get("method") == "tet"]
+    assert tets and any(o.passes for o in tets) == left_open
+
+
+def test_a_support_in_a_hole_that_is_filled_in_is_refused():
+    # the turret's dowels: "bore": false leaves drawn material whole
+    from loadpath.spec import study_from_dict
+
+    def study(**hole):
+        return study_from_dict({
+            "designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 20, 20]}], "material": "pa12",
+            "preserve": [{"id": "hub", "shape": {"type": "box", "min": [0, 0, 0], "max": [20, 20, 10]}}],
+            "keepOut": [{"id": "dowel", "shape": {"type": "cylinder", "p0": [10, 10, -0.5], "p1": [10, 10, 8], "r": 3},
+                         **hole}],
+            "supports": [{"region": "dowel", "push": "radial"}],
+            "loads": [{"shape": {"type": "box", "min": [59, 0, 0], "max": [60, 20, 20]}, "force": [0, 0, -5]}]})
+
+    with pytest.raises(ValueError, match="cutsPreserve"):
+        study(bore=False)
+    study(bore=False, cutsPreserve=True)
+    study()

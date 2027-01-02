@@ -1069,6 +1069,29 @@ def _stock(d):
     return parse_stock(d["_stock"], d.get("_stockPrinted", "pla"), None, float(d.get("_stockMember", 1.4)))
 
 
+def _open_hole(rid, preserve, keep_out, label) -> None:
+    """Refuse a pin, or what fills a socket, in a hole the drawn material fills: a keep-out that does not cut
+    (bore: false) inside a preserved shape leaves it solid, and the part was held by the walls of a hole it does not
+    have. The robot turret's four dowels were drawn that way (bore: false taken to mean a blind hole)."""
+    hole = next((k for k in keep_out if k.id == rid), None)
+    if hole is None or hole.cuts:
+        return
+    lo, hi = hole.shape.bounds()
+    p = np.stack(np.meshgrid(*(a + (b - a) * (np.arange(16) + 0.5) / 16 for a, b in zip(lo, hi)), indexing="ij"),
+                 -1).reshape(-1, 3)
+    p = p[hole.shape.sdf(p) < 0]
+    solid = np.zeros(len(p), bool)
+    for r in preserve:
+        solid |= r.shape.sdf(p) < 0
+    for k in keep_out:
+        if k.cuts:
+            solid &= ~(k.shape.sdf(p) < 0)
+    if len(p) and solid.mean() > 0.5:    # most of the hole is not there
+        raise ValueError(f"{label}: keepOut {rid!r} has bore: false, so it does not cut the preserved material it is in "
+                         f"and {100 * solid.mean():.0f}% of the hole comes out solid. Set cutsPreserve: true on it (a "
+                         "blind hole: open, and not checked for its closed end), or leave bore out for a through hole")
+
+
 def cuts_of(study, region) -> list:
     """The keep-outs that cut preserved `region` out of the part: every
     cutting keep-out (Region.cuts), but for the skin only the bores."""
@@ -2147,6 +2170,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             m_ = d.get("material", "pla")
             extra["preload"] *= clamp_retention(_mat(m_[0] if isinstance(m_, list) and m_ else m_), d.get("durability"))
         supports.append(Support(region, shape, fix_t, pin, *caps, push, **extra))
+        if pin or push in ("radial", "normal"):
+            _open_hole(region, preserve, keep_out, f"supports[{i}]")
 
     cases_in = d.get("loadCases")
     if cases_in is None and "loads" in d:
