@@ -1,0 +1,1 @@
+{"core": {"type": "cylinder", "center": [20, 14, 32], "axis": "z", "length": 64, "r": 19}, "type": "gyroid", "layout": "counter", "axes": "zx", "fluids": ["hot", "cold"], "cell": 10, "wall": 1.2, "shell": 2.0, "header": 8, "portDiameter": 14, "portLength": 10, "process": "sls", "step": 0.4, "headers": "loft"}
