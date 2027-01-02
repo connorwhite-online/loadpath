@@ -248,7 +248,7 @@ def band_pod(out):
         # long enough to solder the board with it 12 mm out of its half
         "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=26),
                   _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=28)],
-        "split": {"normal": "z", "search": "flat"},
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},
         "rest": "-z",
         # what holds the halves together has the same fall to take
         "loads": {"use": {"place": "worn", "drop": 1.2}},
@@ -406,7 +406,7 @@ def smart_button(out):
              "joint": {"by": "solder", "to": "board"}},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 10.0},
              "mass": 0.003, "against": "-z", "rotate": "none", "joint": "spring"}],        # a clip on the board, not drawn
-        "split": {"normal": "z", "search": "flat"},
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},
         "rest": "-z",
         # picked up and pressed in the hand, so it is dropped from one (1 m, useloads.py)
         "loads": {"use": {"place": "hand"}},
