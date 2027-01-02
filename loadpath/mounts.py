@@ -3235,6 +3235,25 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         report[p.id] = got[1]
         feats = [next(rest) if f["part"] == p.id else f for f in feats if not any(f is g for g in gone)]
     for p in parts:
+        if p.id not in report or report[p.id].get("caught") or p.kind in CELLS:       # (a pouch's edge is not left to the round of a wall)
+            continue
+        mine = [f for f in feats if f["part"] == p.id]
+        idle = _never_reached(job, p, mine)
+        if not idle:
+            continue
+        rest = [{**f} for f in mine if not any(f is g for g in idle)]
+        home = next(s for s in shells if _half(s.id) == report[p.id]["shell"])
+        was, r = p.contacts, _report(job, p, rest, drop, {}, home, [])
+
+        def least(fs):
+            return min((_met(c) for f in fs for c in f.get("checks", [])), default=9.0)
+        if set(r["open"]) - set(report[p.id]["open"]) or any(x > report[p.id]["unbalanced"].get(k, 0.0) + 0.01 for k, x in r["unbalanced"].items()) \
+                or least(rest) < min(1.0, least(mine)):
+            p.contacts = was
+            continue
+        left, report[p.id] = iter(rest), r
+        feats = [next(left) if f["part"] == p.id else f for f in feats if not any(f is g for g in idle)]
+    for p in parts:
         weak = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
         if weak:
             warnings.append(f"{p.id}: {len(weak)} of what holds it would break off at {SIDE_PUSH:g} N sideways, with no room "
@@ -3697,6 +3716,14 @@ def _on_wall(job, part, d, reach=0.5):
             far = [Q[int(np.argmax((Q - c) @ e))] for a in range(3) if abs(d[a]) < 0.5 for e in (np.eye(3)[a], -np.eye(3)[a])]
             return far, round(float(g), 2)
     return None
+
+
+def _never_reached(job, part, feats) -> list:
+    """Ribs that only stop a part sideways, further off than the product's own wall already does: a music player's pin strips
+    stand in their slots 0.16 mm off, before six ribs at 0.43 to 0.64. (A tenth: what `_on_wall` steps by.)"""
+    at = {n: _on_wall(job, part, _vec(n)) for n in ("-x", "+x", "-y", "+y", "-z", "+z")}
+    return [f for f in feats if f["kind"] == "rib" and f["contacts"] and all(
+        c["what"] == "stop" and (w := at[_axis_name(c["d"])]) is not None and w[1] + 0.1 < f["gap"]["drawn"] for c in f["contacts"])]
 
 
 def _opposed(fs) -> bool:

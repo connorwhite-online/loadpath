@@ -1458,3 +1458,17 @@ def test_a_display_stops_nothing_hard(gap, by):
     part.pads = {}
     got = mounts._report(job, part, [], {"+z": 300.0}, {}, job.views["base"].shell, [])
     assert [q["by"] for q in got["stops"]["+z"]] == ([by] if by else []) and ("+z" in got["open"]) == (by is None)
+
+
+def test_a_side_rib_further_off_than_the_wall_is_not_drawn():
+    """A music player's pin strips stand in slots 0.16 mm off, and six ribs beside its board stood at 0.43 to 0.64: nothing ever
+    reached them. Not one it rests on, nor one nearer than the wall."""
+    from loadpath.shapes import MeshShape
+    board = mounts.Part("board", _box([-18.7, -12, -1], [10, 12, 0.6]), mass=0.006, kind="board")
+    ext = MeshShape(_box([-20, -20, -12], [20, 20, 12]))
+    job = mounts._Job(ext, [board], [mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.maximum(ext.sdf(p), -1.2 - ext.sdf(p)))], 1.2, "pa12", "mjf", None, 1.0, 1.5)
+
+    def rib(gap, *what):
+        return {"kind": "rib", "gap": {"drawn": gap}, "contacts": [{"what": w, "d": mounts._vec(q)} for w, q in what]}
+    idle, close, seated, other = (rib(0.45, ("stop", "-x")), rib(0.15, ("stop", "-x")), rib(0.45, ("stop", "-x"), ("seat", "-z")), rib(0.45, ("stop", "+x")))
+    assert [f is idle for f in mounts._never_reached(job, board, [idle, close, seated, other])] == [True]
