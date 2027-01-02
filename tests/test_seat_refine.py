@@ -127,17 +127,15 @@ def test_a_part_the_coarse_mesh_took_apart_is_read_where_it_is_whole(monkeypatch
     assert calls == pytest.approx([1.0, 0.75]) and got["safetyFactor"] == 2.5 and got["convergence"]["settled"]
 
 
-@pytest.mark.parametrize("left_open", [False, True])
-def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, left_open):
-    # the turret: voxel 2.11 for 2, tets 1.59 on the pick and short on the next one up, delivered on the voxels. Here
-    # the tets always fall short: measured under the goal, or at it and counted lower for not having settled
+def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, **more):
+    """A small beam with a goal of 2 that the voxels pass, searched with every tet reading `sf`."""
     from loadpath.spec import study_from_dict
 
     beam = {"designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 10, 20]}], "material": "pa12",
             "supports": [{"shape": {"type": "box", "min": [0, 0, 0], "max": [1, 10, 20]}}],
             "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [59, 0, 8], "max": [60, 10, 12]},
-                                                    "force": [0, 0, -20]}]}],
-            "goal": {"safetyFactor": 2.0, "method": "search", "confirm": "tet"}, "maxIterations": 5,
+                                                    "force": [0, 0, -force]}]}],
+            "goal": {"safetyFactor": 2.0, "volumeFraction": start, "method": "search", "confirm": "tet"}, "maxIterations": 5,
             "resolution": {"maxElements": 400, "pitchStarts": 1}}
     monkeypatch.setattr(st, "_MAX_SEARCH_RUNS", 3)
     monkeypatch.setattr(st, "_TET_EXTRA_RUNS", 1)
@@ -147,13 +145,30 @@ def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, l
     monkeypatch.setattr(st, "_settled", lambda study, o, cc, band: cc)
 
     def short(study, mesh, **k):
-        conv = {"convergence": {"settled": False, "read": 2.05, "readings": [], "stopped": "x"}} if left_open else {}
-        return {"safetyFactor": 1.8, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **conv,
-                "cases": [{"name": "tip", "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
+        return {"safetyFactor": sf, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **more,
+                "cases": [{"name": "tip", "safetyFactor": sf, "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
                            "maxDisplacement": 0.1}]}
 
     monkeypatch.setattr(crosscheck, "crosscheck", short)
-    res = st.run_study(study_from_dict(beam))
+    return st.run_study(study_from_dict(beam))
+
+
+def test_a_goal_the_solid_block_misses_on_tets_ends_the_search(monkeypatch):
+    # a mount whose bolts bend it at 2.5 for 3 when it is solid: the voxels passed the block, and 147 g went out at 2.4
+    # (loaded until the voxels pass it by little: with room to spare the block is not asked)
+    res = _beam_read_at(monkeypatch, 1.1, force=100.0, start=0.6)
+    *parts, block = res.outcomes
+    assert block.volume_fraction == 1.0 and block.report["bound"]["outOfReach"] and res.best is None
+    assert sum((o.report.get("confirm") or {}).get("method") == "tet" for o in parts) == 2
+    assert any("as one solid block" in w and "reads safety factor 1.10" in w for w in res.warnings)
+
+
+@pytest.mark.parametrize("left_open", [False, True])
+def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, left_open):
+    # the turret: voxel 2.11 for 2, tets 1.59 on the pick and short on the next one up, delivered on the voxels. Here
+    # the tets always fall short: measured under the goal, or at it and counted lower for not having settled
+    conv = {"convergence": {"settled": False, "read": 2.05, "readings": [], "stopped": "x"}} if left_open else {}
+    res = _beam_read_at(monkeypatch, 1.8, **conv)
     tets = [o for o in res.outcomes if "tetCheck" in o.report or (o.report.get("confirm") or {}).get("method") == "tet"]
     assert tets and any(o.passes for o in tets) == left_open
     # and the result says which check its number is from
