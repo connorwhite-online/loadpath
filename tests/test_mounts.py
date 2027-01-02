@@ -1160,7 +1160,7 @@ def test_two_holders_closer_than_a_wall_become_one():
         part = mounts.Part("c", _box(*(beside or ([20, 20, 20], [21, 21, 21]))))
         view = SimpleNamespace(R=np.eye(3), s0=0.0, local=np.asarray, shell=SimpleNamespace(lip=None),
                                way=lambda q: None, read=lambda v, p: np.full(len(p), 1.0))
-        mounts._joined(SimpleNamespace(min_slot=2.0, t=0.8, skin=1.0, views={"base": view}, parts={"c": part}, space=SimpleNamespace(ext=None),
+        mounts._one_stop(SimpleNamespace(min_slot=2.0, t=0.8, skin=1.0, views={"base": view}, parts={"c": part}, space=SimpleNamespace(ext=None),
                                        solid_ext=m3d.Manifold.cube([60, 60, 60], True)), feats)
         return feats[0]
     f = joined(0.3)

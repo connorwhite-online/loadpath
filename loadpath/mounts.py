@@ -45,7 +45,7 @@ What sets each number:
 - *What stands free* also takes a sideways push at its tip (`SIDE_PUSH`), as a
   cantilever: a post is made stouter, or gets arms or a web into the feature
   beside it, whichever is lighter (`_brace`). Two along one side of a part are
-  one stop, run on between them (`_joined`); a press by itself is a round boss
+  one stop, run on between them (`_one_stop`); a press by itself is a round boss
   with one flat top (`_boss`).
 - *How many.* A weak stop is made deeper, then broader (`THICK`, `_wider`), and
   only then does its edge get another. A press goes beside the other half's
@@ -2301,7 +2301,7 @@ def _clear_at(job, view, part, P) -> bool:
                             or any(k != view.shell.id and not _clear_of(W, o, 0.6) for k, o in job.fixed_pts.items())))
 
 
-def _joined(job, view, part, f, g) -> bool:
+def _one_stop(job, view, part, f, g) -> bool:
     """Two posts that stand free along one side of a part made into one stop: their own stop face, top and lead-in run on
     between them as a plate of their thickness, and each keeps its step. Bent about its foot by the push at its tip, half the
     plate with each post (the other half's help is left out). A board's end 11 mm short of the wall had two posts 9 mm tall
@@ -3366,7 +3366,7 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
             job.fixed_pts[f["shell"]] = np.vstack([job.fixed_pts.get(f["shell"], np.zeros((0, 3))), f["pts"]])
     for i, f in enumerate(feats):
         for g in feats[i + 1:]:
-            if (g["part"], g["shell"]) == (f["part"], f["shell"]) and _joined(job, job.views[f["shell"]], job.parts[f["part"]], f, g):
+            if (g["part"], g["shell"]) == (f["part"], f["shell"]) and _one_stop(job, job.views[f["shell"]], job.parts[f["part"]], f, g):
                 job.fixed_pts[f["shell"]] = np.vstack([job.fixed_pts[f["shell"]], f["pts"], g["pts"]])
     for f in feats:
         if f.get("joined"):
