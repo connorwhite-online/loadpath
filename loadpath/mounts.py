@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from itertools import combinations
 
 import numpy as np
 
@@ -1684,6 +1685,61 @@ def _to_lip(job, view, part, f) -> None:
     f["solid"], f["toLip"] = f["solid"] + more, round(float(d), 3)
 
 
+def _joined(job, feats) -> None:
+    """Two holders of one half, or one and the half's lip, that stand nearer each other than a slot can be made become one: what
+    lies between them, seen along the way the half opens, is filled from the wall up to the height they share, clear of every
+    part and its way in and of the other half's holders. Where a part is in the way they stay two. (Round a pendant's board,
+    posts and magnets' cups each drawn alone stood 0 to 0.4 mm apart, slots nobody can clean.)"""
+    import manifold3d as m3d
+    import shapely.geometry as sg
+    from shapely.ops import unary_union
+
+    def plan(m, lo, hi):
+        """The outline of what stands between two heights, in the half's own plane."""
+        m = m.trim_by_plane((0.0, 0.0, 1.0), lo).trim_by_plane((0.0, 0.0, -1.0), -hi)
+        return unary_union([sg.Polygon(r).buffer(0) for r in m.project().simplify(0.005).to_polygons()
+                            if len(r) > 2]) if not m.is_empty() else sg.Polygon()
+    # (a gap wider than the walls beside it clears, whatever its width: interiorstandard.slots)
+    reach = min(job.min_slot, job.t)
+    still = [f for f in feats if f.get("solid") is not None and f["kind"] not in ("clip", "latch")]
+    for sid, view in job.views.items():
+        mine = [f for f in still if f["shell"] == sid]
+        theirs = [f["solid"] for f in feats if f.get("solid") is not None and f["shell"] != sid]
+        turn = np.hstack([view.R, np.zeros((3, 1))])
+        lip = [{"solid": view.shell.lip}] if view.shell.lip is not None else []
+        for f, g in [*combinations(mine, 2), *((f, q) for f in mine for q in lip)]:
+            gap = f["solid"].min_gap(g["solid"], reach)
+            if not 1e-3 < gap < reach - 1e-3:
+                continue
+            a, b = f["solid"].transform(turn), g["solid"].transform(turn)
+            lo, hi = max(a.bounding_box()[2], b.bounding_box()[2]), min(a.bounding_box()[5], b.bounding_box()[5])
+            if hi - lo < 1e-3:
+                continue
+            a, b = plan(a, lo, hi), plan(b, lo, hi)
+            near = a.buffer(2 * reach).intersection(b.buffer(2 * reach))
+            a, b = a.intersection(near), b.intersection(near)
+
+            def shut(q):
+                return q.buffer(0.5 * reach).buffer(-0.5 * reach)
+            both = shut(a.union(b))
+            add = both.difference(unary_union([shut(a), shut(b)])).buffer(-0.02).buffer(0.05).intersection(both)
+            add = [q for q in getattr(add, "geoms", [add]) if q.geom_type == "Polygon" and max(q.distance(a), q.distance(b)) < 1e-3]
+            if not add:
+                continue
+            flat = m3d.CrossSection([np.asarray(c.coords)[:-1] for q in add for c in (q.exterior, *q.interiors)], m3d.FillRule.EvenOdd)
+            fill = m3d.Manifold.extrude(flat, hi - view.s0).translate((0.0, 0.0, view.s0))
+            fill = fill.transform(np.hstack([view.R.T, np.zeros((3, 1))])) ^ job.solid_ext
+            off = min([CLEAR] + [q["gap"]["drawn"] for q in (f, g) if q.get("gap")])
+            if not all(_off(q, fill - f["solid"] - g["solid"], off) for q in job.parts.values()) or any(
+                    q.min_gap(fill, CLEAR) < CLEAR - 0.005 for q in theirs):
+                continue
+            P = view.local(np.asarray(fill.refine_to_length(0.3).to_mesh().vert_properties)[:, :3])
+            inside = view.read(job.space.ext, P) < -job.skin + 0.05
+            if any((view.read(view.way(q), P)[inside] < 0.0).any() for q in job.parts):
+                continue
+            f["solid"], f["joins"] = f["solid"] + fill, round(float(gap), 3)
+
+
 def _press(job, view, part, p, n, w, t=None, short=0.0):
     """A rib of the other half that comes down onto the part's edge at an
     outline point; `w` its depth inward. Its height is the gap short of the
@@ -2434,7 +2490,6 @@ def _arms_round(job, view, part, feats, drop, why) -> list:
     So an upright cell is held in makers' packs: each end in a collar 1.2 mm thick round the can, with a lip 1 mm thick
     over its rim (github.com/Addy771/Hex-Cell-Holder, hex_cell.scad: wall, separation, cell_top_overlap, read 2027-01-02).
     Here the collar is cut into arms, so that the lip bends out of the cell's way in."""
-    from itertools import combinations
     c, R = _round(part, view)
     ribs = [f for f in feats if f["part"] == part.id and f["kind"] == "rib"]
     cs = [q for f in feats if f["part"] == part.id for q in f["contacts"]]
@@ -2968,10 +3023,16 @@ def _pocket(job, view, part, bond) -> dict | None:
         if not there.all() or lo - f.mean() > size or lo - f.min() < glue:
             return None
         P = np.vstack([np.column_stack([q, np.minimum(f * (1 - h) + (lo - glue) * h, lo - glue)]) for h in (0.0, 0.5, 1.0)])
-        if ((view.read(view.others(part.id), P) < CLEAR) & (view.read(job.space.ext, P) < -job.skin + 0.05)).any():
+        shut = ((view.read(view.others(part.id), P) < CLEAR) & (view.read(job.space.ext, P) < -job.skin + 0.05)).reshape(3, -1).any(axis=0)
+        # (a corner of it that a neighbour's way in takes is left out, up to half the face, assumed: two of a pendant's four
+        # magnets had 2 of 45 places in the board's way, and stood among five loose ribs instead of in a cup each)
+        if shut.mean() > 0.5:
             return None
+        cell = 0.5 * max(c - a, d - b) / 8
+        taken = unary_union([sg.box(x - cell, y - cell, x + cell, y + cell) for x, y in q[shut]]).convex_hull
+        q, f = q[~shut], f[~shut]
         c = q - q.mean(axis=0)
-        pad = {"d": -view.up, "gap": glue, "area": float(whole.area), "floor": float(f.min()), "points": [
+        pad = {"d": -view.up, "gap": glue, "area": float(whole.difference(taken).area), "floor": float(f.min()), "points": [
             view.world(np.append(q[int(np.argmax(c @ np.array([u, v])))], lo)) for u in (-1, 1) for v in (-1, 1)]}
     ring = whole.buffer(gap["drawn"] + 0.5 * job.t).exterior
     n = max(int(ring.length / 0.4), 12)
@@ -3021,7 +3082,7 @@ def _pocket(job, view, part, bond) -> dict | None:
                                                                         float(np.ptp(m.vertices, axis=0).max()))["drawn"]))
                 for o in job.parts.values() if o.id != part.id for m in (o.mesh, *o.riders)
                 if (z := m.vertices @ view.up).min() < lo - pad["gap"] + CLEAR and z.max() > base]
-        area, under = (g.difference(unary_union(deep)) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
+        area, under = (g.difference(unary_union([*deep, taken])) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
         for g in (area, under):                        # (the rim's foot goes down with it)
             for h in [] if g.is_empty else getattr(g, "geoms", [g]):
                 h = sg.polygon.orient(h, 1.0)
@@ -3089,7 +3150,8 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
     for p in parts:
         # a rib that would snap off, beside a part its tape holds, is better not drawn
         off = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
-        if not off or p.id not in report:
+        glued = p.id in report and bool(report[p.id].get("tape"))
+        if not (off or glued) or p.id not in report:
             continue
         home = next(s for s in shells if _half(s.id) == report[p.id]["shell"])
         # (or a motor its tape can hold instead: a pendant's disc of 0.4 g leaned on a 0.8 mm post that broke at 1 N)
@@ -3113,9 +3175,16 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
                 return rest, r
             p.contacts = was
             return None
-        got = without(off)
+        got = without(off) if off else None
         gone = off if got else []
         for f in sorted(off, key=lambda f: f["side"]["sf"]) if not got and len(off) > 1 else []:
+            now = without([*gone, f])
+            if now:
+                got, gone = now, [*gone, f]
+        # nor does a motor its glue holds want a second rib, where it is as well held on the largest (a sliver 0.8 mm wide
+        # stood beside a pendant's)
+        ribs = [f for f in feats if f["part"] == p.id and f["kind"] == "rib" and not any(f is g for g in gone)]
+        for f in sorted(ribs, key=lambda f: f["solid"].volume())[:-1] if p.kind == "motor" and (glued or p.taped) else []:
             now = without([*gone, f])
             if now:
                 got, gone = now, [*gone, f]
@@ -3130,11 +3199,12 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         if weak:
             warnings.append(f"{p.id}: {len(weak)} of what holds it would break off at {SIDE_PUSH:g} N sideways, with no room "
                             f"to make it stouter ({', '.join(f'{f['kind']} {f['side']['sf']}' for f in weak[:4])})")
+    ext_m = job.solid_ext = exterior.to_manifold()
+    _joined(job, feats)
     meshes = {}
     for f in feats:
         key = (f["part"], _half(f["shell"]))
         meshes[key] = f["solid"] if key not in meshes else meshes[key] + f["solid"]
-    ext_m = exterior.to_manifold()
     for k, m in meshes.items():
         meshes[k] = m ^ ext_m
     for i, f in enumerate(feats):

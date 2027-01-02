@@ -692,6 +692,12 @@ def test_a_glued_part_over_a_slope_sits_in_one_cup():
     assert (under - f["solid"]).volume() < 1e-3
     assert (f["solid"] ^ m3d.Manifold.cube([3, 3, 3.0]).translate([6, -1.5, -11.2])).volume() < 1e-3
     assert not r["parts"]["magnet"]["open"]
+    # a board whose way in crosses a corner of that face: the cup gives way there and is a cup still (two of a pendant's four
+    # magnets had 2 of 45 places in the board's way, and stood among five loose ribs instead)
+    board = mounts.Part("board", _box([-6, -4, -5], [6.7, -0.8, -4]), mass=0.004, held="snug", legs=[(np.array([0, 0, -1.0]), None)])
+    r = mounts.hold(ext, [magnet, board], [mounts.Shell(base.id, base.up, base.solid, home={"magnet", "board"}), cover], 1.0,
+                    "pa12", "mjf", None, 0.8, 1.5)
+    assert [f["kind"] for f in r["features"] if f["part"] == "magnet"] == ["pocket"]
     # a cell half a millimetre beside it and just as deep: the cup gives way to it (a pendant's cups stood in its cell)
     cell = mounts.Part("cell", _box([-3, -4, -12], [5.5, 4, -6]), mass=0.002, held="snug")
     r = mounts.hold(ext, [magnet, cell], [mounts.Shell(base.id, base.up, base.solid, home={"magnet", "cell"}), cover], 1.0,
@@ -1068,6 +1074,33 @@ def test_a_post_by_its_own_halfs_lip_runs_into_it():
         more = f["solid"] - was
         # only over the heights it shares with the lip
         assert more.is_empty() or more.bounding_box()[2] >= 4.0 - 1e-6
+
+
+def test_two_holders_closer_than_a_wall_become_one():
+    """Round a pendant's board, posts and magnets' cups each drawn alone stood 0 to 0.4 mm apart."""
+    from types import SimpleNamespace
+
+    import manifold3d as m3d
+
+    def joined(gap, beside=None, tall=5.0):
+        cube = lambda w, h, x: m3d.Manifold.cube([w, 3.0, h]).translate([x, 0.0, 0.0])  # noqa: E731
+        feats = [{"part": "a", "kind": "rib", "shell": "base", "solid": cube(2.0, 6.0, 0.0)},
+                 {"part": "b", "kind": "press", "shell": "base", "solid": cube(2.0, tall, 2.0 + gap)}]
+        part = mounts.Part("c", _box(*(beside or ([20, 20, 20], [21, 21, 21]))))
+        view = SimpleNamespace(R=np.eye(3), s0=0.0, local=np.asarray, shell=SimpleNamespace(lip=None),
+                               way=lambda q: None, read=lambda v, p: np.full(len(p), 1.0))
+        mounts._joined(SimpleNamespace(min_slot=2.0, t=0.8, skin=1.0, views={"base": view}, parts={"c": part}, space=SimpleNamespace(ext=None),
+                                       solid_ext=m3d.Manifold.cube([60, 60, 60], True)), feats)
+        return feats[0]
+    f = joined(0.3)
+    assert f["joins"] == 0.3 and len(f["solid"].decompose()) == 1
+    # as tall as the lower of the two and no wider than they are
+    more = f["solid"] - m3d.Manifold.cube([2.0, 3.0, 6.0])
+    lo, hi = np.reshape(more.bounding_box(), (2, 3))
+    assert hi[2] == pytest.approx(5.0) and lo[1] > -1e-3 and hi[1] < 3.001 and more.volume() == pytest.approx(0.3 * 3 * 5, rel=0.1)
+    # a gap a wall wide clears, and a part that stands in it keeps its room
+    assert "joins" not in joined(0.9)
+    assert "joins" not in joined(0.7, ([2.3, 1.0, 1.0], [2.4, 2.0, 9.0]))
 
 
 def test_a_stop_stands_off_as_far_as_a_neighbour_leaves():
