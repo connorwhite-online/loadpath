@@ -247,3 +247,10 @@ half behind the wall beside their holes, and the front board outside the case, s
 part that names its openings with `through` (#165), and the look by eye above compared the holes with the maker's and not what stands behind
 them. The layout had traded the sockets for a screen 5 mm nearer its window; 75b33c77 puts the boards 0.8 mm from the maker's place. To judge
 again from a new run. What a look by eye has to include from now on: the parts drawn in the closed case, seen through each hole.
+
+**The Raspberry Pi computer again, boards in place, 73 of 76** (2027-01-02, a92cbb23): base 19.3 g and cover 37.4 g, holding at 12.1 and 11.5
+on the sizing's tetrahedra (the machine restarted during the cover's closing check of its load cases, so that one is not done). By eye: every
+socket behind its hole, four posts tied to the walls and two plates where there was a row of six posts, one even wall, every hole like the
+maker's. The boards lift straight out of the base and, closed, move no more than 0.3 mm any way. Left: the two plates that stop the Pi run on
+past it and end flush on the side board beside it, 0.01 mm of play where 0.36 is needed, so about half would jam (#166); a 4 mm rib edge in
+the base that hangs as it is made; and the cover's 117 mm panel, 1.9 mm thick, which may bow.
