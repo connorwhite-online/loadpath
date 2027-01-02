@@ -4501,13 +4501,13 @@ def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, t, c, openings, dra
                 give.close()
             read["lipOff"] = more
             use = max(read["strain"] / gives["allowable"], read["strainAcross"] / gives["allowableAcross"]) if "strain" in read else math.inf
-            # a wider break helps the wall at the lip's ends, not at a stop's own foot: on for as long as that falls
+            # the wall at the lip's ends comes first: a stop's own foot, a sharp corner here and rounded as it is made, no break
+            # of the lip mends
+            bends = read.get("strain", math.inf) > gives["allowable"]
             falls = best is None or read.get("strain", math.inf) < 0.97 * best[2].get("strain", math.inf)
-            if best is None or read["ok"] or falls and use < best[0]:
-                best = use, now, read, warn, [open(p, "rb").read() for p in files]
-            if not falls:
-                break
-            if read["ok"] or now is None:
+            if best is None or read["ok"] or falls and (bends, use) < best[0]:
+                best = (bends, use), now, read, warn, [open(p, "rb").read() for p in files]
+            if read["ok"] or not (bends and falls) or now is None:
                 break
         for p, b in zip(files, best[4]):
             with open(p, "wb") as fh:
