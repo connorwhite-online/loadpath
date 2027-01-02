@@ -3151,6 +3151,39 @@
                 "exclusiveMinimum": 0,
                 "description": "drop: mm the part may move before it hits something; isolate: mm under a `shockG` knock"
               },
+              "cushion": {
+                "type": "object",
+                "description": "drop: a foam pad between the part and the wall that lands (feel.py); the wall then only stands behind it. Its peak is factor x height / thickness",
+                "properties": {
+                  "thickness": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "mm of foam"
+                  },
+                  "area": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "mm2 of it under the part"
+                  },
+                  "factor": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "the foam's J = G T / h at this fall's energy per volume: 1 perfect, most 3 to 6"
+                  },
+                  "what": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "thickness",
+                  "area",
+                  "factor"
+                ],
+                "additionalProperties": false
+              },
               "band": {
                 "type": "number",
                 "exclusiveMinimum": 0,
