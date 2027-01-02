@@ -249,6 +249,11 @@ def test_a_part_that_stands_out_of_its_opening_is_read_where_the_wall_closes_rou
     p["components"][1] = {"id": "button", "shape": tm(cap(0.0)), "mass": 0.0002, "alignTo": {"opening": "usb"}}
     alone = row(read(), "openings", "stands out of it")          # by itself: the hole is its seat
     assert alone["verdict"] == "pass" and alone["value"] == pytest.approx(2.0, abs=0.01)
+    from loadpath.fitreport import block
+    told = lambda *v: block([{"rows": [{**alone, "part": "button"}, *({"subject": f"button along {a}", "part": "button", "fit": "seats", "case": "worst",
+                                                                      "verdict": q, "why": ""} for a, q in zip("yz", v))]}],
+                            [], {"button": ["button"]}, {"button": p["components"][1]})["parts"]["button"]["linesUp"]
+    assert [told(*v) for v in (("pass", "pass"), ("pass", "warn"), ("fail", "pass"), ("pass",))] == ["pass", "marginal", "fail", "undecided"]
     p["components"][1]["shape"] = tm(cap(1.5))                       # 1.1 mm into the wall
     assert any(q["verdict"] == "fail" for q in m(read(), "openings")["rows"])
 

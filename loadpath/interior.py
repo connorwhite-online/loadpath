@@ -1197,10 +1197,11 @@ def _openings(r: _Reading, travel=None) -> dict:
         if at != face and next(g for g, ids_ in r.groups.items() if i in ids_) == i:
             # (one on a board is put where the board is, and is read as any port below.) Its opening is its own seat: the
             # room there is `clearance`'s to judge, and touching the edge is how the hole guides it. What is left to ask
-            # here is that nothing covers it
+            # here is that nothing covers it (`across`: whose worst sizes answer for the hole, fitreport.py)
+            out_by = f"{-recess:.2f} mm proud" if recess < 0 else f"its face {recess:.2f} mm inside the opening's edge"
             rows.append(_row(f"{name}: stands out of it", -float(recess), "pass" if blocked < 0.01 else "fail",
-                             f"{-recess:.2f} mm proud, nearest edge {lo_m:.2f} mm away" + (f", {100 * blocked:.0f}% of it covered" if blocked >= 0.01 else ""),
-                             fit="linesUp", part=i, case="drawn", margins=margins, fix="open the hole to the part's outline"))
+                             f"{out_by}, nearest edge {lo_m:.2f} mm away" + (f", {100 * blocked:.0f}% of it covered" if blocked >= 0.01 else ""),
+                             fit="linesUp", part=i, case="drawn", across=list(an), margins=margins, fix="open the hole to the part's outline"))
             continue
         rows.append(_row(f"{name}: room round the port", lo_m, "pass" if lo_m >= floor - h / 2 and blocked < 0.01
                          else "fail", f"nearest edge {lo_m:.2f} mm from the " + ("port's mouth, which stands behind the wall"
