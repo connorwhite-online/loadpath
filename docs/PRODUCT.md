@@ -139,8 +139,13 @@ The left column is the layout alone, of 1 January 2027; its halves and holders w
 and the Ubo's front board 3.92 ([#276](https://github.com/connorwhite-online/loadpath/issues/276)). All but the multisensor have the room every seat needs at the worst sizes (0.25 mm a side for a routed board).
 The makers' own parts under the same rules, with no margin chosen by hand, show what is still wrong: a light or a row of pins that stands in a hole of its own is asked a seat's margin to that hole's edge. Near-DAP's board is then
 refused by 0.20 mm and the multisensor's by 0.93, where their makers draw 0.11 to 0.20 mm round the pins and 0.19 round the light.
-So a list alone makes a sound brief for each of the five, and a finished product for none of them yet. No part designed from such a brief has been run through
-`--run` or printed.
+So a list alone makes a sound brief for each of the five, and a finished product for none of them yet. Nothing
+designed from such a brief has been printed.
+
+One development product has been taken to a finished body, both halves with their STEP, and looked at closely (#250): a sensor puck, 67 x 56 x 24 mm, from its form and a list of
+three lines (a XIAO ESP32S3, a 503035 cell, a coin motor). 13.7 g of PA12 (SLS), safety factor 2.05 of 2, all simulated; 71 of 73 interior readings pass, and its USB-C
+opening is a slot with round ends, within 0.01 mm, at every depth of the wall. The plan used one stop that was patched in by hand, and the design started from that plan, not from one command. It took 2 h 40 min and 6.9 GB on 4 cores without PARDISO. It is not done: mounts.py does not draw that stop yet; the four ribs beside the board read 1.1 to 1.5 of 2 for a sideways pull on the plug; both leads have no length; and
+`python -m loadpath.evals.bodies` fails it for the rims of three snap pockets, two bare plates, a slot that keeps powder, a cell that does not come out again, and gaps of 0.019 mm between faces of the STEP.
 
 `python -m loadpath.evals.flow OUT [NAME ...] [--run]` takes the same products the whole way, each in one run: list, parts, board, wiring, placement, closing and, with `--run`, the
 designed halves and their score. No file is edited between steps. It names every thing a step did not hand on to the next, with the area it belongs to.
