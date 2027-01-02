@@ -1,5 +1,17 @@
 """
-A ribbed enclosure half built as a CAD solid from what it is made of, not read off its mesh (`halfstep` does that).
+A ribbed enclosure half built as a CAD solid from what it is made of; `halfstep` reads the same off its delivered mesh.
+
+A prototype (#270): `write` makes the file and says how it stands to the delivered STL. Nothing delivers it yet.
+
+- The exterior is the filleted polyhedron its hull's flats and rounds are (`convex`); what it has drawn into it is cut from that. A
+  lathe's outside or a free one is not built here.
+- The room is the same with every flat moved in by the wall and the rounds as much smaller: an exact offset. A port's recess has the wall
+  round it. Ribs are one section, `skinribs._blend`'s legs with curves that end in no curvature, carried along each wall and turned round
+  each corner (`rib`); where two cross, the solids do.
+- A mount is its outline's lines and arcs extruded, where that is what it is (`prism`), else its planes and cylinders; levels drawn a few um
+  apart are one (`_levels`).
+- Where a mount stands on the wall, a blend of the same section runs along the edge and turns round its outer corners (`blends`).
+  BRepFilletAPI makes none of these feet: legs of 0.6 mm by posts 1.2 mm wide, two runs closer than that.
 """
 from __future__ import annotations
 
@@ -254,8 +266,10 @@ def _arcs(P, tol=2e-3):
             i += 1
         else:
             c, r, _ = circle(Q[i:best + 1])
-            m = Q[(i + best) // 2] - c
-            out.append(("arc", Q[i], c + m * r / np.linalg.norm(m), Q[best]))
+            runs = (i, best) if best - i < n else (i, i + n // 2, best)         # (a whole circle in two)
+            for g, h in zip(runs, runs[1:]):
+                m = (Q[(g + h) // 2] if h - g > 1 else 0.5 * (Q[g] + Q[h])) - c
+                out.append(("arc", Q[g], c + m * r / np.linalg.norm(m), Q[h]))
             i = best
     return out
 
@@ -373,8 +387,8 @@ def rib(room, axis, at, high, b, r):
         curve += [[z - 2 * ((z - p) @ w) * w for z in Q][::-1] for Q in curve[::-1]]
         m = BRepBuilderAPI_MakeWire()
         for i, Q in enumerate(curve):
-            if i == 2:
-                m.Add(BRepBuilderAPI_MakeEdge(_p(curve[1][-1]), _p(Q[0])).Edge())
+            if i and np.linalg.norm(curve[i - 1][-1] - Q[0]) > 1e-7:             # a side, or the top's flat
+                m.Add(BRepBuilderAPI_MakeEdge(_p(curve[i - 1][-1]), _p(Q[0])).Edge())
             c = Array1_gp_Pnt(1, 6)
             for j, z in enumerate(Q):
                 c.SetValue(j + 1, _p(z))
@@ -393,6 +407,9 @@ def rib(room, axis, at, high, b, r):
             j = next(j for j in range(len(N)) if j != i and abs(N[j] @ e - D[j]) < 1e-6)
             R = max(room.rounds.get(tuple(sorted((int(side[i]), int(side[j])))), 0.0), 0.0)
             turn = np.arccos(np.clip(N[i] @ N[j], -1, 1))
+            if R < 1e-6:                                     # a sharp corner: both run on into it
+                ends.append(e)
+                continue
             if R <= high + 0.05:
                 raise RuntimeError("a rib round a corner tighter than it is high")
             ends.append(e + s * R * np.tan(turn / 2) * t)
@@ -510,6 +527,16 @@ def build(study, report, notes=None):
     meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
     flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
     levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
+    # (a part's own way in cuts what is drawn, where it meets it; a bore cuts the finished half)
+    ways = [exact_manifold(k.shape) for k in study.keep_out if k.cuts and not k.bore]
+    for i, m in enumerate(meshes):
+        solid = exact_manifold(MeshShape(m))
+        for w in ways:
+            if (solid ^ w).volume() > 1e-3:
+                solid = solid - w
+                meshes[i] = trimesh_from_manifold(solid)
+                meshes[i].merge_vertices()
+    cut += [q for k in study.keep_out if k.cuts and k.bore for q in drawn(_tm(k.shape), notes)]
     mounts = [q for m in meshes for q in drawn(_snapped(m, levels), notes)]
     mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
     return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "poly": hull, "wall": wall, "far": far}
@@ -578,12 +605,6 @@ def area(shape) -> float:
     g = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, g)
     return float(g.Mass())
-
-
-def sharp(b):
-    out = _bool("cut", b["body"], [b["room"]])
-    out = _bool("fuse", out, b["mounts"])
-    return _unify(_bool("cut", out, b["cuts"]))
 
 
 def _normals(e, faces):
@@ -860,3 +881,27 @@ def half(study, report, notes=None):
         whole = _added(whole, group, left)
     out = _unify(_bool("cut", whole, b["cuts"]))
     return out, left, b
+
+
+def write(study, mesh, report: dict, path: str, name=None) -> dict:
+    """The half as a STEP file built from its construction, and how it stands to the delivered `mesh`: {"ok", "faces", "volume",
+    "meshVolume", "cornersOff": mm the farthest corner of the STL is off it, "cornersOver": the share of them over 2 TOL, "plain": the feet
+    (and blends) left without one, "seconds", "why"}. Nothing delivers this yet: see the module's docstring."""
+    import time
+
+    from .halfstep import TOL
+    from .sharp import mesh_distance
+    from .step import shape_to_trimesh, shape_valid, write_step
+    t0, out = time.time(), {"ok": False, "meshVolume": round(float(mesh.volume), 3)}
+    try:
+        shape, left, _ = half(study, report)
+    except Exception as exc:  # noqa: BLE001 - whatever OpenCascade or the recognition stops at, there is no CAD half
+        return {**out, "why": f"{type(exc).__name__}: {exc}"}
+    d = np.abs(mesh_distance(shape_to_trimesh(shape, deflection=0.002), mesh.vertices, cap=2.0))
+    out.update(volume=round(volume(shape), 3), faces=len(_all(shape, "face")), plain=len(left), cornersOff=round(float(d.max()), 4),
+               cornersOver=round(float((d > 2 * TOL).mean()), 4))
+    if not (shape_valid(shape) and len(_all(shape, "solid")) == 1):
+        out["why"] = "not one valid solid"
+    elif not write_step(shape, path, name=name, verify=True).get("readBackValid"):
+        out["why"] = "the file does not read back as a valid solid"
+    return {**out, "ok": "why" not in out, "seconds": round(time.time() - t0, 1)}
