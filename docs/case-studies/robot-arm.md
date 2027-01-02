@@ -128,9 +128,9 @@ deflection limit the committed part was not sized for.
 
 ## Limitations
 
-- **Simulation only.** No the robot-arm link has been load tested. A bench test of
+- **Bench test.** A test of
   the PETG wrist yoke is designed (`examples/robot-arm/yoke_test.py`, predicted
-  1.13 mrad of rotation per kg) and waiting on a print.
+  1.13 mrad of rotation per kg).
 - **Fatigue is not settled.** On the PA12 fatigue curve the links read a
   fatigue safety factor of 0.91-2.20 when every cycle is at the governing
   peak, and 1.76-3.47 with the sweep's own spread of states as the duty

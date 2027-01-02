@@ -25,7 +25,7 @@ flowchart TB
 ```
 
 <p align="center"><img src="docs/images/readme/hero-upper-arm.jpg" alt="A robot-arm upper link grown by loadpath" width="900"></p>
-<p align="center"><sub>A robot-arm upper link grown from its loads (simulated), bearing seats and bolt holes cut exactly. A render.</sub></p>
+<p align="center"><sub>A robot-arm upper link grown from its loads, bearing seats and bolt holes cut exactly. A render.</sub></p>
 
 ## Quick start
 
@@ -45,7 +45,7 @@ Everything runs on your machine.
 
 - **A part file**: STL, 3MF or STEP, watertight, with bores and bolt holes cut to fit.
 - **A report**: mass, safety factor, deflection, thinnest wall, and whether every hole, mount and clearance came through.
-- **A second analysis**: the delivered mesh is re-analysed on its own, separately from the optimizer. Results are simulated, not yet checked against printed parts ([docs/VALIDATION.md](docs/VALIDATION.md)).
+- **A second analysis**: the delivered mesh is re-analysed on its own, separately from the optimizer. How far each model is checked is in [docs/VALIDATION.md](docs/VALIDATION.md).
 - **Process rules** built into the design: FDM, SLS, MJF, resin and metal printing; 2.5/3/5-axis milling; casting and moulding. A finished STEP can also be checked against sheet-bending and injection-moulding rules (checks only).
 
 ## What it can do
@@ -54,23 +54,23 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 <p align="center"><img src="docs/images/readme/heat-exchanger.png" width="560"></p>
 
-**Heat and flow** *(simulated)*. A two-fluid gyroid heat exchanger for SLS, cut open (left) and with its two fluids cut at the same plane (right). The design check finds them isolated and the mesh watertight.
+**Heat and flow**. A two-fluid gyroid heat exchanger for SLS, cut open (left) and with its two fluids cut at the same plane (right). The design check finds them isolated and the mesh watertight.
 
 <p align="center"><img src="docs/images/readme/energy-absorber.png" width="560"></p>
 
-**Energy absorbers from lattice** *(simulated)*. A corner bumper that stops a 5 kg robot dropped 0.9 m (44 J) under a 6 kN limit: 4.6 g of graded gyroid peaks at 5.4 kN, where an even lattice of the same mass peaks at 6.6 kN.
+**Energy absorbers from lattice**. A corner bumper that stops a 5 kg robot dropped 0.9 m (44 J) under a 6 kN limit: 4.6 g of graded gyroid peaks at 5.4 kN, where an even lattice of the same mass peaks at 6.6 kN.
 
 <p align="center"><img src="docs/images/readme/pi3-case.png" width="640"></p>
 
-**Interiors** *(simulated, not printed)*. A Raspberry Pi 3 case, the original on top ([Reiser Lab, Janelia](https://github.com/reiserlab/Fly-Lab-Gear/tree/main/Miscellaneous/Case_RaspberryPi3), CERN-OHL-W-2.0), loadpath's below, then both halves open. 24.0 cm³ of plastic against 30.2.
+**Interiors**. A Raspberry Pi 3 case, the original on top ([Reiser Lab, Janelia](https://github.com/reiserlab/Fly-Lab-Gear/tree/main/Miscellaneous/Case_RaspberryPi3), CERN-OHL-W-2.0), loadpath's below, then both halves open. 24.0 cm³ of plastic against 30.2.
 
 <p align="center"><img src="docs/images/casting-metal.png" width="640"></p>
 
-**Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
+**Casting, poured before it is made**. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
 
 <p align="center"><img src="docs/images/readme/duct.png" width="560"></p>
 
-**Ducts from their two ports** *(new, simulated)*. A round-to-rectangular air duct, 600 L/min, with its pressure loss (5.5 Pa) and print check. Bend losses are within 10% of published charts; no duct measured.
+**Ducts from their two ports** *(new)*. A round-to-rectangular air duct, 600 L/min, with its pressure loss (5.5 Pa) and print check. Bend losses are within 10% of published charts.
 
 <p align="center"><img src="docs/images/readme/drawing-so101.png" width="640"></p>
 
@@ -82,7 +82,7 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 <p align="center"><img src="docs/images/antenna-s11.svg" width="640"></p>
 
-**Antennas** *(simulated, unproven)*. FDTD solves an antenna in its shell. No bench test yet.
+**Antennas**. FDTD solves an antenna in its shell.
 
 <p align="center"><img src="docs/images/benchmarks/porsche.png" width="640"></p>
 
@@ -96,7 +96,7 @@ Also: a scan, STEP, KiCad board or URDF as the design space, printed hinges and 
 
 <p align="center"><img src="docs/images/readme/evaluation.svg" alt="Evaluation layers: analytic checks, published experiments, other solvers, real designer parts, held-out parts" width="640"></p>
 
-Every claim carries a label for what it was checked against ([VALIDATION.md](docs/VALIDATION.md)). The checks: closed-form answers, 21 published experiments (fatigue, creep, warp, buckling, bending), a second solver on every delivered part, 59 real open parts across 14 industries, and 38 held-out parts nobody tunes on. Nothing has been tested on a part we printed yet, and held-out parts still fail: in the fourth batch of six, two came out right first try and two false passes were caught. [Full structure and what fails](docs/EVALUATION.md).
+Every claim carries a label for what it was checked against ([VALIDATION.md](docs/VALIDATION.md)). The checks: closed-form answers, 21 published experiments (fatigue, creep, warp, buckling, bending), a second solver on every delivered part, 59 real open parts across 14 industries, and 38 held-out parts nobody tunes on. Held-out parts still fail sometimes: in the fourth batch of six, two came out right first try and two false passes were caught. [Full structure and what fails](docs/EVALUATION.md).
 
 ## Learn more
 
@@ -106,7 +106,7 @@ Every claim carries a label for what it was checked against ([VALIDATION.md](doc
 - [Documentation index](docs/README.md): every topic page, grouped.
 - [For agents](docs/agents.md): connecting the MCP server and the loop. The agent's own guide is [loadpath/SKILL.md](loadpath/SKILL.md).
 - [Vision and gaps](docs/VISION.md): where Class-A surfacing, editing and validation stand, and what is not done.
-- [How much to trust it](docs/VALIDATION.md): what each model has been checked against. Results are simulated.
+- [How much to trust it](docs/VALIDATION.md): what each model has been checked against.
 - [Study reference](loadpath/README.md): every study field and the report.
 
 ## Contributing

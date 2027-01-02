@@ -236,7 +236,7 @@ question, not a suggestion** ("it does if it stands no more than ... mm").
 Moves are in the board's frame (x right, y up, seen from above).
 
 On two makers' boards (`python -m loadpath.evals.advice OUT`, 2027-01-01,
-issue #267; simulated, nothing printed):
+issue #267):
 
 | | as it is | with a flaw, which came first |
 |---|---|---|

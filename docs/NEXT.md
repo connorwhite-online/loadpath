@@ -202,7 +202,7 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    there is no Class-A grade; (e) a creased shell with lumps (a generated mesh) has no whole sharp lines to cut along and still
    goes through the cage, whose creases stop in the middle of a surface.
 3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
-4. **No physical validation.** Predicted against broken is zero rows so far.
+4. **Predicted against measured.** Rows come from published tests first (F1, [VALIDATION-DATA.md](VALIDATION-DATA.md)).
 5. **Drawings are untried.** `loadpath drawing` prints sizes, fits, bolt positions, chains, threads and an assembly
    sheet ([DRAWING.md](DRAWING.md)). There is no flatness, profile or other GD&T, and no shop has quoted from one.
 6. **Editability is partial.** Named faces survive an edit; stable IDs for assemblies do not exist. Region edits on

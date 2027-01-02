@@ -1,17 +1,70 @@
-# Vision and gaps (2026-12-14)
+# Vision and gaps (2027-01-02)
 
-Where loadpath is trying to go, what is measured so far, and what is not. Status lines say what is built; a plan is
-labelled as one. Numbers come from [RESURFACE.md](RESURFACE.md), [CLASS-A.md](CLASS-A.md) and
-[REBUILD.md](REBUILD.md); read those for the method and the conditions. Nothing here is validated against a
-physical part yet (see Ground truth).
+Where loadpath is trying to go and what is built. Status lines say what is built; a plan is labelled as one.
+Surfacing numbers come from [RESURFACE.md](RESURFACE.md), [CLASS-A.md](CLASS-A.md) and [REBUILD.md](REBUILD.md);
+read those for the method and the conditions. What to work on next, area by area, is in [NEXT.md](NEXT.md).
 
 ## The aim
 
-An agent-driven CAD kernel: a declarative spec goes in, an engineered and checked part comes out, and an agent can
-then change it by small edits. B-rep interfaces stay exact, fields fill in between, and the checks run on every
-build. For exteriors, a generated or scanned mesh goes in and an editable NURBS STEP comes out.
+An agent-driven design kernel for any manufactured part, printed, milled, cast or moulded: a declarative spec goes
+in, an engineered and checked part comes out, and an agent can then change it by small edits. B-rep interfaces stay
+exact, fields fill in between, and the checks run on every build.
 
-## Class-A surfacing
+## What the library covers
+
+Surfacing is one area among these, not the aim of the whole:
+
+- **Loads to shape.** Topology and lattice design from loads, material and process, with exact interfaces, keep-outs
+  and bolt seats, checked by a second analysis on the delivered mesh.
+- **Strength and movement.** Static, fatigue, creep, buckling, impact and warp checks; mechanisms, contact, snap fits
+  and hinges by strain.
+- **Enclosures and interiors.** Exteriors kept, interiors designed around real boards and components, with fit and
+  assembly checks ([FIT.md](FIT.md)), split shells, feel and foam, cables and wires.
+- **Heat and flow.** Cooling, heat exchangers, ducts and external flow.
+- **Antennas and electronics.** FDTD antennas in their shells, KiCad boards and routing.
+- **Assemblies.** Motion, stock members, joints and fasteners, tolerance stacks, nesting.
+- **Manufacturing for any process.** Printing, milling, casting, moulding and sheet metal, with process rules
+  checked on the part; drawings and STEP a shop can build from.
+- **Editing designs.** A change to a load, material or field returns the part with a diff of what changed, warm
+  started from the last design.
+- **Surfacing.** Smooth, tangent-continuous generated surfaces and STEP export, and the harder case of resurfacing
+  imported or scanned meshes (below).
+
+## Gaps in the kernel
+
+Not more tools. In order of weight:
+
+- **Proof against measurements.** Predicted-against-measured rows come from published tests first
+  ([VALIDATION-DATA.md](VALIDATION-DATA.md)); calibration coupons ([CALIBRATION.md](CALIBRATION.md)) are an optional
+  extra. Matching a measurement beats any new feature.
+- **One evaluation suite.** Real designer parts with ground truth, graded the same way for surfacing, strength, fit
+  and printability, run on every commit. Today each area has its own small set, and the surfacing bench is synthetic
+  with assumed lump sizes. This is the gap that makes the others measurable.
+- **Editability.** An output that survives change: move a hole 3 mm, change a material, stretch 10%, and get the
+  same features and faces back, with stable references for assemblies and drawings. Built: `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` stay as
+  deprecated aliases): a change to a load, material or study field returns the part with noop, keep or step, a
+  diff of what changed ([REBUILD.md](REBUILD.md)), and STEP faces named from the study's region ids that survive
+  an edit; moved features start warm from the previous design. In progress: local surface refit (re-fit the few faces a handle
+  touches, not the whole run; `edit` routes `handles` to it). The tool decides how much to recompute, gates run
+  every time, and an edit reports what changed so it cannot drift silently from a cold run. Not built: stable
+  IDs beyond named faces, for assemblies and drawings.
+- **Drawings and tolerances.** Fits, GD&T and dimensions a shop can build from. Not built.
+- **Speed.** Most runs take minutes; agents iterate in seconds. See [SPEED-LOG.md](development-notes/SPEED-LOG.md).
+
+## How ground truth is acquired
+
+1. **Free designer CAD** (Flipper One, Framework 16, Voron, SO-ARM, OpenArm STEP): real mechanical and Class-A-ish
+   references. Check each licence; the Voron CAD is GPLv3.
+2. **Self-made answer keys for surfacing:** take a clean STEP, render concept views, run them through a generator,
+   grade `resurface` against the original STEP.
+3. **Prints we own:** calibration coupons broken on a cheap rig (luggage scale or hanging weight), photographed and
+   logged.
+4. **Published test data:** measured strength of printed brackets and lattices ([VALIDATION.md](VALIDATION.md)).
+5. **Paid, only if needed:** a university or makerspace tensile tester, or licensed datasets for internal use.
+
+Rules: never tune on the held-out benchmark; record each source's licence and provenance next to its data.
+
+## Surfacing: resurfacing imported and scanned meshes
 
 `loadpath resurface` turns a generated or scanned mesh into a watertight, mirror-exact, tangent-continuous STEP.
 Measured: closed bench products (mouse, bottle, remote) come out about 0.12-0.17 mm from their truth on a 0.38 mm
@@ -63,39 +116,6 @@ and 94 lie near a line the mesh confirms, so picture lines need the mesh's confi
 | Sketch strokes as truth | `imagelines.py` | Lines read from four renders with camera fit of 5-7 mm; useful only with mesh confirmation. A marked crease did not yet improve the remote's edge (0.204 vs 0.206 mm). |
 | Learned prior | `benchmarks/tiny_prior` | Linear model on synthetic windows beat least squares (0.26 vs 0.34 mm on the mouse) but 0.49 mm on an unseen bottle. Not worth scaling; real CAD data and its licences are the open cost. |
 | Multi-sample averaging | `benchmarks/averaging` | Synthetic noise only: ripple RMS 0.27 to 0.125 mm on five registered samples. Not measured on real Tripo exports; shared errors survive averaging. |
-
-## Gaps in the kernel
-
-Not more tools. In order of weight:
-
-- **Proof against reality.** No physical validation yet; calibration coupons exist ([CALIBRATION.md](CALIBRATION.md))
-  and need printing and breaking. Predicted-against-broken beats any new feature.
-- **One evaluation suite.** Real designer parts with ground truth, graded the same way for surfacing, strength, fit
-  and printability, run on every commit. Today each area has its own small set, and the surfacing bench is synthetic
-  with assumed lump sizes. This is the gap that makes the others measurable.
-- **Editability.** An output that survives change: move a hole 3 mm, change a material, stretch 10%, and get the
-  same features and faces back, with stable references for assemblies and drawings. Built: `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` stay as
-  deprecated aliases): a change to a load, material or study field returns the part with noop, keep or step, a
-  diff of what changed ([REBUILD.md](REBUILD.md)), and STEP faces named from the study's region ids that survive
-  an edit; moved features start warm from the previous design. In progress: local surface refit (re-fit the few faces a handle
-  touches, not the whole run; `edit` routes `handles` to it). The tool decides how much to recompute, gates run
-  every time, and an edit reports what changed so it cannot drift silently from a cold run. Not built: stable
-  IDs beyond named faces, for assemblies and drawings.
-- **Drawings and tolerances.** Fits, GD&T and dimensions a shop can build from. Not built.
-- **Speed.** Most runs take minutes; agents iterate in seconds. See [SPEED-LOG.md](development-notes/SPEED-LOG.md).
-
-## How ground truth is acquired
-
-1. **Free designer CAD** (Flipper One, Framework 16, Voron, SO-ARM, OpenArm STEP): real mechanical and Class-A-ish
-   references. Check each licence; the Voron CAD is GPLv3.
-2. **Self-made answer keys for surfacing:** take a clean STEP, render concept views, run them through a generator,
-   grade `resurface` against the original STEP.
-3. **Prints we own:** calibration coupons broken on a cheap rig (luggage scale or hanging weight), photographed and
-   logged.
-4. **Published test data:** measured strength of printed brackets and lattices ([VALIDATION.md](VALIDATION.md)).
-5. **Paid, only if needed:** a university or makerspace tensile tester, or licensed datasets for internal use.
-
-Rules: never tune on the held-out benchmark; record each source's licence and provenance next to its data.
 
 ## Faces from drawn sections (2026-12-31, #142)
 

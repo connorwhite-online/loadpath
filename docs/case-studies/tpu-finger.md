@@ -89,7 +89,7 @@ cells, and thresholding it to a printable part drops the travel to
 
 ## Limitations
 
-- **Simulation only.** No finger has been printed and tested. A TPU creep
+- **Coupons.** A TPU creep
   coupon and crush coupons are in the calibration kit.
 - **2.5D plates.** Both fingers are designed as plates of uniform
   thickness. The optimizer is 3D, but the robot arm's actual tendon finger

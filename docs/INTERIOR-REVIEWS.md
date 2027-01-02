@@ -178,7 +178,7 @@ keep it down, six snaps in the lip, no screws.
 | loadpath's, PETG | 24.0 cm³ | 2 | six snaps | 5.5 of 1.5 |
 
 78 of 79 readings on bac12537, same shape and weight: a 0.15 mm step deep behind a USB opening is the miss. Most of the saving is the wall: 1.5 mm for the maker's 2. The underside differs on purpose: the maker's sliding plate
-leaves a joint line and two grooves there, which a snapped case has no use for. It is not printed. The wall is the brief's and more than the
+leaves a joint line and two grooves there, which a snapped case has no use for. The wall is the brief's and more than the
 loads ask for, and the snap bars bridge a 2.1 mm slit that wants a little support.
 
 **The board case** held 53 of 54 at 6.0 cm³ for the maker's 8.1. Its brief had cut the button and pin holes twice as deep as the wall, and

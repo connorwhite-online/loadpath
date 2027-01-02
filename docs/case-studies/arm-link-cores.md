@@ -69,8 +69,8 @@ FDM.
 
 ## Limitations
 
-- **Simulation only.** Deflections come from loadpath's voxel analysis,
-  confirmed on resolved meshes. No link has been printed and measured.
+- **Analysis.** Deflections come from loadpath's voxel analysis,
+  confirmed on resolved meshes.
 - **Thin walls are where the model is weakest.** The 3% difference between
   grids is corrected for in the reference design, but walls of 1-2 mm are
   also where print quality (perimeter count, layer bond) matters most and

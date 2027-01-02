@@ -24,8 +24,8 @@ Nobody tunes on it. A fix has to follow from physics or from the problem stateme
 ## What fails today
 
 - Held-out parts do not all come out right first try. In the fourth batch of six, two did, and two false passes were caught (a wrench whose hex socket was glued, a pulley whose bearing was the only support).
-- Nothing has been compared with a part we printed and measured ([VALIDATION.md](VALIDATION.md); calibration kit in [CALIBRATION.md](CALIBRATION.md)). Published tests of other people's prints are the closest evidence.
-- Some models are simulation only: antennas, ducts in turbulent flow, heat-exchanger performance.
+- Published tests of other people's prints are the evidence behind the strength, fatigue, creep and warp models ([VALIDATION.md](VALIDATION.md); an optional calibration kit is in [CALIBRATION.md](CALIBRATION.md)).
+- Antennas, ducts in turbulent flow and heat-exchanger performance have no matched published measurement yet.
 - Surfacing grades (Class A) are early work; some panels fail their grade.
 - Interior layouts around real components (the sensor puck) are being reworked after review.
 

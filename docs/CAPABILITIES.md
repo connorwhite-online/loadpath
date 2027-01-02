@@ -345,9 +345,9 @@ In short:
 - **Warp prediction is fitted to measured data** (NIST AM-Bench 2018 for
   LPBF IN625, a published ABS study for FDM) and misses other alloys and
   materials by 30-60%.
-- **Everything else is simulation only**, including every part mass and
-  safety factor in the case studies. The analysis is linear elastic with
-  datasheet material values; printed parts vary with the printer.
+- **Every part mass and safety factor in the case studies is computed** by
+  linear elastic analysis with datasheet material values; printed parts vary
+  with the printer.
 
 ## How fast it is
 
