@@ -25,7 +25,11 @@ rise inside that face (`ownFacets`: the tolerance the exterior was exported with
 volume may differ by that much over the curved faces' area. Otherwise the same is tried with the planes and cylinders alone, and if that
 is not right either no file is written and the reason is returned.
 
-The halves of evals/products, 2027-01-02 (facets: their share of the surface; "flat": planes and cylinders alone, as before the curved
+`seams`: a curved face is built on the edges of the triangles beside it, chords, and bows out from under them. Each such edge is put
+where the two faces meet, or, where they are nearly tangent, on the curved face with the facet beside it bent to it. Still apart are
+edges whose corners are themselves a few um off the surface (up to 0.005 mm), and those of a true plane that a fillet runs out on.
+
+The halves of evals/products, 2027-01-02, before `seams` (facets: their share of the surface; "flat": planes and cylinders alone, as before the curved
 faces; farthest: mm between STEP and STL anywhere; CPU s of `write`, shared 4-core box):
 
     half            facets, flat   facets now   corners off   farthest   ownFacets   CPU, flat -> now
@@ -51,6 +55,8 @@ BOW = 0.02         # mm: a flat of a mesh is one facet of something round where 
 RISE = 0.1         # mm: how far a rib's facets, as the room's grid cut them, may stand inside the profile it was drawn at
 COARSE = 0.05      # mm: how far a drawn round's own facets may stand inside it
 NEAR = 0.026       # mm: how far a corner is moved onto a drawn round, at most: 2 TOL less what the check's own chords take
+GAP = 2e-5         # mm: two faces farther apart than this along their own edge have a gap
+BULGE = 0.35       # of its chord: how far the edge where a curved face meets another may stand off it
 SIMPLE = 1e-3      # mm: what the room's grid cut a flat or a round into is joined up again within this
 
 
@@ -789,7 +795,280 @@ def solid(mesh, surfs, notes=None, curved=True, ribs=()):
         s.within = None                                      # (`put` is done: a corner it left off a round makes no face on it now)
     rise = max((s.bow for s in swept), default=0.0)
     shape = step._mesh_solid(built, round_ + swept, float(built.volume), notes, slack=max(TOL, rise) * float(built.area))
+    shape, met = seams(shape)
+    notes.append({"seams": met})
     return step._unify(shape), built, moved, swept
+
+
+def _foot(s, P, q, turns=12):
+    """The point of an adaptor's surface nearest P, from (u, v) near it: ((u, v), the point, its normal)."""
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    o, a, b = gp_Pnt(), gp_Vec(), gp_Vec()
+    # (a spline ends where its knots do: a reader has nothing past there, though here it would still give a value)
+    ends = np.array([[s.FirstUParameter(), s.FirstVParameter()], [s.LastUParameter(), s.LastVParameter()]])
+    ends[:, [s.IsUPeriodic(), s.IsVPeriodic()]] = [[-np.inf], [np.inf]]
+    for k in range(turns):
+        s.D1(float(q[0]), float(q[1]), o, a, b)
+        J, c = np.array([a.Coord(), b.Coord()]).T, np.array(o.Coord())
+        d = np.linalg.lstsq(J, P - c, rcond=None)[0]
+        if k == turns - 1 or np.abs(J @ d).max() < 1e-9:
+            break
+        q = np.clip(q + d, *ends)
+    n = np.cross(J[:, 0], J[:, 1])
+    return q, c, n / max(np.linalg.norm(n), 1e-30)
+
+
+def _bspline(Q, t0, t1, flat):
+    """The polynomial through Q at even steps from t0 to t1, as a curve in space or in (u, v) (`flat`)."""
+    from math import comb
+
+    from OCP.Geom import Geom_BSplineCurve
+    from OCP.Geom2d import Geom2d_BSplineCurve
+    from OCP.gp import gp_Pnt, gp_Pnt2d
+    from OCP.OCP.collections import Array1_double, Array1_gp_Pnt, Array1_gp_Pnt2d, Array1_int
+
+    n = len(Q) - 1
+    t = np.linspace(0, 1, n + 1)[:, None]
+    B = np.array([comb(n, k) for k in range(n + 1)]) * t ** np.arange(n + 1) * (1 - t) ** (n - np.arange(n + 1))
+    C = np.linalg.solve(B, Q)
+    C[0], C[-1] = Q[0], Q[-1]
+    poles = (Array1_gp_Pnt2d if flat else Array1_gp_Pnt)(1, n + 1)
+    for i, q in enumerate(C):
+        poles.SetValue(i + 1, (gp_Pnt2d if flat else gp_Pnt)(*map(float, q)))
+    knots, mults = Array1_double(1, 2), Array1_int(1, 2)
+    for i, v in enumerate((t0, t1)):
+        knots.SetValue(i + 1, float(v))
+        mults.SetValue(i + 1, n + 1)
+    return (Geom2d_BSplineCurve if flat else Geom_BSplineCurve)(poles, knots, mults, n)
+
+
+def _bent(face, curves, least):
+    """The planar triangle `face` as a surface that passes through `curves` ({an edge's number in it: points along it}) and keeps its
+    other edges straight, or None. Over the triangle's plane it stands up by products of two of its corner weights, each nothing
+    along the two edges it is not for."""
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.Geom import Geom_BezierSurface
+    from OCP.gp import gp_Pnt
+    from OCP.OCP.collections import Array2_gp_Pnt
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Wire
+
+    edges, ex = [], TopExp_Explorer(face, TopAbs_EDGE)
+    while ex.More():
+        edges.append(TopoDS.Edge(ex.Current()))
+        ex.Next()
+    if len(edges) != 3:
+        return None
+    ends = []
+    for e in edges:
+        t0, t1 = BRep_Tool.Range_s(e)
+        c = BRep_Tool.Curve_s(e, t0, t1)
+        q = [np.array(c.Value(float(t)).Coord()) for t in (t0, t1)]
+        ends.append(q[::-1] if e.Orientation() == TopAbs_REVERSED else q)
+    order = [0, *(k for k in (1, 2) if np.linalg.norm(ends[k][0] - ends[0][1]) < 1e-7)]
+    order += [k for k in range(3) if k not in order]
+    A, B, C = (ends[k][0] for k in order)
+    n = np.cross(B - A, C - A)
+    twice = float(np.linalg.norm(n))
+    if twice < 1e-9:
+        return None
+    n, x = n / twice, (B - A) / np.linalg.norm(B - A)
+    y = np.cross(n, x)
+    flat = np.array([[(P - A) @ x, (P - A) @ y] for P in (A, B, C)])
+    M = np.linalg.inv(np.column_stack([flat, np.ones(3)]).T)
+
+    def stands(q):
+        """Each product at plane points q: (points, 3 edges x 5)."""
+        w = np.column_stack([q, np.ones(len(q))]) @ M.T
+        return np.column_stack([w[:, i] * w[:, j] * (w[:, i] - w[:, j]) ** k for i, j in ((0, 1), (1, 2), (2, 0)) for k in range(5)])
+    put = {k: np.column_stack([(Q - A) @ x, (Q - A) @ y]) for k, Q in curves.items()}
+    cols = np.repeat([k in curves for k in order], 5)
+    J = np.vstack([stands(q) for q in put.values()])[:, cols]
+    up = np.concatenate([(Q - A) @ n for Q in curves.values()])
+    c = np.linalg.lstsq(J, up, rcond=1e-10)[0]
+    if np.abs(J @ c - up).max() > 0.5 * least:
+        return None
+    lo, hi = flat.min(0), flat.max(0)
+    for q in put.values():
+        lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
+    lo, hi = lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)
+    # degree 2 + 4 in either way at most: a Bezier patch of degree 6 over the box round it holds it exactly
+    t = np.linspace(0, 1, 7)
+    G = lo + np.stack(np.meshgrid(t, t, indexing="ij"), -1).reshape(-1, 2) * (hi - lo)
+    Z = (stands(G)[:, cols] @ c).reshape(7, 7)
+    from math import comb
+    W = np.linalg.inv(np.array([comb(6, k) for k in range(7)]) * t[:, None] ** np.arange(7) * (1 - t[:, None]) ** (6 - np.arange(7)))
+    Z = W @ Z @ W.T
+    poles = Array2_gp_Pnt(1, 7, 1, 7)
+    for i in range(7):
+        for j in range(7):
+            q = lo + np.array([i, j]) / 6 * (hi - lo)
+            poles.SetValue(i + 1, j + 1, gp_Pnt(*map(float, A + q[0] * x + q[1] * y + Z[i, j] * n)))
+    bb, out, wire = BRep_Builder(), TopoDS_Face(), TopoDS_Wire()
+    bb.MakeFace(out, Geom_BezierSurface(poles), 1e-7)
+    bb.MakeWire(wire)
+    for k, e in enumerate(edges):
+        t0, t1 = BRep_Tool.Range_s(e)
+        q = put.get(k)
+        if q is None:
+            P = ends[k][::-1] if e.Orientation() == TopAbs_REVERSED else ends[k]
+            q = np.array([[(p - A) @ x, (p - A) @ y] for p in P])
+        bb.UpdateEdge(e, _bspline((q - lo) / (hi - lo), t0, t1, True), out, 1e-7)
+        bb.Add(wire, e)
+    bb.Add(out, wire)
+    return (out, [A, B, C]) if BRepCheck_Analyzer(out).IsValid() else None
+
+
+def seams(shape, least=GAP, steps=6):
+    """`shape`, a solid of `step._mesh_solid`, with every edge of a curved face put where its two faces meet: (the solid, {"edges": those
+    apart by over `least` before, "left": still, "worst": mm at one left, "bow": mm at the widest that is mended, "bent": [the
+    corners of each facet bent to its edge], "chords": [(from, to, mm the edge now stands off it)]}).
+
+    `_mesh_solid` gives a curved face the edges of the triangles beside it, chords: the face bows out from under its own edge, by
+    0.05 mm on a desk hub, and the file had a gap as wide along it that only the edge's tolerance covered. Between the same corners
+    the edge now runs on both faces. Where the two are so nearly tangent that they do not meet near the chord, the edge is the
+    curved face's own there and the facet beside it is bent to it; a true plane stays one, and then the chord stays too."""
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.GeomAbs import GeomAbs_Plane
+    from OCP.OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as Map
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp, TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS, TopoDS_Shell
+
+    from .step import _count
+    from .surfacing import _edge_face_map
+
+    m, which, bb, at = _edge_face_map(), Map(), BRep_Builder(), TopLoc_Location()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+    TopExp.MapShapes_s(shape, TopAbs_FACE, which)
+    surf = [None] + [BRepAdaptor_Surface(TopoDS.Face(which.FindKey(i))) for i in range(1, which.Extent() + 1)]
+    level = [s is not None and s.GetType() == GeomAbs_Plane for s in surf]
+
+    def plane(i):
+        q = surf[i].Plane()
+        d = np.array(q.Axis().Direction().Coord())
+        return d, float(d @ np.array(q.Location().Coord()))
+    sides, wide = {}, set()
+    for i in range(1, m.Extent() + 1):
+        two = [which.FindIndex(f) for f in m.FindFromIndex(i)]
+        if len(two) != 2 or two[0] == two[1]:
+            continue
+        if level[two[0]] and level[two[1]]:
+            (a, d), (b, h) = plane(two[0]), plane(two[1])
+            if abs(a @ b) > 1 - 1e-10 and abs(d - h * np.sign(a @ b)) < 1e-4:
+                wide.update(two)                             # a triangle of a larger flat
+        else:
+            sides[i] = two
+    moved, bends, apart, left = {}, {}, 0, []
+    for i, two in sides.items():
+        S = [surf[k] for k in two]
+        e = TopoDS.Edge(m.FindKey(i))
+        t0, t1 = BRep_Tool.Range_s(e)
+        old = BRep_Tool.Curve_s(e, t0, t1)
+        ts = np.linspace(t0, t1, steps + 1)
+        X = np.array([old.Value(float(t)).Coord() for t in ts])
+        flat = [BRep_Tool.CurveOnSurface_s(e, TopoDS.Face(which.FindKey(k)), t0, t1) for k in two]
+        UV = [np.array([c.Value(float(t)).Coord() for t in ts]) for c in flat]
+        on = [np.array([s.Value(*map(float, q)).Coord() for q in uv]) for s, uv in zip(S, UV)]
+        gap = float(np.linalg.norm(on[0] - on[1], axis=1).max())
+        if gap <= least:
+            continue
+        apart += 1
+        T = X[-1] - X[0]
+        long = np.linalg.norm(T)
+        T = T / max(long, 1e-30)
+        Y, off = X.copy(), 0.0
+        for k in range(1, steps):
+            for _ in range(20):
+                feet = [_foot(s, Y[k], uv[k]) for s, uv in zip(S, UV)]
+                N, r = np.array([n for _, _, n in feet]), np.array([(Y[k] - c) @ n for _, c, n in feet])
+                for uv, (q, _, _) in zip(UV, feet):
+                    uv[k] = q
+                if np.abs(r).max() < 1e-8:
+                    break
+                d = -np.linalg.lstsq(np.vstack([N, T]), np.append(r, 0.0), rcond=1e-3)[0]
+                Y[k] += d * min(1.0, 0.25 * long / max(np.linalg.norm(d), 1e-30))
+            off = max(off, np.abs(r).max(), 0.0 if np.linalg.norm(Y[k] - X[k]) < BULGE * long else 1.0)
+            if off > 0.5 * least:
+                break
+        facet = [k for k in two if level[k]]
+        own = None
+        if facet and facet[0] not in wide:                   # the curved face's own side of the edge, from corner to corner
+            j = two.index(facet[0])
+            w = np.linspace(0, 1, steps + 1)[:, None]
+            own = on[1 - j] + (1 - w) * (X[0] - on[1 - j][0]) + w * (X[-1] - on[1 - j][-1])
+        moved[i] = {"edge": e, "two": two, "old": old, "flat": flat, "gap": gap, "own": own, "facet": facet[0] if facet else None,
+                    "chord": (X[0], X[-1], float(np.linalg.norm(Y - X, axis=1).max()))}
+        if off > 0.5 * least:
+            bends[i] = moved.pop(i)
+            continue
+        bb.UpdateEdge(e, _bspline(Y, t0, t1, False), at, 1e-7)
+        for k, uv in zip(two, UV):
+            if not level[k]:
+                bb.UpdateEdge(e, _bspline(uv, t0, t1, True), TopoDS.Face(which.FindKey(k)), 1e-7)
+
+    def back(keys):
+        for i in keys:
+            q = bends[i] = moved.pop(i)
+            bb.UpdateEdge(q["edge"], q["old"], at, 1e-7)
+            for k, c in zip(q["two"], q["flat"]):
+                if not level[k]:
+                    bb.UpdateEdge(q["edge"], c, TopoDS.Face(which.FindKey(k)), 1e-7)
+
+    def sound(k):
+        return BRepCheck_Analyzer(TopoDS.Face(which.FindKey(k))).IsValid()
+    # a facet's edge that runs into its others first, each alone; then all those of a curved face that is still not right
+    for only in (True, False):
+        bad = {k for k in {k for q in moved.values() for k in q["two"] if level[k] or not only} if (level[k] or not only) and not sound(k)}
+        back([i for i, q in moved.items() if bad & set(q["two"])])
+    # the facets beside what is left
+    todo, new, bent, bow = {}, {}, [], 0.0
+    for i, q in bends.items():
+        if q["own"] is None:
+            left.append(q["gap"])
+        else:
+            todo.setdefault(q["facet"], []).append(i)
+    for k, keys in todo.items():
+        face, curves = TopoDS.Face(which.FindKey(k)), {}
+        ex, n = TopExp_Explorer(face, TopAbs_EDGE), 0
+        while ex.More():
+            i = m.FindIndex(ex.Current())
+            if i in keys:
+                curves[n] = bends[i]["own"]
+            elif i in moved:                                 # (one it had in its own plane)
+                t0, t1 = BRep_Tool.Range_s(moved[i]["edge"])
+                c = BRep_Tool.Curve_s(moved[i]["edge"], t0, t1)
+                curves[n] = np.array([c.Value(float(t)).Coord() for t in np.linspace(t0, t1, steps + 1)])
+            ex.Next()
+            n += 1
+        made = _bent(face, curves, least)
+        if made is None:
+            left += [bends[i]["gap"] for i in keys]
+            continue
+        new[k], corners = made
+        bent.append(corners)
+        bow = max(bow, *(bends[i]["gap"] for i in keys))
+        for i in keys:
+            t0, t1 = BRep_Tool.Range_s(bends[i]["edge"])
+            bb.UpdateEdge(bends[i]["edge"], _bspline(bends[i]["own"], t0, t1, False), at, 1e-7)
+    out = shape
+    if new and _count(shape, "solid") == 1:
+        shell, ex = TopoDS_Shell(), TopExp_Explorer(shape, TopAbs_FACE)
+        bb.MakeShell(shell)
+        while ex.More():
+            bb.Add(shell, new.get(which.FindIndex(ex.Current()), ex.Current()))
+            ex.Next()
+        shell.Closed(True)
+        out = BRepBuilderAPI_MakeSolid(shell).Solid()
+    return out, {"edges": apart, "bent": bent, "chords": [q["chord"] for q in moved.values()],
+                 "bow": round(max([bow, *(q["gap"] for q in moved.values())]), 4), "left": len(left), "worst": round(max(left, default=0.0), 4)}
 
 
 def kinds(shape, surfs):
@@ -797,7 +1076,7 @@ def kinds(shape, surfs):
     triangle, or a few in one plane, of what is curved."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepGProp import BRepGProp
-    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere
+    from OCP.GeomAbs import GeomAbs_BezierSurface, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere
     from OCP.GProp import GProp_GProps
     from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp_Explorer
@@ -819,7 +1098,7 @@ def kinds(shape, surfs):
             c = N @ d
             k = "plane" if len(N) and ((np.abs(np.abs(c) - 1) < 1e-7) & (np.abs(D * np.sign(c) - d @ o) < 1e-4)).any() else "facet"
         else:
-            k = "cylinder" if s.GetType() == GeomAbs_Cylinder else "sphere" if s.GetType() == GeomAbs_Sphere else "free"
+            k = {GeomAbs_Cylinder: "cylinder", GeomAbs_Sphere: "sphere", GeomAbs_BezierSurface: "facet"}.get(s.GetType(), "free")     # (`_bent`)
         out.append((k, float(g.Mass())))
         ex.Next()
     return out
@@ -827,6 +1106,8 @@ def kinds(shape, surfs):
 
 def _try(mesh, surfs, curved, ribs=()) -> dict:
     """What `write` reports of the solid on `surfs`, with its "shape", or with the "why" there is none."""
+    import trimesh
+
     from .sharp import mesh_distance
     from .step import _count as count
     from .step import shape_to_trimesh, shape_valid
@@ -846,19 +1127,33 @@ def _try(mesh, surfs, curved, ribs=()) -> dict:
     P = mesh.vertices[::max(1, len(mesh.vertices) // 40000)]
     S = back.sample(40000, seed=0)
     d, e = np.abs(mesh_distance(back, P, cap=1.0)), np.abs(mesh_distance(mesh, S, cap=1.0))
-    rise = max((s.bow for s in used), default=0.0)
+    met = next((n["seams"] for n in notes if "seams" in n), {})
+    bent, chords, bow = met.pop("bent", []), met.pop("chords", []), met.get("bow", 0.0)
+    met["facetsBent"] = len(bent)
+    rise = max([s.bow for s in used] + [bow])
     out.update(volume=round(float(back.volume), 3), farthest=round(float(max(d.max(), e.max())), 4), cornersOff=round(float(d.max()), 4),
                moved=round(moved, 4), ownFacets=round(rise, 4))
     if notes:
         out["notes"] = notes
     # No corner of the STL is over 2 TOL off. A curved face stands over the STL's own facets as far as they rise inside the round they
     # are of (the tolerance the designer exported with, the room's grid); what else is over 2 TOL off is between the two, along a
-    # curved face's edge, which is a chord as well.
+    # curved face's edge, which is a chord as well; or it is where such a face stood off that chord and its edge now runs (`seams`).
     S, far = S[e > 2 * TOL], e[e > 2 * TOL]
     near = np.min([s.dist(S) for s in used] or [np.full(len(S), np.inf)], axis=0) if len(S) else np.zeros(0)
+    for c in (c for c in surfs if c.kind == "cylinder" and len(S)):                 # (a bore or a round is no less a curved face)
+        t = (S - c.p0) @ c.axis
+        r = np.abs(np.linalg.norm(S - c.p0 - t[:, None] * c.axis, axis=1) - c.r)
+        near = np.minimum(near, np.where((t > -TOL) & (t < c.length + TOL), r, np.inf))
+    if bent and len(S):
+        T = trimesh.Trimesh(np.reshape(bent, (-1, 3)), np.arange(3 * len(bent)).reshape(-1, 3), process=False)
+        near = np.where(np.linalg.norm(trimesh.proximity.closest_point(T, S)[0] - S, axis=1) <= bow + 1e-3, 0.0, near)
+    for a, b, by in chords if len(S) else ():
+        t = np.clip((S - a) @ (b - a) / ((b - a) @ (b - a)), 0.0, 1.0)
+        near[np.linalg.norm(a + t[:, None] * (b - a) - S, axis=1) <= by + 1e-3] = 0.0
     off = d.max() > 2 * TOL or e.max() > max(2 * TOL, rise + TOL) or (near > np.maximum(5e-3, rise + 5e-3 - far)).any()
     # a true round holds more than its facets did, a hole less: that much at most
     soft = sum(out["area"].get(k, 0.0) * max(TOL, rise if k != "cylinder" else 0.0) for k in ("cylinder", "sphere", "free"))
+    soft += bow * sum(0.5 * float(np.linalg.norm(np.cross(b - a, c - a))) for a, b, c in bent)
     if off or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:
         out["why"] = f"{out['farthest']:.3f} mm from the STL and {back.volume - mesh.volume:.2f} mm3 off it"
     return out

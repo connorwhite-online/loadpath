@@ -257,3 +257,41 @@ def test_no_face_has_two_loops_that_touch_at_a_corner(tmp_path):
     assert holed and write_step(shape, str(tmp_path / "touch.step"), verify=True)["readBackValid"]
     area = [a for k, a in halfstep.kinds(shape, []) if k == "free"]
     assert sum(area) > 0.95 * (mesh.area - np.pi * 400)
+
+
+def test_a_curved_face_and_the_face_beside_it_share_their_edge(half):
+    """The edge was the chord of the STL's facets, and the curved face bowed out from under it: a gap along it in the file."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from loadpath.surfacing import _edge_face_map
+
+    def gaps(shape):
+        m, out = _edge_face_map(), []
+        TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+        for i in range(1, m.Extent() + 1):
+            e, two = TopoDS.Edge(m.FindKey(i)), [TopoDS.Face(f) for f in m.FindFromIndex(i)]
+            t0, t1 = BRep_Tool.Range_s(e)
+            on = []
+            for f in two:
+                c, s = BRep_Tool.CurveOnSurface_s(e, f, t0, t1), BRepAdaptor_Surface(f)
+                on.append([s.Value(*c.Value(float(t)).Coord()).Coord() for t in np.linspace(t0, t1, 9)])
+            out.append(np.linalg.norm(np.subtract(*on), axis=1).max())
+        return np.array(out)
+
+    _, study, mesh, report = half
+    made, notes, real = halfstep.surfaces(study, report), [], halfstep.seams
+    before = []
+    try:
+        halfstep.seams = lambda shape: (before.append(gaps(shape)), real(shape))[1]
+        shape, *_ = halfstep.solid(mesh, [s for s, _ in made], notes, True, halfstep.ridges(made, report))
+    finally:
+        halfstep.seams = real
+    met, after = next(n["seams"] for n in notes if "seams" in n), gaps(shape)
+    assert BRepCheck_Analyzer(shape).IsValid()
+    assert (before[0] > 2e-4).sum() > 4 * (after > 2e-4).sum() and after.max() <= before[0].max()
+    assert met["edges"] > 4 * met["left"]
