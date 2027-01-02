@@ -117,8 +117,9 @@ class Region:
     # keepOut only: room that belongs to one of the skin's openings and is
     # not listed by the study: no bore, and nothing drawn is cut by it. "cut":
     # the opening as deep as it is drawn (_skin_and_rooms); "part": on from
-    # there to the part behind it; "air": what the air needs to get round
-    # whatever stands behind it (_behind_openings). "" is any other region
+    # there to the part behind it; "plug": as far as a plug comes in by it;
+    # "air": what the air needs to get round whatever stands behind it
+    # (_behind_openings). "" is any other region
     opening: str = ""
 
 
@@ -973,6 +974,9 @@ class Study:
     # shape, kg, at (3,), inertia about the centre (3,) or (3, 3) kg mm^2)]
     inertia_bodies: list = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    # the skin's openings a plug comes in by with no part of the study in them
+    # (portshape.plug_reach): what is known of how far
+    ports: list = field(default_factory=list)
     # where the study's relative mesh paths start (blocks read later:
     # switch.output.bearsOn, switch.clearance, skin.openings)
     base_dir: str | None = None
@@ -1376,7 +1380,7 @@ def _skin_and_rooms(v, design, base_dir=None):
 
 
 def _behind_openings(openings, rooms, keep_out, exterior) -> list:
-    """Per opening of a skin, (the room behind it as deep as it is drawn, why), or (None, "").
+    """Per opening of a skin, (the room behind it as deep as it is drawn, why, the plug that comes), or (None, "", None).
 
     An opening drawn a skin deep ends 0.2 mm behind the wall, and a searched interior stood a wall 3 mm thick right there:
     every reading of the opening passed, over the whole of a USB-C port (#283). What has to be free follows from what comes
@@ -1385,17 +1389,19 @@ def _behind_openings(openings, rooms, keep_out, exterior) -> list:
       zone): that is a keep-out of its own, and nothing is added;
     - a part lies behind it, seen through half of it or more (an LED, a button or a camera on a board): "part", straight on
       to the part;
+    - a plug, where nothing stands in it and the opening names its `connector`, or is a known socket's own outline
+      (portshape.socket_of): "plug", as far as the tip of that plug comes (portshape.plug_reach);
     - else air, and light: "air". Whatever stands behind a hole lets all its air by when the gap round its edge is as large as
       the hole, perimeter x h = area, so h = area / perimeter (a poppet valve's curtain: a quarter of a round hole's diameter, half
       the width of a long slot). That is enough for a wall across the whole of it, which a search may grow; a rib b wide needs b / 2.
     An opening that takes half of its side or more is that side left open, a tray's top, not a hole in a wall.
-    Not known here: how far a plug reaches in where the study has no part at the port. Nothing in it says that a plug comes, so such a
-    port gets what air needs, and no more."""
+    Where a plug comes and nothing known says how far, the opening gets what air needs, and Study.ports says so."""
     import manifold3d as m3d
 
+    from .portshape import plug_reach
     from .shapes import MeshShape, Sweep, TurnSweep, Union, trimesh_from_manifold
     from .sharp import exact_manifold
-    none, out = (None, ""), []
+    none, out = (None, "", None), []
     if all(r is None or o.get("depth") is None for o, r in zip(openings, rooms)):
         return [none] * len(rooms)
     bodies = [exact_manifold(k.body) for k in keep_out if k.body is not None]
@@ -1435,8 +1441,17 @@ def _behind_openings(openings, rooms, keep_out, exterior) -> list:
             continue
         cut, whole = cut.transform(T), exact_manifold(exterior).transform(T)
         high = whole.bounding_box()
+
+        def wall(poly):
+            """The outermost of the exterior within `poly`, mm along the way in."""
+            rings = [np.asarray(q.coords)[:-1] for g in getattr(poly, "geoms", [poly]) for q in (g.exterior, *g.interiors)]
+            hit = whole ^ m3d.Manifold.extrude(m3d.CrossSection(rings, m3d.FillRule.EvenOdd), high[5] - high[2] + 2).translate((0, 0, high[2] - 1))
+            return None if hit.volume() < 1e-6 else float(hit.bounding_box()[2])
+        holes = _polygons(cut.slice(cut.bounding_box()[5] - 1e-3))
+        port = None if holes.is_empty else plug_reach(o.get("connector"), max(getattr(holes, "geoms", [holes]), key=lambda g: g.area)
+                                                      if o.get("connector") else holes, wall)
         # (its outline is no smaller than its volume over its height: most openings need no more than that)
-        if seen.area() >= 0.5 * whole.volume() / (high[5] - high[2]) and seen.area() >= 0.5 * whole.project().area():
+        if (port is None or port["to"] is None) and seen.area() >= 0.5 * whole.volume() / (high[5] - high[2]) and seen.area() >= 0.5 * whole.project().area():
             out.append(none)
             continue
         end = cut.bounding_box()[5]
@@ -1447,14 +1462,16 @@ def _behind_openings(openings, rooms, keep_out, exterior) -> list:
             if not hit.is_empty() and hit.project().area() >= 0.5 * seen.area():
                 gaps.append(float(hit.bounding_box()[2]) - end)
         to = min(gaps, default=0.0)
+        plug = port["to"] if port and port["to"] is not None and to <= 0 else -np.inf
         for b in cut.decompose():
             z = float(b.bounding_box()[5])
             s = b.slice(z - 1e-3)
             edge = sum(float(np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1).sum()) for q in s.to_polygons())
             if s.area() > 1e-6:
-                add += m3d.Manifold.extrude(s, to + end - z if to > 0 else s.area() / edge).translate((0.0, 0.0, z))
-        out.append(none if add.is_empty() else (MeshShape(trimesh_from_manifold(add.transform(back)), "behind an opening"),
-                                                "part" if to > 0 else "air"))
+                add += m3d.Manifold.extrude(s, to + end - z if to > 0 else max(s.area() / edge, plug - z)).translate((0.0, 0.0, z))
+        port = None if port is None or to > 0 else {**port, "room": max(plug - end, 0.0)}           # (a part behind it may be its socket)
+        out.append((None, "", port) if add.is_empty() else (MeshShape(trimesh_from_manifold(add.transform(back)), "behind an opening"),
+                                                            "part" if to > 0 else "plug" if plug > end else "air", port))
     return out
 
 
@@ -2441,7 +2458,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     # a surface to push on that the optimizer cannot open.
     from .shapes import Shell, Union, grow
 
-    shells = []
+    shells, ports = [], []
     clip = design_space[0] if len(design_space) == 1 else Union(design_space)
     taken = {r.id for r in preserve} | {r.id for r in keep_out}
     for i, rt in enumerate(d.get("retain") or []):
@@ -2473,7 +2490,9 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
                 raise ValueError(f"region id {rid!r} is taken; it names the design space's skin" + " or an opening in it" * (rid != "skin"))
         behind = _behind_openings((d["skin"].get("openings") or []) if rooms else [], rooms, keep_out, lined)
         keep_out += [Region(n, r, bore=False, cuts=False, opening="cut") for n, r in zip(names, rooms) if r is not None]
-        keep_out += [Region(f"{n}-behind", r, bore=False, cuts=False, opening=why) for n, (r, why) in zip(names, behind) if r is not None]
+        keep_out += [Region(f"{n}-behind", r, bore=False, cuts=False, opening=why) for n, (r, why, _port) in zip(names, behind) if r is not None]
+        ports = [{"opening": i, "id": o.get("id") or f"skin.openings[{i}]", **port}
+                 for i, (o, (_r, _why, port)) in enumerate(zip(d["skin"].get("openings") or [], behind)) if port] if behind else []
         preserve.append(Region("skin", shape))
         shells.append(("skin", t))
     from .durability import durability_from_spec
@@ -2521,6 +2540,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         max_member=float(max_member) if max_member is not None else None,
         process=process,
         shells=shells,
+        ports=ports,
         durability=durability,
         joints=joints,
         fastener_info=fastener_info,

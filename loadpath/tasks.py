@@ -244,6 +244,9 @@ def check_study(raw, base_dir: str | None = None) -> dict:
         from .machine_elements import standalone_warnings
         warnings += standalone_warnings(s)
     warnings += _preserve_cut(s)
+    w, n = _ports(s)
+    warnings += w
+    notes += n
     try:
         from .verify import filled_clearances, filled_warnings
         warnings += filled_warnings(filled_clearances(s))
@@ -760,6 +763,37 @@ def _centred_out(c, ds):
     fmt = lambda p: "[" + ", ".join(f"{v:g}" for v in np.round(p, 2)) + "]"
     t_out = ts[out]
     return fmt(c.p0), fmt(c.p1), round(float(t_out.min()) * length, 1), round(float(t_out.max()) * length, 1)
+
+
+def _ports(s) -> tuple[list[str], list[str]]:
+    """What is known of the plugs that come in where the study has no socket (spec.Study.ports): (warnings, notes)."""
+    from .interior import PLUGS
+    from .sharp import exact_manifold
+
+    warn, note = [], []
+    for p in s.ports:
+        kind = p["connector"]
+        if p["from"] == "size":
+            warn.append(f"{p['id']}: a rectangle the size of a {kind} port, and no part in it. If it is one, draw it round-ended or as its shell is, and give it "
+                        f"`connector`: '{kind}', so its plug's way in is kept clear; else say 'none'")
+            continue
+        one = f"{p['id']}: " + (f"a {kind} port" if p["from"] == "named" else
+                               f"has a {kind} shell's outline, so it is read as that port (give it `connector`: '{kind}', or 'none' if it is not one)")
+        if p["to"] is None and p["room"] <= 0:
+            warn.append(f"{one}; {p['why']}. What stands behind it is kept off only as far as air needs: give its socket as a keepOut")
+            continue
+        note.append(f"{one}; {p['room']:.1f} mm behind it are kept clear for its plug. Its socket is not in the study: give it as a keepOut")
+        if p["stops"] is not None and p["stops"] > PLUGS[kind]["recess"][1]:
+            warn.append(f"{p['id']}: the wall beside the port stands {p['stops']:.2f} mm farther out than its edge, where the plug's largest overmould "
+                        f"({PLUGS[kind]['overmould'][0]:g} x {PLUGS[kind]['overmould'][1]:g} mm) stops: more than {PLUGS[kind]['recess'][1]:g} mm "
+                        "keeps the plug from going home in a socket that ends at that edge")
+        way = next((k for k in s.keep_out if k.opening == "plug" and k.id == f"skin-opening-{p['opening']}-behind"), None)
+        for r in s.preserve if way is not None else ():
+            # nothing new is grown there, and what is drawn stays: a mount or a rail the plug would meet
+            hit = 0.0 if r.id == "skin" else float((exact_manifold(r.shape) ^ exact_manifold(way.shape)).volume())
+            if hit > 1e-3:
+                warn.append(f"{p['id']}: {r.id!r} is drawn in its plug's way, {hit:.2g} mm3 of it: move one of them")
+    return warn, note
 
 
 def _preserve_cut(s) -> list[str]:

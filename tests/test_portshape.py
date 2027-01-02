@@ -235,3 +235,42 @@ def test_a_part_given_its_place_is_found_in_the_wall(tmp_path):
     ops = [{"id": "port", "shape": dict(PORT), "inward": "+y", "depth": 1.4}]
     rows, warn = follow_parts(ops, comps, MeshShape(trimesh.creation.box((60, 40, 20))), SKIN, str(tmp_path), split=True)
     assert rows[0]["shape"] == "part" and rows[0]["follows"]["part"] == "s" and np.allclose(ops[0]["shape"]["center"], [0, -19, 1], atol=1e-3)
+
+
+def _alone(tmp_path, size, **more):
+    """A box opening `size` (x, z) in the block's -y wall with nothing behind it but a battery: (row, warnings, opening, exterior)."""
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube((60, 40, 20), True)))
+    w, h = np.array(size) / 2
+    ops = [{"id": "port", "shape": {"type": "box", "min": [-w, -21, 1 - h], "max": [w, -17, 1 + h]}, "inward": "+y", "depth": SKIN + 0.2, **more}]
+    rows, warn = follow_parts(ops, [{"id": "cell", "size": [30, 20, 5]}], ext, SKIN, str(tmp_path / "cad"), split=True, material="pa12", process="sls")
+    return rows[0], warn, ops[0], ext
+
+
+def test_a_port_named_with_no_part_in_it_comes_out_as_its_shell_and_an_unnamed_one_is_asked_about(tmp_path):
+    row, warn, o, ext = _alone(tmp_path, (9.4, 3.8), connector="USB-C")
+    assert row["shape"] == "named" and not warn and row["cut"] == {"x": pytest.approx(9.4, abs=0.01), "z": pytest.approx(3.62, abs=0.01)}
+    half = exact_manifold(ext) - exact_manifold(Box([-28.8, -18.8, -8.8], [28.8, 18.8, 8.8]))
+    after = trimesh_from_manifold(half - exact_manifold(skin_openings([o], ext)[0]))
+    assert _off(after, [9.4, 3.62], -19.4) < 0.01
+    turned = _alone(tmp_path, (3.8, 9.4), connector="usb-c")[0]
+    assert turned["cut"] == {"x": pytest.approx(3.62, abs=0.01), "z": pytest.approx(9.4, abs=0.01)}
+    row, warn, o, _ = _alone(tmp_path, (9.4, 3.8))                                # nothing says it is one: left square, and asked
+    assert row["shape"] == "given" and o["shape"]["type"] == "box" and "`connector`: 'usb-c'" in warn[0]
+    assert not _alone(tmp_path, (9.4, 3.8), connector="none")[1] and not _alone(tmp_path, (20, 6))[1]
+    for size, kind, why in (((8.0, 3.0), "usb-c", "smaller"), ((16, 7), "hdmi-a", "which way up"), ((9, 4), "lemo", "not known")):
+        row, warn, o, _ = _alone(tmp_path, size, connector=kind)
+        assert row["shape"] == "given" and o["shape"]["type"] == "box" and why in warn[0]
+
+
+def test_a_socket_is_known_by_its_own_outline():
+    from shapely.geometry import Polygon, box
+
+    from loadpath.portopenings import outline
+    from loadpath.portshape import sized_as, socket_of
+    of = lambda kind, gap: Polygon(outline(kind, gap, nominal=True)[0])
+    assert [socket_of(of(k, 0.4)) for k in ("usb-c", "usb-micro-b", "hdmi-a", "hdmi-c")] == ["usb-c", "usb-micro-b", "hdmi-a", "hdmi-c"]
+    assert socket_of(Polygon(Slot([0, 0, 0], "y", (9.4, 3.8), 1.0).outline())) == "usb-c"
+    assert socket_of(box(0, 0, 9.4, 3.8)) is None and sized_as(box(0, 0, 9.4, 3.8)) == "usb-c"
+    assert [socket_of(of(k, 0.4)) for k in ("usb-a", "audio-3.5", "barrel")] == [None] * 3          # anything may be a rectangle or a circle
+    assert socket_of(Polygon(Slot([0, 0, 0], "y", (12.0, 3.8), 1.0).outline())) is None
+    assert socket_of(of("usb-c", 1.9)) is None                                     # its overmould goes in too: no port's own outline

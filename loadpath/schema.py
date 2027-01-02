@@ -2259,6 +2259,10 @@ STUDY_SCHEMA = {
                          "inward": {"type": "string", "pattern": "^[+-]?[xyz]$",
                                     "description": "the way into the part (default +z)"},
                          "depth": {**_POS, "description": "mm the opening is swept inward (a skin and a bit)"},
+                         "connector": {"type": "string",
+                                       "description": "the socket behind it ('usb-c'), where no keepOut stands in it: nothing grows as far "
+                                                      "in as its plug comes. An opening with a known shell's own outline is read as that "
+                                                      "port; 'none' says it is not one"},
                          "rim": {"type": "boolean", "description": "no way through: only the skin's bead round an opening is "
                                                                    "taken off here, and nothing keeps clear of it"}},
                          "required": ["shape"], "additionalProperties": False},
@@ -3761,6 +3765,8 @@ ENCLOSURE_SCHEMA = {
                                                                      "mm; as a study's skin)"},
         "openings": {"type": "array", "items": {"anyOf": [_HANDOFF_SHAPE, {"type": "object", "properties": {
             "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS,
+            "connector": {"type": "string", "description": "the socket behind it ('usb-c'), where no component shows in it: a box is cut as that "
+                                                           "shell's outline, and room is kept as far in as its plug comes. 'none': no port"},
             "plug": {"enum": ["enters"], "description": "a socket too deep for its plug's overmould to stop outside: the port the "
                      "exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave "
                      "`minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"}},

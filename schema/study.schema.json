@@ -171,6 +171,10 @@
                     "exclusiveMinimum": 0,
                     "description": "mm the opening is swept inward (a skin and a bit)"
                   },
+                  "connector": {
+                    "type": "string",
+                    "description": "the socket behind it ('usb-c'), where no keepOut stands in it: nothing grows as far in as its plug comes. An opening with a known shell's own outline is read as that port; 'none' says it is not one"
+                  },
                   "rim": {
                     "type": "boolean",
                     "description": "no way through: only the skin's bead round an opening is taken off here, and nothing keeps clear of it"

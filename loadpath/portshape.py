@@ -35,10 +35,11 @@ import os
 
 import numpy as np
 
-__all__ = ["connector_of", "corners", "drawn", "follow_parts", "grip_gap", "let_plugs_in", "part_outline", "port_gap", "shape_spec"]
+__all__ = ["connector_of", "corners", "drawn", "follow_parts", "grip_gap", "let_plugs_in", "part_outline", "port_gap", "shape_spec", "sized_as", "socket_of"]
 
 QUAD = 32                                    # segments a quarter turn of an outline's round ends: under 3 degrees each
 READ = 0.05                                  # mm a recess read off a mesh's wall may be out by
+EVEN = 0.1                                   # mm a drawn port's gap may differ round its shell (a choice: sizes drawn to 0.2 mm)
 _EYE = np.eye(3)
 
 
@@ -49,6 +50,76 @@ def connector_of(c: dict) -> str | None:
     name = c.get("id", "").lower().replace("-", "").replace("_", "")
     said = c.get("connector") or (c.get("mouth") or {}).get("connector")
     return (connector_key(said) or said) if said else "usb-c" if any(w in name for w in ("usbc", "typec")) else None
+
+
+def _shells(size):
+    """(connector, its drawn shell as an outline about 0 the way round `size` is, the even gap between them) of each socket with a form of its
+    own, a round-ended slot or a polygon: anything may be a circle or a rectangle. Not those a hole this size takes the overmould of."""
+    from .interior import PLUGS
+    from .portopenings import connectors, outline
+
+    for kind in connectors():
+        loop, f = outline(kind, nominal=True)
+        mould = PLUGS.get(kind, {}).get("overmould")
+        if f.value["shape"] in ("slot", "polygon"):
+            q = np.array(loop) if size[0] >= size[1] else np.array(loop)[:, ::-1]
+            gap = float((size - np.ptp(q, 0)).mean() / 2)
+            if gap >= 0 and not (mould and (np.sort(size) >= np.sort(mould)).all()):
+                yield kind, q, gap
+
+
+def socket_of(hole) -> str | None:
+    """The socket whose shell an opening's outline (a shapely Polygon) follows all round by one gap; None where there is none. The gap may
+    differ by `EVEN` a side: a port's two sizes come rounded (9.4 x 3.8 mm leaves 0.23 and 0.32 round a USB-C shell)."""
+    from shapely.geometry import Polygon
+
+    if hole.geom_type != "Polygon" or hole.is_empty:
+        return None
+    lo, hi = np.array(hole.bounds[:2]), np.array(hole.bounds[2:])
+    off = [(hole.hausdorff_distance(Polygon(s * q + (lo + hi) / 2).buffer(gap, quad_segs=QUAD)), kind)
+           for kind, q, gap in _shells(hi - lo) for s in (1, -1)]
+    return min(off)[1] if off and min(off)[0] <= EVEN else None
+
+
+def sized_as(hole) -> str | None:
+    """The socket a rectangle is the size of, by one gap all round to within `EVEN`: a port boxed in, perhaps. To be asked, not taken."""
+    if hole.geom_type != "Polygon" or hole.is_empty or hole.area < 0.995 * hole.minimum_rotated_rectangle.area:
+        return None
+    size = np.subtract(hole.bounds[2:], hole.bounds[:2])
+    off = [(float(np.abs((size - np.ptp(q, 0)) / 2 - gap).max()), kind) for kind, q, gap in _shells(size)]
+    return min(off)[1] if off and min(off)[0] <= EVEN else None
+
+
+def plug_reach(said, hole, wall) -> dict | None:
+    """How far in the plug of an opening with no part in it comes: {"connector", "from": "named" | "outline", "to": mm along the way in, or
+    None where nothing known says, "why", "stops": mm the overmould stops short of the port's own edge}; None where nothing says that a
+    plug comes.
+
+    `said`: the connector named on the opening, "none" for no port; `hole`: its outline; `wall(polygon)`: the outermost of the exterior
+    within a polygon, mm along the way in, None for none. The overmould goes no farther than the wall, so the tip ends at the most its own
+    length past the outermost wall under the largest overmould. Where the hole lets that in, its socket says how far, and there is none."""
+    from shapely.geometry import box
+
+    from .interior import PLUGS
+    from .portopenings import connector_key
+
+    if said == "none":
+        return None
+    kind = (connector_key(said) or said) if said else socket_of(hole)
+    if kind is None:
+        like = sized_as(hole)
+        return like and {"connector": like, "from": "size", "to": None, "stops": None, "why": "it is a rectangle the size of that port"}
+    row, p = {"connector": kind, "from": "named" if said else "outline", "to": None, "stops": None}, PLUGS.get(kind)
+    if p is None:
+        return {**row, "why": f"how far a {kind} plug reaches in is not known here"}
+    lo, hi = np.array(hole.bounds[:2]), np.array(hole.bounds[2:])
+    half = np.array(p["overmould"])[::1 if hi[0] - lo[0] >= hi[1] - lo[1] else -1] / 2
+    if (hi - lo >= 2 * half).all():
+        return {**row, "why": "its hole lets the plug's overmould in, and only its socket would say how far"}
+    at, edge = wall(box(*((lo + hi) / 2 - half), *((lo + hi) / 2 + half)).difference(hole)), wall(hole.buffer(0.3).difference(hole))
+    if at is None or edge is None:
+        return {**row, "why": "no wall of the exterior stands round it for the overmould to stop at"}
+    return {**row, "to": at + p["tip"], "stops": max(edge - at, 0.0), "why": f"{p['tip']:g} mm of it goes in past the overmould, which stops at the wall"}
 
 
 def _standard(kind, block, up=1.0):
@@ -522,6 +593,13 @@ def _follow(r: _Openings, o: dict, shapes: dict, path: str):
         return left("the exterior draws it")
     if section.geom_type != "Polygon" or corners(section) > 0.01:
         return left("it was given its own shape")
+    named = connector_of({"connector": o.get("connector")}) if o.get("connector") not in (None, "none") else None
+    if not ids and not closes and named:
+        return _named_port(o, row, section, named, k, flat, float(lo[k]), float(hi[k]), path)
+    if not ids and not closes and o.get("connector") is None and sized_as(section):
+        kind = sized_as(section)
+        return left("no part says it shows in it", f"a rectangle the size of a {kind} port, and no part of the brief shows in it. Cut square, as given: if it is that "
+                    f"port, line its part up with it or give the opening `connector`: '{kind}', and it gets the shell's own form")
     if closes or len(ids) != 1:
         return left(f"{' and '.join(closes)} closes it" if closes else f"{' and '.join(ids)} share it" if ids else "no part says it shows in it")
     if not r.split and (kind is None or len(shapes) == 1) and np.prod((hi - lo)[flat]) >= max(
@@ -611,6 +689,32 @@ def _follow(r: _Openings, o: dict, shapes: dict, path: str):
                        if row["follows"]["from"].startswith("its plug") else f"{one} fits, but not with the {gap:.2f} mm a side it needs"))
     o["shape"] = shape_spec(rim, k, flat, float(lo[k]), float(hi[k]), path)
     return row, warn
+
+
+def _named_port(o, row, section, kind, k, flat, lo, hi, path):
+    """An opening that names its connector and has no part in it: the shell's own form, with the one gap all round that what was asked leaves."""
+    from shapely.geometry import Polygon
+
+    from .portopenings import connector_key, outline
+
+    size = np.subtract(section.bounds[2:], section.bounds[:2])
+    mid = np.add(section.bounds[2:], section.bounds[:2]) / 2
+    if connector_key(kind) is None:
+        return {**row, "why": f"no drawing of a {kind} is known here"}, [f"the form of a {kind} is not known here: cut as given. Line its part up with it"]
+    q = np.array(outline(kind, nominal=True)[0])
+    q = q if size[0] >= size[1] else q[:, ::-1]
+    shell = Polygon(q + mid)
+    if shell.hausdorff_distance(Polygon(mid - q)) > 0.01:
+        return {**row, "why": f"which way up the {kind} is, only its part says"}, [f"which way up its {kind} stands is not said: cut as given. Line its part up with it"]
+    gap = float((size - np.ptp(q, 0)).min() / 2)
+    if gap < 0:
+        return {**row, "why": f"a {kind} does not go through it"}, [f"{size[0]:.1f} x {size[1]:.1f} mm is smaller than a {kind} shell ({np.ptp(q[:, 0]):.2f} x {np.ptp(q[:, 1]):.2f})"]
+    rim = shell.buffer(gap, quad_segs=QUAD)
+    o["shape"] = shape_spec(rim, k, flat, lo, hi, path)
+    got = np.subtract(rim.bounds[2:], rim.bounds[:2])
+    return {**row, "shape": "named", "follows": {"connector": kind, "from": "the shell its standard draws", "gapMm": round(gap, 3),
+                                                 "gapFrom": "the least that what was asked leaves beside it"},
+            "cut": {"xyz"[a]: round(float(v), 2) for a, v in sorted(zip(flat, got))}}, []
 
 
 def _up(body, flat, tall) -> float:

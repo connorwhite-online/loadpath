@@ -130,8 +130,8 @@ SOURCES = {
 
 _PIVOTS = np.array([0.5, 0.25, 0.75, 0.0, 1.0])
 # mm: a plug's largest overmould (wide, thin); how far the socket's mouth may sit inside a wall the overmould cannot
-# enter, as tested and at the most (SOURCES "usb-c")
-PLUGS = {"usb-c": {"overmould": (12.35, 6.5), "recess": (0.2, 0.45)}}
+# enter, as tested and at the most; how far the plug's tip stands out of its overmould (SOURCES "usb-c")
+PLUGS = {"usb-c": {"overmould": (12.35, 6.5), "recess": (0.2, 0.45), "tip": 6.65}}
 
 
 # ------------------------------------------------------------------ columns

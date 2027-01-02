@@ -48,6 +48,12 @@ closed so that `minMember` of wall stays round it. It is the only change made to
 A square port drawn for a round plug, and a hole cut
 wider than asked, are warnings.
 
+A port with no part behind it (the socket is not in the brief) says what it is: `"connector": "usb-c"` on the opening
+cuts a box as that shell's outline, and keeps the inside clear as far as its plug comes, 6.65 mm past the wall
+its grip stops at. Without it, an opening with a USB-C shell's own outline is read as one and said (`"none"` says it is
+not), a plain box of that size is asked about, and a connector whose plug length no source here gives is a warning. A study's
+`skin.openings` take the same field.
+
 A board can be its KiCad file instead of an STL and a mass:
 `{"id": "board", "kicad": {"file": "board.kicad_pcb", "connectors": {"J1":
 {"opening": "usb-port"}}}}` reads the outline, every part's height and

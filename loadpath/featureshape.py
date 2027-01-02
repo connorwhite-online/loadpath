@@ -463,7 +463,7 @@ def of_study(study, part, kept=None, fittings=None) -> list[dict]:
                         fittings=fittings)
         for r in rows:
             r.pop("cut", None)
-        behind_ = {k.id for k in study.keep_out if k.opening in ("air", "part")}
+        behind_ = {k.id for k in study.keep_out if k.opening in ("air", "part", "plug")}
         # (read only where what was drawn is known: a designer's own shelf behind a vent is meant)
         cuts = {k.id.rsplit("-", 1)[1]: k.shape for k in study.keep_out
                 if k.opening == "cut" and f"{k.id}-behind" in behind_ and kept is not None}

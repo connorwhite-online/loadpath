@@ -257,6 +257,10 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "connector": {
+                "type": "string",
+                "description": "the socket behind it ('usb-c'), where no component shows in it: a box is cut as that shell's outline, and room is kept as far in as its plug comes. 'none': no port"
+              },
               "plug": {
                 "enum": [
                   "enters"

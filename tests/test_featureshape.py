@@ -335,3 +335,51 @@ def test_a_bead_taken_off_round_a_port_is_no_hole_of_its_own():
     assert keep_out_intrusion(st, rib + film) == 0 and fs.of_study(st, skin + rib + film, skin)[0]["ok"]
     across = box((-5, -7, 4), (5, -6.5, 8))
     assert keep_out_intrusion(st, across) == 0 and fs.of_study(st, skin + across, skin)[0]["ok"] is False
+
+
+def _port_at(w=9.4, h=3.8, ext=((-20, -8, -6), (20, 12, 18)), drawn=(), **more):
+    """(what the room behind a w x h slot through the wall at y = -8 is for, where it ends, Study): the slot is cut to y = -4."""
+    from loadpath.spec import study_from_dict
+    hole = {"type": "slot", "center": [0, -7.5, 6], "axis": "y", "long": "x", "size": [w, h], "length": 3}
+    space = {"type": "box", "min": list(ext[0]), "max": list(ext[1])} if isinstance(ext, tuple) else ext
+    st = study_from_dict(_case([{"shape": hole, "inward": "+y", "depth": 2.0, **more}], designSpace=space, preserve=list(drawn)))
+    k = next((k for k in st.keep_out if k.id.endswith("-behind")), None)
+    return k and k.opening, k and float(k.shape.bounds()[1][1]), st
+
+
+def test_a_port_with_no_socket_behind_it_keeps_its_plugs_way_in_clear():
+    """A USB-C plug's tip stands 6.65 mm out of its overmould, which stops at the wall."""
+    from loadpath.tasks import _ports
+    for more, read in (({}, "outline"), ({"connector": "USB-C"}, "named")):
+        why, end, st = _port_at(**more)
+        assert why == "plug" and end == pytest.approx(-8 + 6.65, abs=0.01)
+        assert (st.ports[0]["connector"], st.ports[0]["from"]) == ("usb-c", read) and not _ports(st)[0] and "2.7 mm behind" in _ports(st)[1][0]
+    far = 9.4 * 3.8 - (4 - math.pi) * 1.9 ** 2, 2 * 5.6 + math.pi * 3.8                    # area, edge: what air needs
+    for more in ({"connector": "none"}, {"w": 12.0}):
+        why, end, st = _port_at(**more)
+        assert why == "air" and st.ports == []
+    assert _port_at(connector="none")[1] == pytest.approx(-4 + far[0] / far[1], abs=0.01)
+    # a plug whose reach no source here gives, or one that goes in overmould and all: said, not guessed
+    for more in ({"connector": "hdmi-a"}, {"connector": "usb-c", "w": 12.8, "h": 7.0}):
+        why, _end, st = _port_at(**more)
+        assert why == "air" and "give its socket as a keepOut" in _ports(st)[0][0]
+
+
+def test_an_overmould_that_stops_on_the_wall_beside_the_port_is_said():
+    """A ridge 1 mm proud, 0.5 mm over the port's edge: under the overmould, which then stands 1 mm off the port."""
+    from loadpath.tasks import _ports
+    ridge = {"type": "union", "shapes": [{"type": "box", "min": [-20, -8, -6], "max": [20, 12, 18]}, {"type": "box", "min": [-20, -9, 8.4], "max": [20, -7, 12]}]}
+    why, end, st = _port_at(ext=ridge)
+    assert why == "plug" and end == pytest.approx(-9 + 6.65, abs=0.01) and st.ports[0]["stops"] == pytest.approx(1.0, abs=0.01)
+    assert "1.00 mm farther out than its edge" in _ports(st)[0][0]
+
+
+def test_grown_material_in_a_plugs_way_is_an_intrusion():
+    from loadpath.verify import keep_out_intrusion
+    st = _port_at()[2]
+    wall = box((-9, -2.35, 2), (9, 0, 10))                                                 # 1.65 mm behind the cut: air gets round, a plug does not
+    assert keep_out_intrusion(st, wall) == pytest.approx((9.4 * 3.8 - (4 - math.pi) * 1.9 ** 2) * 1.0, rel=0.01)
+    assert keep_out_intrusion(_port_at(connector="none")[2], wall) == 0
+    from loadpath.tasks import _ports
+    mount = {"id": "mount", "shape": {"type": "box", "min": [-1, -2, 2], "max": [1, 2, 10]}}                 # drawn there: it stays, and is said
+    assert "'mount' is drawn in its plug's way, 4.9 mm3" in _ports(_port_at(drawn=[mount])[2])[0][0]
