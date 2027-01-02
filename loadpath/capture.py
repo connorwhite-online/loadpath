@@ -79,7 +79,7 @@ import math
 import numpy as np
 
 __all__ = ["service_loads", "leave_direction", "face_kind", "plan", "choose_way_in", "measure", "bearing_pad", "port_collar",
-           "connector_frame", "face_room", "SocketRoom"]
+           "connector_frame", "face_room", "crush_ribs", "SocketRoom"]
 
 # |u.d| below this (10 degrees off square) is a face the part slides along
 EPS = math.sin(math.radians(10.0))
@@ -653,6 +653,136 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
     for a in avoid:
         f = np.maximum(f, -a.sdf(G))
     return _slab_mesh(f, ax, step)
+
+
+RIB_MU = 0.3                    # printed plastic on a socket's steel: shells.snap_cantilever's figure
+THUMB = 71.0                    # N: the low end of a thumb's strongest push (Peebles and Norris 2003, as in docs/BENCHMARK-MODELS.md)
+
+
+def crush_ribs(sock, d, way, face, force: float, strength: float, width: float, float_: float, band: float, worst: float, bias: float, pair: bool,
+               avoid=(), step: float = 0.05) -> dict:
+    """The ribs on a face beside a socket that take up the play it goes in with: short posts that it presses flat on its way in.
+
+    d: the way the push sends the socket; way: the way it goes in; face: the trimesh they stand on, clear of the socket's way; strength: MPa at which
+    the plastic yields; width: mm of the thinnest detail the process forms, the rib's; float_: mm its board can go along d before its own stop holds
+    it; worst: mm the rib and the socket may be off one another with every size at its limit, band: by root sum square; bias: mm a drawn gap closes as made;
+    pair: the socket has a rib on its other side too.
+
+    A post yields at one load however far it is pressed, where a wedge bears more the deeper it is cut: between the two ends of the sizes, 0.35 mm
+    apart in PA12, a 90 degree crest went from 20 N to over 120. So each rib is `width` across and as long, along the way in, as carries its share of
+    `force` at yield. Loose end: the crest stands `worst` further off than drawn, and its whole length has to bear by the time the board meets its
+    stop, or the socket's legs take the rest: that, and how far a round side falls off over its length, gives the crest's height. Tight end: it is
+    pressed `worst` and `bias` further, at 2 / sqrt(3) of the yield (plane strain) on what the same volume spreads to over the post, twice as tall as
+    that; the friction of it must leave the board a push a thumb can give, or `band` is taken for `worst`. No rib was printed.
+
+    Returns {"mesh", "ribs", "length", "crest" (mm past the socket's side, drawn), "crush" (mm at the loose end), "pressed" (mm) and "squeeze" (N) at
+    the tight end, "push" (N), "legsShare" (of the push, once the board is stopped, legs taken as stiff: with the sizes as drawn, and with every one
+    at its limit)}, or {"why"}."""
+    import manifold3d as m3d
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+
+    d = _unit(d)
+    s = -_unit(way)                                                          # up the rib: the way the socket comes from
+    s = _unit(s - (s @ d) * d)
+    a = np.cross(s, d)
+    R = np.stack([a, s, d])                                                  # world to (along the socket, up the rib, off it)
+    F = np.asarray(face.triangles, float).reshape(-1, 3) @ R.T
+    (a0, s0, _), (a1, s1, _) = F.min(axis=0), F.max(axis=0)
+    lo, hi = (np.asarray(v, float) for v in sock.bounds())
+    top = float(np.max(np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ d))
+    A, S = np.arange(a0 + 0.5 * width, a1 - 0.5 * width + 1e-9, step), np.arange(s0 + 0.5 * step, s1, step)
+    if len(A) < 1 or len(S) < 2:
+        return {"why": "its face is too small for a rib"}
+    gA, gS = np.meshgrid(A, S, indexing="ij")
+    P = np.stack([gA.ravel(), gS.ravel()], axis=1) @ R[:2]
+    deep = 3.0
+    side = top - _ray_gaps(P + (top + 0.01) * d, -d, sock, deep, step=step).reshape(gA.shape) + 0.01         # the socket's side, along d
+    stand = top + _ray_gaps(P + (top - 0.5) * d, d, _Solid(face), deep, step=step).reshape(gA.shape) - 0.5     # the face's front
+    has = np.isfinite(stand) & np.isfinite(side)
+    if not has.any() or float(side[has].max()) < top - 2.0 * step:
+        return {"why": "its face does not reach the socket's widest line"}
+    from scipy.ndimage import binary_erosion
+    thick = has & (_Solid(face).sdf(P + (np.where(has, stand, top).ravel() + 0.3)[:, None] * d) < 0).reshape(gA.shape)      # (0.3 mm to root in)
+    # (the socket beside all of its width: none stands out past the mouth, in the plug's way)
+    free = binary_erosion(thick, np.ones((2 * int(math.ceil(0.5 * width / step)) + 1, 1), bool), border_value=1)
+    for q in avoid:
+        for off in (0.0, 0.5, 1.0):
+            X = P + (top + off * np.where(has, stand - top, 0.0).ravel())[:, None] * d
+            free &= (q.sdf(X) > 0.5 * width).reshape(gA.shape)
+    length = max(force / (strength * width), width)
+    for n in range(1, 6):
+        k = int(math.ceil(max(length / n, width) / step))
+        if k > len(S):
+            continue
+        # each station's best stretch of that length: where the socket's side falls off least along it
+        low = np.array([[side[i, j:j + k].min() if free[i, j:j + k].all() else -np.inf for j in range(len(S) - k + 1)] for i in range(len(A))])
+        best = low.max(axis=1)
+        at = np.nonzero(best > best.max() - 0.5 * step)[0] if np.isfinite(best.max()) else np.zeros(0, int)
+        mid = at[[len(at) // 2]] if n == 1 and len(at) else at[np.linspace(0, len(at) - 1, n).round().astype(int)] if len(at) else at
+        if len(mid) and (n == 1 or np.diff(A[mid]).min() >= 2.0 * width):
+            break
+    else:
+        return {"why": "another part, its way in or an opening takes the room of its ribs" if not free.any() else
+                f"its face has no room for the {length:.1f} mm of rib that {force:g} N takes"}
+    first = [int(np.median(np.nonzero(low[i] > low[i].max() - 1e-9)[0])) for i in mid]
+    crush = max(top - float(best[mid].min()), 0.0)
+    area = lambda c: width * step * sum(float((side[i, j:j + k] >= top - c).sum()) for i, j in zip(mid, first))  # noqa: E731
+    for off in (worst, band):                                                # every size at its limit, where a thumb still pushes that home
+        crest = crush + off - float_
+        # (between two ribs the socket settles; with one, its board goes as far off as its stop lets it, and should the other not come out, so it does)
+        tight = max(crest + 0.5 * bias + max(0.5 * off if pair else 0.0, off - max(float_ - 0.5 * bias, 0.0)), 0.0)
+        root = float(min(stand[i, j:j + k].min() for i, j in zip(mid, first))) - (top - crest)
+        post = min(root, 2.0 * tight)
+        squeeze = 2.0 / math.sqrt(3.0) * strength * n * k * step * width / max(1.0 - tight / post, 1e-3) if tight > 0 else 0.0
+        push = 2.0 * RIB_MU * squeeze                                        # (what it bears on across it rubs too)
+        if root > tight and push <= THUMB:
+            break
+    legs = [max(0.0, 1.0 - strength * area(crest + float_ - q + 1e-9) / force) for q in (0.0, worst)]
+    rec = {"ribs": int(n), "length": round(k * step, 2), "width": width, "crest": round(crest, 3), "crush": round(crush, 3), "pressed": round(tight, 3),
+           "squeeze": round(squeeze, 1), "push": round(push, 1), "legsShare": {"drawn": round(legs[0], 2), "worst": round(legs[1], 2)}}
+    if root <= tight:
+        return {**rec, "why": f"the face stands {root:.2f} mm behind the rib's crest, which may be pressed {tight:.2f} mm"}
+    if push > THUMB:
+        return {**rec, "why": f"with the sizes against it a rib would squeeze it with {squeeze:.0f} N, and the board take {push:.0f} N to push home"}
+    out, u, w = [], top - crest, 0.5 * width
+    for i, j in zip(mid, first):
+        y0, y1 = S[j] - 0.5 * step, S[j + k - 1] + 0.5 * step
+        f = float(stand[i, j:j + k].max()) + 0.3                             # its root, sunk into the face
+        # square where it bears, then back at 45 degrees to where the face is met (or ends), above and below: what comes in meets a ramp
+        rows = [(y0, u), (y1, u), (y0, f), (y1, f)]
+        for y, go in ((y0, range(j - 1, -1, -1)), (y1, range(j + k, len(S)))):
+            g, back = u, f - 0.3
+            for q in go:
+                if not thick[i, q] or g >= stand[i, q]:
+                    break
+                y, g, back = S[q], g + abs(S[q] - y), float(stand[i, q])
+            rows += [(y, g), (y, max(g, back) + 0.3)]
+        out.append(_post(rows, lambda g: w, A[i], R))
+        if post < root:                                                      # and the same either side, past the post
+            out.append(_post([(y, max(g, u + post)) for y, g in rows], lambda g: w + g - u - post, A[i], R))
+    m = m3d.Manifold.batch_boolean(out, m3d.OpType.Add)
+    for q in avoid:
+        m = m - q.to_manifold()
+    on = manifold_from_trimesh(face)
+    return {**rec, "mesh": trimesh_from_manifold(on + m), "_ribs": trimesh_from_manifold(m - on)}
+
+
+def _post(rows, half, at: float, R):
+    """The hull of (up, off) `rows`, as wide to each side as `half` says at that depth, at the station `at`; world coordinates."""
+    import manifold3d as m3d
+    return m3d.Manifold.hull_points(np.array([(at + e * half(g), y, g) for y, g in rows for e in (-1, 1)]) @ R)
+
+
+class _Solid:
+    """A trimesh read as a shape: under 0 inside."""
+
+    def __init__(self, mesh):
+        from .shapes import MeshShape
+        self.s = MeshShape(mesh)
+
+    def sdf(self, X):
+        return self.s.sdf(X)
 
 
 def port_collar(port, pushes, inward, width: float, within=None, avoid=(), step: float = 0.15):

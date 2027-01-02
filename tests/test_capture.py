@@ -8,6 +8,7 @@ About a minute.
 
 Run: `python3 tests/test_capture.py`
 """
+import math
 import sys
 import tempfile
 import traceback
@@ -183,6 +184,84 @@ def test_a_socket_goes_in_with_its_board():
     where = {"board": "cover", "usbc": "cover", "cell": "base"}
     assert _ways_in(paths, comps, where) == {"board": "+z", "usbc": "+z", "cell": "-z"}
     assert _ways_in(paths, comps, {**where, "usbc": "base"})["usbc"] is None                 # parted from it, it goes in by itself
+
+
+def _round_socket(w=8.94, h=3.16, long=7.3):
+    """A USB-C receptacle's shell: round sided, its mouth toward -y, its middle at z 0."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ends = [m3d.Manifold.cylinder(long, h / 2, h / 2, 96).translate((x, 0, 0)) for x in (h / 2 - w / 2, w / 2 - h / 2)]
+    return MeshShape(trimesh_from_manifold((ends[0] + ends[1]).hull().rotate((-90, 0, 0))))
+
+
+def test_crush_ribs_take_up_the_play_a_socket_goes_in_with():
+    """Its sides slide past the half, so a face there stands 0.35 mm off (#203). A rib's crest is drawn past the socket's side, as far as the sizes
+    ask: worst way off it still has the 20 N when the board meets its stop, and worst way in a thumb still pushes the board home."""
+    import trimesh
+
+    from loadpath.capture import RIB_MU, THUMB, crush_ribs
+    from loadpath.shapes import manifold_from_trimesh
+
+    sock = _round_socket()
+    face = trimesh.creation.box(bounds=[[4.82, 2, -3], [6.0, 6, 1.5]])
+    sls = {"strength": 50.0, "width": 0.3, "float_": 0.33, "band": 0.26, "worst": 0.37, "bias": 0.15}
+    go = lambda f=face, **k: crush_ribs(sock, [1, 0, 0], [0, 0, -1], f, 20.0, **{**sls, "pair": True, **k})
+    r = go()
+    m, rib = r["mesh"], r["_ribs"]
+    assert m.is_watertight and m.body_count == 1, r
+    assert abs(r["ribs"] * r["length"] * 0.3 * 50.0 / 20.0 - 1.0) < 0.05, r                             # as long as carries it at yield
+    assert abs(r["crush"] - (1.58 - math.sqrt(1.58 ** 2 - (0.5 * r["length"]) ** 2))) < 0.02, r         # the chord of the socket's round side
+    assert abs(r["crest"] - (r["crush"] + 0.26 - 0.33)) < 2e-3, r                                       # (at 0.37 a thumb could not push it home)
+    into = manifold_from_trimesh(rib) ^ sock.to_manifold()
+    assert abs(4.47 - into.bounding_box()[0] - r["crest"]) < 0.03 and into.volume() > 0, (into.bounding_box(), r)
+    assert r["legsShare"]["drawn"] == 0.0 and abs(r["push"] - 2 * RIB_MU * r["squeeze"]) < 0.1 and 20.0 < r["squeeze"] and r["push"] <= THUMB, r
+    # with room to be pressed, or only one of them, it holds with every size at its limit
+    alone = go(pair=False)
+    assert alone["legsShare"]["worst"] == 0.0 and abs(alone["crest"] - (alone["crush"] + 0.37 - 0.33)) < 2e-3, alone
+    # nothing by the widest line of its side to stand on, or an opening in the way, is said
+    low = trimesh.creation.box(bounds=[[4.82, 2, -3], [6.0, 6, -0.6]])
+    assert "widest" in go(low)["why"]
+    assert "opening" in go(avoid=[Box([4, 0, -4], [8, 7, 4])])["why"]
+    # the play is there to be taken up only as far as the face stands off
+    assert "stands" in go(band=0.7)["why"]
+
+
+def test_a_sockets_ribs_are_sized_by_its_process_and_its_boards_play():
+    from loadpath.shells import _rib_sizes
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}
+    study, sock = {"material": "pa12", "process": "sls"}, Box([-4, 0, 0], [4, 7, 3])
+    comps = [{"id": "board", "shape": Box([-9, -20, -2], [9, 6, 0])}, {"id": "usb", "shape": sock, "installedOn": "board"}]
+    rooms = {"room-board": box([-9.33, -20.33, -2.33], [9.33, 6.33, 0.33])}
+    got = _rib_sizes(study, sock, rooms, comps, "usb", None, None)
+    assert abs(got["float_"] - 0.33) < 1e-9 and got["width"] == 0.3 and got["strength"] == 50.0, got
+    assert abs(got["worst"] - (0.15 + 0.002 * 8 + 0.2)) < 1e-9 and abs(got["band"] - math.hypot(0.166, 0.2)) < 1e-9, got
+    # taped down, its board gives nothing
+    assert _rib_sizes(study, sock, rooms, comps, "usb", {"items": [{"id": "board", "members": ["board", "usb"], "held": "tape"}]}, None)["float_"] == 0.0
+
+
+def test_a_seat_is_read_behind_its_crush_ribs():
+    import trimesh
+
+    from loadpath.interior import _off_ribs
+    wall = trimesh.creation.box(bounds=[[5, 0, 0], [7, 8, 3]])
+    rib = Box([4.4, 3, 0], [5, 4, 2])
+    both = trimesh.boolean.union([wall, trimesh.creation.box(bounds=[[4.4, 3, 0], [5, 4, 2]])], engine="manifold")
+    left, there = _off_ribs(both, rib)
+    assert abs(there - 1.0) < 1e-6 and abs(left.bounds[0][0] - 5.0) < 1e-6 and abs(left.volume - wall.volume) < 0.1
+    assert _off_ribs(wall, rib)[1] == 0.0
+
+
+def test_what_a_part_crushes_is_cut_by_neither_its_body_nor_its_way_in():
+    from loadpath.spec import _cut_by_bodies, _regions
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}
+    rib, bounds = box([1.9, 0, -1], [3, 1, 1]), np.array([[-5, -5, -5], [5, 5, 5.0]])
+    for more, left in (({}, 2.0), ({"crushes": rib}, 2.2)):
+        keep = _regions([{"id": "socket", "shape": box([-2, -2, -1], [2, 2, 1]), "bore": False, "body": True, "insertFrom": "+z", **more}], "keepOut", None, bounds)
+        held = _regions([{"id": "face", "shape": rib}], "preserve", None)
+        _cut_by_bodies(held, keep)
+        assert abs(held[0].shape.to_manifold().volume() - left) < 1e-6, more
+        assert abs(float((keep[0].shape.to_manifold() ^ held[0].shape.to_manifold()).volume())) < 1e-6
 
 
 def test_split_chooses_a_cut_that_captures():

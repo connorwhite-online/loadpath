@@ -334,6 +334,10 @@ _KEEP_OUT = {
                                                  "reaching a screw). A path's legs are slides {toward, length} "
                                                  "and turns {turn, about, at}: a part that only goes in at a "
                                                  "tilt (motion.py)."},
+                   "crushes": {"$ref": "#/$defs/shape",
+                               "description": "With body or insertFrom: what the part presses flat as it goes in, and then stands against with no "
+                                              "play: crush ribs, drawn a little into it on purpose (capture.crush_ribs). Its body and its way in "
+                                              "leave these uncut, and bodyIntrusion does not count them."},
                    "springs": {"$ref": "#/$defs/shape",
                                "description": "What is drawn to bend aside as the part goes in and come back over it (a "
                                               "clip's tooth, a latch's catch, a lip): it stands in the way in on purpose, "

@@ -1146,6 +1146,9 @@ def _regions(items, label, base_dir, bounds=None):
             if isinstance(shape, MeshShape) and (whole := unfolded(shape.mesh)) is not shape.mesh:
                 shape = MeshShape(whole, path=shape.path)     # what it cuts is cut by a solid, not by a fold (#189)
             body = shape
+            if item.get("crushes") is not None:
+                # what it presses flat as it goes in and then stands against: ribs drawn a little into it on purpose (capture.crush_ribs)
+                body = Boolean("subtract", [shape, shape_from_spec(item["crushes"], base_dir)])
         if item.get("insertFrom") is not None:
             if label != "keepOut":
                 raise ValueError(f"{label}[{i}].insertFrom: only a keep-out has an assembly path")
@@ -1156,6 +1159,8 @@ def _regions(items, label, base_dir, bounds=None):
                 # a clip's tooth bends aside as the part goes in and comes back over it: it stands in the way in on
                 # purpose, and cut by it the finished part was held by nothing (a speaker's amplifier, #196)
                 shape = Boolean("subtract", [shape, shape_from_spec(item["springs"], base_dir)])
+            if item.get("crushes") is not None:
+                shape = Boolean("subtract", [shape, shape_from_spec(item["crushes"], base_dir)])
         bore = bool(item.get("bore", True)) and item.get("insertFrom") is None
         cuts = bool(item.get("bore", True)) or item.get("insertFrom") is not None
         out.append(Region(rid, shape, bore, float(wall) if wall is not None else None,

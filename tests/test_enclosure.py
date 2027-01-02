@@ -575,6 +575,8 @@ def test_plug_loads_go_through_the_boards_mount():
     assert rel["region"] == "skin" and rel["shape"]["type"] == "box", rel
     # the board takes its socket along, so what binds is the plug in the port: 2.4 mm in 4 mm
     assert cl == [{"name": "conn-shift", "region": "mount-board", "maxTravel": 0.8, "cases": list(cs)}], cl
+    # and its legs feel it move against its board, not the board in the case: the faces and crush ribs that hold it keep 0.1 mm
+    assert next(k for k in st["keepOut"] if k["id"] == "conn")["connector"]["maxShift"] == 0.1
     assert not [x for x in lint(st, "study") if x["level"] == "error"], lint(st, "study")
     # abuse: the wrenching moments as a force at the lever
     cc, _ = connector_cases("usb-c", region="r", mouth=[0, 0, 0], out=[0, -1, 0], wide=[1, 0, 0], abuse=True)

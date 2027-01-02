@@ -459,6 +459,11 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                       **({"clips": clips[k["id"]]} if k["id"] in clips else {}),
                       **({"connector": said_} if (said_ := plugs.get(k["id"]) or (c.get("connector") if c.get("alignTo") else None)) else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
+    for q in comps:
+        # ribs it presses flat going in, drawn a little into it: each half says which (shells.apply_split)
+        got = [k["crushes"] for f in studies if f != whole for k in json.load(open(os.path.join(out_dir, f))).get("keepOut") or [] if k.get("id") == q["id"] and k.get("crushes")]
+        if got:
+            q["crushes"] = got[0] if len(got) == 1 else {"type": "union", "shapes": got}
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
     given = brief.get("openings") or []
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
@@ -620,6 +625,21 @@ def _measure(mid, title, rows, sources) -> dict:
             "judged": len(judged), "sources": list(sources), "rows": rows}
 
 
+def _off_ribs(mesh, ribs) -> tuple:
+    """(a printed part less the ribs a component presses flat on it, the share of them it has): what a seat can jam on is the face behind them."""
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    m, rib = manifold_from_trimesh(mesh), ribs.to_manifold()
+    there = float((m ^ rib).volume()) / max(float(rib.volume()), 1e-9)
+    if there <= 0.01:
+        return mesh, 0.0
+    for q in rib.decompose():
+        # (0.02 mm more all round: cut along its own faces, films of it were left, and read as a wall 0.01 mm off the socket)
+        lo, hi = np.reshape(q.bounding_box(), (2, 3))
+        by, mid = 1.0 + 0.04 / (hi - lo), 0.5 * (lo + hi)
+        m = m - q.translate(tuple(-mid)).scale(tuple(by)).translate(tuple(mid))
+    return trimesh_from_manifold(m), there
+
+
 class _Reading:
     def __init__(self, product: dict, base_dir, h: float = 0.2):
         self.p = product
@@ -632,6 +652,15 @@ class _Reading:
                  for x in product.get("components") or []}
         if not self.parts or not comps:
             raise ValueError("a product needs at least one entry in `parts` and one in `components`")
+        self.ribs = {}                                    # {component: the share of its crush ribs that is there}
+        for i, c in comps.items():
+            if c.d.get("crushes"):
+                from .shapes import shape_from_spec
+                got = []
+                for b in self.parts:
+                    b.mesh, there = _off_ribs(b.mesh, shape_from_spec(c.d["crushes"], base_dir))
+                    got.append(there)
+                self.ribs[i] = max(got)
 
         def root(i):
             seen = set()
@@ -1088,6 +1117,9 @@ def _clearance(r: _Reading, travel) -> dict:
                              jam=round(jam, 4), closes=round(shut, 3),
                              fix=f"open the seat to {need + shut:.2f} mm of play, or take the slack with a compliant rib",
                              **({"assumed": r.assumed[g]} if r.assumed[g] else {})))
+    for i, there in r.ribs.items():
+        rows.append(_row(f"{i}: crush ribs", round(there, 2), "pass" if there > 0.9 else "fail", f"{100 * there:.0f}% of the ribs that take up its play are there",
+                         limit={"min": 0.9}, part=i, fit="seats", case="drawn", fix="a cutout, a fillet or a clean-up took them off"))
     from .madeclearance import made_rows
     return _measure("clearance", "Room round each part for tolerances and swelling", rows + made_rows(r),
                     ("fit", "process", "component", "pouch"))

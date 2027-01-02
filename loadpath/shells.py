@@ -3581,10 +3581,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     pad_cases = {"base": [], "cover": []}
     pad_limits = {"base": [], "cover": []}
     cap_report = {}
+    crushed = {"base": {}, "cover": {}}                     # {socket: the ribs it presses flat on its way in}
     ways = _ways_in(cut.get("paths") or {}, comps, where)
     cap_v = split.get("capture") if isinstance(split.get("capture"), dict) else {}
     for cid, pl in (cut.get("capture") or {}).items():
-        from .capture import bearing_pad
+        from .capture import bearing_pad, crush_ribs
         P = capture[cid]
         sock = next(c_["shape"] for c_ in comps if c_["id"] == cid)
         # (the room round each other part, not the part itself: a face drawn against the board under the socket took
@@ -3603,6 +3604,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
 
         def way_of(c, sd):
             return (ways.get(c) if where.get(c) == sd else None) or C.name(1 if sd == "base" else -1)
+        rib_by = _rib_sizes(study, sock, rooms, comps, cid, mounting, base_dir)
 
         def ways_in(sd):
             """The room of every part swept along its way into this half: what stands there is met on the way in."""
@@ -3668,12 +3670,28 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                             float(P["connector"].get("maxShift", 0.1)), study)
             if end is not None:
                 m = _touching(slab(_Within(_Within(ext, halves[sd]), end)), sock, shift, d)
+            if m is None and whole is not None and r.get("face") == "press":
+                # a side it slides past: the face stands off by the play it goes in with, and ribs on it take that up
+                got = crush_ribs(sock, d, _going_way(ways.get(cid) if where.get(cid) == sd else None, C.name(1 if sd == "base" else -1), P["centre"]),
+                                 whole if end is None else slab(_Within(_Within(ext, halves[sd]), end)), float(r["force"]), **rib_by,
+                                 # (not its own port or plug: both end at the socket's mouth, and a rib stands beside the socket, behind it)
+                                 avoid=[q0 for q, q0 in zip(ports, as_cut) if not any(q is q_ for _o, q_ in own_port)] + [q for q, c_ in zip(clear[sd], comps) if c_["id"] != cid],
+                                 pair=any(q is not r and q["ok"] and q.get("by") == sd and q.get("face") == "press"
+                                          and np.dot(_vec_of(q["d"]) if isinstance(q["d"], str) else q["d"], d) < -0.9 for q in pl["loads"]))
+                m = got.pop("mesh", None)
+                if m is not None:
+                    crushed[sd].setdefault(cid, []).append(got.pop("_ribs"))
+                if m is not None:
+                    r.update(crush=got, why=f"{sd} bears on the socket over {got['ribs']} crush rib{'s' * (got['ribs'] > 1)}; once its board is stopped the "
+                             f"legs take {100 * got['legsShare']['drawn']:.0f}% of the push as drawn, {100 * got['legsShare']['worst']:.0f}% with every size at its limit")
+                else:
+                    r["noRib"] = got["why"]
             if m is None:
                 # (the plan took it for drawn: without it the push is the legs', and the report says so)
-                off_ = _stands_off(whole, sock, d) if whole is not None else math.inf
+                off_, why = _stands_off(whole, sock, d) if whole is not None else math.inf, r.pop("noRib", None)
                 r.update(ok=False, by="legs", planned=sd, face=None, why=f"the {sd}'s face on the {r['d']} side is not drawn: " + (
                     "no room is left for it" if off_ == math.inf else f"the socket needs room to go in, so it would stand {off_:.2f} mm off, and the socket's "
-                    f"legs may move {shift:g}" if off_ > shift else "what is left of it past its port carries nothing") + ", so its solder joints take the push")
+                    f"legs may move {shift:g}" + (f" ({why})" if why else "") if off_ > shift else "what is left of it past its port carries nothing") + ", so its solder joints take the push")
                 pl["ok"] = cut["captureOk"] = False
                 pl["captured"] = round(sum(q["force"] for q in pl["loads"] if q["ok"] and q["by"] != "legs"), 3)
                 pl["legs"] = round(sum(q["force"] for q in pl["loads"] if q["ok"] is False and q["by"] == "legs"), 3)
@@ -3717,6 +3735,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             und = [r["name"] for r in pl["loads"] if r["ok"] is None]
             warnings.append(f"capture {cid}: {', '.join(und)} can have no face in any assembly (the plug's way): "
                             "check the socket's datasheet and give connector.retention")
+    for sd, by in crushed.items():
+        for cid, ms in by.items():
+            _write_closed(_joined(ms), os.path.join(cad, f"crush-{cid}-{sd}.stl"),
+                          f"the ribs {cid} presses flat")
+            by[cid] = {"type": "mesh", "path": f"cad/crush-{cid}-{sd}.stl"}
     if lip and pads["cover"]:
         lip["gapsForCapture"] = _break_lip(out_dir, _pad_breaks(
             [shape_from_spec(q["shape"], out_dir).to_manifold() for q in pads["cover"]], C.n, c_fit), "a socket's faces",
@@ -3800,6 +3823,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 # the other half's component: this half comes down over it,
                 # so it sweeps out through the cut too
                 k2["insertFrom"] = path if path is not None else through
+                if cid in crushed[side]:
+                    k2["crushes"] = crushed[side][cid]
             keep.append(k2)
             ids.add(k2.get("id"))
         for c in comps:
@@ -3807,7 +3832,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 mine = where.get(c["id"]) == side
                 path = ways.get(c["id"]) if mine else None
                 keep.append({"id": c["id"], "shape": c["spec"], "bore": False, "body": True,
-                             "insertFrom": path or C.name(1 if side == "base" else -1)})
+                             "insertFrom": path or C.name(1 if side == "base" else -1),
+                             **({"crushes": crushed[side][c["id"]]} if c["id"] in crushed[side] else {})})
         pres += copy.deepcopy(pads[side])
         film = _seam_film(ext, C, t, min_member, side)
         if film is not None:
@@ -4569,6 +4595,45 @@ def _touching(face, sock, shift: float, d=None):
         return None
     near = [q for q in face.split(only_watertight=False) if _stands_off(q, sock, d) <= shift]
     return trimesh.util.concatenate(near) if near else None
+
+
+def _going_way(path, straight, at):
+    """The way a socket moves last as it goes in: `path` (its board's) or straight through the cut, seen from it."""
+    from .capture import leave_direction
+    return -leave_direction(path if path is not None else straight, at=at)
+
+
+def _rib_sizes(study, sock, rooms, comps, cid, mounting, base_dir) -> dict:
+    """What capture.crush_ribs needs of the process, the material and the board the socket is soldered to. band: one dimension of the half (the
+    board's stop to the rib) at the process's band, and where the socket sits on its board, mounts.PART_TOL; float_: the play the board's own room
+    leaves it, none where tape, glue or screws hold it."""
+    from .dfm_reference import limits
+    from .fits import _process_of
+    from .joints import _material, _strengths
+    from .mounts import PART_TOL
+    from .spec import PROCESSES
+    from .shapes import shape_from_spec
+    mat, pr = study.get("material"), study.get("process")
+    mat = _material(mat[0] if isinstance(mat, list) else mat)
+    st = _strengths(mat, pr.get("type") if isinstance(pr, dict) else pr)
+    kind, _build, holes = _process_of(study)
+    got = joint_tolerance(holes, None, [0.0, 0.0, 1.0], float(np.ptp(np.asarray(sock.bounds()), axis=0).max()))
+    c = next(c_ for c_ in comps if c_["id"] == cid)
+    by = {c_["id"]: c_ for c_ in comps}
+    root = by.get(c.get("installedOn"), c)
+    held = next((it.get("held") for it in (mounting or {}).get("items") or [] if root["id"] in (it.get("members") or [it["id"]])), None)
+    free = _play_drawn(shape_from_spec(rooms[f"room-{root['id']}"], base_dir), root["shape"]) if root is not c and f"room-{root['id']}" in rooms and not held else 0.0
+    detail = (limits(kind) or {}).get("minDetail") or (PROCESSES.get(kind) or {}).get("minFeature") or 0.8
+    # (pressed, not pulled: the bond between layers does not set it)
+    return {"strength": st["inPlane"], "width": detail, "band": math.hypot(2.0 * got["face"], PART_TOL),
+            "worst": 2.0 * got["face"] + PART_TOL, "bias": got["bias"], "float_": free}
+
+
+def _joined(meshes):
+    import manifold3d as m3d
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    return trimesh_from_manifold(m3d.Manifold.batch_boolean([manifold_from_trimesh(m) for m in meshes], m3d.OpType.Add))
 
 
 def _play_drawn(room, part) -> float:

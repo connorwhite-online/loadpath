@@ -54,6 +54,8 @@ for the datasheet's rating (`retention`).
   into the shell. The report's `capture` gives every force: who bears it, the
   kind of face, the play, and why. `split.capture: false` turns it off;
   `pressPlay` charges each press fit with expected play.
+  A press face that the socket slides past stands off by the play it goes in
+  with, and crush ribs on it take that play up (below).
 - **enclosure**: `loads.connector` marks the socket's keep-out, so a split
   enclosure gets all of the above. `retention` passes the datasheet rating
   through.
@@ -61,6 +63,29 @@ for the datasheet's rating (`retention`).
   for one way of assembling, `choose_way_in` to rank the socket's ways in, and
   `measure` for the real gaps on drawn or delivered meshes, with the play
   chain and the bearing stress.
+
+## Crush ribs
+
+A side the socket slides past on its way in cannot have a face against it: the half prints to a few tenths of a millimetre, and the legs may move
+0.1. Moulded parts take such play up with crush ribs, thin enough to be pressed flat as the part goes in
+([Protolabs](https://www.protolabs.com/resources/design-tips/adding-crush-ribs-to-molded-parts/)). That page gives the form and no interference, so
+`capture.crush_ribs` works it out from the sizes:
+
+![a sensor puck's port: no face before, a rib on each side, and the socket between them](images/interiors/crush-ribs-2jan.png)
+
+- **How long.** A post yields at one load however far it is pressed, so each rib is as thin as the process forms a detail (0.3 mm by SLS, 0.8 by FDM)
+  and just long enough to carry the push at yield: 1.35 mm for 20 N in PA12.
+- **Loose end.** The rib stands as far off as the process's band and the socket's place on its board allow. Its whole length has to bear by the time
+  the board meets its own stop, or the legs take the rest. That says how far the crest is drawn past the socket's side, and where the board has
+  more play than the sizes can be off, it may stop short of it.
+- **Tight end.** The same sizes the other way, and the walls closing in as printed, give how far it is pressed going in, at most half of the post.
+  That gives the squeeze on the socket, and friction the push to seat the board. Past 71 N, the low end of what a thumb gives, the sizes are taken by
+  root sum square in place of all at their limits; past it again, no rib is drawn and the report says so.
+
+The flanks and the ramps the socket meets lie at 45 degrees, so they print without support. The study's keep-outs name the ribs in `crushes`: the
+socket's body and its way in leave them uncut, the strength check has them in place, and `loadpath interior` reads the seat against the face behind
+them and that they are still there. The report gives the share of each push the legs still take, as drawn and with every size at its limit. Nothing here
+has been printed.
 
 ## Touch-Mic
 
