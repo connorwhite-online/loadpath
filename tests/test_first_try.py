@@ -438,7 +438,8 @@ def test_a_cut_cell_wall_bends_like_the_wall_where_whole_cells_round_it():
     cells at the same grids it rounds to 2.2 mm and 1.7 mm and reads 3.5x
     and 1.7x too stiff (bending goes as thickness cubed)."""
     ref = _plate_tip(0.5, True)
-    assert 0.85 < ref < 0.95, ref        # beam to plate (1 - nu^2) theory
+    # 0.9544: thin plate clamped at one end, evenly loaded at the other (Kirchhoff energy, polynomials to x^10 y^8, nu 0.36)
+    assert abs(ref / 0.9544 - 1.0) < 0.01, ref
     for p in (1.1, 0.9):
         cut, whole = _plate_tip(p, True), _plate_tip(p, False)
         assert abs(cut / ref - 1.0) < 0.15, (p, cut, ref)

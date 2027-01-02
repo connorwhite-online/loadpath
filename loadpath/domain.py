@@ -242,6 +242,70 @@ def _min_shape_sdf(shapes, pts, mask):
     return out
 
 
+def _on_the_part(study: Study, mesh: HexMesh) -> np.ndarray:
+    """Each node where the part has it. The grid is centred on the space the part may take, so
+    its end planes hang past that space by up to half a cell, and the part is cut at the space's
+    own face: a node out there stands for the face. Measured where the grid had them, a wall at
+    x = 0 drawn 1.5 mm thick missed its own plane of nodes (1.015 mm off) by 0.015 mm, so the
+    nodes within half a cell were taken instead, and those were two planes. Nothing between two
+    held planes can strain, so the optimizer emptied that layer, and the printed hook ended
+    0.8-1.1 mm short of its wall on two grids of three (#293)."""
+    xyz = mesh.node_xyz
+    lo, hi = study.bounds()
+    if (xyz >= lo).all() and (xyz <= hi).all():
+        return xyz
+    return np.clip(xyz, lo, hi)
+
+
+def _held_surface(mesh: HexMesh, nodes: np.ndarray, drawn: np.ndarray) -> np.ndarray:
+    """A support's (or a load's) nodes as the optimizer has them: the faces of the space the part may
+    take that the region ends behind. What holds a part (a wall, a screw, a pad) touches its
+    surface, and a region drawn deeper than a cell holds the nodes behind that surface too. The
+    material between then carries nothing and is emptied: the part hangs off nodes inside itself
+    and ends short of what it is held by (2.8-3.0 mm, a wall drawn 4 mm deep). A face the region
+    runs right through behind is not what it holds: a wall wider than the part also takes in the
+    part's sides, and held by those it still ended 1.5-3.1 mm short. Of two faces it ends behind,
+    it acts on the one it goes in least behind (a shelf's top, not its end 110 mm away). Nodes of drawn (preserved)
+    cells stay, since those cells are there whatever they carry; so does all of a region that
+    ends behind no face. A load is the same: put on the layer behind the face it presses, it left the
+    face itself with nothing to carry (the wall bracket's shelf, loaded 1.5 mm deep, sagged 0.6 mm
+    under its top and 1.6 at worst on a 2.7 mm grid). For the design grid only: a check holds and
+    loads the part's own surface."""
+    ijk = mesh.elem_ijk - mesh.elem_ijk.min(axis=0)
+    dims = ijk.max(axis=0) + 1
+    cell = np.zeros(dims, bool)
+    cell[tuple(ijk.T)] = True
+    first = mesh.node_xyz[mesh.enode[0]].min(axis=0) - ijk[0] * mesh.pitch
+    at = tuple(np.rint((mesh.node_xyz - first) / mesh.pitch).astype(int).T)
+    held = np.zeros(dims + 1, bool)
+    held[at] = nodes
+    start = np.zeros((3, *(dims + 1)), bool)              # nodes of a face the region ends behind, per axis
+    depth = np.full((3, *(dims + 1)), np.iinfo(int).max)  # and how many layers in it ends, at every node on the way
+    for a in range(3):
+        c, h, st, dp = (np.moveaxis(v, a, 0) for v in (cell, held, start[a], depth[a]))
+        face = h[:, :-1, :-1] & h[:, 1:, :-1] & h[:, :-1, 1:] & h[:, 1:, 1:]
+        for way in (1, -1):
+            c_, f_, s_, d_ = c[::way], face[::way], st[::way], dp[::way]
+            n = len(c_)
+            deep = np.zeros(f_.shape, int)                # layers from this face to the region's end, 0: the part ends first
+            for i in range(n - 1, -1, -1):
+                deep[i] = np.where(c_[i], np.where(f_[i + 1], deep[i + 1] + (deep[i + 1] > 0), 1), 0)
+            run = np.zeros(c.shape[1:], int)
+            for i in range(n):
+                on = f_[i] & (deep[i] > 0) & (~c_[i - 1] if i else True)
+                run = np.where(on, deep[i], np.where(f_[i] & (c_[i - 1] if i else False), run, 0))
+                for j in (0, 1):
+                    for k in (0, 1):
+                        at_ = (i, slice(j, j + run.shape[0]), slice(k, k + run.shape[1]))
+                        s_[at_] |= on
+                        d_[at_] = np.where(run > 0, np.minimum(d_[at_], np.maximum(run, 1)), d_[at_])
+    keep = (start & (depth <= depth.min(axis=0))).any(axis=0)[at]
+    if keep.sum() < 4:
+        return nodes
+    keep[mesh.enode[drawn].ravel()] = True
+    return nodes & keep
+
+
 def _region_nodes(study: Study, mesh: HexMesh, region: str | None, shape: Shape | None, label: str,
                   tol_floor: float = 0.0, drawn_bears: bool = True):
     if shape is None:
@@ -260,6 +324,13 @@ def _region_nodes(study: Study, mesh: HexMesh, region: str | None, shape: Shape 
     # ring in verification and read the robot-arm upper arm at SF 10 instead of 5.
     tol = mesh.pitch * (1.0 if kind == "keepOut" else 0.5)
     d = shape.sdf(mesh.node_xyz)
+    at = _on_the_part(study, mesh)
+    if kind != "keepOut" and at is not mesh.node_xyz:
+        # where the part has its face, not where the grid ends past it (as the grid has it
+        # only where the region then touches nothing)
+        d_at = shape.sdf(at)
+        if (d_at <= tol).any():
+            d = d_at
     nodes = d <= tol
     if kind != "keepOut" and (d <= 1e-9).sum() >= 4:
         # A solid region with nodes inside it holds or loads those, not a
@@ -689,9 +760,12 @@ class _HeldPreload(ValueError):
     """The fasteners' preload case lands only on supported nodes."""
 
 
-def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor: float = 0.0) -> BoundaryConditions:
+def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor: float = 0.0,
+                        drawn: np.ndarray | None = None) -> BoundaryConditions:
     """Supports, pins and loads on a mesh's nodes. Shared by the optimizer
-    and the verification, so both analyze exactly the same problem."""
+    and the verification, so both analyze the same problem. `drawn`: the
+    preserved cells of a design grid, whose supports and loads then act on
+    the surface of the design space only (_held_surface)."""
     xyz = mesh.node_xyz
     support_nodes = np.zeros(mesh.n_nodes, bool)
     fixed = np.zeros(mesh.n_dof, bool)
@@ -722,6 +796,8 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
         label = f"supports[{i}]"
         nodes = _region_nodes(study, mesh, s.region, s.shape, label, tol_floor,
                               drawn_bears=s.push != "normal")
+        if drawn is not None:
+            nodes = _held_surface(mesh, nodes, drawn)
         regions.append(nodes)
         support_nodes |= nodes
         idx = np.nonzero(nodes)[0]
@@ -819,6 +895,8 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
             # (the cells stop up to one short of a body that is kept out; the part does not, mate.carry_to_face)
             nodes = _region_nodes(study, mesh, ld.region, ld.shape, label,
                                   tol_floor if ld.mate is None else max(tol_floor, mesh.pitch))
+            if drawn is not None and ld.mate is None:
+                nodes = _held_surface(mesh, nodes, drawn)
             # (a face met by a stiff body is room for contact: nothing of it is pinned, mate.py)
             regions.append(nodes if ld.mate is None else np.zeros(mesh.n_nodes, bool))
             idx = np.nonzero(nodes)[0]
@@ -1957,7 +2035,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         mesh.stock_elastic = study.elastic(design=True)
         pres_el = pres_el | stock_el
     try:
-        bc = boundary_conditions(study, mesh)
+        bc = boundary_conditions(study, mesh, drawn=pres_el)
     except _HeldPreload:
         # Supports that hold a fastener's rings along the screw (a bolt hole
         # fixed in every direction, a bearing face under a thin flange) take
@@ -1968,7 +2046,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         warnings.append("the fasteners' preload case was dropped: the supports hold its seat and face rings along "
                         "the screw, so it would load nothing. To design for the clamp, hold the bolt holes across "
                         "the screw only (fix 'xy' for a screw along z) or support elsewhere")
-        bc = boundary_conditions(study, mesh)
+        bc = boundary_conditions(study, mesh, drawn=pres_el)
     wall_el = wall_void = wall_k = None
     if wall_cells is not None:
         from .thinwall import operator as _wall_operator
@@ -1996,7 +2074,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         bc.springs = wall_k if bc.springs is None else (bc.springs + wall_k).tocsr()
         if bc.raw_loads:
             # a free part's inertia was weighed before the wall's own weight was on the mesh
-            bc = dataclasses.replace(boundary_conditions(study, mesh), springs=bc.springs)
+            bc = dataclasses.replace(boundary_conditions(study, mesh, drawn=pres_el), springs=bc.springs)
     support_nodes, fixed, load_nodes = bc.support_nodes, bc.fixed, bc.load_nodes
     loads = list(bc.loads)
     names = [c.name for c in study.load_cases]
@@ -2141,15 +2219,17 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
             if ri < len(study.supports):
                 continue
             layers = int(np.ceil(float(study.min_member or 0.0) / pitch))
-            if layers > ext[thin]:
-                g = np.zeros(dims, bool)
-                g[tuple(mesh.elem_ijk[touch].T)] = True
-                step = np.zeros((3, 3, 3), bool)
-                step[1, 1, 1] = True
-                step[tuple(np.where(np.arange(3) == thin, [0, 0, 0], 1))] = True
-                step[tuple(np.where(np.arange(3) == thin, [2, 2, 2], 1))] = True
-                g = ndimage.binary_dilation(g, structure=step, iterations=layers - int(ext[thin])) & active_grid
-                touch = g[tuple(mesh.elem_ijk.T)]
+            g = np.zeros(dims, bool)
+            g[tuple(mesh.elem_ijk[touch].T)] = True
+            step = np.zeros((3, 3, 3), bool)
+            step[tuple(slice(None) if a == thin else 1 for a in range(3))] = True
+            for _ in range(layers - 1):
+                # Counted in each column: where the grid leaves out the cells along an edge, the face
+                # steps down one there, and the region is two cells deep while its columns hold one
+                # (the wall bracket's shelf, pinned half a cell deep, came out dished up to 1.6 mm).
+                short = g.sum(axis=thin, keepdims=True) < layers
+                g |= short & ndimage.binary_dilation(g, structure=step) & active_grid
+            touch = g[tuple(mesh.elem_ijk.T)]
         elif ri >= len(study.supports) and float(study.min_member or 0.0) > pitch:
             # A small loaded region lining a keep-out (a bore on its pin):
             # one cell of pinned wall is thinner than anything the mesh

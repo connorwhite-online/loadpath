@@ -255,6 +255,9 @@ def test_thin_support_coarse_levels():
     and give the assembled answer, and leave 1.14 alone."""
     for pitch, strict in ((1.14, False), (1.12, True), (1.1272652898754647, True), (0.9, True)):
         mesh, study, fixed, f, e = _bracket(pitch)
+        # the band short of the edge: a support holds the grid's end planes too, where they stand past the part
+        band = study.supports[0].shape or study.region_shape(study.supports[0].region)[0]
+        fixed = fixed & np.repeat(band.sdf(mesh.node_xyz) <= 1e-9, 3)
         nu = study.elastic(study.material)
         for dev in DEVICES:
             g = GridElasticity(mesh, nu, fixed, rtol=1e-8, maxiter=2000, device=dev)

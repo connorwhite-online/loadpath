@@ -279,7 +279,7 @@ def _seated_check(st):
 
     d = build_domain(st)
     m = d.mesh
-    bc = boundary_conditions(st, m)
+    bc = boundary_conditions(st, m, drawn=np.zeros(m.n_elem, bool))      # (the block draws nothing)
     e = st.material.E
     ps = pushseat.patches(bc.seats, m.node_xyz, m.n_dof)
     ks, held = pushseat.hold(ps, m.node_xyz, m.pitch)

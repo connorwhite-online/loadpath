@@ -588,6 +588,12 @@ class Seat:
         mu = self.a @ (g - g0)
         lam = mu - self.kd @ g
         lam[self.normal] = np.maximum(lam[self.normal], 0.0)
+        if len(self.fi) and self.converged:
+            # the law holds to the solve's residual (1e-10 of the load), which is more than a hair
+            # of a patch that carries next to nothing: exact here, as the pushes are above
+            across = np.linalg.norm(lam[self.ft], axis=1)
+            most = self.fmu * lam[self.fi]
+            lam[self.ft] *= np.minimum(1.0, most / np.maximum(across, 1e-300))[:, None]
         return g, mu, lam, lifts
 
     def apply(self, u0, mu):

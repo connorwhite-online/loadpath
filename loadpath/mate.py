@@ -251,6 +251,37 @@ def carry_to_face(grid, active, origin, pitch, faces):
     return out
 
 
+def carry_to_bore(grid, active, drawn, origin, pitch, bores):
+    """The density field with what the design has beside a held or loaded keep-out (a bore, a pin,
+    a screw) that no drawn boss lines run on into it, for the exact cut to end it on the keep-out's own surface. A cell a
+    keep-out touches at all is air on the grid, so a member that carries into a bore nobody drew a
+    boss round stopped up to a cell short of it, and nothing touched the pin. The
+    value is the cell's straight out from the keep-out."""
+    out = grid.copy()
+    idx = np.argwhere(~active)
+    centers = origin + (idx + 0.5) * pitch
+    boss = origin + (np.argwhere(drawn) + 0.5) * pitch
+    for sh in bores:
+        d = sh.sdf(centers)
+        near = np.flatnonzero((d > -pitch) & (d < pitch))
+        if not len(near) or (len(boss) and sh.sdf(boss).min() < pitch):
+            continue        # (lined by a drawn boss: that is what bears, domain._region_nodes)
+        p, e = centers[near], 0.25 * pitch
+        g = np.stack([sh.sdf(p + e * u) - sh.sdf(p - e * u) for u in np.eye(3)], axis=1)
+        g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+        todo = np.ones(len(near), bool)
+        # (a cell is clear of the keep-out when its centre is half a cell's diagonal off it)
+        for s in np.arange(0.5, 3.0, 0.25):
+            ijk = np.floor((p + s * pitch * g - origin) / pitch).astype(int)
+            ok = todo & np.all((ijk >= 0) & (ijk < grid.shape), axis=1) & (d[near] + s * pitch < 2.0 * pitch)
+            ok[ok] = active[tuple(ijk[ok].T)]
+            src = tuple(ijk[ok].T)
+            to = tuple(idx[near[ok]].T)
+            out[to] = np.maximum(out[to], grid[src])
+            todo &= ~ok
+    return out
+
+
 def rolled_rim(pts, shape, step, faces, r, dk, solid, pitch):
     """How far each point of a fine grid stands past the surface the contact
     may have (-inf away from the faces): over a face up to a step past it

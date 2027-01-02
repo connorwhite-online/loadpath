@@ -70,7 +70,7 @@ def _pad_bodies():
     return [(0, core), (1, pad)]
 
 
-@pytest.mark.parametrize("band", [1.5, 4.0])
+@pytest.mark.parametrize("band", [2.5, 4.0])        # (the pad is 2 mm)
 def test_thin_pad_bond_is_checked_inside_the_contact_band(band):
     st = study_from_dict(_pad())
     rep = M.verify_multimaterial(st, st.multi_material, _pad_bodies(), max_cells=12000, min_pitch=0.5,

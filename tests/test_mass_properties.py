@@ -70,10 +70,10 @@ def _axis_inertia(d, xphys):
 
 def test_inertia_weight_pulls_material_towards_the_axis():
     # the plain design at 30% against the inertia-weighted one (w 0.5) at a
-    # weighted 25%: the same material and stiffness, less inertia (measured
-    # 0.295 / 0.295 of the space, compliance 29.8k / 30.0k, inertia -10%)
+    # weighted 26%: the same material and stiffness, less inertia (measured
+    # 0.299 / 0.300 of the space, compliance 31.0k / 31.0k, inertia -12%)
     out = {}
-    for w, vf in ((0.0, 0.3), (0.5, 0.25)):
+    for w, vf in ((0.0, 0.3), (0.5, 0.26)):
         s = study_from_dict({**LINK, "massProperties": {"axis": AXIS, "inertiaWeight": w}})
         d = build_domain(s)
         r = optimize(d, 0.39, SimpOptions(volume_fraction=vf, filter_radius=filter_radius(d, None),

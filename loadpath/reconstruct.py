@@ -23,7 +23,7 @@ from scipy import ndimage
 
 from .domain import Domain
 from .edtops import edt
-from .mate import HeldFace, carry_to_face, mated_faces, rolled_rim
+from .mate import HeldFace, carry_to_bore, carry_to_face, mated_faces, rolled_rim
 from .shapes import _SLIVER, Cylinder, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
@@ -1061,6 +1061,37 @@ def _bearing_shapes(study):
     return out
 
 
+def _held_bores(study):
+    """The keep-outs that cut and that hold or load the part: what it must reach."""
+    ids = {t.region for t in list(study.supports) + [ld for lc in study.load_cases for ld in lc.loads]
+           if getattr(t, "shape", None) is None}
+    return [r.shape for r in study.keep_out if r.id in ids and getattr(r, "cuts", True)]
+
+
+def _carry_to_edge(grid, domain, design, held, keep_out):
+    """The density field with the cells an edge of the design space drops, at a face the part is
+    held or loaded on, given what stands beside them. The grid's ends hang past the space by up to
+    half a cell, and a cell along its edge hangs past two faces: under half of it is in the space,
+    so the grid leaves it out though its middle is in. The part was then held at the step that
+    leaves, a cell short of the face (2.1 mm, a wall on a 2.3 mm grid)."""
+    active = domain.full_grid(np.ones(domain.mesh.n_elem)) > 0
+    idx = np.argwhere(~active)
+    c = domain.origin + (idx + 0.5) * domain.pitch
+    near = np.min([sh.sdf(c) for sh in held], axis=0) < 0.5 * domain.pitch
+    near &= np.min([sh.sdf(c) for sh in design], axis=0) < 0
+    if keep_out and near.any():         # (not what a keep-out took: a cell it touches is air)
+        near[near] = np.min([sh.sdf(c[near]) for sh in keep_out], axis=0) > 0.5 * 3 ** 0.5 * domain.pitch
+    if not near.any():
+        return grid
+    todo = np.zeros(grid.shape, bool)
+    todo[tuple(idx[near].T)] = True
+    out = np.where(active, grid, 0.0)
+    for _ in range(2):                  # (an edge, then the corner where three meet)
+        out = np.where(todo, ndimage.maximum_filter(out, footprint=ndimage.generate_binary_structure(3, 1),
+                                                    mode="constant"), out)
+    return np.where(todo, out, grid)
+
+
 def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=None):
     """Cut the keep-outs (signed distance `dk`, negative inside) out of the
     field with rounded rims (see SOFT_CUT). `keep` (0..1) marks where the
@@ -1295,10 +1326,12 @@ def _drawn_level(grid, domain: Domain, preserve):
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None,
-                wall=None, min_hole=None):
+                wall=None, min_hole=None, bores=(), held=()):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0:
         grid = _drawn_level(_without_shed(grid, domain, preserve, min_member), domain, preserve)
+    if held and design:
+        grid = _carry_to_edge(grid, domain, design, held, keep_out)
     pad = 3
     # Pad with void, so material that reaches the design space's boundary
     # rounds off just inside it: the exact intersection with the design
@@ -1327,6 +1360,10 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # a face a body sits on: the contact runs on to it, and the exact cut ends it there (mate.py)
         active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
         padded = carry_to_face(padded, active, domain.origin - pad * domain.pitch, domain.pitch, mates)
+    if bores:
+        active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
+        drawn = np.pad(domain.full_grid(np.asarray(domain.preserve, float)) > 0, pad)
+        padded = carry_to_bore(padded, active, drawn, domain.origin - pad * domain.pitch, domain.pitch, bores)
     grid = padded
     # Cubic upsampling: linear interpolation of a voxel field leaves the
     # staircase in the isosurface as faceted terraces.
@@ -3169,6 +3206,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
                 flush.append(ld.shape if ld.shape is not None else study.region_shape(ld.region)[0])
             except ValueError:
                 pass
+    cuts = {id(r.shape) for r in study.keep_out}
+    held = [sh for sh in flush if id(sh) not in cuts]
     if o.fillet and o.blend > 0:
         # Material against a preserved shape runs on through the design
         # space's boundary like a flush face, so the exact trim below cuts it
@@ -3231,7 +3270,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
                           bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle,
-                          wall=_process_min_wall(study), min_hole=study.min_hole)
+                          bores=_held_bores(study), held=held, wall=_process_min_wall(study), min_hole=study.min_hole)
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch

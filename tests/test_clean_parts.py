@@ -102,7 +102,10 @@ def test_a_load_on_a_keep_out_face_rests_on_pinned_cells():
     f = np.abs(np.asarray(d.loads[0], float)).reshape(-1, 3).sum(axis=1) > 0
     loaded = f[d.mesh.enode].any(axis=1)                 # cells with a loaded node
     assert loaded.sum() > 20
-    assert d.preserve[loaded].mean() > 0.9, "the cells the load is applied to are pinned solid"
+    pinned = np.zeros(len(f), bool)
+    pinned[d.mesh.enode[d.preserve].ravel()] = True
+    assert pinned[f].all(), "every loaded node is on a cell pinned solid"
+    assert (np.bincount(d.mesh.enode.ravel())[f] < 8).all(), "and on the surface, not in the layer behind it"
     assert d.level_hint is not None and np.isfinite(d.level_hint).any()
     hint = d.level_hint[np.isfinite(d.level_hint)]
     assert ((hint > 0.05) & (hint < 0.95)).any(), "the strap's surface is placed inside its cells"
