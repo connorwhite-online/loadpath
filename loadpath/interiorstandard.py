@@ -935,7 +935,8 @@ def _pairs(r, b) -> list[dict]:
     """Where two walls inside a part stand side by side with less air between them than they are thick together, and no part
     in it: one wall, moved by less than its own width or two, would do for both. Largest first. Not a wall beside the case's
     own, which stays where the outside is. Read 2027-01-02 on a 67 mm puck whose board's and cell's stops were each placed
-    alone: three, 1.6 to 2.2 mm apart between walls of 1.2 to 2.1; none once the cell's stood in line with the board's."""
+    alone: two, 1.7 and 1.8 mm apart between walls of 1.2; none once the cell's stood in line with the board's (holders alone,
+    no webs yet)."""
     from scipy import ndimage
 
     from .interior import Columns, _shared

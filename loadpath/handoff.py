@@ -265,6 +265,14 @@ def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol:
                                 break
                         if best is not None and best[3] <= GRAZE:
                             break
+                if best is not None and best[3] > GRAZE:
+                    # none of those is free, half a millimetre apart: the one between that catches least. What it still catches is cut
+                    # for it, and a watch's window frame was cut back 0.46 mm for its board's socket, free of it 0.15 mm further on
+                    s0, d1, d2, _pen = best
+                    for s in np.arange(s0 + 0.05, s0 + 1.0, 0.05):
+                        ok, pen, *_at = _path_check(P, obs, [(d1, float(s)), (d2, None)], lo, hi, ctol)
+                        if ok and pen < best[3] - 0.005:
+                            best = (float(s), d1, d2, pen)
                 if best is not None:
                     s, d1, d2, pen = best
                     found = {"insertFrom": [{"toward": _axis_name(d1), "length": round(s, 2)}, _axis_name(d2)],

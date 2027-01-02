@@ -182,6 +182,29 @@ def test_a_board_leaves_its_port_the_way_that_touches_nothing(tmp_path):
     assert got["insertFrom"][0]["length"] <= 1.3 and got["worstPenetration"] <= 0.05, got
 
 
+def test_a_board_slides_as_far_as_its_opening_needs(tmp_path):
+    """A watch's board caught its window's frame by 0.42 mm with 0.4 mm free beside it: 0.3 mm aside passed on the tolerance,
+    0.5 mm is too far, and the frame was cut back for what was left."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath.handoff import assembly_paths
+    from loadpath.shapes import shape_from_spec
+    cube = m3d.Manifold.cube
+    case = cube((30, 20, 0.6)).translate((-15, -10, 0)) - cube((20, 14, 4)).translate((-10, -7, -1))      # the window's frame
+    case += cube((30, 20, 0.6)).translate((-15, -10, -8)) + cube((3, 20, 7.8)).translate((9.4, -10, -7.8)).trim_by_plane((0, 0, -1), 1.0)
+    for at, size in (((-15, -10, -8), (1, 20, 8)), ((-15, -10, -8), (30, 1, 8)), ((-15, 9, -8), (30, 1, 8))):
+        case += cube(size).translate(at)
+    board = cube((19.42, 12, 1.6)).translate((-10.42, -6, -4))
+    for n, m in (("case.stl", case), ("board.stl", board)):
+        trimesh.Trimesh(np.asarray(m.to_mesh().vert_properties)[:, :3], np.asarray(m.to_mesh().tri_verts)).export(tmp_path / n)
+    w, b = (shape_from_spec({"type": "mesh", "path": n}, str(tmp_path)) for n in ("case.stl", "board.stl"))
+    got = assembly_paths([{"id": "board", "shape": b, "insertFrom": "+z"}], ["board"], [("skin", w)],
+                         (np.array([-15.0, -10.0, -8.0]), np.array([15.0, 10.0, 0.6])), hint_exit=True)["board"]
+    assert got["insertFrom"][0]["toward"] == "+x" and got["insertFrom"][1] == "+z", got
+    assert 0.35 < got["insertFrom"][0]["length"] < 0.5 and got["worstPenetration"] <= 0.06, got
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
