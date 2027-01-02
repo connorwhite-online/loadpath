@@ -1586,7 +1586,7 @@ def _walled(job, view, part) -> list:
 def _resized(job, view, part, f, w, t):
     """Rib f at another depth and thickness, or None: one the part rests on
     is not traded for a stop at its side alone."""
-    if min(w, t) > max(THICK, min(f["w"], f["t"])) and job.process != "moulding":
+    if min(w, t) > THICK and min(w, t) > min(f["w"], f["t"]) and job.process != "moulding":
         return None
     got, _why = _rib(job, view, part, f["p"], f["n"], float(w), seat=f["seat"], t=t, low=f["low"])
     return None if got is not None and f["seat"] and not got["seat"] else got
