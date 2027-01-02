@@ -708,7 +708,13 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
         return None
     # the part itself gives, or if its process has no snap to it, what it snaps to: a resin frame in a milled cup
     give = []                                       # (strain / thinnest wall, extents) of each part that can
-    for b in mine + [printed[o] for o in others if o in printed]:
+    near = [printed[o] for o in others if o in printed]
+    if not any(_held(b) == "snap" for b in mine):                  # the hooks are the other's: that one bends, whichever is being taken off
+        mine, near = [b for b in near if _held(b) == "snap"], mine
+    both = mine + near
+    # the hook between them says what it gives whichever of the two is being taken off
+    said = [b for b in both if isinstance(h := b.d.get("held"), dict) and (h.get("gives") or h.get("length") and h.get("thickness"))]
+    for b in said[:1] or both:
         pr, mat = b.d.get("process"), b.d.get("material")
         pr = pr.get("type") if isinstance(pr, dict) else pr
         mat = mat.get("name") if isinstance(mat, dict) else mat
