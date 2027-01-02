@@ -166,3 +166,25 @@ def test_what_is_delivered_is_the_construction_or_else_the_stls_own(tmp_path, ha
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))
     assert "drawn construction" in r["construction"]["why"] and r["path"], r
     assert sorted(q.name for q in design.iterdir()) == ["half.step", "half.stl", "report.json"]
+
+
+def test_a_blend_that_comes_to_a_point_is_read_by_more_than_its_last_digits():
+    """Two faces of a desk hub's base as its STEP read back: the blend round a post's corner and the run beside it. 3 um off the blend's tip,
+    where it is 1e-8 mm wide, points right to the last digit read as 300 stripes, at 5 of the base's 12 corners and at none of the others.
+    A true break along the same edge still counts."""
+    import os
+
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepTools import BRepTools
+    from OCP.TopoDS import TopoDS_Shape
+
+    from loadpath.classa import check
+    tip = TopoDS_Shape()
+    assert BRepTools.Read_s(tip, os.path.join(os.path.dirname(__file__), "data", "blend-tip.brep"), BRep_Builder())
+    got = check(tip, faces=False)["counts"]
+    assert got["graded"] == 1 and got["fail"]["kink"] == 0, got
+    I, legs = np.eye(3), [0.6, 0.6]
+    p, two, tm = np.array([6.729, 15.8, -0.78]), -I[2], -I[1]
+    bent = [halfcad._revolved(halfcad._blade(p, two, tm, legs), p - 3.0 * I[2], I[1], 0.5)]
+    s = halfcad._all(halfcad._bool("fuse", halfcad._corner(p, -I[0], two, tm, legs), bent), "solid")[0]
+    assert check(s, faces=False)["counts"]["fail"]["kink"] >= 1
