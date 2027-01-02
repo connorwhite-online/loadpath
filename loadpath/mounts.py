@@ -2609,6 +2609,38 @@ def _boss(job, view, part, f, mates=()) -> dict | None:
     return None
 
 
+def _wall_edge(job, view, part, base, d, r0, L, tip, t) -> float | None:
+    """How high the side wall stands where an arm runs into it with its top sloped at 45 degrees, where the groove between the two is
+    narrower there than the arm is thick and what fills it is clear of the other parts and the other half: a desk hub's post had one
+    0.9 mm wide, running out to nothing, which keeps its powder. None: the slope stays."""
+    side = np.array([-d[1], d[0]])
+
+    def walled(z, solid=False):                                # (where it ends by the seam itself: the wall's grid has its edge rounded)
+        P = np.array([[*(base + (r0 + L) * d + off * side), z] for off in (-0.5 * t, 0.0, 0.5 * t)])
+        return bool((view.shell.keep(view.world(P)) <= 1e-6).all() and (not solid or (view.read(view.solid, P) < 0.0).all()))
+    if view.shell.keep is None or not walled(tip - L, True):
+        return None
+    at = np.arange(tip - L, tip, 0.1)
+    on = np.array([walled(z) for z in at])
+    if on.all() or not on[0]:
+        return None
+    ok, no = at[int(np.argmin(on)) - 1], at[int(np.argmin(on))]
+    for _ in range(24):
+        mid = 0.5 * (ok + no)
+        ok, no = (mid, no) if walled(mid) else (ok, mid)
+    edge = round(float(ok), 5)
+    r = np.arange(r0 + tip - edge, r0 + L, 0.1)
+    xy = base + r[:, None] * d
+    new = np.vstack([np.column_stack([xy + off * side, z]) for off in (-0.5 * t, 0.0, 0.5 * t) for z in np.linspace(tip - (r - r0), edge, 4)])
+    room = view.read(job.space.ext, new) < -job.skin                          # (what of it is not in the wall)
+    if not room.any() or float(np.ptp(r[room[:len(r)]], axis=0)) > max(t, job.min_slot) or (view.read(view.others(part.id), new)[room] < CLEAR).any() \
+            or (view.read(view.way(part.id), new)[room] < 0.0).any() or view.shell.loses(view.world(new[room])).any():
+        return None
+    if any(sid != view.shell.id and len(o) and _near(view.world(new[room]), o, 0.6).any() for sid, o in job.fixed_pts.items()):
+        return None
+    return edge
+
+
 def _brace(job, view, part, f, mates=(), last=False) -> dict | None:
     """What a sideways push at its tip does to a post, once it is made to take it, the lightest way that does: thicker
     (`_stouter`), or with arms, a tee or a cross, each only as long as the push needs and the room allows, or with an
@@ -2722,6 +2754,9 @@ def _brace(job, view, part, f, mates=(), last=False) -> dict | None:
             L = arms[k]
             zf = float(floors[k][:n].min()) - 0.6 * job.skin
             poly = np.array([[r0 - 0.3, zf], [r0 + L, zf], [r0 + L, tip - L], [r0 - 0.3, tip]])
+            edge = _wall_edge(job, view, part, base, d, r0, L, tip, t) if k == "out" and met else None
+            if edge is not None:
+                poly = np.vstack([poly[:2], [[r0 + L, edge], [r0 + tip - edge, edge]], poly[3:]])
             f["braced"].append({"p": base, "n": d, "poly": poly, "width": t})
             r = r0 + step * np.arange(1, n + 1)
             mine.append(view.world(_poly_points(view, base, d, r, floors[k][:n], tip - (r - r0), t)))
