@@ -7801,6 +7801,30 @@ calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
 
+### Locating the crest of a reference ripple
+
+A face can fail the 1° ripple check even with zero curvature extrema.
+For a visible half-wave, `check` now reports its angle, limit, axis,
+amplitude in µm and wavelength in mm. The point on the inspected
+face is the first sample attaining the largest absolute detrended
+offset in that half-wave. A trim or seam can change the order of
+samples, so map the crest back to the original grid before reading
+XYZ. The zebra sheet centres there. Among failing faces, list visible
+ripples by decreasing angle, then count failures by excess over the
+larger of the reference and ordinary extrema limits.
+
+On six sewn Carrera windows at grid minima 12, 33, 65 and 129, all
+76 failing faces across the 24 checks had reported zero or one
+extremum against a limit of two. All 76 now give the failing angle
+and crest. Compared with separate OpenCascade D1 sampling and a
+separate quadratic fit to the same signed mesh offsets, the median
+distance from each failure marker to its face's sampled crest fell
+from 243.55 to 0.0049 mm. The maximum fell from 414.14 to 0.0069 mm
+with XYZ rounded to 0.01 mm. All grades and ripple measurements
+stayed the same. At minimum 129, checking all six windows took
+1,078 → 1,102 ms (12 alternating warm pairs, one logical CPU).
+The repeat shared the CPU with another job and took 2,152 → 2,184 ms.
+
 ### Following a trimmed reference section across a seam
 
 On a closed iso-curve the last sample repeats the first. When a trim
