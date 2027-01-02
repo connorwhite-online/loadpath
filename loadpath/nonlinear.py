@@ -49,8 +49,12 @@ Units as everywhere in loadpath: mm, N, MPa.
 """
 from __future__ import annotations
 
+import atexit
 import os
+import queue
+import sys
 import threading
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -465,8 +469,26 @@ def _reproducible(solver, mtype: int, threads: int) -> None:
         pass
 
 
-_MKL = None                  # (executor, its thread's ident, the pid that made it)
+_MKL = None                  # (its thread's queue, its ident, the pid that made it, the thread)
 _MKL_LOCK = threading.Lock()
+
+
+def _mkl_loop(q):
+    while (job := q.get()) is not None:
+        fut, fn, args = job
+        try:
+            out, err = fn(*args), None
+        except BaseException as e:  # noqa: BLE001 - the caller's, raised by its future
+            out, err = None, e
+        if fut is not None:
+            fut.set_exception(err) if err is not None else fut.set_result(out)
+        del job, fut, fn, args, out, err          # or the last factor's arrays wait here for the next call
+
+
+def _mkl_stop(q, t, pid):
+    if pid == os.getpid():
+        q.put(None)
+        t.join()
 
 
 def on_mkl_thread(fn, *args):
@@ -483,23 +505,29 @@ def on_mkl_thread(fn, *args):
     28 threads and growing; from this one thread, 8 and flat. Calls queue:
     two factorizations at once only shared the cores, and doubled the
     memory. (A forked child makes its own: the parent's thread is not
-    there.)"""
+    there.)
+
+    The thread reads a SimpleQueue of its own, not an executor's: every executor submits under one lock of the
+    interpreter's, and a factor the garbage collector freed while another pool was submitting waited for it for ever
+    (`_Pardiso.__del__`)."""
     global _MKL
     m = _MKL
     if m is None or m[2] != os.getpid():
         with _MKL_LOCK:
             m = _MKL
             if m is None or m[2] != os.getpid():
-                from concurrent.futures import ThreadPoolExecutor
-
-                ex = ThreadPoolExecutor(1, thread_name_prefix="loadpath-mkl")
-                m = _MKL = (ex, ex.submit(threading.get_ident).result(), os.getpid())
-    if threading.get_ident() == m[1]:
+                q = queue.SimpleQueue()
+                t = threading.Thread(target=_mkl_loop, args=(q,), name="loadpath-mkl", daemon=True)
+                try:
+                    t.start()
+                except RuntimeError:     # the interpreter is shutting down: no new threads
+                    return fn(*args)
+                atexit.register(_mkl_stop, q, t, os.getpid())
+                m = _MKL = (q, t.ident, os.getpid(), t)
+    if threading.get_ident() == m[1] or sys.is_finalizing() or not m[3].is_alive():
         return fn(*args)
-    try:
-        fut = m[0].submit(fn, *args)
-    except RuntimeError:     # the interpreter is shutting down: its pools are closed
-        return fn(*args)
+    fut = Future()
+    m[0].put((fut, fn, args))
     try:
         return fut.result()
     finally:
@@ -781,7 +809,13 @@ class _Pardiso:
             except Exception:  # noqa: BLE001 - interpreter shutdown
                 pass
 
-    __del__ = close
+    def __del__(self):
+        """Hand the factor to the MKL thread and go on. The collector runs this inside whatever a thread is doing, locks held, so it
+        may take none and wait for nobody; SimpleQueue.put is safe there. The next factorization queues behind the release."""
+        s, m = getattr(self, "_s", None), _MKL
+        if s is not None and m is not None and m[2] == os.getpid():
+            self._s = None
+            m[0].put((None, _Pardiso._release, (s,)))
 
 
 class _Linear:

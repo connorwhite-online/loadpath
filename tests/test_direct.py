@@ -237,6 +237,31 @@ def test_threads_do_not_pile_up():
     assert all(np.abs(u - out[0]).max() == 0.0 for u in out)
 
 
+def test_a_factor_collected_while_a_pool_submits_does_not_hang():
+    """The collector may free a factor inside ThreadPoolExecutor.submit, which holds the one lock every executor of the process
+    submits under: the release waited for it for ever, and a design stopped with every thread idle."""
+    import threading
+    from concurrent.futures import thread as pools
+
+    from loadpath import nonlinear
+    if direct.backend() != "pardiso":
+        return
+    mesh, fixed, fs, e = _bar()
+    k = Stiffness(mesh, 0.3, fixed).assemble(e)
+    held = [nonlinear._Pardiso(k)]
+    s, free = held[0]._s, len(nonlinear._Pardiso._pool)
+
+    def collected():
+        with pools._global_shutdown_lock:
+            held.clear()
+
+    t = threading.Thread(target=collected, daemon=True)
+    t.start()
+    t.join(20)
+    assert not t.is_alive()
+    assert nonlinear.on_mkl_thread(lambda: list(nonlinear._Pardiso._pool))[free:] == [s]      # freed before the next one
+
+
 _KERNELS_AFTER_MKL = """
 import os, sys, threading, time
 sys.path.insert(0, sys.argv[1])
