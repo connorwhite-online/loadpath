@@ -2073,7 +2073,7 @@ def main(argv=None):
         return _run_multimaterial(args, study)
     if not args.no_render and not _can_render():
         args.no_render = True
-    from .study import run_study
+    from .study import DrawnFault, run_study
 
     # a run can take half an hour: say which process it is, so a caller polling
     # from elsewhere can tell it apart from other runs and see it finish
@@ -2145,6 +2145,9 @@ def main(argv=None):
     except BaseException as exc:
         _status("failed", error=f"{type(exc).__name__}: {exc}",
                 partial=os.environ.get("LOADPATH_PARTIAL_DIR"))
+        if isinstance(exc, DrawnFault):
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 1
         raise
     os.makedirs(args.out, exist_ok=True)
     summary = result.to_dict()

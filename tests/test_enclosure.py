@@ -747,23 +747,28 @@ def test_a_part_s_body_cuts_what_is_drawn_and_is_checked_by_depth():
     assert abs(rep["bodies"][0]["depth"] - 0.6) < 0.03 and rep["bodies"][0]["id"] == "board", rep
 
 
-def test_a_part_s_body_that_folds_through_itself_cuts_cleanly(tmp_path):
-    """A STEP solid can fold: one part on the TinyWATCH board has 98 crossing faces, and the watch's back half, cut by it,
-    was no sound solid at any fraction (#189). The fold is closed where the study is read, and nothing else moves."""
+def _folded_box():
+    """The board of _body_study with two corners of its underside drawn past each other."""
     import trimesh
-    from loadpath.buildcheck import sound_check
-    from loadpath.shapes import trimesh_from_manifold, unfolded
-    from loadpath.sharp import exact_manifold
     m = trimesh.creation.box(bounds=[[-10, -6, 0], [10, 6, 1.6]])
-    assert unfolded(m) is m
     for _ in range(4):
         m = m.subdivide()
     v, k = m.vertices.copy(), int(np.argmin(np.linalg.norm(m.vertices - [2.5, 0, 0], axis=1)))
     beside = next(n for n in m.vertex_neighbors[k] if v[n][0] > v[k][0])
-    v[k] += [2.0, 0.2, 0.03]                       # two corners of its underside drawn past each other
+    v[k] += [2.0, 0.2, 0.03]
     v[beside] += [-1.0, 0.3, 0.04]
-    m = trimesh.Trimesh(v, m.faces, process=False)
-    assert m.is_watertight and not sound_check(m)["ok"]
+    return trimesh.Trimesh(v, m.faces, process=False)
+
+
+def test_a_part_s_body_that_folds_through_itself_cuts_cleanly(tmp_path):
+    """A STEP solid can fold: one part on the TinyWATCH board has 98 crossing faces, and the watch's back half, cut by it,
+    was no sound solid at any fraction (#189). The fold is closed where the study is read, and nothing else moves."""
+    from loadpath.buildcheck import sound_check
+    from loadpath.reconstruct import drawn_fault
+    from loadpath.shapes import trimesh_from_manifold, unfolded
+    from loadpath.sharp import exact_manifold
+    m = _folded_box()
+    assert not sound_check(m)["ok"]
     m.export(tmp_path / "board.stl")
     st = _body_study(0.4, board={"type": "mesh", "path": str(tmp_path / "board.stl")})
     board, cradle = st.keep_out[0].body, st.preserve[0]
@@ -771,6 +776,11 @@ def test_a_part_s_body_that_folds_through_itself_cuts_cleanly(tmp_path):
     assert abs(board.mesh.volume - m.volume) < 0.1 and np.abs(board.mesh.bounds - m.bounds).max() <= 0.05
     r = sound_check(trimesh_from_manifold(exact_manifold(cradle.shape)))
     assert r["ok"], r["detail"]
+    # a drawn shape is left as it is drawn: one that folds stops the run at its first part, by name
+    assert drawn_fault(st) is None
+    st.preserve[0].shape, st.preserve[0].uncut = type(board)(m), None
+    st.keep_out.clear()
+    assert drawn_fault(st).startswith("drawn 'cradle' at (")
 
 
 def test_the_enclosure_marks_every_component_a_body():

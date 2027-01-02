@@ -711,6 +711,10 @@ def _square_edge_note(study: Study, at, pitch: float | None) -> str | None:
             "edge and the boxes that fill in beside it, as one union); otherwise ")
 
 
+class DrawnFault(ValueError):
+    """The run stopped at its first part: what the study draws is no sound solid (reconstruct.drawn_fault)."""
+
+
 def _whole(report: dict) -> bool:
     """A part that can be delivered at all, whatever its margin: one body,
     and every bore open at both ends. A capped bore takes no screw (the
@@ -3604,6 +3608,14 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         started = True
         emit({"stage": "outcome", **o.summary()})
         _save_partial(o, domain.pitch)
+        if not outcomes and (o.report.get("sound") or {}).get("ok") is False:
+            # the first part is no sound solid: where what the study draws is not one either, the strength is not at fault
+            # and more material is not the answer (a watch's back half was searched on up to a full block, #189)
+            from .reconstruct import drawn_fault
+
+            if fault := drawn_fault(study):
+                raise DrawnFault(f"stopped at the first part, which is no sound solid: what the study draws is not one "
+                                 f"before anything is grown. Meeting there: {fault}")
         prefetch_tets(o)
         return o
 

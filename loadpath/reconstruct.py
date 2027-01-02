@@ -2936,6 +2936,58 @@ def reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstru
     return mesh, info
 
 
+def _take_out(part, study, cut_ko):
+    """`part` less the cutting keep-outs, with the skin a way in took put back."""
+    import manifold3d as m3d
+
+    from .sharp import exact_manifold
+
+    ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
+    _diag('keep-outs', ko)
+    part = part - ko
+    _diag('part - keep-outs', part)
+    skin = [r for r in study.preserve if r.id == "skin"]
+    if skin and any(not r.bore for r in cut_ko):
+        # a way in does not cut the exterior; only a bore does
+        sk = exact_manifold(skin[0].shape)
+        bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
+        # put back only the skin the keep-outs took out (the skin elsewhere is in the part already, and a union
+        # of the part with a second copy of the whole skin broke its coincident faces into slivers: 845k
+        # triangles became 1.96M on the Dream Recorder, 1.2M of the pinch read's 1.6M under 0.005 mm2, 15 GB)
+        sk = sk ^ ko
+        part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
+        _diag('part + skin', part)
+    return part
+
+
+def drawn_fault(study) -> str | None:
+    """What the study draws (its preserved shapes, less its keep-outs and the real parts' bodies, with nothing grown),
+    united and finished as a part is, when that is no sound solid: the drawn shapes and the bodies that meet where it
+    fails, and how. None when it is sound."""
+    import manifold3d as m3d
+
+    from .buildcheck import INTRUDE, _distance, sound_check
+    from .sharp import exact_manifold
+
+    if not study.preserve:
+        return None
+    part = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+    cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
+    if cut_ko:
+        part = _take_out(part, study, cut_ko)
+    part, _ = _fill_pinches(_join_slivers(part))
+    if bodies := [exact_manifold(r.body) for r in study.keep_out if getattr(r, "body", None) is not None]:
+        part = part - m3d.Manifold.batch_boolean(bodies, m3d.OpType.Add)
+    row = sound_check(_unfold_float32(_drop_slivers(trimesh_from_manifold(part))))
+    if row["ok"]:
+        return None
+    near = [(what, r.id) for what, rs in (("drawn", study.preserve), ("keep-out", study.keep_out)) for r in rs
+            if _distance(trimesh_from_manifold(exact_manifold(r.shape)), [row["at"]])[0] <= INTRUDE
+            or getattr(r, "body", None) is not None
+            and _distance(trimesh_from_manifold(exact_manifold(r.body)), [row["at"]])[0] <= INTRUDE]
+    return (", ".join(f"{what} {i!r}" for what, i in near) or "the drawn shapes") + f" at {tuple(row['at'])}: {row['detail']}"
+
+
 def _reconstructed(study: Study, domain: Domain, xphys: np.ndarray, opts: ReconstructOptions | None = None):
     free = getattr(domain, "stock_free", None)
     if free is not None and free.any():
@@ -3246,21 +3298,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             organic_raw = part
     cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
     if cut_ko:
-        ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
-        _diag('keep-outs', ko)
-        part = part - ko
-        _diag('part - keep-outs', part)
-        skin = [r for r in study.preserve if r.id == "skin"]
-        if skin and any(not r.bore for r in cut_ko):
-            # a way in does not cut the exterior; only a bore does
-            sk = exact_manifold(skin[0].shape)
-            bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
-            # put back only the skin the keep-outs took out (the skin elsewhere is in the part already, and a union
-            # of the part with a second copy of the whole skin broke its coincident faces into slivers: 845k
-            # triangles became 1.96M on the Dream Recorder, 1.2M of the pinch read's 1.6M under 0.005 mm2, 15 GB)
-            sk = sk ^ ko
-            part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
-            _diag('part + skin', part)
+        part = _take_out(part, study, cut_ko)
 
     # decompose() lists an enclosed cavity as a body of negative volume: it
     # is the part's (a sealed plenum's), not a fragment
