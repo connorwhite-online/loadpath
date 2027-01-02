@@ -2039,7 +2039,8 @@ def closed_in_file(mesh):
 
     def sound(m):
         return trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight
-    for tol in (0.0, 0.01, 0.03):
+    # (0.002 last: slivers two cuts on one plane leave are finer than that, and a pendant's lip was torn by the coarser two)
+    for tol in (0.0, 0.01, 0.03, 0.002):
         try:
             m = _thinned(mesh, tol) if tol else mesh
         except ValueError:                           # torn, not a sliver
