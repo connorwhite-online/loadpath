@@ -704,6 +704,8 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
     from .snapfit import allowable_strain
     printed = {b.id: b for b in r.parts}
     mine = [printed[i] for i in r.members(x) if i in printed]
+    if not mine and x in r.groups and any(_held(r.comps[i]) == "snap" for i in r.members(x) if i in r.comps):
+        return _rim_way(r, x, others, ok)
     if not mine or not any(_held(b) == "snap" for b in mine + [printed[o] for o in others if o in printed]):
         return None
     # the part itself gives, or if its process has no snap to it, what it snaps to: a resin frame in a milled cup
@@ -735,6 +737,90 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
     far = max(0.67 * e * L["xyz".index(way[1])] ** 2 for e, L in give)
     out = [{"past": round(deep[way], 2), "toward": way, "gives": far}]
     return out if deep[way] <= far and ok(out) else None
+
+
+RUBBER = 50.0           # % at break: a card that stretches this far is an elastomer. The printed plastics' end at 20, the TPUs' start at 130
+
+
+def _rim_way(r, x, others, ok):
+    """The straight pull of a bought part declared a snap out of a hole in a soft part, when its rim can stretch round it: a
+    rigid back with a flange under the rim of a rubber sleeve. The rim is taken as a band laid round the part, so its strain is
+    what the part's outline is longer than the hole's (both convex hulls, seen along the pull), over the hole's, against the
+    strain a snap of its material may take; `past` and `gives` are that stretch as a round band's radius. Left out: that a
+    corner stretches more than a side, that one end goes in first, which takes less, the rim's bending, the sizes the two are
+    made to and the push it takes. Against a closed form in tests/test_waysin.py, not a print."""
+    from scipy.spatial import ConvexHull
+
+    from .material_library import LIBRARY
+    from .snapfit import allowable_strain
+    printed, body = {b.id: b for b in r.parts}, _joined([r.comps[i].mesh for i in r.members(x)])
+    for k in (2, 0, 1):
+        c = r.cols(x, k).inner()
+        for side in (-1, 1):
+            by = {o: np.unique(c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))]) for o in others}
+            by = {o: q for o, q in by.items() if len(q)}
+            shut = np.unique(np.concatenate(list(by.values()))) if by else np.zeros(0, int)
+            free = np.setdiff1d(c.cell, shut)
+            if not by or len(free) < 0.5 * len(np.unique(c.cell)):
+                continue
+            e = []
+            for o in by:
+                mat = printed[o].d.get("material") if o in printed else None
+                mat = mat.get("name") if isinstance(mat, dict) else mat
+                card = ((LIBRARY.get(str(mat).lower()) or {}).get("values") or {}).get("elongation")
+                if card and float(card[0]) >= RUBBER:
+                    pr = printed[o].d.get("process")
+                    e.append(allowable_strain(mat, pr.get("type") if isinstance(pr, dict) else pr)["strain"])
+            if len(e) < len(by):
+                continue
+            hole = _narrowest([printed[o].mesh for o in by], body, k, side)
+            if hole is None:
+                continue
+            whole = ConvexHull(np.delete(body.vertices, k, axis=1)).area
+            if whole <= hole:
+                continue
+            past, gives = (whole - hole) / (2 * math.pi), min(e) * hole / (2 * math.pi)
+            out = [{"past": round(past, 2), "toward": ("+" if side > 0 else "-") + "xyz"[k], "gives": gives}]
+            if past <= gives and ok(out):
+                return out
+    return None
+
+
+def _joined(meshes):
+    import trimesh
+    return meshes[0] if len(meshes) == 1 else trimesh.util.concatenate(meshes)
+
+
+def _narrowest(walls, mesh, k, side, planes=24):
+    """mm round the narrowest hole of `walls` that `mesh` is pulled through along axis k, cut plane by plane from its middle
+    out, or None where a wall closes it or none goes round it."""
+    from scipy.spatial import ConvexHull
+
+    from .shapes import manifold_from_trimesh
+    a, b = (k + 1) % 3, (k + 2) % 3
+    mid, least = mesh.bounds.mean(axis=0), None
+    turn = np.zeros((3, 4))
+    turn[[0, 1, 2], [a, b, k]] = 1.0
+    for w in walls:
+        end, man = w.bounds[int(side > 0)][k], manifold_from_trimesh(w).transform(turn)
+        for z in mid[k] + (end - mid[k]) * (np.arange(planes) + 0.5) / planes:
+            round_it, solid = None, 0
+            for q in (np.asarray(loop) - mid[[a, b]] for loop in man.slice(float(z)).to_polygons()):
+                e = np.roll(q, -1, axis=0)
+                up = (q[:, 1] > 0) != (e[:, 1] > 0)                 # (its edges that cross the line to the right of the middle)
+                at = q[up, 0] - q[up, 1] * (e[up, 0] - q[up, 0]) / (e[up, 1] - q[up, 1])
+                if (at > 0).sum() % 2 == 0:
+                    continue
+                way = float(np.sum(q[:, 0] * e[:, 1] - q[:, 1] * e[:, 0]))
+                solid += 1 if way > 0 else -1
+                if way < 0:
+                    n = ConvexHull(q).area                           # (in a plane: its length)
+                    round_it = n if round_it is None else min(round_it, n)
+            if solid > 0:
+                return None
+            if round_it is not None:
+                least = round_it if least is None else min(least, round_it)
+    return least
 
 
 def _clip_way(r, x, others, ok):
