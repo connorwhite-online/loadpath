@@ -1459,7 +1459,12 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         P = np.array(np.meshgrid(*np.c_[lo, hi])).reshape(3, -1).T
         P = P[-np.asarray(ext.sdf(P)) > it.drawn]
         return len(P) and any((_near(k.shape, P, 9.0) < 0.1).all() for k in exact)
-    filleted = [sh for sh in mounts if not inside(sh)]
+
+    # nor does one that lies whole within the wall: nothing of it meets the wall's inner face, and blended into it from 0.08 mm
+    # behind, a pendant's pads for its charging contact raised a ridge 0.05 mm high on that face all round
+    def buried(sh):
+        return bool((-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(sh)).vertices))) < wall).all())
+    filleted = [sh for sh in mounts if not inside(sh) and not buried(sh)]
 
     def nearest(shapes, P, reach, faces=False):
         return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach, faces) for sh in shapes])

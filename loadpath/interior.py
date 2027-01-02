@@ -647,7 +647,7 @@ class _Reading:
         on = self.comps[g].d.get("installedOn")
         if on in [b.id for b in self.parts]:
             return on, "as said"
-        if _declared(self, g) not in ("tape", "glue"):
+        if _declared(self, g) not in ("tape", "glue", "foam"):
             return None, None
         near = []
         for b in self.parts:
@@ -1112,7 +1112,8 @@ def _openings(r: _Reading, travel=None) -> dict:
     """`travel` given, each port is also read at its worst case."""
     from scipy import ndimage
 
-    from .interiorfits import edges, plug_of, port_rows
+    from .interiorfits import edges, grip_room, plug_of, port_rows
+    from .portshape import connector_of
     rows = []
     ops = {o.get("id"): o for o in r.p.get("openings") or []}
     for i, b in r.comps.items():
@@ -1205,8 +1206,15 @@ def _openings(r: _Reading, travel=None) -> dict:
                                                                               if behind else "port") + (f", {100 * blocked:.0f}% of the port covered"
                                                                          if blocked >= 0.01 else ""),
                          limit={"min": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="widen the opening on its near side"))
+        kind = connector_of({"id": i, **b.d})
+        room = need = None
+        if kind in PLUGS and recess > PLUGS[kind]["recess"][0]:
+            # the overmould has to go in: its own room on each side, where the port stands
+            m = dict(zip(("wide", "thin"), PLUGS[kind]["overmould"]), round=True)
+            room = edges(r, i, k, s, face, sorted((s * outer - s * 1e-6, s * max(inner, s * face))), mid, plug=m)
+            need = grip_room(r, k, b)
         rows.append(_plug(f"{name}: plug reach", b, float(recess), sorted((np.ptp(iu) + 1) * h for iu in (iu, iv)),
-                          r.accuracy()[0]))
+                          r.accuracy()[0], room and min(room.values()), need))
         for q in port_rows(r, travel, i, a["opening"], k, margins) if travel else ():
             rows.append(_at_worst(q))
     from .interiorstandard import open_rows
@@ -1218,8 +1226,9 @@ def _openings(r: _Reading, travel=None) -> dict:
     return _measure("openings", "Openings line up with their ports", rows, ("fit", "process", "component", "usb-c"))
 
 
-def _plug(name, b, recess, window, acc) -> dict:
-    """Can the plug go home? Its overmould either stays outside or fits in the opening."""
+def _plug(name, b, recess, window, acc, room=None, need=None) -> dict:
+    """Can the plug go home? Its overmould either stays outside or goes into the opening: `room` mm a side as drawn, `need` with the wall's edge
+    and the socket's place on its board at their limits (portshape.grip_gap)."""
     kind, said = b.d.get("connector"), None
     if not kind and any(w in b.id.lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")):
         kind, said = "usb-c", "read as USB-C from its name; say `connector` to change that"
@@ -1228,12 +1237,14 @@ def _plug(name, b, recess, window, acc) -> dict:
     if p is None:
         return _row(name, recess, "info", at + "; no limit is known for this plug")
     (wide, thin), (tested, most) = p["overmould"], p["recess"]
-    fits = window[1] >= wide + acc and window[0] >= thin + acc
+    need = acc if need is None else need
     size = f"the opening is {window[1]:.1f} x {window[0]:.1f} mm and the largest overmould {wide:g} x {thin:g}"
-    v = "pass" if fits or recess <= tested else "warn" if recess <= most else "fail"
-    return _row(name, recess, v, f"{at}; {size}" + ("" if v == "pass" else ", so it stops at the wall"),
-                limit={"max": tested, "most": most, "or opening": [round(wide + acc, 2), round(thin + acc, 2)]},
-                fix=f"bring the port within {tested:g} mm of the surface, or let the overmould in",
+    goes = room is not None and room >= 0.0
+    v = "pass" if recess <= tested or goes and room >= need - TOUCH else "warn" if recess <= most or goes else "fail"
+    why = "" if recess <= tested else f", {room:.2f} mm of room at its nearest edge and {need:.2f} needed" if goes else ", so it stops at the wall"
+    return _row(name, recess, v, f"{at}; {size}" + why,
+                limit={"max": tested, "most": most, "or opening": [round(wide + 2 * need, 2), round(thin + 2 * need, 2)]},
+                fix=f"bring the port within {tested:g} mm of the surface, or let the overmould in (a brief's opening: `plug: \"enters\"`)",
                 **({"assumed": said} if said else {}))
 
 

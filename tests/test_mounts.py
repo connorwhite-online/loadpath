@@ -641,6 +641,27 @@ def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
     assert not r["parts"]["cell"]["open"] and not r["parts"]["cell"]["unbalanced"] and r["parts"]["cell"]["tape"]["on"] == "-z"
 
 
+def test_a_part_in_a_hole_of_the_wall_gets_a_collar_for_its_foam():
+    """An air sensor that looks out of the back: nothing printed can stop it there, so a foam strip squeezed all round it does."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-20, -15, 0], [20, 15, 20]))
+    skin = lambda p: np.maximum(ext.sdf(p), np.maximum(-1.2 - ext.sdf(p), -_inside(p, [-8.2, -6.2, -1], [8.2, 6.2, 3])))
+    _inside = lambda p, lo, hi: np.max(np.maximum(np.subtract(lo, p), np.subtract(p, hi)), axis=-1)
+    body = trimesh.boolean.union([_box([-8, -5, -0.5], [8, 5, 12]), _box([-7, -6, -0.5], [7, 6, 12])])    # notched corners, over a hole that is not
+    part = mounts.Part("sensor", body, mass=0.036, held="foam", held_as={"by": "foam"}, com=np.array([0, 0, 5.75]))
+    got = mounts.hold(ext, [part], [mounts.Shell("whole", np.array([0, 0, 1.0]), skin, [], {"sensor"})], 1.2, "pa12", "sls")
+    f, = got["features"]
+    strip = f["foam"]
+    assert strip["holdsN"] >= strip["needsN"] and strip["width"] >= 2 * strip["thickness"] and 0 < strip["least"] < strip["most"] == 0.5
+    lo, hi = np.reshape(f["solid"].bounding_box(), (2, 3))
+    assert hi[2] == pytest.approx(1.2 + strip["width"], abs=0.1) and hi[0] == pytest.approx(8 + strip["gap"] + f["t"], abs=0.05)
+    assert f["solid"].trim_by_plane((0, 0, 1), 1.3).genus() == 1                              # whole all the way round
+    assert got["parts"]["sensor"]["foam"] == strip and not got["parts"]["sensor"]["open"]
+    assert got["parts"]["sensor"]["minSafety"] > 1.5                                           # the squeezed strip's push bends it
+
+
 def test_a_glued_part_over_a_slope_sits_in_one_cup():
     """A magnet that meets the round of the wall at one corner only: one rim, filled under it up to the glue."""
     import manifold3d as m3d

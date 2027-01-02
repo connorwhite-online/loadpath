@@ -260,6 +260,17 @@ def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
     assert r["verdict"] == "fail" and r["value"] == pytest.approx(2.0, abs=0.01)
 
 
+@pytest.mark.parametrize("more, verdict", [(0.8, "pass"), (0.2, "warn"), (-0.3, "fail")])
+def test_a_deep_port_takes_its_plug_where_the_overmould_has_room(more, verdict):
+    """`more` mm a side round the largest overmould, in a hole in front of a port 2 mm inside."""
+    p = tray()
+    p["components"][1]["connector"] = "usb-c"
+    wall = p["parts"][0]["shape"]
+    hole = box((3.0, 12.35 + 2 * more, 6.5 + 2 * more), (-1, 20 - 6.175 - more, 9.1 - 3.25 - more))
+    p["parts"][0]["shape"] = tm(m3d.Manifold(m3d.Mesh(np.asarray(wall.vertices, np.float32), np.asarray(wall.faces, np.uint32))) - hole)
+    assert row(grade(p), "openings", "plug reach")["verdict"] == verdict
+
+
 def hooked(tongue=2.0, held="screw", thick=1.2):
     """A lid over a box, its tongue `tongue` mm under a ledge along one edge: it tips up at the other edge, slides back."""
     base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + box((6, 30, 3), (0, 0, 22)) + \

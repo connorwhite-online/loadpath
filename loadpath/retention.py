@@ -60,7 +60,7 @@ import numpy as np
 __all__ = ["Body", "FASTENINGS", "body_from_mesh", "body_from_sdf", "fibonacci_sphere", "nudge_check"]
 
 FASTENINGS = ("screw", "bolt", "rivet", "pin", "glue", "tape", "snap", "press-fit", "weld", "solder",
-              "clamp", "magnet", "cable-tie", "installed-on", "cable")
+              "clamp", "magnet", "cable-tie", "installed-on", "cable", "foam")
 
 
 @dataclass

@@ -1068,7 +1068,10 @@ def _pulls(pulls) -> list:
         f = float(np.linalg.norm(F))
         along = abs(float(F @ way))
         across = math.sqrt(max(f * f - along * along, 0))
-        how = f"as it lies it pulls with {f:.2f} N ({along:.2f} along, {across:.2f} across" + (f"; {f * keeps:.2f} once its strands have set)" if keeps < 0.995 else ")")
+        end_ = q.raw.get("to" if e else "from")
+        # F is what the joint does to the lead, so along its way out is the lead pressing a plug home (wires.end_loads)
+        home = " pressing the plug home" if float(F @ way) > 0 and isinstance(end_, dict) and end_.get("joint") == "plug" else " along"
+        how = f"as it lies it pulls with {f:.2f} N ({along:.2f}{home}, {across:.2f} across" + (f"; {f * keeps:.2f} once its strands have set)" if keeps < 0.995 else ")")
         most_, why, src = _limit(q, 1 if e else 0)
         if most_ is None:
             out.append(_row(subject, f, "unmeasured", f"{how}; {why}", unit="N", **said))
