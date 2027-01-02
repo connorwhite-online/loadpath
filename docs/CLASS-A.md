@@ -7837,6 +7837,24 @@ gave the same readings and a 6.9% median increase (537 → 562 ms
 across the two runs). Peak traced memory rose from 5.98 to 6.45 MB.
 The surfaces, joins and ordinary grades were unchanged.
 
+The compiled walk now evaluates that same Hermite formula one interval
+at a time, keeping the three chord components local. Both directions
+traverse the original UV grid in storage order. Disabling JIT or asking
+NumPy to raise floating-point exceptions selects the array calculation.
+All 1,082,592 lengths matched it bit for bit on the six windows. All 96
+mesh-reference face checks kept their readings and failure locations.
+
+Against `8860d78f`, at minimum grid 129 (130 stations), the interval
+calculation took 23.35 → 6.53 ms of CPU time across the six windows
+(80 warm pairs). Its peak traced allocation fell from 1.276 to 0.137 MB.
+Detailed reference grading took 524 → 501 ms wall time and 6.45 → 5.98 MB
+on one logical CPU. Median paired time saved was 5.4% (95% bootstrap
+interval 3.8% to 6.8%). At minimum 65 it was 0.7% (−1.9% to 2.4%).
+Each grid had 72 warm pairs in alternating order, resampled in blocks
+of two. These times exclude STEP loading, mesh construction and JIT
+compilation. With the compiler initialized, the first uncached call
+cost about 0.41 CPU seconds across five fresh processes (median).
+
 ### Fitting the trend on open reference sections
 
 Complete open sections can share the setup for a quadratic fit. Each

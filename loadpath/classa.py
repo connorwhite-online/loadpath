@@ -463,6 +463,8 @@ Open-arc ripple fits were checked against NumPy least squares on
 reopened Carrera panels and rank-deficient sections.
 Reference arc lengths were checked on reparameterized planes and
 against Gauss integration of STEP tangents on six Carrera windows.
+The compiled interval walk was checked against NumPy in both grid
+directions, including uneven and reversed sections.
 Intact rings were checked against periodic offsets and their integrated
 curvature profiles under rotations of the STEP seam.
 Bumps across a trimmed seam were checked against the same open arc
@@ -6536,15 +6538,40 @@ def _can_share_mesh_samples(form):
     return type(form) is MeshForm and "offset" not in vars(form)
 
 
+@njit(cache=True)
+def _reference_grid_steps(p, d, speed, w, along_u, out):
+    """Write the Hermite lengths in UV storage order without a grid of chord vectors."""
+    du, dv = (1, 0) if along_u else (0, 1)
+    for i in range(speed.shape[0] - du):
+        for j in range(speed.shape[1] - dv):
+            weight = w[i if along_u else j]
+
+            def middle(k):
+                chord = p[i+du, j+dv, k] - p[i, j, k]
+                return chord - weight * (d[i, j, k] + d[i+du, j+dv, k])
+
+            x, y, z = middle(0), middle(1), middle(2)
+            ends = weight * (speed[i, j] + speed[i+du, j+dv])
+            out[i, j] = ends + np.sqrt(x*x + y*y + z*z)
+
+
 def _reference_steps(points, tangents, speed, along):
     """Integrate speed on each spline interval, symmetrically in its two ends."""
     # Simpson's rule on the cubic Hermite interpolant. The midpoint
     # derivative times 2h/3 is the chord less h/6 times the end tangents.
     w = np.diff(along) / 6.
-    middle = np.diff(points, axis=1)
-    middle -= w[:, None] * (tangents[:, :-1] + tangents[:, 1:])
     lengths = np.empty_like(speed)
-    lengths[:, :-1] = w * (speed[:, :-1] + speed[:, 1:]) + np.sqrt(_dot(middle, middle))
+    if hasattr(_reference_grid_steps, "py_func") and _jit_errors_ok():
+        # U sections are transposed views. Walk the original grid in
+        # either direction with the same compiled array layout.
+        if speed.flags.f_contiguous:
+            _reference_grid_steps(points.swapaxes(0, 1), tangents.swapaxes(0, 1), speed.T, w, True, lengths.T)
+        else:
+            _reference_grid_steps(points, tangents, speed, w, False, lengths)
+    else:
+        middle = np.diff(points, axis=1)
+        middle -= w[:, None] * (tangents[:, :-1] + tangents[:, 1:])
+        lengths[:, :-1] = w * (speed[:, :-1] + speed[:, 1:]) + np.sqrt(_dot(middle, middle))
     lengths[:, -1] = 0.  # no outgoing interval, even at a repeated endpoint
     return lengths
 

@@ -6687,6 +6687,25 @@ def test_reference_steps_on_a_cubic_with_known_arclength():
         np.testing.assert_allclose(lengths[:-1], expected[::step], rtol=1e-14, atol=0.)
 
 
+def test_reference_steps_match_numpy_in_both_grid_directions():
+    # Unequal axis counts and pitches expose a transposed weight or endpoint.
+    rng = np.random.default_rng(42)
+    p, d = rng.normal(size=(2, 7, 11, 3))
+    speed = np.sqrt(C._dot(d, d))
+    for axis in (0, 1):
+        x, v, s = (a.swapaxes(axis, 1) for a in (p, d, speed))
+        t = np.linspace(0., 1., x.shape[1])**2
+        with np.errstate(all="raise"):
+            expected = C._reference_steps(x, v, s, t)
+        lengths = C._reference_steps(x, v, s, t)
+        np.testing.assert_array_equal(lengths, expected)
+        assert np.all(lengths[:, -1] == 0.)
+
+    p[0, 0, 0] = 1e200
+    with np.errstate(over="raise"), pytest.raises(FloatingPointError):
+        C._reference_steps(p, d, speed, np.arange(p.shape[1]))
+
+
 def test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane():
     # The signed offset is linear in distance. Measuring each interval
     # at its first speed alone gives 1.09° one way and 0.79° in reverse.
@@ -7514,6 +7533,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
          test_reference_steps_on_a_cubic_with_known_arclength,
+         test_reference_steps_match_numpy_in_both_grid_directions,
          test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane,
          test_open_ripple_batches_keep_each_arc_fit_and_crest, test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
