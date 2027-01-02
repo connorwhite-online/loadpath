@@ -1552,8 +1552,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 # cut as a solid, below: the field stops 0.4 of a wall short of the outside, and the film it left beside a
                 # port, which the part does not have, made a slot of the room behind it
                 q = np.maximum(q, np.minimum(-nearest([sh for sh, _ in it.skin_only], P, 1.0), it.drawn - it.under(P)))
-            past = (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
-            return np.where(past, 9.0, np.clip(q, -9.0, 9.0))
+            q = np.where(lattice(np.minimum(it.region, 9.0), P) < 0, 9.5, np.clip(q, -9.0, 9.0))
+            return np.where(np.asarray(ext.sdf(P)) > 0, 9.0, q)
         # by blocks of 4 steps: only one with a face near enough to matter is read in full
         mid = [np.minimum(np.arange(0, d, n) + n // 2, d - 1) for d in dims]
         rough = read([q.ravel() for q in np.meshgrid(*mid, indexing="ij")]).reshape([len(q) for q in mid])
@@ -1562,6 +1562,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         q, near = rough[spread], near[spread]
         ix = np.nonzero(near)
         q[ix] = read(ix)
+        if (over := q == 9.5).any():
+            # past the parting face it goes on as it is there: taken for open room, the ball came in from beyond, and a notch
+            # 0.3 mm wide and 1 deep stayed in the face of a dock's cover
+            q = q[tuple(distance_transform_edt(over, return_distances=False, return_indices=True))]
         k = np.arange(-int(rad / step) - 1, int(rad / step) + 2)
         off = np.sqrt(sum(g ** 2 for g in np.meshgrid(k, k, k))) * step - rad
         ball = dict(footprint=off < step, structure=-np.maximum(off, 0.0), mode="nearest")

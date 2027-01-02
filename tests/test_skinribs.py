@@ -112,6 +112,22 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
     assert share(-8.8, 0.6) > 0.95 and share(9.2, 2.0) < 0.05
 
 
+def test_a_slot_at_the_parting_face_is_filled_up_to_it():
+    """Of a slot 0.6 mm wide that opens at the parting face (#214) the first 0.6 mm stayed open, reached from beyond the face."""
+    from loadpath.shapes import manifold_from_trimesh
+    d = _tray(keepOut=[])
+    d["designSpace"] = {"type": "intersect", "shapes": [d["designSpace"], {"type": "box", "min": [-31, -19, -1], "max": [31, 19, 8]}]}
+    d["skin"]["openings"] = []
+    d["skin"]["of"] = {"type": "box", "min": [-30, -18, 0], "max": [30, 18, 14]}
+    d["preserve"] = [{"id": f"mount-{i}", "shape": {"type": "box", "min": [x, -5, 0.2], "max": [x + 1.2, 5, 8]}} for i, x in enumerate((-10, -8.2))]
+    d["loadCases"][0]["loads"][0]["region"] = "mount-0"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0), None))
+    m = manifold_from_trimesh(solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0])
+    import manifold3d as mf
+    assert (m ^ mf.Manifold.cube((0.6, 8, 0.6)).translate((-8.8, -4, 7.4))).volume() > 0.95 * 0.6 * 8 * 0.6
+
+
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]
