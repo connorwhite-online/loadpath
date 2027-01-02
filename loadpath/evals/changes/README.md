@@ -45,24 +45,24 @@ What to distrust:
 - `--quick` (the default) is loadpath's coarse grid. Compare quick with quick.
 - These cases are in the open; do not tune the library to a row here, and never edit a change to get a pass.
 
-## Reading (2026-12-31, made at f63ef9e4 with `--quick` on a GitHub runner, scored on 120k and 200k cells)
+## Reading (2026-12-31, made at f63ef9e4 with `--quick` on a GitHub runner, scored on 120k and 200k cells at d166230f, 2027-01-02)
 
 Rebuild arm, target safety factor 2. Mass in g, lower safety factor of the two grids, minutes. Each was run twice: masses and safety
 factors came out the same, minutes within 0.1.
 
 | change | `so-arm-base-mount-stall` (PLA) | `so101-under-arm-stall` (PETG) |
 |---|---|---|
-| baseline | 10.5, 2.28, 19.1 min | 17.4, 4.13, 8.3 min |
-| move-hole | 10.5, 2.14, 1.2 min | 14.2, 3.17, 4.0 min |
-| stretch-10 | 11.7, 2.52, 5.4 min | 19.0, 3.26, 5.5 min |
+| baseline | 10.5, 2.48, 19.1 min | 17.4, 4.13, 8.3 min |
+| move-hole | 10.5, 2.29, 1.2 min | 14.2, 3.17, 4.0 min |
+| stretch-10 | 11.7, 2.76, 5.4 min | 19.0, 3.69, 5.5 min |
 | material-abs | 6.8, 2.01, 3.0 min | 11.9, 2.69, 4.6 min |
-| load-side | **fails**: 10.5, 1.60, 0.3 min, not settled (1.87 on 120k) | 48.6, 4.19, 7.5 min |
+| load-side | **fails**: 10.5, 1.60, 0.3 min, not settled (2.18 on 120k) | 48.6, 4.19, 7.5 min |
 | load-x2 | no part, and none fits the solid envelope | **near miss**: 19.6, 1.99, 4.1 min, not settled (2.43 on 120k) |
 
 The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to 131 g (forearm).
 
 - `load-side` on the base mount kept the old part: its own reading passed it.
-- `syringepump-base-stall-metal` (AlSi10Mg, 1913813e, one run): 3 of 5 pass at 684 to 738 g against 814 to 872 g as drawn: move-hole
+- `syringepump-base-stall-metal` (AlSi10Mg, 1913813e, one run, scored before the last fix): 3 of 5 pass at 684 to 738 g against 814 to 872 g as drawn: move-hole
   2.14 in 5.1 min, stretch-10 2.29 in 14.3 min, load-side 2.15 with the part kept. load-x2 gave no part although the
   solid part passes at 2.54; in ABS even the solid part breaks. Peak memory 10.7 GB.
 - `so101-rotation-pitch-stall` has no loadpath row: its baseline took the 16 GB runner down, most likely out of memory.
@@ -71,17 +71,18 @@ The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to
 - `amazinghand-proximal-stall` has no answer for four of its six studies: the designer's solid part reads 1.80 as drawn. No
   loadpath run delivered a part, including on the two studies the solid part passes.
 - Rebuild from nothing (`loadpath-cold`, ed4524b5, base mount): 4 of 5 pass, 12 to 31 g, 16 to 28 min a change.
-- Full resolution (bdcb856c, one run, 7 to 33 min a change, up to 11.9 GB): 6 of 10 changes pass, 3 are near misses. Lighter than
-  quick, with less to spare: the run confirms on tetrahedra, which read the base mount 11 to 19% higher than the validator.
+- Full resolution (bdcb856c, one run, 7 to 31 min a change, up to 11.9 GB): 9 of 10 changes pass, and the tenth fits no part.
+  Lighter than quick, and closer to the limit. The scorer first read the baseline and three changes as near misses at 1.84 to 1.90: it read stress up to
+  0.4 mm outside the part, fixed in 269d8265 and d166230f.
 
   | change | base mount | forearm |
   |---|---|---|
-  | baseline | near miss: 9.0, 1.90, 31.1 min | 12.5, 2.74, 10.1 min |
-  | move-hole | 11.0, 2.02 (77703672, minutes not measured) | 12.6, 2.77, 6.6 min |
-  | stretch-10 | near miss: 10.2, 1.85, 18.4 min | 15.3, 2.38, 18.9 min |
-  | material-abs | 6.8, 2.14, 13.5 min | 9.3, 2.65, 16.6 min |
-  | load-side | near miss: 9.7, 1.84, 22.5 min | near miss: 24.7, 1.86, 18.9 min, not settled |
-  | load-x2 | no part, and none fits | 18.0, 2.04, 30.8 min |
+  | baseline | 9.0, 2.05, 31.1 min | 12.5, 2.96, 10.1 min |
+  | move-hole | 11.0, 2.02 (77703672, minutes not measured, scored before the fix) | 12.6, 2.82, 6.6 min |
+  | stretch-10 | 10.2, 2.08, 18.4 min | 15.3, 2.39, 18.9 min |
+  | material-abs | 6.8, 2.29, 13.5 min | 9.3, 2.65, 16.6 min |
+  | load-side | 9.7, 2.06, 22.5 min | 24.7, 2.18, 18.9 min |
+  | load-x2 | no part, and none fits (solid: 1.57) | 18.0, 2.04, 30.8 min |
   The base mount's move-hole first gave no part: the benchmark's edit had drawn a design space that crosses itself (fixed in
   77703672, so that row is from a later run). The quick row used the same space and still passed; the other parts' were sound.
 - The agent arms have not been run on these parts.
