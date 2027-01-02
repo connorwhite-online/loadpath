@@ -127,8 +127,8 @@ def test_a_part_the_coarse_mesh_took_apart_is_read_where_it_is_whole(monkeypatch
     assert calls == pytest.approx([1.0, 0.75]) and got["safetyFactor"] == 2.5 and got["convergence"]["settled"]
 
 
-def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, **more):
-    """A small beam with a goal of 2 that the voxels pass, searched with every tet reading `sf`."""
+def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, disagree=0.0, **more):
+    """A small beam with a goal of 2 that the voxels pass, searched with every tet reading `sf` (or `sf(mesh)`)."""
     from loadpath.spec import study_from_dict
 
     beam = {"designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 10, 20]}], "material": "pa12",
@@ -139,14 +139,15 @@ def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, **more):
             "resolution": {"maxElements": 400, "pitchStarts": 1}}
     monkeypatch.setattr(st, "_MAX_SEARCH_RUNS", 3)
     monkeypatch.setattr(st, "_TET_EXTRA_RUNS", 1)
-    monkeypatch.setattr(st, "_TET_DISAGREE", 0.0)     # (the beam is strong: 1.8 is under half its voxel reading)
+    monkeypatch.setattr(st, "_TET_DISAGREE", disagree)   # (the beam is strong: 1.8 is under half its voxel reading)
     monkeypatch.setenv("LOADPATH_CONFIRM_CELLS", "3000")
     monkeypatch.setattr(st._TetPrefetch, "submit", lambda *a, **k: None)
     monkeypatch.setattr(st, "_settled", lambda study, o, cc, band: cc)
 
     def short(study, mesh, **k):
-        return {"safetyFactor": sf, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **more,
-                "cases": [{"name": "tip", "safetyFactor": sf, "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
+        got = sf(mesh) if callable(sf) else sf
+        return {"safetyFactor": got, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **more,
+                "cases": [{"name": "tip", "safetyFactor": got, "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
                            "maxDisplacement": 0.1}]}
 
     monkeypatch.setattr(crosscheck, "crosscheck", short)
@@ -177,6 +178,34 @@ def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, l
         assert row["safetyFactor"] == o.report["safetyFactor"] and row["size"] > 0
         assert row["method"] == ("voxel" if "tetCheck" in o.report else "tet")
         assert ("tets" in row) == ("tetCheck" in o.report)
+
+
+def test_one_parts_tet_ratio_does_not_fail_the_heavier_ones(monkeypatch):
+    # the turret: tets 0.22 of the voxels at 181 g, where the voxels missed the peak, and 327.7 g was read through that
+    # ratio as 2.06 where its own tets read 4.66; the parts between were never measured
+    seen = []
+
+    def sf(mesh):
+        seen.append(mesh.volume)
+        return 0.3 if len(seen) == 1 else 2.1
+
+    res = _beam_read_at(monkeypatch, sf, disagree=0.5)
+    fails, best = [o for o in res.outcomes if o.report.get("confirm", {}).get("safetyFactor") == 0.3], res.outcomes[res.best]
+    assert len(fails) == 1 and best.report["confirm"]["safetyFactor"] == 2.1
+    tried = sorted(o.volume_fraction for o in res.outcomes)
+    assert best.volume_fraction == tried[tried.index(fails[0].volume_fraction) + 1]
+
+
+def test_the_step_up_starts_from_the_part_the_tets_found_weak():
+    def part(vf, margin, tet_k=None):
+        return SimpleNamespace(volume_fraction=vf, tet_k=tet_k, report={"margin": margin})
+
+    weak = part(0.06, 0.734, 0.22)
+    # 12% closed over a hole: 8.6% is next, not 15%
+    assert st._tet_step_up([weak, part(0.12, 0.85), part(0.03, 0.4)], 0.06) == pytest.approx(0.0858, abs=1e-4)
+    # tried already, or nothing heavier tried: the search's own step from the top
+    assert st._tet_step_up([weak, part(0.12, 0.85), part(0.088, 0.9)], 0.06) is None
+    assert st._tet_step_up([weak], 0.06) is None and st._tet_step_up([part(0.1, 0.5)], None) is None
 
 
 def test_a_support_in_a_hole_that_is_filled_in_is_refused():

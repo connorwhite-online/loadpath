@@ -551,6 +551,25 @@ def _measured_weak(study: Study, o) -> bool:
     return read < study.goal.safety_factor
 
 
+def _tet_step_up(outcomes: list, tet_fail: float | None) -> float | None:
+    """The volume fraction the heaviest part the tets read too weak asks for (`tet_fail`, its fraction), when it lies
+    under a heavier part already tried and none was tried near it; otherwise None.
+
+    The heavier parts may have failed for something else. The robot turret was weak at 6% and closed over a hole at 12%,
+    and the search went on up from 12%, to 328 g, with 8.6% never tried."""
+    low = next((q for q in outcomes if q.volume_fraction == tet_fail and getattr(q, "tet_k", None)), None)
+    if low is None:
+        return None
+    vf = low.volume_fraction
+    # (never more than double: the linear model stops holding)
+    to = max(vf * min(1.05 / max(low.report["margin"], 1e-9), 2.0), vf + 0.01)
+    above = [q.volume_fraction for q in outcomes if q.volume_fraction > vf]
+    # the gap the search's own bracket closes to, 10%
+    if not above or to >= max(above) or any(abs(v - to) < max(0.005, 0.1 * to) for v in above):
+        return None
+    return to
+
+
 def _margin(study: Study, report: dict) -> float | None:
     g = study.goal
     ms = []
@@ -4712,12 +4731,34 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                            and (tet_fail is None or q.volume_fraction > tet_fail)]
                 best = min(passing, key=lambda i: _weigh(outcomes[i].report)) if passing else None
                 if best is None:
-                    # nothing passes: step up from the largest fraction tried
+                    # Nothing passes. A heavier part that only the scaled reading fails is read on the tets itself:
+                    # one part's ratio is not the next one's. The robot turret's coarse case read 0.22 at 181 g, where
+                    # the voxels (3.4 mm) missed the peak at the hub, and that failed every heavier part: 327.7 g was
+                    # taken for 2.06 where its own tets read 4.66 (3 mm).
+                    unread = [q for q in outcomes if tet_fail is not None and q.volume_fraction > tet_fail
+                              and getattr(q, "tet_k", None) is None and q.voxel_sf and _whole(q.report)
+                              and _margin(study, {**q.report, "safetyFactor": q.voxel_sf}) >= 1.0]
+                    if unread and confirms < _TET_CONFIRMS:
+                        q = min(unread, key=lambda q: q.volume_fraction)
+                        confirms += 1
+                        mq = tet_confirm(q)
+                        if mq is None:
+                            voxel_confirm = True
+                            break
+                        if mq < 1.0:
+                            tet_fail = q.volume_fraction
+                        continue
+                    # step up from the heaviest part the tets read, if what it asks for has not been tried, else from the
+                    # largest fraction tried
                     top = max(outcomes, key=lambda q: q.volume_fraction)
-                    if extra >= _TET_EXTRA_RUNS or top.volume_fraction >= _VF_MAX or no_room():
+                    if extra >= _TET_EXTRA_RUNS or no_room():
                         break
-                    vf = float(np.clip(top.volume_fraction * 1.05 / max(top.report["margin"], 1e-9),
-                                       top.volume_fraction + 0.01, _VF_MAX))
+                    vf = _tet_step_up(outcomes, tet_fail)
+                    if vf is None and top.volume_fraction >= _VF_MAX:
+                        break
+                    if vf is None:
+                        vf = float(np.clip(top.volume_fraction * 1.05 / max(top.report["margin"], 1e-9),
+                                           top.volume_fraction + 0.01, _VF_MAX))
                     outcomes.append(run_one(vf))
                     calibrate(outcomes[-1], k)
                     extra += 1
