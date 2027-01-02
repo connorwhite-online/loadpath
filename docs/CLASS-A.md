@@ -9717,6 +9717,25 @@ At 960 × 540 with four samples the peak stayed at 43.14 MB. Perspective
 stills at 1920 × 1080 with four samples fell from 161.37 to 147.42 MB
 with little change in elapsed time.
 
+For a large perspective mesh the compiled path visits the coverage
+mask in row order. It recovers the sample position and reflects the
+incident ray into each private normal slot, without storing a list of
+visible indices. It checks the packed dot product against NumPy on
+first use. If the rounding differs or compilation is disabled, the
+blocked NumPy path still handles the view. All 704 sweep frames and
+26,061,384 still angles matched on five Carrera mesh views and six
+reopened STEP windows. The still angles cover the mesh views only.
+
+At 1920 × 1080 with four rotated samples per pixel, projecting the
+3,668,767 visible samples to angles took 120.74 → 63.61 ms. Its peak
+temporary allocation fell from 35.64 to 1.05 MB. The whole still
+took 601.51 → 555.42 ms and preparing a reusable view took 528.06 →
+484.56 ms. Both still peaked at 147.42 MB during earlier work. For
+a closer view of the nose the complete still peaked at 230.34 →
+221.16 MB. These are 12 alternating warm pairs on one CPU with
+separate `tracemalloc` measurements. Compiling and checking the
+reflection loop once took another 300 ms with the rasterizer warm.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all

@@ -133,6 +133,8 @@ catch a phantom ridge or a lump before anyone looks:
   on the Carrera, sparse masks and oblique perspective views.
   Checked reuse of the private normal buffer for orthographic rays and
   packed still angles against separate full-frame arrays on the Carrera.
+  Checked compiled perspective reflections against NumPy rays and
+  angles for grid, rotated and Hammersley samples on the Carrera.
   Compared ZebraView.from_mesh stills and crossing light sweeps with
   separate zebra_image calls on the Carrera and its six source windows.
   Checked grid and rotated mesh samples against selected rays from dense
@@ -3114,8 +3116,58 @@ def _reflection_angles(n, m, camera, axis, *, offsets=None):
     return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis), offsets=offsets)
 
 
+@lru_cache(maxsize=1)
+def _mesh_ray_kernel():
+    """Reflect packed normals at visible perspective samples, in mask order."""
+    from .raster import Camera, _sample_xy_jit, njit
+
+    @njit(cache=True, boundscheck=True, error_model="numpy")
+    def reflect(n, mask, forward, right, up, focal, offsets):
+        h, w = mask.shape
+        k = 0
+        for j in range(h):
+            for i in range(w):
+                if not mask[j, i]:
+                    continue
+                if offsets.size:
+                    sx, sy = _sample_xy_jit(i, j, offsets)
+                else:
+                    sx, sy = _sample_xy_jit(i, j, None)
+                u = (sx - w / 2) / focal
+                v = (h / 2 - sy) / focal
+                a = forward[0] + u*right[0] + v*up[0]
+                b = forward[1] + u*right[1] + v*up[1]
+                c = forward[2] + u*right[2] + v*up[2]
+                x, y, z = n[k, 0], n[k, 1], n[k, 2]
+                length = max(np.sqrt(x*x + y*y + z*z), 1e-12)
+                x /= length
+                y /= length
+                z /= length
+                # Packed einsum reduces X and Z first and adds to +0.
+                scale = 2. * (x*a + z*c + y*b + 0.)
+                n[k, 0] = a - scale*x
+                n[k, 1] = b - scale*y
+                n[k, 2] = c - scale*z
+                k += 1
+        if k != len(n):
+            raise ValueError("expected one normal per covered sample")
+
+    if not hasattr(reflect, "py_func"):
+        return None
+    # A different einsum reduction can move a grazing stripe. Check the
+    # compiled arithmetic against NumPy before using it on this build.
+    cam = Camera(position=(1., 2., 3.), look_at=(0., 0., 0.), width=13, height=9)
+    mask = np.ones((cam.height, cam.width), bool)
+    n = np.arange(3*mask.size, dtype=float).reshape(-1, 3) - mask.size
+    offsets = _zebra_offsets(cam, 2, "rotated")
+    expected = _reflected_rays(n, mask, cam, normalize=True, offsets=offsets)
+    reflect(n, mask, cam.forward, cam.right, cam.up, cam.focal, offsets)
+    return reflect if n.tobytes() == expected.tobytes() else None
+
+
 def _mesh_reflections(n, m, camera, axes=None, *, offsets=None, overwrite=False):
     """Project still angles or reflect view rays. Only overwrite private XYZ samples."""
+    from .raster import Camera
     from .surfacing import _probe_blocks
 
     step = _stripe_block_size(np.dtype(float).itemsize)
@@ -3124,6 +3176,21 @@ def _mesh_reflections(n, m, camera, axes=None, *, offsets=None, overwrite=False)
     if len(n) <= step or (not camera.perspective and not overwrite):
         rays = _reflected_rays(n, m, camera, normalize=True, offsets=offsets)
         return rays if axes is None else _stripe_angles(rays, axes)
+
+    # Only the native projection guarantees a matching mask and sensor.
+    # Read it once instead of retaining an index per visible ray.
+    if camera.perspective and overwrite and type(camera) is Camera and n.shape[1:] == (3,):
+        kernel = _mesh_ray_kernel()
+        if kernel is not None:
+            kernel(n, m, camera.forward, camera.right, camera.up, camera.focal,
+                   np.empty(0) if offsets is None else offsets)
+            if axes is None:
+                return n
+            out = n.reshape(-1)[:len(n)]
+            for block in _probe_blocks(len(n), step):
+                # Finish both projections before overwriting any rays.
+                out[block] = _stripe_angles(n[block], axes)
+            return out
 
     # Recover sensor coordinates in mask order, even across row gaps.
     pixels = np.flatnonzero(m) if camera.perspective else None

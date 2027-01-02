@@ -2313,6 +2313,38 @@ def test_mesh_zebra_reuses_private_normals_only_after_reflecting_each_block():
             assert borrowed.tobytes() == expected.tobytes()
 
 
+def test_mesh_zebra_streams_perspective_rays_only_with_matching_rounding():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # An einsum build that adds X and Y first must retain the NumPy path.
+    def xyz(expr, n, d):
+        x, y, z = (n*d).T
+        return x + y + z
+
+    with patch.object(np, "einsum", xyz):
+        assert Q._mesh_ray_kernel.__wrapped__() is None
+
+    cam = Camera(position=(3., 1., 2.), look_at=(0., 0., 0.), width=13, height=17, fov=39.)
+    mask = np.zeros((cam.height, cam.width), bool)
+    mask[::3, 1::2] = True
+    mask[-1, -1] = True
+    n = np.random.default_rng(27).normal(size=(mask.sum(), 3))
+    n[:3] = [[0., -0., 0.], [0., -1e-13, 0.], [-1., 0., 0.]]
+    axes = Q._stripe_axes(cam, cam.up + .125*cam.right)
+    kernel = Q._mesh_ray_kernel()
+    for offsets in (None, Q._zebra_offsets(cam, 4, "hammersley")):
+        expected = Q._reflected_rays(n, mask, cam, normalize=True, offsets=offsets)
+        angles = np.arctan2(expected @ axes[0], expected @ axes[1])
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 12*4*n.itemsize), \
+                patch.object(np, "flatnonzero", wraps=np.flatnonzero) as indices:
+            rays = Q._mesh_reflections(n.copy(), mask, cam, offsets=offsets, overwrite=True)
+            actual = Q._mesh_reflections(n.copy(), mask, cam, axes, offsets=offsets, overwrite=True)
+            assert indices.called == (kernel is None)
+        assert rays.tobytes() == expected.tobytes()
+        assert actual.tobytes() == angles.tobytes()
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.
