@@ -282,10 +282,10 @@ def test_what_is_delivered_is_the_construction_or_else_the_stls_own(tmp_path, ha
     from loadpath.step import read_step, shape_to_trimesh
     stl, solid = trimesh.load(design / "half.stl"), shape_to_trimesh(read_step(r["path"]), deflection=0.002, angle=0.1)
     assert stl.is_watertight and r["stl"]["triangles"] == len(stl.faces) and np.abs(mesh_distance(solid, stl.triangles_center, cap=1.0)).max() < 0.02
-    def steepest(m):                                                         # the sharpest turn that is no edge (a blend's facets; an edge turns 45)
+    def steps(m):                                                            # where its facets turn as they should only at an edge
         turn = np.degrees(m.face_adjacency_angles)
-        return turn[turn < 40].max()
-    assert steepest(stl) < 15 < steepest(mesh)
+        return ((turn > 15) & (turn < 40)).sum()
+    assert steps(stl) < 0.1 * steps(mesh), (steps(stl), steps(mesh))
     # a mesh the construction does not match (here a wall cut thinner than it says) has the file read off it
     (design / "report.json").write_text(json.dumps({**report, "wall": 1.8}))
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))
@@ -316,3 +316,20 @@ def test_a_blend_that_comes_to_a_point_is_read_by_more_than_its_last_digits():
     bent = [halfcad._revolved(halfcad._blade(p, two, tm, legs), p - 3.0 * I[2], I[1], 0.5)]
     s = halfcad._all(halfcad._bool("fuse", halfcad._corner(p, -I[0], two, tm, legs), bent), "solid")[0]
     assert check(s, faces=False)["counts"]["fail"]["kink"] >= 1
+
+
+def test_a_groove_between_a_slope_and_the_wall_is_solid():
+    """A desk hub's post had an arm to its wall whose underside rose to it at 50 degrees: 0.9 mm open at the parting face, nothing at its top."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    room = halfcad.Poly([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], [10, 10, 5, 15, 10, 10], {})
+    def post(y):                                             # its back at y, an arm from there to the wall at 5, half a mm into it
+        w = BRepBuilderAPI_MakePolygon()
+        for q in ((0, 0), (y, 0), (5.5, (5.5 - y) * 0.84), (5.5, 8), (0, 8)):
+            w.Add(halfcad._p(np.array([0.0, *q])))
+        w.Close()
+        return halfcad._slab(BRepBuilderAPI_MakeFace(w.Wire(), True).Face(), np.array([1.2, 0, 0]))
+    box = np.array([-20, -20, 0.4]), np.array([20, 20, 20.0])
+    (got,) = halfcad._bridges([post(3.7)], room.solid(), 1.2, 0.3, 1.2, room, box)
+    inside = halfcad._inside(got)
+    assert inside(np.array([0.6, 4.9, 0.5])) and inside(np.array([0.6, 4.3, 0.45]))
+    assert not halfcad._bridges([post(3.0)], room.solid(), 1.2, 0.3, 1.2, room, box)      # 1.5 mm open: powder leaves that

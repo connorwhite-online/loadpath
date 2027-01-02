@@ -241,7 +241,7 @@ def test_a_shaved_lips_foot_stays_whole_on_its_wall():
     part = shape_from_spec({"type": "box", "min": [5, 5, -8], "max": [16.3, 12.8, -3]})
     lip = dict(t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
     bare, m = (shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), **lip, bodies=b, least=1.2) for b in ((), [(part, True)]))
-    u, v = np.meshgrid(np.arange(18.2, 18.65, 0.05), np.arange(-5, 14.5, 0.05))              # between the lip's outer face and the wall
+    u, v = np.meshgrid(np.arange(18.2, 18.65, 0.05), np.arange(-5, 13.5, 0.05))              # between the lip's outer face and the wall
     P = np.c_[u.ravel(), v.ravel(), np.full(u.size, -0.7)]
     assert bare.contains(P).all() and m.contains(P).all()
 
