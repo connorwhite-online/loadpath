@@ -864,7 +864,10 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
                     e = np.linalg.norm(np.diff(np.asarray(r.exterior.coords), axis=0), axis=1)[:2]
                     if e.min() < step:                 # a mesh's sliver, thinner than any wall and than these sections are apart
                         continue
-                    tips[i].update(bend=d * k, height=d, area=float(q.area), thick=float(e.min()))
+                    c, far = np.asarray(r.exterior.coords), int(np.argmin(e))
+                    way, mid = np.zeros(3), np.zeros(3)
+                    way[[u, v]], mid[[u, v]], mid[axis] = (c[far + 1] - c[far]) / e.min(), q.representative_point().coords[0], z
+                    tips[i].update(bend=d * k, height=d, area=float(q.area), thick=float(e.min()), way=way, root=mid)
             here.append((q, mine))
         above = here
     return tips
@@ -928,12 +931,58 @@ def _slots(r, b) -> list[dict]:
     return sorted(out, key=lambda q: -q["area"])
 
 
+def _pairs(r, b) -> list[dict]:
+    """Where two walls inside a part stand side by side with less air between them than they are thick together, and no part
+    in it: one wall, moved by less than its own width or two, would do for both. Largest first. Not a wall beside the case's
+    own, which stays where the outside is. Read 2027-01-02 on a 67 mm puck whose board's and cell's stops were each placed
+    alone: three, 1.6 to 2.2 mm apart between walls of 1.2 to 2.1; none once the cell's stood in line with the board's."""
+    from scipy import ndimage
+
+    from .interior import Columns, _shared
+    out = []
+    for k in range(3):
+        c = r.cols(b.id, k)
+        if not len(c.cell):
+            continue
+        new = np.r_[True, c.cell[1:] != c.cell[:-1], True]
+        i = np.flatnonzero(~new[:-2] & ~new[1:-1] & ~new[2:])              # neither the first nor the last in its column
+        wide, both = c.lo[i + 1] - c.hi[i], np.stack([(c.hi - c.lo)[i], (c.hi - c.lo)[i + 1]])
+        # (narrower than either is `_slots`' own; thinner than the columns are apart is a mesh's sliver)
+        ok = (wide >= both.min(axis=0)) & (wide < both.sum(axis=0)) & (both.min(axis=0) > c.h)
+        i, wide, both = i[ok], wide[ok], both[:, ok]
+        air = Columns(k, c.u0, c.v0, c.h, c.nu, c.nv, c.cell[i], c.hi[i], c.lo[i + 1])
+        free = np.ones(len(i), bool)
+        for o in list(r.groups) + [x.id for x in r.parts if x is not b]:
+            free &= _shared(air, r.cols(o, k))[0] <= 0.02
+        if not free.any():
+            continue
+        air, wide, both = air.take(free), wide[free], both[:, free]
+        m = air.mask()
+        lab, n = ndimage.label(m)
+        own, deep = lab.ravel()[air.cell], (2 * c.h * ndimage.distance_transform_edt(m) - c.h).ravel()[air.cell]
+        for q in range(1, n + 1):
+            j = np.flatnonzero(own == q)
+            w = float(np.median(wide[j]))
+            if float(deep[j].max()) > w:                                    # (as deep as it is wide, or it is a corner's blend)
+                a = j[len(j) // 2]
+                out.append({"apart": round(w, 2), "walls": [round(float(x), 2) for x in np.median(both[:, j], axis=1)],
+                            "area": round(len(j) * c.h ** 2, 1), "at": c.at(air.cell[a], 0.5 * (air.lo[a] + air.hi[a]))})
+    return sorted(out, key=lambda q: -q["area"])
+
+
 def slots(r) -> dict:
-    """Air between two ribs of a part that is too narrow to clear of powder."""
+    """Air between two ribs of a part that is too narrow to clear of powder, and two walls where one would do."""
     from .interior import _measure, _row
     from .processcheck import POWDER
-    rows = []
+    rows, more = [], []
     for b in r.parts:
+        twins = _pairs(r, b)
+        if twins:
+            q = twins[0]
+            more.append(_row(f"{b.id}: pairs", len(twins), "warn", f"{len(twins)} pair{'s' if len(twins) > 1 else ''} of walls stand side by side closer "
+                             f"than they are thick together; the largest {q['apart']:g} mm apart, {q['walls'][0]:g} and {q['walls'][1]:g} thick",
+                             unit="pairs", limit={"max": 0}, at=q["at"], pairs=twins[:10],
+                             fix="stand them in one line, so one wall does for both"))
         got, pr = _slots(r, b), b.d.get("process")
         powder = (pr.get("type") if isinstance(pr, dict) else pr) in POWDER
         if not got:
@@ -945,7 +994,7 @@ def slots(r) -> dict:
                          f"{q['depth']:g} deep between walls of {q['beside']:g}" + (": powder stays in it" if powder else ""),
                          unit="slots", limit={"max": 0}, at=q["at"], slots=got[:10],
                          fix="join the two ribs into one, or part them by more than their thickness"))
-    return _measure("slots", "No slot too narrow to clear of powder", rows, ("process",))
+    return _measure("slots", "No slot too narrow to clear of powder, and no two walls where one would do", rows + more, ("process",))
 
 
 def _straightened(p, tol):
@@ -1303,12 +1352,24 @@ def snap_arms(r) -> list:
     return [c["at"] for cs in (getattr(r, "_catches", None) or {}).values() for c in cs]
 
 
+def _foot(man, t, axis: int, side: int) -> tuple | None:
+    """(radius, mm, of the corner where what stands free meets what it stands on, its thickness there), the sharper of the two
+    sides it bends toward, or None where no corner is there to read."""
+    from .snaproot import ROOT, radius
+    up = np.zeros(3)
+    up[axis] = side
+    at = t["root"] + min(0.6 * t["height"], 1.5 * t["thick"]) * up
+    got = [radius(man, at, s * t["way"], -up, t["thick"], 0.0, most=ROOT * t["thick"]) for s in (1.0, -1.0)]
+    return min((g for g in got if g), key=lambda g: g[0] / g[1], default=None)
+
+
 def posts(r) -> dict:
     """A sideways push on what stands free inside must not break it off."""
     from .interior import AXES, _gaps, _held, _measure, _row, union
     from .am import build_vector, parse_build_direction
     from .joints import _strengths, _utilization
     from .materials import MATERIALS
+    from .shapes import manifold_from_trimesh
     from .waysin import _undercuts
     title = "What stands free inside takes a knock"
     if len(r.parts) < 2:
@@ -1349,6 +1410,22 @@ def posts(r) -> dict:
         w = weak[0] if weak else max((t for t in found if not any(t is q for q in bent)), key=lambda t: t["use"], default=None)
         if w is None:
             continue
+        # how round each foot is, where the peak in its corner would pass what the post itself takes (snaproot.rise). A warning: on
+        # tetrahedra, read over the length a printed part averages stress on, a 2.7 mm post was 12 % stronger on a 1.2 mm
+        # round than on a square corner (2.09 and 1.87), not the 60 % or so the sharp-corner formula gives
+        from .snaproot import rise
+        solid = manifold_from_trimesh(b.mesh)
+        for t in found:                                     # (a snap's own root is read in closing.py)
+            if "way" in t and t["height"] > STAND * t["thick"] and t["use"] <= 1.0 and not (arms and near(t)):
+                f = _foot(solid, t, k, side)
+                if f and t["use"] * rise(f[0] / f[1]) > 1.0:
+                    t["round"] = f
+        sharp = sorted((t for t in found if "round" in t), key=lambda t: t["round"][0] / t["round"][1])
+        if sharp:
+            q = sharp[0]
+            rows.append(_row(f"{b.id}: feet", round(q["round"][0], 2), "warn", f"{len(sharp)} of {len(found)} stand on a sharp foot: {q['round'][0]:.2f} mm round under "
+                             f"{q['round'][1]:.1f} mm", unit="mm", at=q["at"],
+                             fix="round the foot by up to 0.6 of its thickness (a study's preserve takes `blend`)"))
         rows.append(_row(b.id, w["use"], ("warn" if flex else "fail") if weak else "pass",
                          f"{len(weak)} of {len(found)} would break off at {PRESS:g} N; the worst is {w['height']:.1f} mm tall and "
                          f"{w['thick']:.1f} thick" + (" (a snap's own arm may be one)" if flex else "") if weak else

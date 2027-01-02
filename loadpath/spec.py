@@ -121,6 +121,8 @@ class Region:
     # "air": what the air needs to get round whatever stands behind it
     # (_behind_openings). "" is any other region
     opening: str = ""
+    # preserve only: mm of fillet radius at its foot in a ribbed shell (skinribs.solid); None is the wall's own
+    blend: float | None = None
 
 
 @dataclass
@@ -1158,7 +1160,7 @@ def _regions(items, label, base_dir, bounds=None):
         cuts = bool(item.get("bore", True)) or item.get("insertFrom") is not None
         out.append(Region(rid, shape, bore, float(wall) if wall is not None else None,
                           bool(item.get("cutsPreserve", cuts)), cuts_declared=item.get("cutsPreserve") is True,
-                          body=body))
+                          body=body, blend=float(item["blend"]) if item.get("blend") else None))
     return out
 
 

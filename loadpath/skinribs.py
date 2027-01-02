@@ -1485,6 +1485,9 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     for _, port, *_ in it.lined:
         port.exact_band(1.6 * wall, out=1.6 * wall)
     mounts = [m.shape for m in st.preserve if m.id != "skin"]
+    # (`_blend` over a width of 2 r leaves the corner a ball of 1.7 r does, so one asked for by its radius is that much less)
+    feet = {id(m.shape): max(m.blend / 1.7, r) for m in st.preserve if m.id != "skin" and m.blend}
+    rm = max([r, *feet.values()])
     from scipy.ndimage import map_coordinates, spline_filter
 
     def lattice(a, P, order=1):
@@ -1626,31 +1629,39 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 on[:, a] = c
                 top = np.maximum(top, 0.5 * b - nearest([k.shape for k in exact], on, 0.5 * b + 2 * r + 0.5))
             g[near] = np.minimum(g[near], -_blend(-side, -top, 0.35 * b))
-        room = nearest(rooms, P, it.clearance + 2 * r + 0.5)
+        room = nearest(rooms, P, it.clearance + 2 * rm + 0.5)
         g = np.maximum(g, np.maximum(it.clearance - np.minimum(room, lattice(it.tight, P)), opened(P)))
-        m = np.full(len(P), 1e3)
+        m, beside, foot, both = np.full(len(P), 1e3), np.full(len(P), 1e3), np.full(len(P), r), np.full(len(P), r)
         for sh in filleted:
             lo, hi = sh.bounds()
             q = np.nonzero(np.all((P > np.asarray(lo) - 3) & (P < np.asarray(hi) + 3), 1))[0]
             if len(q):
-                m[q] = np.minimum(m[q], sh.sdf(P[q]))
-        return skin, g, m, D, room
+                d = sh.sdf(P[q])
+                own = feet.get(id(sh), r)
+                # (where two meet, the rounder foot of the two, as both sides of their corner have to agree on it)
+                both[q] = np.where(d < m[q], np.maximum(own, foot[q]), np.where(d < beside[q], np.maximum(own, foot[q]), both[q]))
+                foot[q] = np.where(d < m[q], own, foot[q])
+                beside[q] = np.minimum(beside[q], np.maximum(m[q], d))
+                m[q] = np.minimum(m[q], d)
+        return skin, g, m, beside, D, room, foot, both
 
     def field(P, whole=False):
         """> 0 in the part, < 0 in the room. What is drawn is left out where it gets no fillet, unless `whole`."""
-        skin, g, m, D, room = faces(P)
+        skin, g, m, beside, D, room, foot, pair = faces(P)
         # the fillet in a corner is as large as the two faces' angle there leaves room for (read where a face can come of it). What
         # is drawn meets the wall and the rib as they are joined: by the nearer of the two alone, which changes at once in the
         # middle of their own fillet, the foot of a puck's post came out scalloped
-        k = np.full((2, len(P)), 2 * r)
+        k = 2.0 * np.stack([np.full(len(P), r), foot, pair])
         low = np.minimum(np.minimum(skin, g), m)
-        q = np.nonzero(((np.abs(skin - g) < 2 * r) | (np.abs(np.minimum(skin, g) - m) < 2.5 * r)) & (low > -2 * pitch) & (low < 2 * r))[0]
+        q = np.nonzero(((np.abs(skin - g) < 2 * r) | (np.abs(np.minimum(skin, g) - m) < 2.5 * foot) | (beside - m < 2 * pair)) & (low > -2 * pitch) & (low < 2 * rm))[0]
         if len(q):
-            by = [faces(P[q] + 0.05 * e)[:3] for e in np.eye(3)]
-            k[0, q] *= _corner(np.stack([s for s, *_ in by], -1) - skin[q, None], np.stack([h for _, h, _ in by], -1) - g[q, None])
+            by = [faces(P[q] + 0.05 * e)[:4] for e in np.eye(3)]
+            k[0, q] *= _corner(np.stack([s for s, *_ in by], -1) - skin[q, None], np.stack([h for _, h, *_ in by], -1) - g[q, None])
             k = np.maximum(k, 1e-3)
-            one = np.stack([_blend(s, h, k[0, q]) for s, h, _ in by], -1) - _blend(skin[q], g[q], k[0, q])[:, None]
-            k[1, q] *= _corner(one, np.stack([h for *_, h in by], -1) - m[q, None])
+            one = np.stack([_blend(s, h, k[0, q]) for s, h, *_ in by], -1) - _blend(skin[q], g[q], k[0, q])[:, None]
+            own = np.stack([h for _, _, h, _ in by], -1) - m[q, None]
+            k[1, q] *= _corner(one, own)
+            k[2, q] *= _corner(own, np.stack([h for *_, h in by], -1) - beside[q, None])
         # the drawn shapes go in themselves, below; here they stop 0.01 mm short, or their faces and the field's lie
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room, or the room cuts it off in sharp tips. At the parting face it is
@@ -1658,8 +1669,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         def clear(P, room, far):
             """How far P is from a room, or a pocket (by 2 r), that ends a fillet."""
             return np.minimum.reduce([room, nearest(pockets, P, far + 2 * r) - 2 * r, nearest([k.shape for k in exact], P, max(far, r + 0.5))])
-        free, m = clear(P, room, r), m + 0.01
-        fade = np.clip(2.0 * free, 1e-3, 2 * r)
+        free, m = clear(P, room, rm), m + 0.01
+        fade = np.clip(2.0 * free, 1e-3, 2 * foot)
+        # and where one drawn thing stands on another (a puck's board post on its cell's rib) there is a corner too
+        swell = np.minimum(m, beside) - _blend(m, beside, np.maximum(np.clip(free / pair, 0.0, 1.0) * k[2], 1e-3))
         if not whole:
             # with no fillet the corner between the two is sharp, and marching cubes cut it off by up to a step of the grid: a
             # desk hub's four snap ledges each had a strip of torn facets down both sides (#223). The drawn shape goes in as a solid,
@@ -1670,7 +1683,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 deep = np.minimum(-m[q], 3 * pitch)
                 t[q] = np.clip(clear(P[q], nearest(rooms, P[q], 3 * pitch + r), 3 * pitch + r) - deep, 0.0, r) / r
             m = m + (2 * pitch - np.minimum(m, 0.0)) * (1.0 - t * t * (3.0 - 2.0 * t))
-        out = _blend(_blend(skin, g, k[0]), m, np.maximum(fade * k[1] / (2 * r), 1e-3))
+        m = m - swell
+        out = _blend(_blend(skin, g, k[0]), m, np.maximum(fade * k[1] / (2 * foot), 1e-3))
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
         out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin

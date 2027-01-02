@@ -564,6 +564,28 @@ def test_a_press_runs_to_the_wall_under_one_top():
     assert tied and all(f["tie"]["to"] == pytest.approx(f["s"] - f["gap"]["drawn"], abs=0.01) for f in tied)
 
 
+def test_a_cells_ribs_stand_in_line_with_its_boards():
+    """At a puck's corners the cell's stops and its board's stood in two planes, 1.6 and 6 mm apart; in one, a plate does both."""
+    _parts, r = _held()
+    ribs = [f for f in r["features"] if f["kind"] == "rib" and f["shell"] == "base"]
+    board, cell = ([f for f in ribs if f["part"] == q] for q in ("board", "battery"))
+    assert len(board) >= 4 and len(cell) >= 4
+    tan = lambda f: float(f["p"] @ [-f["n"][1], f["n"][0]])   # noqa: E731
+    beside = [(b, c) for b in board for c in cell if b["n"] @ c["n"] > 0.99 and abs(tan(b) - tan(c)) < 1.5 * (b["t"] + c["t"])]
+    assert beside and all(abs(tan(b) - tan(c)) < 0.05 for b, c in beside), [(tan(b), tan(c)) for b, c in beside]
+
+
+def test_a_stop_ends_under_what_rides_on_the_part_past_its_edge():
+    """Two plates of a desk computer's cover ended flush on the board that rides on its Raspberry Pi, read on too coarse a grid."""
+    import manifold3d as m3
+    board = mounts.Part("board", _box([-14, -10, -1], [14, 10, 0.6]), mass=0.004, kind="board", riders=[_box([-10, 9.5, 0.9], [10, 16, 2.5])])
+    _ext, r = _posted([board], half=26.0)
+    over = m3.Manifold.cube((20, 6.5, 1.6)).translate((-10, 9.5, 0.9))
+    past = [f for f in r["features"] if f["kind"] == "rib" and f["solid"].bounding_box()[4] > 10.3 and abs(f["p"][0]) < 10]
+    room = r["job"].gap(r["job"].parts["board"], np.array([0, 0, 1.0]), 1.6, halves=2, sides=1)["drawn"]
+    assert past and all(f["solid"].min_gap(over, 2.0) > room - 0.05 for f in past if f["shell"] == "base"), [f["solid"].min_gap(over, 2.0) for f in past]
+
+
 def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
     """Four ribs beside a Raspberry Pi had side arms 1.4 mm in front of the wall, and the fillets half filled the slot. The wall
     is the plate across them; without it these stood free, thicker and at 1.07."""

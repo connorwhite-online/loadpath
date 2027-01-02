@@ -5730,6 +5730,11 @@
         },
         "shape": {
           "$ref": "#/$defs/shape"
+        },
+        "blend": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "preserve only, in a ribbed shell: mm of fillet radius where it meets the wall and the ribs (`loadpath enclosure` sizes it from the push its posts take). Default: a quarter of the wall"
         }
       },
       "required": [

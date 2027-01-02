@@ -385,6 +385,29 @@ def test_two_ribs_too_close_to_clear_of_powder_fail(gap, process, filled, verdic
         assert r["value"] == 1 and "0.6 mm wide" in r["why"] and r["at"][1] == pytest.approx(16.5, abs=0.1)
 
 
+@pytest.mark.parametrize("gap, pairs", [(1.6, 1), (2.6, 0)])
+def test_two_walls_side_by_side_where_one_would_do_are_seen(gap, pairs):
+    # a puck's board and cell each had a stop 1.2 mm thick at its front, 1.6 apart: wide enough to clear, and one plate does for both
+    low = box((60, 40, 10), (0, 0, 0)) - box((56, 36, 8.1), (2, 2, 2)) + box((1.2, 10, 6), (30, 15, 1.9)) + box((1.2, 10, 6), (31.2 + gap, 15, 1.9))
+    got = [q for q in std.slots(_Reading(product(low, [BLOCK]), None))["rows"] if q["subject"] == "shell: pairs"]
+    assert len(got) == pairs and all(q["verdict"] == "warn" and q["value"] == 1 for q in got), got
+
+
+@pytest.mark.parametrize("foot, sharp", [(0.05, 1), (1.2, 0)])
+def test_a_post_near_its_strength_wants_a_round_foot(foot, sharp):
+    # 10 N at the tip of a 2.4 x 4 mm post 9 mm tall is 28 MPa: within what sls nylon takes, not with a square corner's peak on it
+    import shapely.geometry as sg
+    side = sg.Polygon([(-1.2, 0), (1.2, 0), (1.2, 9), (-1.2, 9)]).union(sg.box(-9, -1, 9, 0)).buffer(foot, quad_segs=16).buffer(-foot, quad_segs=16)
+    post = trimesh.creation.extrude_polygon(side, 4.0)
+    post.apply_transform([[1, 0, 0, 30], [0, 0, -1, 22], [0, 1, 0, 2], [0, 0, 0, 1]])
+    from loadpath.shapes import manifold_from_trimesh
+    low = box((60, 40, 14), (0, 0, 0)) - box((56, 36, 12.1), (2, 2, 2)) + manifold_from_trimesh(post)
+    p = product(low, [BLOCK])
+    p["parts"].append({"id": "lid", "shape": tm(box((60, 40, 2), (0, 0, 14))), "process": "sls", "material": "pa12"})
+    rows = {q["subject"]: q for q in std.posts(_Reading(p, None))["rows"]}
+    assert rows["shell"]["verdict"] == "pass" and ("shell: feet" in rows) == bool(sharp), rows
+
+
 @pytest.mark.parametrize("gap, verdict", [(2.0, "pass"), (1.0, "fail")])
 def test_the_blended_foot_of_a_wide_gap_is_no_slot(gap, verdict):
     # the 67 mm puck's ribs: 1.2 wide and 2.0 apart, their feet 0.9 to a side wide at the floor; 1.0 apart is one all the same

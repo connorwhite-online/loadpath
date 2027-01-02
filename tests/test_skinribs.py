@@ -164,6 +164,22 @@ def test_a_rib_flush_with_a_boss_runs_on_into_it():
     assert _corner(np.array([[0, 0, 1.0]]), np.array([[0, 0, 1.0]]))[0] == pytest.approx(0.0)
 
 
+def test_a_posts_foot_is_as_round_as_it_asks_on_the_floor_and_on_another():
+    """A puck's board posts met the floor on 0.5 mm and the cell's rib beside them square, whatever they carried."""
+    from loadpath.shapes import manifold_from_trimesh
+    from loadpath.snaproot import radius
+    d = _tray(keepOut=[])
+    post = lambda i, lo, hi, **k: {"id": i, "shape": {"type": "box", "min": lo, "max": hi}, **k}   # noqa: E731
+    d["preserve"] = [post("plain", [-15, -4, 0.2], [-13, 4, 10]), post("round", [-1, -4, 0.2], [1, 4, 10], blend=1.2),
+                     post("step", [10, -4, 0.2], [20, 4, 4]), post("on", [14, -4, 3.9], [16, 4, 10], blend=1.2)]
+    d["loadCases"][0]["loads"][0]["region"] = "plain"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([(1, 15.0)])
+    m = manifold_from_trimesh(solid(it, Ribs(1.2, 1.2, it.planes, [0.0]), pitch=0.36)[0])
+    r = [radius(m, (x, 0.3, 7.0), (1, 0, 0), (0, 0, -1), 2.0, 0.0)[0] for x in (-14, 0, 15)]
+    assert r[0] < 0.7 and r[1] == pytest.approx(1.2, abs=0.25) and r[2] == pytest.approx(1.2, abs=0.25), r
+
+
 def test_a_slot_at_the_parting_face_is_filled_up_to_it():
     """Of a slot 0.6 mm wide that opens at the parting face (#214) the first 0.6 mm stayed open, reached from beyond the face."""
     from loadpath.shapes import manifold_from_trimesh

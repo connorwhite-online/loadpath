@@ -643,6 +643,7 @@ class _Job:
         self.views_n = [s.id for s in shells]
         self.views = {s.id: _View(self, s) for s in shells}
         self.moving = np.zeros((0, 3))           # where clips and latches bend, world points
+        self.lined = {}                          # shell -> the ribs drawn so far, for the next part's to stand in line with
         self.fixed_pts = {}                      # shell -> points of the features drawn so far
         self.leans = {}                          # what `_walled` read
         self.facing = {}                         # what `_wall_across` read
@@ -1049,6 +1050,17 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False, 
         # a part that swings or slides in along a slope: the stop's face
         # leans back just enough to let it past
         out_ = np.nonzero(rs > gd - 1e-6)[0]
+        # under what rides on the part and hangs out past its edge, with the play the part has that way: read on its own faces.
+        # On the grid, 0.5 mm in a case as big as a desk computer's, two plates came out flush under a board on a Raspberry Pi
+        if part.riders and len(out_):
+            aside = np.arange(-0.5 * t - gd, 0.5 * t + gd + 0.2, 0.3)
+            fine = np.arange(rs[out_[0]], rs[-1] + gd + 0.2, 0.3)
+            q = (p + fine[:, None, None] * n + aside[None, :, None] * tan).reshape(-1, 2)
+            over = np.nanmin([np.full(len(q), np.inf)] + [_heights(m, view, q)[0] for m in part.riders], axis=0).reshape(len(fine), -1).min(axis=1)
+            if np.isfinite(over).any():
+                over = over - job.gap(part, view.up, float(sb - sa), halves=2, sides=1)["drawn"]
+                near_ = np.abs(fine[None] - rs[out_][:, None]) <= max(float(np.diff(rs[out_]).max(initial=0.0)), gd) + 0.01
+                hi[out_] = np.minimum(hi[out_], np.where(near_, over, np.inf).min(axis=1))
         lean = 0.0
         for i in out_:
             ss = np.arange(sa - 0.6, hi[i] + 0.01, 0.2)
@@ -1083,6 +1095,9 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False, 
         # over the hole, clear of what is in it
         lo = np.where(solid, f - 0.6 * job.skin, np.nan)
         ledge = None
+        if part.riders and (hi[rs > gd - 1e-6] < f[rs > gd - 1e-6]).any():
+            why = "its own way in"                  # what rides on the part hangs down to the wall there
+            continue
         if view.shell.front:
             # nothing under it but the seam: it stands on the side wall, its underside sloping
             # down to it at 45 degrees (it prints, and it is deepest where it bends most)
@@ -1393,6 +1408,15 @@ def _home_ribs(job, view, part, drop_g):
             got, bars = new, on
         if got[1] >= 1.0:
             break
+    # in line with the ribs of the parts placed before it, where that holds it as well for no more material: one stepped plate
+    # does both their work (at a puck's corners a cell's ribs and its board's stood in two planes, 1.6 to 6 mm apart)
+    others = [f["solid"] for f in job.lined.get(view.shell.id, [])]
+    if others and got[2]:
+        new = _rounds(job, view, part, drop_g, lined=True)
+        if new[2] and new[0] <= got[0] and new[1] >= min(1.0, got[1]) and \
+                (not view.shell.ports or sum(not _firm(view, f) for f in new[2]) <= sum(not _firm(view, f) for f in got[2])):
+            sizes = [_together(view, others, g[2]) for g in (got, new)]
+            got = new if sizes[1] <= 1.001 * sizes[0] else got
     return got[2], got[3]
 
 
@@ -1406,6 +1430,21 @@ def _at_one_place(job, view, part, feats, loads) -> float:
     P, D = np.array([cs[i]["p"] for i in side]), np.array([cs[i]["d"] for i in side])
     by = (np.linalg.norm(P[:, None] - P[None], axis=2) <= 4.0 * job.skin) & (D @ D.T > 0.9)
     return max((float((by @ reactions(cs, F, at, mu=FRICTION)["f"][side]).max()) for _n, F, at in loads), default=0.0)
+
+
+def _together(view, others, feats) -> float:
+    """mm3: what ribs add to the holders already there."""
+    import manifold3d as m3d
+
+    return m3d.Manifold.batch_boolean([*others, *(_prism(view, f["p"], f["n"], f["poly"], f["width"]) for f in feats)], m3d.OpType.Add).volume()
+
+
+def _in_line(job, view, part, ed) -> list:
+    """(where along a straight edge a rib stands in one plane with a rib of another part on that side, that rib's thickness)."""
+    if ed["kind"] != "edge":
+        return []
+    return [(float((f["p"] - ed["p"]) @ ed["t"]), f["t"]) for f in job.lined.get(view.shell.id, [])
+            if f["part"] != part.id and float(f["n"] @ ed["n"]) > 0.999]
 
 
 def _on_walls(job, view, part, feats, drop_g) -> float:
@@ -1423,7 +1462,7 @@ def _on_walls(job, view, part, feats, drop_g) -> float:
     return top[1] if any(weak) else top[0]
 
 
-def _rounds(job, view, part, drop_g, beside=False, corners=False):
+def _rounds(job, view, part, drop_g, beside=False, corners=False, lined=False):
     """(loads left uncarried, least margin, ribs, why none): two on an edge, more
     on an edge whose ribs cannot be made strong enough where they stand. Of
     the rounds, the one that leaves the fewest loads uncarried, and among
@@ -1431,7 +1470,7 @@ def _rounds(job, view, part, drop_g, beside=False, corners=False):
     more, best = {}, None
     loads = _loads_of(job, part, drop_g)
     for _ in range(5):
-        feats, whys = _ribs_round(job, view, part, drop_g, more, beside, corners)
+        feats, whys = _ribs_round(job, view, part, drop_g, more, beside, corners, lined)
         low = {}
         for f in feats:
             for r in f["checks"]:
@@ -1473,7 +1512,7 @@ def _beside_pushes(view, part, ed) -> list:
     return out
 
 
-def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
+def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False, lined=False):
     ring = _outline(part.mesh, view.R, part.kind == "motor")
     edges = _edges(ring)
     edges += _corners(ring, edges, job.t) if corners else []
@@ -1504,6 +1543,10 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
             # alone: with air slots along all four walls a room sensor's only seats are the corners, where its maker has them
             far = max(min(6.0, 0.25 * ed["L"]), 0.5 / len(S) * ed["L"])
             first = None
+            for x, t in sorted(_in_line(job, view, part, ed), key=lambda q: abs(q[0] - s)) if lined else ():
+                if first is None and abs(x - s) <= far:
+                    first = _try_near(job, view, part, ed, x, job.t, slide=0.0, taken=taken, beside=mates, seated=True)[0]
+                    first = first and {**(_resized(job, view, part, first, first["w"], t) or first), "at_s": first["at_s"]}
             for firm in (True, False) if view.shell.ports else (False,):
                 first = first or _try_near(job, view, part, ed, s, job.t, slide=far, taken=taken, beside=mates, seated=True, firm=firm)[0]
             if first is None and view.shell.ports:
@@ -2283,6 +2326,16 @@ def _side_use(job, view, f, arms) -> float:
             R.append((w0, w0 + job.skin, -0.5 * t - min(met["left"], d - met["gap"]), 0.5 * t + min(met["right"], d - met["gap"])))
         worst = max(worst, SIDE_PUSH * d * _per_moment(R) / strong)
     return worst
+
+
+def _rooted(f) -> float:
+    """mm of fillet a post's foot wants: as round as makes the peak in that corner (snaproot.rise) just allowed under the knock
+    its beam is sized for, no more than past which more gains little. 0 for what does not stand free."""
+    from .snaproot import ROOT, needed
+    q = _side_section(f) if f.get("side") and f["kind"] in ("rib", "press") else None
+    if q is None:
+        return 0.0
+    return min(needed(min(1.0 / max(f["side"]["sf"], 1e-6), 1.0)), ROOT) * min(f["t"], q[1] - q[0])
 
 
 def _wall_behind(job, view, f, base, r0, floors, room, step) -> dict | None:
@@ -3662,7 +3715,7 @@ def _across(job, ov, part, feats, add, corners=False):
 
 def _place(job, parts, shells, drop):
     """One pass over the parts: (features, report, warnings)."""
-    todo = [p for p in parts if p.holds and not p.external]
+    todo, job.lined = [p for p in parts if p.holds and not p.external], {}
     feats, warnings, why = [], [], {}
     home_of = {p.id: next((s for s in shells if p.id in s.home), shells[0]) for p in todo}
     if len(shells) == 1:
@@ -3681,6 +3734,8 @@ def _place(job, parts, shells, drop):
             if f["kind"] not in ("clip", "latch"):
                 _to_lip(job, view, job.parts[f["part"]], f)
             feats.append(f)
+            if f["kind"] == "rib":
+                job.lined.setdefault(view.shell.id, []).append(f)
             if f["kind"] in ("clip", "latch"):
                 job.moving = np.vstack([job.moving, f["pts"]])
             else:
@@ -4359,6 +4414,8 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
         rid = name[pid, sid]
         _save(trimesh_from_manifold(man), os.path.join(cad, f"{rid}.stl"))
         drawn[rid] = {"id": rid, "shape": {"type": "mesh", "path": os.path.abspath(os.path.join(cad, f"{rid}.stl"))}}
+        if (r := max((_rooted(f) for f in result["features"] if f["part"] == pid and _half(f["shell"]) == sid), default=0.0)) > 0.05:
+            drawn[rid]["blend"] = round(r, 2)
         half_of[rid] = sid
     held = {p for p in home if f"mount-{p}" in drawn}
     study["preserve"] = [p for p in study.get("preserve") or [] if p.get("id") not in drawn] + list(drawn.values())

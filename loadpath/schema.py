@@ -223,14 +223,17 @@ _SHAPE = {
 _REGION = {
     "type": "object",
     "properties": {"id": {"type": "string", "description": "Name loads and supports refer to."},
-                   "shape": {"$ref": "#/$defs/shape"}},
+                   "shape": {"$ref": "#/$defs/shape"},
+                   "blend": {"type": "number", "exclusiveMinimum": 0,
+                             "description": "preserve only, in a ribbed shell: mm of fillet radius where it meets the wall and the "
+                                            "ribs (`loadpath enclosure` sizes it from the push its posts take). Default: a quarter of the wall"}},
     "required": ["shape"],
     "additionalProperties": False,
 }
 
 _KEEP_OUT = {
     "type": "object",
-    "properties": {**_REGION["properties"],
+    "properties": {"id": _REGION["properties"]["id"], "shape": _REGION["properties"]["shape"],
                    "bore": {"type": "boolean",
                             "description": "false: a clearance volume (a mating part, a sweep) that may end "
                                            "against material; it is not checked for closed ends. Default true "
