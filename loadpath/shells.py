@@ -4552,6 +4552,8 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
         shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ports=ports, cuts=cuts, shut=shut, ways={
             **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
                if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
+    if lip:
+        shells[0].lip = shape_from_spec({"type": "mesh", "path": os.path.join(out_dir, "cad", "lip.stl")}).to_manifold()
     inner = Offset(ext, -(t + c_fit)).to_manifold()
     trim = {sd: (halves[sd].to_manifold() ^ ext_m) + inner for sd in halves}
     for sd in trim:
