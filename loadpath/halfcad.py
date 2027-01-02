@@ -1215,7 +1215,8 @@ def _corner(p, one, two, tm, legs):
 
     from .step import shape_valid
     c = float(one @ two)
-    k = 0.3 * np.sqrt((1 - c) / (1 + c))                     # (of the way to where the two runs' edges meet, and as far again)
+    k = 0.34 * np.sqrt((1 - c) / (1 + c))                    # (of the way to where the two runs' edges meet, and as far again: at 0.3 it turned
+    # most at two places, flatter between them)
     a, b = ((v - c * u) / np.linalg.norm(v - c * u) for u, v in ((one, two), (two, one)))
     round_ = [one, one + k * a, one + 2 * k * a, two + 2 * k * b, two + k * b, two]
     across = [(legs[0] * q, 0.0) for q in (1.0, 0.7, 0.35)] + [(0.0, legs[1] * q) for q in (0.35, 0.7, 1.0)]
