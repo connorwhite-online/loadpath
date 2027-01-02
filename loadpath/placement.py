@@ -664,6 +664,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         ranked = {} if ranked is None else ranked
         if judge is None:                # (cables and antennas know one end from the other)
             orientations = g.once(orientations)
+        others = []
         if not ranked:
             rank_positions(g, orientations, occ_state, placed, slack, max(K, most), ranked, snug)
         out = []
@@ -678,9 +679,10 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 live &= np.linalg.norm(T - T[i], axis=1) > 1.0
             for i in took[:K]:
                 out.append((float(cost[i]), ri, R, T[i].copy(), lr))
+            others += [(float(cost[i]), ri, R, T[i].copy(), lr) for i in (elsewhere(ranked[ri]) if took and not snug else ())]
         out.sort(key=lambda x: x[0])
         # spread over orientations too
-        res, seen = [], {}
+        res, seen, others = [], {}, sorted(others, key=lambda x: x[0])[:K]
         for x in out:
             if seen.get(x[1], 0) >= per_rot:
                 continue
@@ -688,7 +690,15 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             res.append(x)
             if len(res) >= K:
                 break
-        return res
+        return sorted(res + others, key=lambda x: x[0])
+
+    def elsewhere(rank):
+        """The cheapest position of a turn in each pocket but that of its cheapest: places it cannot slide to from there."""
+        from scipy.ndimage import label
+        T, _, _, _, (goes, o_c) = rank
+        at = np.round((T - G.lo + o_c) / G.h).astype(int)
+        first = np.unique(label(goes)[0][tuple(at.T)], return_index=True)[1]
+        return np.sort(first)[1:]
 
     most = max(3 * beam, 6) * 64
 

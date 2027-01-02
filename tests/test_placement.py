@@ -158,6 +158,16 @@ def test_a_beam_is_not_filled_with_one_layout_turned_round():
     assert max(np.abs(np.subtract(one["components"][k]["bounds"], two["components"][k]["bounds"])).max() for k in "ab") > 0.1
 
 
+def test_a_beam_holds_a_place_in_each_pocket():
+    """A wall leaves a wide room and a narrow one. The best few positions all lie in one of them, and settle to one place there:
+    the other layout kept is the one in the other room."""
+    wall = [("wall", _solid(_box((2, 38, 18), (8, 0, 0))))]
+    r = placement.place(_solid(_box((80, 40, 20))), [{"id": "slab", "size": [20, 24, 6], "mass": 0.03, "rotate": "none"}],
+                        fixed=wall, skin=1.0, margin=0.5, pitch=1.0)
+    x = [np.mean(lay["components"]["slab"]["bounds"], axis=0)[0] for lay in r["layouts"]]
+    assert len(x) == 2 and min(x) < 8 < max(x)
+
+
 def test_a_part_with_less_play_than_a_cell_still_goes_in():
     """0.15 mm of play all round, 0.1 asked, on 0.7 mm cells: the grid cannot
     see it, the exact distances can."""
