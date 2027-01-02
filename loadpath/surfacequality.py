@@ -27,6 +27,8 @@ catch a phantom ridge or a lump before anyone looks:
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
   Checked light and density changes with both idle and paused sweeps.
+  Checked strip-local RGB averaging for stills against dense sums on
+  empty, opaque and partially covered strips through 17x17 sampling.
   Compared supersampled RGB spans with wide integer sums on mixed
   coverage and on the six reopened panels.
   Compared one-off RGB shading with and without a warm scan kernel
@@ -3752,40 +3754,58 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     color = color.astype(np.uint8)
     bg = np.broadcast_to(color, (h, w, 3)).transpose(2, 0, 1)
     # A constant gray background can go straight into uncovered samples.
-    # Otherwise cache the rounded background contribution for each channel.
+    # Cache the three rounded background sums only for a sweep. A still
+    # needs just the color until it resolves each strip.
     neutral = color.size and color.min() == color.max()
     fill = color.flat[0] if neutral else 0
-    base = None if neutral else np.empty((3, h, w), dtype)
     strips = []
     n = 0
     for y in range(0, h, step):
         part = slice(y, y + step)
         visible = mask[y*k:(y + step)*k]
-        if neutral:
-            count = np.count_nonzero(visible)
-        else:
+        count = np.count_nonzero(visible)
+        back = None if neutral or count == visible.size else bg[:, part]
+        if sweep and count and back is not None:
             covered = _stripe_totals(visible, k, dtype)
-            count = int(covered.sum())
-            base[:, part] = (area - covered) * bg[:, part] + area // 2
-        strips.append((part, visible, slice(n, n + count)))
+            back = (area - covered) * back + area // 2
+        strips.append((part, visible, slice(n, n + count), back))
         n += count
 
     def render(gray):
         if gray.shape != (n,):
             raise ValueError("expected one stripe value per visible sample")
         image = np.empty((h, w, 3), np.uint8)
-        buffer = np.empty((min(h, step)*k, w*k), np.uint8)
-        for part, visible, rays in strips:
-            samples = buffer[:len(visible)]
-            samples.fill(fill)
-            samples[visible] = gray[rays]
+        buffer = None
+        for part, visible, rays, back in strips:
+            count = rays.stop - rays.start
+            if not count:
+                if back is None:
+                    image[part].fill(fill)
+                else:
+                    for channel in range(3):
+                        image[part, :, channel] = back[channel]
+                continue
+            if count == visible.size:
+                samples = np.asarray(gray[rays], np.uint8).reshape(visible.shape)
+            else:
+                if buffer is None:
+                    # Only the final strip can be shorter than the others.
+                    buffer = np.empty(visible.shape, np.uint8)
+                samples = buffer[:len(visible)]
+                samples.fill(fill)
+                samples[visible] = gray[rays]
             sums = _stripe_totals(samples, k, dtype)
-            if neutral:
+            if back is None:
                 sums += area // 2
                 sums //= area
                 rgb = (sums, sums, sums)
             else:
-                rgb = base[:, part] + sums
+                if sweep:
+                    rgb = back + sums
+                else:
+                    rgb = (area - _stripe_totals(visible, k, dtype)) * back
+                    sums += area // 2
+                    rgb += sums
                 rgb //= area
             for channel in range(3):
                 image[part, :, channel] = rgb[channel]

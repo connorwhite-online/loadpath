@@ -9585,6 +9585,22 @@ views. Compiling the averaging loop costs more up front. On a 960 × 540
 windshield the first call took 450 → 595 ms with an empty compiler
 cache and 3.91 → 4.62 ms with cached code (six pairs each).
 
+For a supersampled still on a colored background, NumPy blends the
+missing samples one strip at a time. Empty strips copy the background
+and fully covered strips average the packed shades directly. Repeated
+NumPy sweeps cache the background sums for mixed strips. Both paths
+matched dense 64-bit averages on 448 images of the Carrera mesh and
+six reopened STEP panels.
+
+At 1920 × 1080 with four rotated samples per pixel on RGB (14, 26, 38),
+peak allocations for setting up and averaging one still fell from 20.24
+to 8.08 MB on both the mesh and windshield. Median times over 20
+alternating pairs fell from 12.22 to 8.97 ms on the mesh and 13.24 to
+11.43 ms on the windshield. These timings and `tracemalloc` peaks include
+the output image and exclude visibility and shading. Complete renders
+at 640 × 360 (mesh) and 480 × 320 (windshield) changed by less than 1%
+in median time, with unchanged peak memory to 0.01 MB.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all

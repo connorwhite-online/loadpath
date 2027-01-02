@@ -2538,6 +2538,35 @@ def test_zebra_supersample_strips_keep_packed_order_across_empty_rows():
                 render(gray[:-1])
 
 
+def test_zebra_still_blends_colored_coverage_only_in_mixed_strips():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Empty, full and mixed strips, followed by a short mixed tail.
+    h, w = 7, 11
+    for k in (2, 3, 16, 17):
+        mask = np.zeros((h*k, w*k), bool)[:, ::-1]
+        mask[2*k:4*k] = True
+        mask[4*k:, 1::k] = True
+        gray = np.arange(mask.sum(), dtype=np.uint8)[::-1]
+        color = np.arange(h*w*3).reshape(h, w, 3) + 47
+        area = k*k
+        budget = 2*w*(area + (k + 4)*Q._stripe_sum_dtype(area).itemsize)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(Q, "_stripe_totals", wraps=Q._stripe_totals) as totals:
+            render = Q._stripe_renderer(mask, color, k)
+            totals.assert_not_called()
+            for values in (gray, np.full_like(gray, 255)):
+                totals.reset_mock()
+                actual = render(values)
+                covered = [len(a.args[0]) for a in totals.call_args_list if a.args[0].dtype == np.bool_]
+                assert covered == [2*k, k]
+                full = color.clip(0, 255).repeat(k, axis=0).repeat(k, axis=1)
+                full[mask] = values[:, None]
+                sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
+                np.testing.assert_array_equal(actual, (sums + area//2) // area)
+
+
 def test_zebra_sweep_spans_follow_each_sensor_row_and_restart_each_frame():
     from unittest.mock import patch
 
