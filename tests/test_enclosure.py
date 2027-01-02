@@ -703,7 +703,7 @@ def test_design_steps_run_in_a_fresh_process_and_pass_back_results():
             raise AssertionError("a study the design cannot read raises here too")
 
 
-def _body_study(cradle_top):
+def _body_study(cradle_top, board=None):
     """A board (body) resting on a drawn cradle whose top is at `cradle_top`
     (the board's underside is z = 0)."""
     from loadpath.spec import study_from_dict
@@ -712,7 +712,7 @@ def _body_study(cradle_top):
         "designSpace": {"type": "box", "min": [-20, -20, -10], "max": [20, 20, 10]},
         "preserve": [{"id": "cradle", "shape": {"type": "box", "min": [-12, -8, -3], "max": [12, 8, cradle_top]}}],
         "keepOut": [{"id": "board", "bore": False, "body": True, "insertFrom": "+z",
-                     "shape": {"type": "box", "min": [-10, -6, 0], "max": [10, 6, 1.6]}}],
+                     "shape": board or {"type": "box", "min": [-10, -6, 0], "max": [10, 6, 1.6]}}],
         "supports": [{"shape": {"type": "box", "min": [-20, -20, -10], "max": [20, 20, -9]}}],
         "loads": [{"shape": {"type": "box", "min": [-20, -20, 9], "max": [20, 20, 10]}, "force": [0, 0, -1]}]})
 
@@ -745,6 +745,32 @@ def test_a_part_s_body_cuts_what_is_drawn_and_is_checked_by_depth():
     rep = body_intrusion(st, part)
     assert rep["volume"] < 1.0 and not rep["ok"], rep
     assert abs(rep["bodies"][0]["depth"] - 0.6) < 0.03 and rep["bodies"][0]["id"] == "board", rep
+
+
+def test_a_part_s_body_that_folds_through_itself_cuts_cleanly(tmp_path):
+    """A STEP solid can fold: one part on the TinyWATCH board has 98 crossing faces, and the watch's back half, cut by it,
+    was no sound solid at any fraction (#189). The fold is closed where the study is read, and nothing else moves."""
+    import trimesh
+    from loadpath.buildcheck import sound_check
+    from loadpath.shapes import trimesh_from_manifold, unfolded
+    from loadpath.sharp import exact_manifold
+    m = trimesh.creation.box(bounds=[[-10, -6, 0], [10, 6, 1.6]])
+    assert unfolded(m) is m
+    for _ in range(4):
+        m = m.subdivide()
+    v, k = m.vertices.copy(), int(np.argmin(np.linalg.norm(m.vertices - [2.5, 0, 0], axis=1)))
+    beside = next(n for n in m.vertex_neighbors[k] if v[n][0] > v[k][0])
+    v[k] += [2.0, 0.2, 0.03]                       # two corners of its underside drawn past each other
+    v[beside] += [-1.0, 0.3, 0.04]
+    m = trimesh.Trimesh(v, m.faces, process=False)
+    assert m.is_watertight and not sound_check(m)["ok"]
+    m.export(tmp_path / "board.stl")
+    st = _body_study(0.4, board={"type": "mesh", "path": str(tmp_path / "board.stl")})
+    board, cradle = st.keep_out[0].body, st.preserve[0]
+    assert cradle.uncut is not None and sound_check(board.mesh)["ok"]
+    assert abs(board.mesh.volume - m.volume) < 0.1 and np.abs(board.mesh.bounds - m.bounds).max() <= 0.05
+    r = sound_check(trimesh_from_manifold(exact_manifold(cradle.shape)))
+    assert r["ok"], r["detail"]
 
 
 def test_the_enclosure_marks_every_component_a_body():

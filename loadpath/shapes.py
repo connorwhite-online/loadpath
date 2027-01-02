@@ -1941,6 +1941,52 @@ def trimesh_from_manifold(man):
     return trimesh.Trimesh(verts, faces, process=False)
 
 
+def unfolded(mesh, reach: float = 0.05):
+    """A closed `mesh` whose surface passes through itself, made one that does not; any other comes back as it is.
+
+    A maker's STEP solid can fold (one part on the TinyWATCH board has 98 crossing faces at any tessellation
+    tolerance). A boolean has no rule for what such a body encloses there, so a drawn part cut by it came out with open
+    edges and thousands of crossing faces at every fraction (#189). Each fold is closed by the hull of its own crossing
+    faces, grown by the least that leaves no face crossing another: doubled from reach / 16 up to `reach`, mm (a part's
+    mesh stands that far off its true surface anyway: buildcheck.INTRUDE). One that stays folded comes back as it was,
+    for the soundness check to name."""
+    import manifold3d as m3d
+    import trimesh
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    from .crease import crossing_faces
+
+    def folds(v, f):
+        return np.unique(crossing_faces(v, f, np.arange(len(f))))
+
+    def stored(m):
+        return np.asarray(m.vertices, np.float32).astype(float), np.asarray(m.faces)
+
+    v, f = stored(mesh)
+    x = folds(v, f)
+    if not len(x):
+        return mesh
+    c = v[f[x]].mean(1)
+    r = np.linalg.norm(v[f[x]] - c[:, None], axis=2).max(1)
+    ij = cKDTree(c).query_pairs(2 * r.max(), output_type="ndarray")
+    ij = ij[np.linalg.norm(c[ij[:, 0]] - c[ij[:, 1]], axis=1) <= r[ij[:, 0]] + r[ij[:, 1]]]
+    lab = connected_components(sparse.coo_matrix((np.ones(len(ij)), ij.T), shape=(len(x),) * 2), directed=False)[1]
+    spots = [v[np.unique(f[x[lab == k]])] for k in range(lab.max() + 1)]
+    sides = np.vstack([np.eye(3), -np.eye(3)])
+    for grow in reach / 2.0 ** np.arange(4, -1, -1):
+        hulls = [m3d.Manifold.hull_points((q[:, None] + grow * sides).reshape(-1, 3)) for q in spots]
+        try:
+            out = trimesh_from_manifold(m3d.Manifold.batch_boolean([manifold_from_trimesh(mesh)] + hulls, m3d.OpType.Add))
+        except ValueError:
+            return mesh
+        w = trimesh.Trimesh(*stl_weld(out.vertices, out.faces), process=False)
+        if w.is_watertight and not len(folds(*stored(w))):
+            return w
+    return mesh
+
+
 def main_piece(man):
     """The largest piece of a manifold as a trimesh, and the volume (mm^3) of all it leaves behind. A pocket shut inside is a
     piece of negative volume, so the largest comes back solid there. `decompose` copies every vertex for each piece: a room

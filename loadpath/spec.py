@@ -39,7 +39,7 @@ import numpy as np
 
 from .am import parse_build_direction
 from .materials import Material, material_from_spec
-from .shapes import Shape, shape_from_spec
+from .shapes import MeshShape, Shape, shape_from_spec, unfolded
 
 __all__ = ["Region", "Load", "LoadCase", "Support", "Goal", "Study", "study_from_dict"]
 
@@ -1098,6 +1098,8 @@ def _regions(items, label, base_dir, bounds=None):
         if item.get("body"):
             if label != "keepOut":
                 raise ValueError(f"{label}[{i}].body: only a keep-out is a part's body")
+            if isinstance(shape, MeshShape) and (whole := unfolded(shape.mesh)) is not shape.mesh:
+                shape = MeshShape(whole, path=shape.path)     # what it cuts is cut by a solid, not by a fold (#189)
             body = shape
         if item.get("insertFrom") is not None:
             if label != "keepOut":
