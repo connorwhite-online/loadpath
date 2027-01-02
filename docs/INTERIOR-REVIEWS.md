@@ -213,4 +213,9 @@ notched by a hair of room kept for a lip that was not there (bd99775e). The scor
 which they are not; the puck's real ones still fail.
 
 **The watch's back gave up again** and went to the slow optimizer: its lip, cut by the parts beside it, was left as two blades 0.4 mm thick, and
-a drop landed on one (cd7c61da). The watch, the Raspberry Pi computer and the room sensor have not been run again yet.
+a drop landed on one (cd7c61da). Run again in full it reads
+73 of 85, back 4.70 g and front 2.23 g, both halves holding, and still no working product: the ledges under its board were shaped round the
+solder joints with no play, so the board could not be put in (012e207b). Its front also kept a flap 0.3 mm thick, the top of a wall the seam
+cut just over a groove (3174ed4e). The score called its window shut by those ledges, which stand behind the display (bb82bdf9). By eye the
+back is a clean ribbed tray; each button in the front still stands on a heap of overlapping posts (#166). The Raspberry Pi computer and
+the room sensor have not been run again yet.
