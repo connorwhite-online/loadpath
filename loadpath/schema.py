@@ -1564,6 +1564,12 @@ _FEEL_TARGET = {"type": "object", "properties": {
     "maxG": {**_POS, "description": "drop: peak deceleration of the part, in g"},
     "maxTravel": {**_POS, "description": "drop: mm the part may move before it hits something; isolate: mm "
                                          "under a `shockG` knock"},
+    "cushion": {"type": "object", "description": "drop: a foam pad between the part and the wall that lands (feel.py); the wall then only stands "
+                                                 "behind it. Its peak is factor x height / thickness",
+                "properties": {"thickness": {**_POS, "description": "mm of foam"}, "area": {**_POS, "description": "mm2 of it under the part"},
+                               "factor": {**_POS, "description": "the foam's J = G T / h at this fall's energy per volume: 1 perfect, most 3 to 6"},
+                               "what": {"type": "string"}, "from": {"type": "string"}},
+                "required": ["thickness", "area", "factor"], "additionalProperties": False},
     "band": {**_POS, "description": "isolate, soft mount: Hz, the lowest frequency to isolate"},
     "upTo": {**_POS, "description": "isolate, stiff mount: Hz the handling band reaches; the part's resonance "
                                     "is kept over it"},
