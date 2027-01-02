@@ -21,3 +21,8 @@ Update 4 (2027-01-02, main 434fefd5 with 18b55d4c):
 - arm remeshed from its saved field (`loadpath remesh`, 119950 triangles, no new search). Measured: verts on the back of the shoulder boss r 16.00 to 16.01 mm (was 16.00 to 17.07). shoulder-before-after.png: top row before, bottom row after (three views each, normals split); the flat and step are gone.
 - stress-shot-v3.jpg: original camera path restored (target x 4, azimuth 290), grain off. Faint ridge still visible where the body meets the boss on the inner side (the vertical ripples the other thread warned about); not a close-up subject.
 - Arm data, AO and morph targets rebuilt from the remesh; grid arm tile is the remesh as well.
+
+Update 5 (2027-01-02): exchanger, provisional (PR 246 geometry, hx-v2 commit 89dacf6; not merged).
+- grid-hx2.jpg / hx2-tile-crop.jpg: the closing grid with the new exchanger cut (hx-cut.stl, rotated so the y=14 cut face looks at the camera, flats shaded flat, no AO bake) in the exchanger's tile, path-traced as the film renders it. Old tile replaced. It reads dark against the silver parts (housing material); can lighten.
+- hx2-views.png: the cut mesh from both sides.
+- Low-res solve test (pitch 1.2 mm, 6000 steps, PR 246 checkout at 8dcd6fdf): design 123 s, each fluid about 5 s, 16k voxels, not converged; only proves the setup runs. py/hx2_solve.py. hx.json carries no duty, so the test assumes water at 3 L/min each side. Full solve (pitch 0.5) not started.
