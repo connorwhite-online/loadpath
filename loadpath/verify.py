@@ -1157,14 +1157,21 @@ def _inside(mesh, pts, rng):
     return out
 
 
-def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
+def edge_break(study) -> float:
+    """mm the study has its sharp edges broken by (`mesh.edgeBreak`, edgebreak.py), 0 where it says nothing."""
+    return float(((getattr(study, "raw", None) or {}).get("mesh") or {}).get("edgeBreak") or 0.0)
+
+
+def _preserve_missing(pres_eff, part, mesh, samples: int = 400, broken: float = 0.0) -> float:
     """Volume of preserved geometry the part lacks (mm^3). The boolean finds
     candidate pieces; each is then confirmed by sampling points inside it and
     asking the mesh itself (by ray parity) whether they are solid. Where a
     keep-out shares a preserved surface (a bore the size of a boss's inner
     wall), manifold3d can report slivers of the preserved shape missing from
     a part that, point by point, has them: the grip upper arm's elbow socket
-    read 300 mm^3 short with every sampled point inside."""
+    read 300 mm^3 short with every sampled point inside. Edges the study asks
+    to have broken by `broken` mm lack their corners, which lie within that of
+    the surface: what lies deeper is missing."""
     from .shapes import trimesh_from_manifold
 
     rng = np.random.default_rng(0)
@@ -1184,7 +1191,7 @@ def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
             continue
         lo, hi = tb.bounds
         pts = np.empty((0, 3))
-        for n in (samples, 20 * samples):     # rejection sampling in the piece's box
+        for n in (samples, 20 * samples, *([400 * samples] if broken > 0 else [])):     # rejection sampling in the piece's box (a broken rim is thin)
             cand = lo + rng.random((n, 3)) * (hi - lo)
             pts = cand[_inside(tb, cand, rng)][:samples]
             if len(pts) >= 10:
@@ -1192,9 +1199,19 @@ def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
         if len(pts) < 10:
             # too thin a sliver for sampling to land in: missing only if it
             # is thicker than a print resolves (thickness ~ 2 V / A)
-            total += v if 2.0 * v / max(float(tb.area), 1e-9) > 0.1 else 0.0
+            thick = 2.0 * v / max(float(tb.area), 1e-9) > 0.1
+            if thick and broken > 0:
+                import trimesh
+
+                thick = trimesh.proximity.closest_point(mesh, tb.vertices)[1].max() > broken
+            total += v if thick else 0.0
             continue
-        total += v * float((~_inside(mesh, pts, rng)).mean())
+        gone = ~_inside(mesh, pts, rng)
+        if broken > 0 and gone.any():
+            import trimesh
+
+            gone[gone] = trimesh.proximity.closest_point(mesh, pts[gone])[1] > broken
+        total += v * float(gone.mean())
     return total
 
 
@@ -2582,7 +2599,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             report.setdefault("warnings", []).extend(filled_warnings(filled))
         report["bodyIntrusion"] = body_intrusion(study, part)
         if pres_eff is not None:
-            report["preserveMissing"] = _preserve_missing(pres_eff, part, mesh)
+            report["preserveMissing"] = _preserve_missing(pres_eff, part, mesh, broken=edge_break(study))
         else:
             report["preserveMissing"] = 0.0
         # what was drawn, by region, and the exterior a skin keeps (drawncheck.py):
