@@ -3188,6 +3188,12 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         with open(os.path.join(out_dir, "checks.json"), "w") as fh:
             json.dump(_jsonable(out), fh, indent=1, default=float)
         return out
+    # the plan's grids and solids are done with, and every design runs in a process beside this one: a Raspberry Pi computer's kept
+    # 3.5 GB here, 0.5 once let go, and its cover's check on tetrahedra (9.4 GB) was killed for want of them
+    from .reconstruct import _release_memory
+    for k in ("layout", "mounting"):
+        r.pop(k, None)
+    _release_memory()
     parts = {}
     for half, sp in _in_turn(halves, parts):
         raw = json.load(open(sp))

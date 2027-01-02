@@ -317,6 +317,22 @@ def test_a_plan_with_a_part_left_out_is_not_designed(tmp_path):
     assert set(out["parts"]) == {"base", "cover"} and json.load(open(tmp_path / "checks.json"))["ok"] is False
 
 
+def test_the_plans_grids_are_let_go_before_a_design_starts(monkeypatch, tmp_path):
+    """Kept, a Raspberry Pi computer's plan held 3.5 GB beside the 9.4 GB check of its cover, which was killed."""
+    from loadpath import enclosure as E
+    (tmp_path / "s.json").write_text('{"name": "s", "feel": [{}]}')
+    r = {"studyPath": str(tmp_path / "s.json"), "report": {}, "study": {}, "layout": [0], "mounting": {"items": [0]}}
+
+    class Started(Exception):
+        pass
+
+    def fresh(*_a, **_k):
+        raise Started
+    monkeypatch.setattr(E, "_fresh", fresh)
+    with pytest.raises(Started):
+        E.design_and_check(r, str(tmp_path))
+    assert set(r) == {"studyPath", "report", "study"}
+
 def test_enclosure_study():
     """The study: the exterior as skin, every placed part a keep-out with a
     checked way in, a mount for each massed part clear of the other paths,
