@@ -3292,6 +3292,7 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
         half_of[rid] = sid
     held = {p for p in home if f"mount-{p}" in drawn}
     study["preserve"] = [p for p in study.get("preserve") or [] if p.get("id") not in drawn] + list(drawn.values())
+    drawn_ids = {p.get("id") for p in study["preserve"]}
     # each part's rows, then what its pads pass on to its neighbours
     for lc in study.get("loadCases") or []:
         rows_, todo, given = [], {}, {}
@@ -3303,6 +3304,11 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                 F, M = todo.get(pid, (np.zeros(3), np.zeros(3)))
                 todo[pid] = (F + f, M + np.cross(np.asarray(r.get("at", com), float) - com, f))
                 given.setdefault(pid, []).append(r)
+            elif pid in job.parts and r["region"] not in drawn_ids and "shape" not in r:
+                # nothing is drawn for it (a button its own hole holds): what it does in a drop goes into the wall round it
+                q = job.parts[pid]
+                rows_.append({"region": "skin", "force": _r(_row_force(r), 4), "shape": {
+                    "type": "box", "min": _r(q.lo - 2.5), "max": _r(q.hi + 2.5)}})
             else:
                 rows_.append(r)
         for turn in range(3):

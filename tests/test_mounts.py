@@ -578,7 +578,7 @@ def _buttoned(through, slack=0.25, ring=13.2):
     return mounts.hold(ext, parts, [lower, upper], 1.5, "petg", "fdm", None, 1.0, 1.5, {k: 1000.0 for k in ("-x", "+x", "-y", "+y", "-z", "+z")})
 
 
-def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board():
+def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board(tmp_path):
     """A watch's three buttons stood on ten posts 0.67 mm off, in holes 0.14 to 0.5 mm off; and its board was left to lean on
     two of them through foam."""
     r = _buttoned(True)
@@ -587,6 +587,11 @@ def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board():
     assert b["caught"] and not b["open"] and not b["unbalanced"]
     assert all(b["stops"][w][0]["by"] == "wall" for w in ("-x", "+x", "-z", "+z", "+y")) and b["stops"]["-y"][0]["by"] == "part:board"
     assert "button" not in str(r["parts"]["board"]["stops"])
+    # a drop's push on it goes into the wall round it: with no mount to name, the watch's study was refused
+    study = {"loadCases": [{"name": "drop", "loads": [{"region": "mount-button", "mass": 2e-4, "dynamic": 350.0, "gravity": "-x", "at": [0, 14, 0]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"button": "base", "board": "base"})
+    (row,) = study["loadCases"][0]["loads"]
+    assert row["region"] == "skin" and row["force"] == pytest.approx([-2e-4 * 350 * 9.81, 0, 0], abs=1e-3) and row["shape"]["max"][1] > 15
     # its flange 1 mm behind the wall is its stroke, not an open side
     b = _buttoned(True, ring=12.5)["parts"]["button"]
     assert b["caught"] and b["stops"]["+y"] == [{"by": "wall", "gap": pytest.approx(1.1, abs=0.15)}]
