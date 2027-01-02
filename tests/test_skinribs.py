@@ -1010,3 +1010,14 @@ def test_a_wall_swells_round_the_mount_that_asks_for_it_and_nowhere_else():
     assert swells[[i for i in range(4) if i not in near]].max() == 0
     mesh, _ = solid(it, got["ribs"], pitch=0.36)
     assert mesh.volume == pytest.approx(got["volume"], rel=0.05)
+
+
+def test_a_slot_between_two_drawn_shapes_is_filled_flush_where_a_ribs_width_does_not_fit():
+    """Read off the grid the fill under a desk hub's snap hook ended 0.07 mm short of the hook's own edge (#270)."""
+    from loadpath.shapes import Box
+    from loadpath.skinribs import between
+    one, near, far = Box([0, 0, 0], [3, 2, 1]), Box([1, 0, 1.6], [5, 2, 2]), Box([0, 0, 3.0], [3, 2, 4])
+    got = sorted(between([one, near, far], [], 1.2), key=lambda q: q.volume)
+    assert [q.volume for q in got] == pytest.approx([2 * 2 * 0.6, 2 * 2 * 1.0], abs=1e-5)
+    np.testing.assert_allclose(got[0].bounds, [[1, 0, 1], [3, 2, 1.6]], atol=1e-5)       # its sides are theirs
+    assert not between([one, near], [Box([1.5, 0.5, 1.2], [2, 1, 1.4])], 1.2)               # a part's room between
