@@ -208,3 +208,22 @@ def test_a_shape_of_several_bodies_keeps_them_all(tmp_path):
     joined.export(tmp_path / "joined.stl")
     assert abs(trimesh.load(_shape_spec("apart.stl", str(tmp_path))["path"]).volume - 9.0) < 1e-6
     assert abs(trimesh.load(_shape_spec("joined.stl", str(tmp_path))["path"]).volume - 8.5) < 1e-6
+
+
+def test_a_small_part_is_read_no_finer_than_matters(tmp_path):
+    """A pendant's 3 mm magnet was read in cells of 0.009 mm, 0.28 GB of them, and the way in swept from it peaked at 1.7 GB."""
+    import trimesh
+
+    from loadpath import handoff
+    from loadpath.shapes import Sweep
+
+    def ball(r):
+        trimesh.creation.icosphere(subdivisions=4, radius=r).export(tmp_path / f"{r}.stl")
+        return handoff._fine_mesh_shape({"type": "mesh", "path": str(tmp_path / f"{r}.stl")}, None)
+    assert [ball(r)._GRID_CELLS for r in (1.5, 20.0)] == [160, 320] and 239 <= ball(6.0)._GRID_CELLS <= 241
+    small = ball(1.5)
+    P = np.random.default_rng(0).uniform(-1.5, 1.5, (4000, 3))                         # the grid's own box; past it a distance is a bound
+    assert np.abs(small.sdf(P) - (np.linalg.norm(P, axis=1) - 1.5)).max() < 0.5 * handoff._FINEST
+    away = Sweep(small, [0, 0, 1], 30.0)
+    away.sdf(P)
+    assert small._grid[0].nbytes < 4e7 and away._grid[0].nbytes < 1.5e8

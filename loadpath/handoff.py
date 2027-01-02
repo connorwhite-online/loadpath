@@ -74,13 +74,19 @@ def _axis_name(d):
     return ("+" if d[k] > 0 else "-") + "xyz"[k]
 
 
+# mm: no grid cell need be smaller. A distance is good to half a cell, so to half of what a drawn face is held to
+# (enclosure.exterior_check). Cells of 0.009 mm in a pendant's 3 mm magnets took 0.28 GB each, and
+# drawing the way in of one peaked at 1.7 GB.
+_FINEST = 0.05
+
+
 def _fine_mesh_shape(spec, base_dir, cells: int = 320):
     """A shape; meshes with a finer distance grid than the study default
-    (paths are checked to a fraction of a millimetre)."""
+    (paths are checked to a fraction of a millimetre), as far as it makes a difference (_FINEST)."""
     from .shapes import MeshShape, shape_from_spec
     sh = shape_from_spec(spec, base_dir)
     if isinstance(sh, MeshShape):
-        sh._GRID_CELLS = cells
+        sh._GRID_CELLS = max(min(cells, int(np.ceil(float(np.max(sh.mesh.extents)) / _FINEST))), min(cells, sh._GRID_CELLS))
     return sh
 
 
