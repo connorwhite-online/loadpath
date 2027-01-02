@@ -73,6 +73,16 @@ def test_a_press_is_on_the_dome_and_comes_back_into_the_seat():
     assert cover["goal"] == {"volumeFraction": 0.3}
 
 
+def test_a_searched_cut_goes_past_the_plunger():
+    st = _study(switch=copy.deepcopy(SWITCH))
+    st["switch"]["output"]["bearsOn"] = {"region": "mount-board"}
+    # the middle of the box, where the cut would go, is inside it
+    st["preserve"] = [st["preserve"][0], {"id": "plunger", "shape": {"type": "cylinder", "p0": [0, 0, 8.0], "p1": [0, 0, 19.0], "r": 1.5}}]
+    r = apply_split(st, {"normal": "+z", "search": "flat", "snaps": False, "lip": False}, out_dir=tempfile.mkdtemp())
+    assert r["report"]["cut"]["at"] <= 8.05 and "switch" in r["studies"]["cover"]
+    assert any("cuts through 'plunger'" in str(c.get("why")) for c in r["report"]["candidates"])
+
+
 def test_a_target_no_half_carries_is_refused_in_words():
     lost = {"kind": "drop", "name": "fall", "lands": {"face": "+z"}, "mass": {"region": "mount-motor"}, "kg": 0.006, "height": 1.2, "maxG": 2000}
     with pytest.raises(ValueError, match="no half carries the drop target 'fall'"):

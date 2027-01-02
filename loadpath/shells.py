@@ -853,6 +853,11 @@ def _check_cut(ext, skin, t, comps, cut, given, tol, avoid, order, base_dir=None
         if hit:
             rec.update(ok=False, why=f"the seam crosses avoid[{hit}]")
             return rec
+    for rid, P in (split or {}).get("_onePiece") or []:
+        d = cut.phi(P)
+        if d.min() < -0.05 and d.max() > 0.05:
+            rec.update(ok=False, why=f"it cuts through {rid!r}, which has to move in one piece")
+            return rec
     where = _assign(comps, cut, given)
     rec["componentsIn"] = where
     halves = {}
@@ -2633,6 +2638,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     tol = float(split.get("pathTolerance", 0.25))
     from .shapes import shape_from_spec
     avoid = [shape_from_spec(s, base_dir) for s in split.get("avoid") or []]
+    # a push pad's plunger hangs from the face that is pressed: the cut goes past its tip
+    moved = ((study.get("switch") or {}).get("output") or {}).get("region")
+    split["_onePiece"] = [(p["id"], _samples(shape_from_spec(p["shape"], base_dir), 0.5, 3000))
+                          for p in study.get("preserve") or [] if moved and p.get("id") == moved]
     order = list(split["assembly"]) if split.get("assembly") else None          # none given: each cut finds its own
     capture = _capture_prep(comps, ext, split, base_dir)
     from .fits import _process_of
