@@ -84,7 +84,14 @@ class Give:
         self._solver = cc._solver(self.nodes, self.conn, self.E, self.nu, np.zeros(3 * N, bool), [(np.arange(N), soft)], self.nv, edges)
 
     def close(self):
+        """Its solve done with: the stiffness, its factor and the rigid motions let go, and given back to the machine (a ring of
+        210,000 nodes left 0.3 GB in the allocator, under the next half's solve). What was solved can still be read."""
+        if self._solver is None:
+            return
         self._solver.close()
+        self._solver = self.rigid = None
+        from .reconstruct import _release_memory
+        _release_memory()
 
     def _patch(self, tooth):
         """The surface nodes a tooth pushes at: the innermost over its foot."""

@@ -145,3 +145,19 @@ def test_the_corner_asked_about_is_the_one_of_the_part_that_bends(monkeypatch, l
     monkeypatch.setattr(closing, "_whole", lambda *a: {"lid": (lid, 0.0), "base": (base, 0.0)})
     q = read(hooked(root=0.0)).get("lid: hook roots")
     assert (q is not None and q["verdict"] == "fail" and q["why"].startswith("lid's")) == fails, q
+
+
+def test_one_body_is_solved_at_a_time(monkeypatch):
+    """Both halves' stiffnesses and factors stood side by side: a dev board case's closing took 3.5 GB where one takes 1.9."""
+    from loadpath import closing, wallsnap
+    real, made = wallsnap.Give, []
+
+    def give(*a, **k):
+        assert all(g._solver is None and g.rigid is None for g in made)
+        made.append(real(*a, **k))
+        return made[-1]
+    monkeypatch.setattr(wallsnap, "Give", give)
+    monkeypatch.setattr(closing._Side, "room", lambda self, p, own, most: 9.0)
+    monkeypatch.setattr(closing._Side, "bent", lambda self, *a: None)                 # so the whole parts are asked
+    q = read(hooked())["lid: bends"]
+    assert len(made) >= 2 and q["value"] is not None, q

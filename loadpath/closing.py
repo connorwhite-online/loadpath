@@ -532,17 +532,14 @@ def _whole(sides, teeth, by) -> dict | None:
         try:
             g = Give(S.solid, S.layers(), thick, _stiff(S.d) or 2000.0, 0.38, max(min(0.6 * thick, near), _finest(S.solid)))
         except Exception:  # noqa: BLE001  (a wall too thin to mesh: undecided, said so by the caller)
-            for o, _ in out:
-                o.close()
             return None
         sign = 1.0 if S.m @ S.c["u"] > 0 else -1.0
         n = [(c["at" if sign > 0 else "ledge"], -sign * c["u"], c["length"], max(c["tall"], g.size)) for c in teeth]
         g.n = v                                                    # the teeth stand along the way off
         a = g.spread(n)
         g.n = S.layers()
+        g.close()                                                  # its factor and matrix before the other body's: both kept took 3.5 GB
         if a is None:
-            for o, _ in out + [(g, n)]:
-                o.close()
             return None
         out.append((g, n))
         A.append(a)
@@ -556,9 +553,7 @@ def _whole(sides, teeth, by) -> dict | None:
     for c, q, y in zip(teeth, f, by):
         c["whole"] = max(float(q), 0.0) / y                         # N per mm, every catch passed at once and both parts giving
     for (S, _), (g, _) in zip(sides, out):
-        q = _ridden(g, f)
-        res[S.id] = q
-        g.close()
+        res[S.id] = _ridden(g, f)
     return res
 
 
