@@ -183,6 +183,7 @@ class Shell:
     ways: dict = field(default_factory=dict)    # the way out of parts that leave along neither `up` nor their own legs
     lip: object = None          # the joint's lip on this half, a manifold: it stands past the cut, so `solid` has none of it
     lip_ends: object = None     # that lip with its ends square and its stubs gone, as it is delivered: what a holder may be joined to
+    bends: list = field(default_factory=list)   # [(point, mm)]: where a snap's tooth bends this half's wall open, and how far round it
 
     def loses(self, p) -> np.ndarray:
         """Points of a feature the seam takes off: past the cut and too near
@@ -1326,10 +1327,27 @@ def _depth_for(job, view, f, stop_N) -> float:
     return max(w1, d - base, f["t"])
 
 
-def _firm(view, f) -> bool:
-    """Whether the wall behind a stop is whole: no opening nearer to where it meets the wall than its half width and the
-    wall's thickness, over which its push spreads (45 degrees through the wall, assumed). A stop on the 2 mm bar between
-    two air slots breaks the bar."""
+def _firm(view, f) -> int:
+    """How good a stop's place on the wall is (`_ranks`): 0 where an opening is nearer to where it meets the wall than its half
+    width and the wall's thickness, over which its push spreads (45 degrees through the wall, assumed); a stop on the 2 mm bar
+    between two air slots breaks the bar. 1 where it stands on whole wall that a snap's tooth has to bend: it ties that wall to its
+    floor, which fold together there, and a pocket case's strained 2.0% across its layers at the foot of a stop 6.5 mm from a tooth,
+    1.4% with the same stop 10.6 mm off or with none (1.8 allowed). 2 anywhere else."""
+    return 0 if not _whole(view, f) else 2 if _off_teeth(view, f) else 1
+
+
+def _ranks(view) -> list:
+    """What `_firm` may be asked for in this half, best first; the last takes any place."""
+    return [2, *([1] if view.shell.bends else []), *([0] if view.shell.ports else [])]
+
+
+def _off_teeth(view, f) -> bool:
+    """Whether a stop's face is clear of all the wall, and the floor by it, that a tooth bends."""
+    return all(float(np.linalg.norm(f["p"] - view.local(at)[:2])) >= reach for at, reach in view.shell.bends)
+
+
+def _whole(view, f) -> bool:
+    """Whether the wall behind a stop has no opening in it there."""
     # (one that stands on the floor needs no side wall, and a step alone pushes none)
     r = _to_wall(view, f) if f.get("ledge") or (f["H"] < 0.3 and f.get("engage", 1.0) > 0.2) else None
     if r is None:
@@ -1346,11 +1364,11 @@ def _crowds(job, p, n, ribs, t=None) -> bool:
     return any(float(n @ f["n"]) > 0.7 and float(np.linalg.norm(p - f["p"])) < 0.5 * ((t or job.t) + f["t"]) + job.min_slot for f in ribs)
 
 
-def _try_near(job, view, part, edge, s, w, slide=6.0, make=None, taken=(), seated=False, firm=False, beside=()):
+def _try_near(job, view, part, edge, s, w, slide=6.0, make=None, taken=(), seated=False, firm=0, beside=()):
     """The rib at arc length s, or the nearest place along the edge that
     takes one (no further than `slide`, no closer than 2 t to another).
     seated: only one the part rests on, not a stop at its side alone;
-    firm: only one with whole wall behind it (`_firm`). beside: the part's ribs on its other edges, `_crowds` of none."""
+    firm: only one whose place on the wall is that good (`_firm`). beside: the part's ribs on its other edges, `_crowds` of none."""
     why = "no room"
     L = edge["L"]
     for ds in sorted(np.arange(-slide, slide + 1e-9, 0.5), key=abs):
@@ -1373,8 +1391,8 @@ def _try_near(job, view, part, edge, s, w, slide=6.0, make=None, taken=(), seate
             got, why_ = make(job, view, part, p, n, w)
         if got is not None and seated and not got["seat"]:
             got, why_ = None, "no room for a step under its edge"
-        if got is not None and firm and not _firm(view, got):
-            got, why_ = None, "an opening beside it"
+        if got is not None and firm and (is_ := _firm(view, got)) < firm:
+            got, why_ = None, "a wall its snap bends" if is_ else "an opening beside it"
         if got is not None:
             got["at_s"] = x
             return got, None
@@ -1413,12 +1431,14 @@ def _home_ribs(job, view, part, drop_g):
         walls = [_on_walls(job, view, part, g[2], drop_g) for g in (got, near)]
         if near[2] and near[0] <= got[0] and near[1] >= min(1.0, got[1]) and walls[1] < 0.9 * walls[0]:
             got = near
-    bars = sum(not _firm(view, f) for f in got[2]) if view.shell.ports and part.kind != "motor" else 0
+    def poor(feats):
+        return sum(2 - _firm(view, f) for f in feats)
+    bars = poor(got[2]) if view.shell.ports and part.kind != "motor" and any(not _firm(view, f) for f in got[2]) else 0
     weak = bool(got[2]) and got[1] < 1.0 and part.kind != "motor"
     loads = _loads_of(job, part, drop_g)
     for beside in (False, True) if weak and part.loads else (False,) if bars or weak else ():
         new = _rounds(job, view, part, drop_g, beside=beside, corners=True)
-        on = sum(not _firm(view, f) for f in new[2]) if view.shell.ports else 0
+        on = poor(new[2]) if view.shell.ports else 0
         if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and (new[1] >= 1.0 > got[1] or new[1] > got[1] + 0.02)) \
                 and (weak or _at_one_place(job, view, part, new[2], loads) <= 1.1 * _at_one_place(job, view, part, got[2], loads)):
             got, bars = new, on
@@ -1430,7 +1450,7 @@ def _home_ribs(job, view, part, drop_g):
     if others and got[2]:
         new = _rounds(job, view, part, drop_g, lined=True)
         if new[2] and new[0] <= got[0] and new[1] >= min(1.0, got[1]) and \
-                (not view.shell.ports or sum(not _firm(view, f) for f in new[2]) <= sum(not _firm(view, f) for f in got[2])):
+                poor(new[2]) <= poor(got[2]):
             sizes = [_together(view, others, g[2]) for g in (got, new)]
             got = new if sizes[1] <= 1.001 * sizes[0] else got
     return got[2], got[3]
@@ -1593,10 +1613,10 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False, line
                 if first is None and abs(x - s) <= far:
                     first = _try_near(job, view, part, ed, x, job.t, slide=0.0, taken=taken, beside=mates, seated=True)[0]
                     first = first and {**(_resized(job, view, part, first, first["w"], t) or first), "at_s": first["at_s"]}
-            for firm in (True, False) if view.shell.ports else (False,):
+            for firm in _ranks(view):
                 first = first or _try_near(job, view, part, ed, s, job.t, slide=far, taken=taken, beside=mates, seated=True, firm=firm)[0]
-            if first is None and view.shell.ports:
-                first, _w = _try_near(job, view, part, ed, s, job.t, slide=far, taken=taken, beside=mates, firm=True)
+            for firm in _ranks(view)[:-1]:
+                first = first or _try_near(job, view, part, ed, s, job.t, slide=far, taken=taken, beside=mates, firm=firm)[0]
             if first is None:
                 first, why = _try_near(job, view, part, ed, s, job.t, slide=min(6.0, 0.25 * ed["L"]), taken=taken, beside=mates)
             if first is None:                            # anywhere on this half of the edge beats nowhere
@@ -3738,8 +3758,8 @@ def _across(job, ov, part, feats, add, corners=False):
         for s in stations(ed["L"], 1 if ed["L"] < 8 * job.t else 2, job.t):
             best = None
             # (beside the openings before between them)
-            for firm, w in [(q, w) for q in ((True, False) if ov.shell.ports else (False,)) for w in (12.0, 8.0, 5.0, 3.0, job.t)]:
-                if best is not None and best[1]["firm"] and not firm and best[0] >= 0.5:
+            for firm, w in [(q, w) for q in _ranks(ov) for w in (12.0, 8.0, 5.0, 3.0, job.t)]:
+                if best is not None and best[1]["firm"] > firm and best[0] >= 0.5:
                     break
                 now = tried(s, w, firm, None, 0.3 * ed["L"])
                 if now is not None and (best is None or now[0] > best[0]):

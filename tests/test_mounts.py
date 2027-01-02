@@ -112,12 +112,12 @@ def test_a_check_just_short_of_its_goal_is_not_met():
     assert short["sf"] == 1.5 and mounts._met(short) < 1.0 <= mounts._met(good)
 
 
-def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=(), hole=None):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=(), hole=None, bends=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
     `floor`, `top`: the battery's faces, over the box's floor at -7.8 and under the board's 0.
-    `hole`: a box the exterior itself draws as open."""
+    `hole`: a box the exterior itself draws as open. `bends`: where a tooth bends the base."""
     from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
     ext = _box([-25, -17, -9], [25, 17, 9])
     ext = MeshShape(ext if hole is None else trimesh_from_manifold(manifold_from_trimesh(ext) - manifold_from_trimesh(hole)))
@@ -134,7 +134,7 @@ def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=(), hole=None):
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
-    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports), cuts=list(cuts)),
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports), cuts=list(cuts), bends=list(bends)),
           mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports), cuts=list(cuts),
                        keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
@@ -394,12 +394,31 @@ def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
     from loadpath.shapes import MeshShape
     slots = [MeshShape(_box([x, 9, -4], [x + 2, 13, 4])) for x in (0, 4, 8)]
     ext, wall = (lambda p: p[:, 1] - 12.0), (lambda p: np.maximum(p[:, 1] - 12.0, 10.8 - p[:, 1]))
-    view = N(job=N(skin=1.2, space=N(ext=ext)), solid=wall, read=lambda fn, p: fn(p), world=lambda p: p, shell=N(ports=slots))
+    view = N(job=N(skin=1.2, space=N(ext=ext)), solid=wall, read=lambda fn, p: fn(p), world=lambda p: p, shell=N(ports=slots, bends=[]))
     stop = {"p": np.array([3.0, 10.0]), "n": np.array([0.0, 1.0]), "gap": {"drawn": 0.2}, "H": 0.0, "sa": 0.0, "stop": 1.0, "t": 1.0}
     assert not mounts._firm(view, stop)
     assert mounts._firm(view, {**stop, "p": np.array([12.0, 10.0])}) and not mounts._firm(view, {**stop, "p": np.array([11.0, 10.0])})
     assert mounts._firm(view, {**stop, "H": 5.0})      # it stands on the floor
     assert mounts._firm(view, {**stop, "engage": 0.0})  # a step alone pushes no wall: a desk hub's port had one on one side only
+
+
+def test_a_stop_stands_off_the_wall_a_tooth_bends_where_another_place_will_do(box):
+    """A pocket case's base strained 2.0% of 1.8 across its layers at the foot of a board stop 6.5 mm from one of its snaps' teeth,
+    and 1.4% with the stop 10.6 mm off."""
+    tooth, reach = np.array([-23.8, 7.0, -1.0]), 9.0
+
+    def near(got):
+        return [f for f in got["features"] if f["shell"] == "base" and np.linalg.norm(f["p"] - tooth[:2]) < reach]
+    assert [f["part"] for f in near(box[1])] == ["board"]
+    got = _held(bends=[(tooth, reach)])[1]
+    assert not near(got) and len(got["features"]) == len(box[1]["features"])
+    for p in ("board", "battery"):
+        assert got["parts"][p]["open"] == box[1]["parts"][p]["open"] and not got["parts"][p]["unbalanced"]
+        assert got["parts"][p]["minSafety"] >= 1.5
+    # all the wall bends: as it was
+    same = _held(bends=[(np.array([x, y, -1.0]), 40.0) for x in (-24, 24) for y in (-16, 16)])[1]
+    assert [f["id"] for f in same["features"]] == [f["id"] for f in box[1]["features"]]
+    assert all(np.allclose(f["p"], g["p"]) for f, g in zip(same["features"], box[1]["features"]))
 
 
 def test_a_post_under_a_shoulder_of_the_wall_leaves_no_slot_behind_it():
