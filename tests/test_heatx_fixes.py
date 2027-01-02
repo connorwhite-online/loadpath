@@ -387,4 +387,7 @@ def test_horn_port_radius_only_shrinks_toward_the_open_end():
     zi = {"port": (np.zeros(3), np.array([0.0, 0.0, 16.0])), "portDiameter": 10.0, "center": np.array([3.0, 0.0, 0.0])}
     _port_path(hx, zi, np.zeros(3))
     rad = zi["path"][1]
-    assert abs(rad[0] - 7.0) < 1e-9 and abs(rad[-1] - 5.0) < 1e-9 and np.all(np.diff(rad) <= 1e-12)
+    assert abs(rad[zi["path_start"]] - 7.0) < 1e-9 and abs(rad[-1] - 5.0) < 1e-9 and np.all(np.diff(rad) <= 1e-12)
+    # behind the root (the tube only) it carries on at the same slope: wider, never narrower
+    k, path = zi["path_start"], zi["path"][0]
+    assert rad[0] > 7.0 and abs((rad[0] - rad[k]) / np.linalg.norm(path[k] - path[0]) - 0.3) < 1e-6

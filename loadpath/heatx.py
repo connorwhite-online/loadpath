@@ -1750,6 +1750,18 @@ def _port_path(hx, zi, core_center, spacing=0.25):
         rad = r + flare * np.clip(1.0 - s / (0.85 * length), 0.0, 1.0) ** 3
     else:
         rad = r + hx.port_flare * _horn(np.clip(s / (0.9 * length), 0.0, 1.0), min(hx.port_root_slope * 0.9 * length / hx.port_flare, 2.5))
+    zi["path_start"] = 0
+    if hx.port_root_slope is not None:
+        # the tube (the outside only) starts `back` behind the bore's root, its radius carrying on at the
+        # same slope: there it is the core's own outside (which narrows at that slope, curvature 0) and the
+        # two surfaces join with no ring where the flat end of the core's offset would show
+        back = 2.0 * hx.shell
+        nb = int(round(back / spacing))
+        sb = -np.arange(nb, 0, -1) * (back / nb)
+        behind = p0 + sb[:, None] * ax
+        pts = np.vstack([behind, pts])
+        rad = np.concatenate([rad[0] - hx.port_root_slope * sb, rad])
+        zi["path_start"] = nb
     zi["path"] = (pts, rad)
     zi["tend"] = tend
     zi["port"] = (pts[-1] - tend * length, pts[-1])
@@ -1796,10 +1808,12 @@ def _swept_port(hx, zi, pts):
     slope = np.gradient(rr, arc)[k]
     shrink = 1.0 / np.sqrt(1.0 + slope * slope)
     # (it starts on a flat face, as a cylinder does: a round end would reach back past the plenum's seal)
-    t0 = (path[1] - path[0]) / np.linalg.norm(path[1] - path[0])
-    start = -((pts - path[0]) @ t0).astype(np.float32)
+    k0 = zi.get("path_start", 0)
+    t0 = (path[k0 + 1] - path[k0]) / np.linalg.norm(path[k0 + 1] - path[k0])
+    start = -((pts - path[k0]) @ t0).astype(np.float32)
+    start_tube = -((pts - path[0]) @ t0).astype(np.float32)
     bore = np.maximum((dist - r_here) * shrink, start).astype(np.float32)
-    tube = np.maximum((dist - r_here - hx.shell) * shrink, start).astype(np.float32)
+    tube = np.maximum((dist - r_here - hx.shell) * shrink, start_tube).astype(np.float32)
     end = ((pts - zi["port"][1]) @ tend).astype(np.float32)
     return bore, np.maximum(tube, end)
 
