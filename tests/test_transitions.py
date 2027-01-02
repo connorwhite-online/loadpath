@@ -53,6 +53,28 @@ def test_wandering_edge_fails():
     assert min(r["at"][1], 30 - r["at"][1]) < 0.1
 
 
+def test_a_drawn_neighbour_is_no_edge_of_the_body():
+    """A drawn wing that slopes down a drawn wall, with nothing grown: the distance from the wall's edge to the wing changes, and nothing
+    is ragged. What does grow over that face is read as before."""
+    wall = {"type": "box", "min": [0, 0, 0], "max": [30, 4, 12]}
+    wing = _box([0, 0, 0], [30, 4, 4]).apply_transform(trimesh.transformations.rotation_matrix(np.radians(-20), [0, 1, 0], [0, 0, 12])) \
+        .apply_translation([0, 3, -4.5])
+    wing = trimesh.boolean.intersection([wing, _box([0, 0, 0], [30, 30, 12])], engine="manifold")
+    from loadpath.shapes import MeshShape
+    from loadpath.spec import Region
+    st = study_from_dict({
+        "name": "wing", "designSpace": [{"type": "box", "min": [-10, -10, 0], "max": [40, 40, 30]}], "preserve": [{"id": "wall", "shape": wall}],
+        "material": "pa12", "goal": {"safetyFactor": 2.0}, "supports": [{"shape": {"type": "box", "min": [0, 0, 0], "max": [30, 30, 1]}}],
+        "loadCases": [{"name": "push", "loads": [{"region": "wall", "force": [0, 0, -10]}]}]})
+    st.preserve.append(Region("wing", MeshShape(wing)))
+    drawn = trimesh.boolean.union([_box([0, 0, 0], [30, 4, 12]), wing], engine="manifold")
+    rows = transitions(st, drawn)["regions"]
+    assert all(r["ok"] and r["ragged"] == 0.0 for r in rows), rows
+    teeth = [_box([x, 3, 12 - d - 3], [x + 1, 4.6, 12 - d]) for x, d in zip(range(30), [0.5, 1.5, 2.5, 1.0] * 8)]
+    worse = trimesh.boolean.union([_box([0, 0, 0], [30, 4, 12]), wing, *teeth], engine="manifold")
+    assert transitions(st, worse)["regions"][0]["ragged"] > 15.0
+
+
 def test_chips_fail():
     rng = np.random.default_rng(0)
     chips = [_box([31 + .5 * i, 5 + .5 * j, 0], [31.5 + .5 * i, 5.5 + .5 * j, 2.5 + rng.uniform(0, .5)]) for i in range(3) for j in range(20)]
