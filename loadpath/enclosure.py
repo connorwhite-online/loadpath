@@ -2445,7 +2445,11 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
             a, b = (np.asarray(v, float) for v in s.bounds())
             a, b = np.maximum(a, lo), np.minimum(b, hi)
             Q = _grid(a, b, max(0.2, float(np.max(b - a)) / 60.0)) if (b > a).all() else np.zeros((0, 3))
-            Q = Q[s.sdf(Q) <= 0] if len(Q) else Q
+            # (a stop cut back after its load was worked out leaves the load's patch empty: the solve puts it on the nearest
+            # material, so it is balanced from there. Left out, the whole case went unheld: a watch's plug pushed
+            # sideways twisted its back about the one support, 0.91 of 1.5)
+            d = s.sdf(Q) if len(Q) else np.zeros(0)
+            Q = Q[d <= max(0.0, float(d.min()) + 1e-6)] if len(Q) else Q
             wall = Q[skin.sdf(Q) <= 0] if ld.region is None and len(Q) else Q
             Q = wall if len(wall) else Q
             seen[id(s)] = Q.mean(axis=0) if len(Q) else None

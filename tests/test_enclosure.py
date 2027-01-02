@@ -1062,6 +1062,24 @@ def test_what_a_load_leaves_over_is_carried_by_the_whole_skin(tmp_path):
     assert _held_by_hand(study, str(tmp_path)) == {}                                      # and now nothing is left over
 
 
+def test_a_load_whose_stop_was_cut_back_is_still_held(tmp_path):
+    """A watch's board stop lost its top to another part's room, and the load drawn for it met nothing by 0.35 mm: every case
+    with that load was skipped, and its back twisted about the one support (0.91 of 1.5)."""
+    import pytest
+
+    from loadpath.enclosure import _held_by_hand
+    box = {"type": "box", "min": [0, 0, 0], "max": [40, 20, 10]}
+    study = {"name": "b", "material": "pa12", "process": "mjf", "minMember": 1.0, "designSpace": box,
+             "skin": {"thickness": 1.0, "of": box}, "resolution": {"pitch": 1.0}, "goal": {"safetyFactor": 1.5},
+             "supports": [{"shape": {"type": "sphere", "center": [20, 10, 0], "r": 3}}],
+             "preserve": [{"id": "stop", "shape": {"type": "union", "shapes": [
+                 {"type": "box", "min": [30, 8, 0], "max": [32, 12, 6]}, {"type": "box", "min": [30, 2, 0], "max": [32, 3, 2]}]}}],
+             "loadCases": [{"name": "push", "loads": [{"region": "stop", "force": [0, 0, -2],
+                                                       "shape": {"type": "box", "min": [30, 4, 4], "max": [32, 7.7, 7]}}]}]}
+    assert _held_by_hand(study, str(tmp_path))["push"][0] == pytest.approx(2.0)
+    assert "supports" not in study and study["loadCases"][0]["loads"][-1]["region"] == "skin"
+
+
 def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
     """The copy of an earlier run stayed, so a design run again on a corrected outside was drawn on the old one."""
     src, out = tmp_path / "exterior.stl", tmp_path / "out"
