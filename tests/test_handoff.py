@@ -92,6 +92,32 @@ def test_handoff_reads_the_cad():
     assert st["skin"]["openings"][0]["inward"] == "+z"
 
 
+def test_a_switch_on_a_board_bears_on_the_part_under_the_board():
+    """The seat is the bearing part's own face under the switch, not the switch's foot: a board soldered under it left
+    the seat of a smart button 1.2 mm over its back plate, touching nothing."""
+    import manifold3d as m3d
+    from loadpath.domain import build_domain
+    from loadpath.spec import study_from_dict
+    from loadpath.switch import _thin_skin, switch_from_study
+    b = product()
+    sw = m3d.Manifold.cube((4, 4, 2)).translate((-2, -2, 3.2)) + m3d.Manifold.cylinder(1.0, 1.0, 1.0, 32).translate((0, 0, 5.2))
+    b["components"] = [c for c in b["components"] if c["id"] == "flap"] + [
+        {"id": "pcb", "shape": _stl("pcb.stl", m3d.Manifold.cube((10, 10, 1.2)).translate((-5, -5, 2.0))), "installedOn": "flap"},
+        {"id": "switch", "shape": _stl("switch-up.stl", sw), "role": "switch", "installedOn": "flap"}]
+    b["assembly"] = ["flap"]
+    r = handoff(b)
+    part = r["study"]["switch"]["output"]["bearsOn"]["part"]
+    assert part["seat"]["min"][2] < 2.0 < part["seat"]["max"][2] < 2.3, part["seat"]
+    assert r["report"]["bearsThrough"] == ["pcb"]
+    assert not any("of air between" in w for w in r["report"]["warnings"]), r["report"]["warnings"]
+    st = study_from_dict(r["study"], _DIR)
+    spec = switch_from_study(st, _thin_skin(st, build_domain(st, 1.0))[0])
+    assert 0 < spec.base_compliance < 0.1, spec.base_info
+    # lifted off the board, it says so
+    b["components"][-1]["shape"] = _stl("switch-high.stl", sw.translate((0, 0, 0.8)))
+    assert any("0.80 mm of air between it and flap" in w for w in handoff(b)["report"]["warnings"])
+
+
 def test_handoff_study_runs():
     """The study it writes is self-contained (meshes copied beside it) and
     builds: plunger, seat compliance and the clearance per component."""

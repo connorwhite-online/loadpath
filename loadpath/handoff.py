@@ -380,6 +380,45 @@ def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None
     return {"type": "mesh", "path": os.path.abspath(out)}
 
 
+def _stands_on(comps, sw_id, bears, lo, hi, axis: int, down: float) -> tuple:
+    """(the face of `bears` under the switch, the parts between the two, mm of air on the way).
+
+    A switch is soldered to a board and the board lies on the part that bears: the push goes through the board, and lands on
+    that part's own face under the switch. Put at the switch's foot, the seat of a smart button hung 1.2 mm over its back plate,
+    a board's thickness of nothing. The push is taken straight down, under the switch's footprint alone: a board spreads it, so
+    the seat reads no stiffer than it is."""
+    by = {c["id"]: c["shape"] for c in comps}
+    u, v = [a for a in range(3) if a != axis]
+    step = 0.05
+    foot = float(hi[axis] if down > 0 else lo[axis])
+    far = [float(b[axis]) for b in by[bears].bounds()]
+    reach = max((far[1] if down > 0 else far[0]) * down - foot * down, 0.0) + 0.1
+    s = (np.arange(-2, int(np.ceil(reach / step)) + 1) + 0.5) * step
+    f = (np.arange(7) + 0.5) / 7
+    U, V, S = np.meshgrid(lo[u] + f * (hi[u] - lo[u]), lo[v] + f * (hi[v] - lo[v]), s, indexing="ij")
+    P = np.zeros((*S.shape, 3))
+    P[..., u], P[..., v], P[..., axis] = U, V, foot + down * S
+
+    def inside(shape):
+        return (np.asarray(shape.sdf(P.reshape(-1, 3))) <= 0).reshape(S.shape)
+    got = inside(by[bears])
+    hit = got.any(axis=2)
+    if not hit.any():
+        raise ValueError(f"handoff.switch.bearsOn: {bears!r} is not under {sw_id!r}, whose push it should take; name the part that is")
+    d = float(np.median(s[got.argmax(axis=2)[hit]])) - 0.5 * step
+    way = (S > 0) & (S < d) & hit[..., None]
+    air, through = way.copy(), []
+    for cid, shape in by.items():
+        if cid in (sw_id, bears) or not way.any():
+            continue
+        q = inside(shape) & way
+        if q.any():
+            air &= ~q
+            if q.sum() >= 0.05 * way.sum():
+                through.append(cid)
+    return foot + down * max(d, 0.0), through, float(air.sum() / hit.sum() * step)
+
+
 def handoff(brief: dict, base_dir: str | None = None) -> dict:
     """Brief in, {study, report} out. See the module docstring and
     `loadpath schema handoff`."""
@@ -508,10 +547,13 @@ def handoff(brief: dict, base_dir: str | None = None) -> dict:
     if bears:
         if bears not in by:
             raise ValueError(f"handoff.switch.bearsOn: {bears!r} is not a component")
-        foot = float(base_h)
-        seat_lo, seat_hi = np.array(sw_lo, float), np.array(sw_hi, float)
         pa = int(np.argmax(np.abs(pdir)))
-        seat_lo[pa], seat_hi[pa] = foot - 0.1, foot + 0.1
+        at, under, gap_under = _stands_on(comps, sw_id, bears, sw_lo, sw_hi, pa, float(np.sign(pdir[pa])))
+        if gap_under > 0.25:
+            warnings.append(f"{sw_id}: {gap_under:.2f} mm of air between it and {bears}, which it is said to bear on; a press "
+                            "closes that first. Move it down or draw what it stands on")
+        seat_lo, seat_hi = np.array(sw_lo, float), np.array(sw_hi, float)
+        seat_lo[pa], seat_hi[pa] = at - 0.1, at + 0.1
         output["bearsOn"] = {"part": {"shape": by[bears]["spec"],
                                       "seat": {"type": "box", "min": np.round(seat_lo, 4).tolist(),
                                                "max": np.round(seat_hi, 4).tolist()},
@@ -554,7 +596,7 @@ def handoff(brief: dict, base_dir: str | None = None) -> dict:
                                                           for k, v in paths.items()},
                            "tolerance": tol},
               "plunger": {**pl, "top": np.round(p1, 4).tolist(), "columnRadius": r_col},
-              "supports": supports, "bearsOn": bears, "warnings": warnings, "lint": issues,
+              "supports": supports, "bearsOn": bears, **({"bearsThrough": under} if bears and under else {}), "warnings": warnings, "lint": issues,
               **({"intake": intake} if intake else {}),
               "seconds": round(time.time() - t0, 1)}
     return {"study": study, "report": report}
