@@ -85,4 +85,17 @@ The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to
   | load-x2 | no part, and none fits (solid: 1.57) | 18.0, 2.04, 30.8 min |
   The base mount's move-hole first gave no part: the benchmark's edit had drawn a design space that crosses itself (fixed in
   77703672, so that row is from a later run). The quick row used the same space and still passed; the other parts' were sound.
+- **Held out** (reported, never used to shape a fix; e642bf65, one quick run, one worker at a time, scored again at 434fefd5). 6 of
+  their 9 changes are made: 2 pass, 2 are near misses, 2 fail. The run hit its time limit before the other three.
+
+  | change | `syringepump-carriage-stall` (PLA) | `so101-upper-arm-stall-sls` (PA12) |
+  |---|---|---|
+  | baseline | 19.4, 2.25, 25.9 min | 18.5, 3.83, 15.2 min |
+  | move-hole | **fails**: 21.3, 1.37, 9.5 min, not settled (1.56 on 120k) | not run |
+  | stretch-10 | does not apply | not run |
+  | material-abs | **near miss**: 17.8, 1.996, 7.1 min, not settled (2.45 on 120k) | not run |
+  | load-side | **fails**: 18.8, 1.22, 56.9 min, not settled (1.52 on 120k) | 20.6, 3.57, 13.1 min |
+  | load-x2 | 56.1, 2.19, 75.2 min, not settled (2.76 on 120k) | **near miss**: 18.5, 1.92, 5.2 min |
+  The run's own reading passed every row that does not pass here (2.29 to 2.69 on the carriage). The designer's carriage weighs 57.9 g and fails its own
+  study at every change: 373 mm^3 of it is in a keep-out. The upper arm weighs 119 g as drawn.
 - The agent arms have not been run on these parts.
