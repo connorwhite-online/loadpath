@@ -11966,6 +11966,35 @@ Over four warm pairs the median peak traced by Python for one
 For complete fits the largest per-window median rose from 13.31
 to 13.52 MiB.
 
+### Spacing adaptive comb stations
+
+Both parameter axes need the same number of stations. A single span
+can take all the spare steps at once. On several spans, clip the
+sorted knot sequence to the trim and merge repeats and near neighbours.
+Keep assigning steps wherever the pitch is at least half the widest.
+Only sort when too few steps remain for a whole round. Equal pitches
+still favour the earlier span. When step counts match, evaluate the
+spans together, restarting at each knot to preserve rounding.
+
+Compare with `a2228219` on the five STEP files from the
+[joined Carrera benchmark](RESURFACE.md#playcanvas-carrera-4s) with
+`--polish`. Across 20 reopened faces, 56,000 station coordinates on
+240 grids matched bit for bit. The detailed A+ reports with automatic
+grids and minimum counts of 12, 33, 65 and 129 matched apart from time.
+The windshield still uses 41 stations per axis at the default minimum.
+All five STEP data sections and nine images matched.
+
+On one logical CPU with one BLAS thread, building the automatic grids
+for all 20 faces took 3.54 → 1.04 ms over 96 alternating warm pairs.
+With the shapes and evaluators already loaded, computing the adaptive
+face reports took 67.38 → 63.64 ms over 72 pairs (median paired change
+−8.3%, 95% bootstrap interval −14.2% to −2.8%, resampling adjacent
+pairs of opposite order together). Full A+ checks including the joins
+took 90.59 → 90.10 ms over 48 pairs. Their interval spanned −12.1%
+to +0.2%, so the full check speed change is unresolved. The joined
+polish batch with one GLB decode also showed no clear change over
+24 pairs (1.426 → 1.388 s, interval −11.9% to +4.6%).
+
 ### Sampling open curvature combs in batches
 
 For an open graph, `combs_only=True` rejects singular grids and skips

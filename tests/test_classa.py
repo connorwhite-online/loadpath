@@ -4987,6 +4987,31 @@ def test_regular_comb_rates_match_the_directional_frames():
     assert C._regular_comb_grid(*args) is None
 
 
+def test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order():
+    from types import SimpleNamespace
+
+    # Four U spans need 16 steps. In V the initial counts are 4, 4, 6.
+    # The widest pitch wins one step, then the first of two tied pitches.
+    knots = np.repeat([0., .25, .5, 1.], [4, 2, 3, 4])
+    surface = SU.Surface(np.zeros((7, 9, 3)), 3, 3, vknots=knots)
+    ev = C._BSplineFace.from_surface(surface)
+    panel = SimpleNamespace(evaluator=ev, bounds=(0., 1., 0., 1.))
+    u, v = C._comb_stations(panel)
+    np.testing.assert_array_equal(u, np.linspace(0., 1., 17))
+    np.testing.assert_array_equal(v, np.r_[np.linspace(0., .25, 5, endpoint=False),
+                                          np.linspace(.25, .5, 4, endpoint=False),
+                                          np.linspace(.5, 1., 8)])
+
+    # Trim to one span. The nearby knot must not replace the lower
+    # endpoint, even when the opposite axis forces a much finer grid.
+    lo = np.nextafter(.5, 0.)
+    panel.bounds = (0., 1., lo, .93)
+    u, v = C._comb_stations(panel, per_span=7)
+    expected = [np.linspace(a, a + .25, 7, endpoint=False) for a in (0., .25, .5, .75)]
+    np.testing.assert_array_equal(u, np.concatenate(expected + [[1.]]))
+    np.testing.assert_array_equal(v, np.linspace(lo, .93, 29))
+
+
 def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
     # Separate axis counts catch swapped section order. Restore the world
     # offset before comparing positions at either end of every section.
@@ -7362,6 +7387,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
          test_regular_comb_rates_match_the_directional_frames,
+         test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_report_strips_match_full_rates_closure_and_markers,
          test_rational_report_strips_preserve_knot_limits_and_markers,

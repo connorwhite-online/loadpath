@@ -134,6 +134,9 @@ Classifying a clear grid interior from one site is checked on a hole
 between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+Adaptive comb stations assume sorted spline knots. Checked against
+span-by-span spacing on unequal, repeated and trimmed knots and the
+reopened Carrera panels.
 Open comb derivatives are checked against full grids at one-sided knots
 and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
@@ -5764,21 +5767,45 @@ def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
         axes = ((np.linspace(u0, u1, e.ad.NbUIntervals(GeomAbs_CN) + 1), 1, u0, u1),
                 (np.linspace(v0, v1, e.ad.NbVIntervals(GeomAbs_CN) + 1), 1, v0, v1))
     steps = []
+    most = floor - 1
     for knots, degree, lo, hi in axes:
-        inner = np.unique(np.asarray(knots, float))
+        # Knot sequences and adaptor intervals are already sorted.
+        # Filter to the trim before merging repeats and close neighbours.
+        knots = np.asarray(knots, float)
         gap = 1e-9 * (hi - lo)
-        inner = inner[(inner > lo + gap) & (inner < hi - gap)]
-        ends = np.r_[lo, inner[np.r_[True, np.diff(inner) > gap]] if len(inner) else inner, hi]
-        least = max(per_span, int(degree)) if len(ends) > 2 else 1
-        steps.append((ends, np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)))
-    most = max(int(n.sum()) for _, n in steps)
+        inner = knots[knots.searchsorted(lo + gap, side="right"):knots.searchsorted(hi - gap)]
+        if not len(inner):
+            steps.append(((lo, hi), None))
+            continue
+        ends = np.concatenate(([lo, inner[0]], inner[1:][np.diff(inner) > gap], [hi]))
+        least = max(per_span, int(degree))
+        n = np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)
+        most = max(most, int(n.sum()))
+        steps.append((ends, n))
     out = []
     for ends, n in steps:
-        while n.sum() < most:           # the comb is square: spend the spare stations on the widest steps
-            pitch = np.diff(ends) / n
-            widest = np.argsort(-pitch, kind="stable")[:most - int(n.sum())]
-            n[widest[pitch[widest] >= 0.5 * pitch.max()]] += 1
-        t = np.concatenate([np.linspace(a, b, m, endpoint=False) for a, b, m in zip(ends[:-1], ends[1:], n)] + [ends[-1:]])
+        if n is None:
+            # A single span gets every spare step on this axis.
+            out.append(np.linspace(*ends, most + 1))
+            continue
+        widths = np.diff(ends)
+        spare = most - int(n.sum())
+        while spare:
+            pitch = widths / n
+            wide = np.flatnonzero(pitch >= 0.5 * pitch.max())
+            if spare < len(wide):
+                wide = wide[np.argsort(-pitch[wide], kind="stable")[:spare]]
+            n[wide] += 1
+            spare -= len(wide)
+        # Match linspace on each span, restarting at the exact knot.
+        # A zero step from underflow needs linspace's divide-first path.
+        pitch = widths / n
+        if (n == n[0]).all() and pitch.all():
+            runs = np.arange(n[0], dtype=float) * pitch[:, None] + ends[:-1, None]
+            t = np.append(runs, ends[-1])
+        else:
+            t = np.concatenate([np.linspace(a, b, m, endpoint=False)
+                                for a, b, m in zip(ends, ends[1:], n)] + [ends[-1:]])
         out.append(t)
     return out
 
