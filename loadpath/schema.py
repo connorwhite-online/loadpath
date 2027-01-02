@@ -2736,6 +2736,10 @@ HEAT_EXCHANGER_SCHEMA = {
         "portFlare": {"type": "number", "minimum": 0,
                       "description": "mm the bore is wider than the port where it leaves the plenum, easing to the "
                                      "port's size (limited to the plenum's lid)"},
+        "portRootSlope": {"type": "number", "exclusiveMinimum": 0,
+                          "description": "with portFlare: mm the bore narrows per mm along the port where it leaves "
+                                         "the plenum, easing to the port's size with slope and curvature 0 at the "
+                                         "open end; the radius never grows toward the port (default: a cubic ease)"},
         "fair": {"type": "boolean",
                  "description": "fair the skin where fillets and the core meet (default true): relaxes curvature "
                                 "steps the marching grid leaves, keeps the sheets, ceilings and port ends fixed"},

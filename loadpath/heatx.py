@@ -147,6 +147,7 @@ class HeatExchangerSpec:
     port_length: float = 8.0
     port_bend: float = 0.0          # degrees a port's axis turns on its way out, toward the end of the core its zone lies at (the flow's way)
     port_flare: float = 0.0         # mm the bore is wider than port_diameter / 2 where it leaves the plenum, easing to it
+    port_root_slope: float | None = None  # with port_flare: how fast the bore narrows where it leaves the plenum (mm per mm; None: a cubic ease). The horn's radius then only ever shrinks, curvature 0 at the open end
     axes: tuple = (0, 1)            # cross: A along axes[0], B along axes[1]; counter: A along axes[0], B's side ports along axes[1]
     layout: str = "cross"
     zones: list | None = None       # explicit zones, instead of the layout's
@@ -238,7 +239,8 @@ def heat_exchanger_from_spec(spec: dict, base_dir=None) -> HeatExchangerSpec:
     hx = HeatExchangerSpec(core=shape_from_spec(core, base_dir))
     for key, attr in (("cell", "cell"), ("wall", "wall"), ("shell", "shell"), ("header", "header"),
                       ("cap", "cap"), ("blend", "blend"), ("portLength", "port_length"),
-                      ("exteriorBlend", "exterior_blend"), ("portBend", "port_bend"), ("portFlare", "port_flare")):
+                      ("exteriorBlend", "exterior_blend"), ("portBend", "port_bend"), ("portFlare", "port_flare"),
+                      ("portRootSlope", "port_root_slope")):
         if key in spec:
             setattr(hx, attr, float(spec[key]))
     if "portDiameter" in spec:
@@ -1743,11 +1745,23 @@ def _port_path(hx, zi, core_center, spacing=0.25):
     tend = np.cos(phi[-1]) * ax + np.sin(phi[-1]) * n
     tend /= np.linalg.norm(tend)
     # wider than the plenum's lid, the flare would cut through the seal into the other fluid
-    flare = min(hx.port_flare, max(0.0, zi.get("lid", np.inf) - r - hx.wall))
-    rad = r + flare * np.clip(1.0 - s / (0.85 * length), 0.0, 1.0) ** 3
+    if hx.port_root_slope is None:
+        flare = min(hx.port_flare, max(0.0, zi.get("lid", np.inf) - r - hx.wall))
+        rad = r + flare * np.clip(1.0 - s / (0.85 * length), 0.0, 1.0) ** 3
+    else:
+        rad = r + hx.port_flare * _horn(np.clip(s / (0.9 * length), 0.0, 1.0), min(hx.port_root_slope * 0.9 * length / hx.port_flare, 2.5))
     zi["path"] = (pts, rad)
     zi["tend"] = tend
     zi["port"] = (pts[-1] - tend * length, pts[-1])
+
+
+def _horn(t, m):
+    """1 at t = 0 falling to 0 at t = 1 and staying: a quintic with slope -m at the start and slope and
+    curvature 0 at the end, so it never rises (checked: m at most 2.5 keeps it monotone) and the
+    surface it shapes is curvature continuous where the horn meets the straight pipe."""
+    A = np.array([[1.0, 1.0, 1.0], [3.0, 4.0, 5.0], [6.0, 12.0, 20.0]])
+    a, b, c = np.linalg.solve(A, [-1.0 + m, m, 0.0])
+    return 1.0 - m * t + a * t ** 3 + b * t ** 4 + c * t ** 5
 
 
 def _port_probe(zi, back):

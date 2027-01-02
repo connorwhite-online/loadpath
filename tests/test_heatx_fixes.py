@@ -369,3 +369,22 @@ def test_bent_flared_ports_keep_the_fluids_apart_and_end_square():
         p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
         plane = float(p1 @ ax) - 0.3
         assert (np.abs(mesh.vertices @ ax - plane) < 1e-4).sum() >= 8            # (a tilted plane: float32 rounding, not axis-exact)
+
+
+def test_horn_port_radius_only_shrinks_toward_the_open_end():
+    """With portRootSlope the bore starts at portDiameter/2 + portFlare and narrows to portDiameter/2 with
+    slope and curvature zero at the open end; the radius never grows on the way out, and the tube follows."""
+    from loadpath.heatx import _horn, _port_path
+
+    t = np.linspace(0.0, 1.0, 2001)
+    for m in (0.3, 1.0, 2.0, 2.5):
+        h = _horn(t, m)
+        assert abs(h[0] - 1.0) < 1e-12 and abs(h[-1]) < 1e-12 and np.all(np.diff(h) <= 1e-12), m
+        assert abs((h[1] - h[0]) / (t[1] - t[0]) + m) < 0.01 * max(m, 1)        # the root slope asked for
+        assert abs(h[-1] - h[-2]) < 1e-5 and abs(h[-1] - 2 * h[-2] + h[-3]) < 1e-7  # slope and curvature 0 at the end
+    hx = heat_exchanger_from_spec({**CUBE, "portDiameter": 10, "portLength": 12, "portFlare": 2.0, "portRootSlope": 0.3,
+                                   "portBend": 20})
+    zi = {"port": (np.zeros(3), np.array([0.0, 0.0, 16.0])), "portDiameter": 10.0, "center": np.array([3.0, 0.0, 0.0])}
+    _port_path(hx, zi, np.zeros(3))
+    rad = zi["path"][1]
+    assert abs(rad[0] - 7.0) < 1e-9 and abs(rad[-1] - 5.0) < 1e-9 and np.all(np.diff(rad) <= 1e-12)
