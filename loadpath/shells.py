@@ -3102,6 +3102,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
                  "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
             g0 = _snap_geometry(S)
+            # (a rim's bead taken off leaves the wall whole)
+            holes_ = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir)
+                      for q in (skin.get("openings") or [] if isinstance(skin, dict) else []) if not q.get("rim")]
 
             def feasible(fr, max_shift):
                 feas = np.zeros(len(fr), bool)
@@ -3154,6 +3157,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                         g = _snap_geometry(S, wall)
                         if not all(anchored(g, nm, 0.5) for nm in ("ledge", "root")):
                             continue
+                    # and on a wall that is there: behind an open front the outside alone said yes, and a desktop case had two
+                    # ledges in the air, 1 mm behind its front (2027-01-02)
+                    foot = np.vstack([f.box_points((-0.5 * t, -0.5 * t), *g[nm][1:3], k=5) for nm in ("ledge", "root")])
+                    if any((np.asarray(h_.sdf(foot)) < 0.5).any() for h_ in holes_):
+                        continue
                     pts = np.vstack([f.box_points(*g[k], k=4) for k in ("beam", "barb", "roomAbove", "roomBeside",
                                                                       "roomBelow")])
                     # and out of every part's way: the hook meets what lies
