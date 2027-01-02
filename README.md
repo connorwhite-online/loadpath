@@ -25,7 +25,7 @@ flowchart TB
 ```
 
 <p align="center"><img src="docs/images/readme/hero-upper-arm.jpg" alt="A robot-arm upper link grown by loadpath" width="900"></p>
-<p align="center"><sub>A robot-arm upper link grown from its loads. A render.</sub></p>
+<p align="center"><sub>A robot-arm upper link grown from its loads (simulated), bearing seats and bolt holes cut exactly. A render.</sub></p>
 
 ## Quick start
 
@@ -51,10 +51,6 @@ Everything runs on your machine.
 ## What it can do
 
 Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAPABILITIES.md) and the [gallery](docs/GALLERY.md).
-
-<p align="center"><img src="docs/images/readme/upper-arm.jpg" width="640"></p>
-
-**Strength at the lowest weight** *(simulated)*. A robot-arm upper link grown from its loads. Bearing seats and bolt holes are cut exactly.
 
 <p align="center"><img src="docs/images/readme/heat-exchanger.png" width="560"></p>
 
