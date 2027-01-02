@@ -12,7 +12,7 @@ STL's grid, has what is drawn where the STL has it, goes no deeper into a part's
   wall thick down to its floor, its edge rounded (`_lining`, as `skinribs.Interior.under`); another recess has the wall round it. Ribs are
   one section, `skinribs._blend`'s legs with curves that end in no curvature, carried along each wall and turned round each corner (`rib`).
 - A mount is its outline's lines and arcs extruded, where that is what it is (`prism`), else its planes and cylinders; levels drawn a few um
-  apart are one (`_levels`). A slot between two that a rib's width does not fit into is filled (`_slots`), as `skinribs.solid` fills it.
+  apart are one (`_levels`). A slot between two that a rib's width does not fit into is filled (`skinribs.between`, for both).
 - Where a mount stands on the wall, a blend of the same section runs along the edge and turns round its outer corners (`blends`). It
   follows the wall round its corner (`Poly.walk`), and two that face each other go half the way each. What stands in a pocket has none.
   BRepFilletAPI makes none of these feet: legs of 0.6 mm by posts 1.2 mm wide, two runs closer than that.
@@ -22,12 +22,10 @@ G1, curvature kinks; of the kinks 68 on the cover are drawn arcs that meet a fla
 
     half    joins of halfstep's file   joins here, 55cbfd3d -> now       faces    farthest from the STL
     cover   322 / 2,752 / 142          0 / 2 / 132 -> 0 / 0 / 92         198      0.27 mm   delivered
-    base    229 / 3,214 / 136 (kept)   4 / 53 / 162 -> 8 / 9 / 120       343      0.47 mm   not delivered: see below
+    base    229 / 3,214 / 136          4 / 53 / 162 -> 0 / 0 / 124       292      0.38 mm   delivered
 
-What keeps the base out: it is 0.301 mm off the half read on half the STL's grid, where 0.3 is allowed, and 0.08 mm off the STL's on a drawn
-top beside a slot's fill. Ten of its seventeen gaps and creases are at the tops of the two press ribs by the port, which `mounts._stepped_back` looks for in
-steps of 0.1 mm and leaves 0.04 under the parting face, with a crumb 0.1 mm high over it. At the corners of its lip it is the STL that is
-0.37 mm off its own drawing. On the base's own facets, before its valleys were filled, crosscheck reads a safety factor of 1.85, the STL's 1.86.
+The base is 0.297 mm off the half read on half the STL's grid, where 0.3 is allowed: at the corners of its lip, where it is the STL that is
+0.38 mm off its own finer reading.
 
 Round an outer corner of a mount a blend is one patch whose edge begins and ends with no curvature (`_corner`); round a drawn arc it is turned
 with that arc, and meets the straight runs beside it with the arc's own jump in curvature.
@@ -605,10 +603,12 @@ def _recesses(study, ext, mesh, wall):
     return [trimesh_from_manifold(q) for q in left.decompose() if q.volume() > 0.05], [(_tm(port), *floor) for _, port, *floor in it.lined]
 
 
-def _lining(port, axis, sign, floor, wall, floors, beside=(), b=0.0):
+def _lining(port, axis, sign, floor, wall, floors, beside=(), b=0.0, seams=()):
     """[solids]: the wall round a port drawn hollow: its outline a wall wider, from outside to the port's floor, where its edge is rounded as
     a rib's top is. The floor is the drawn one of `floors` where that is near what was read. Between it and a part `beside` that stands
-    on the same wall, what a disc as wide as a rib (`b`) does not go into is the lining's too, as in `skinribs.solid`."""
+    on the same wall, what a disc as wide as a rib (`b`) does not go into is the lining's too, as in `skinribs.solid`. `seams`: [(axis, at, sign)] the
+    faces the halves part at: a part that ends there is taken to go on past it, as the lining does. (The wedge between the two was
+    filled from the stop's top corner, in an arc that came out 0.13 degrees off level with the parting face.)"""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
@@ -636,7 +636,11 @@ def _lining(port, axis, sign, floor, wall, floors, beside=(), b=0.0):
             cut = [_section(q, w, sign * at - x, here) for x in (0.02, 0.5 * wall)]
             if None in cut or volume(_bool("common", _slab(face, w), [_slab(wider(min(cut, key=area), b), w)])) < 1e-4:
                 continue
-            both = _all(_joined_flat(face, min(cut, key=area)), "face")
+            side = min(cut, key=area)
+            for k, z, up in seams:
+                if k != axis and abs(max(up * x[k] for e in _all(side, "edge") for x in _ends(e)) - up * z) < 1e-3:
+                    side = max(_all(_joined_flat(side, _moved(side, 2 * wall * up * np.eye(3)[k])), "face"), key=area)
+            both = _all(_joined_flat(face, side), "face")
             if len(both) == 1:
                 face = _valleys(both[0], wider, 0.125 * wall)
         face = _moved(face, (start - here) * w)
@@ -774,6 +778,7 @@ def build(study, report, notes=None):
     """{"sharp": the half with no fillet, "room": Poly, "mounts": [solids], "cuts": [solids], "half"}."""
     from .shapes import MeshShape, trimesh_from_manifold
     from .sharp import exact_manifold
+    from .skinribs import between
     from .step import shape_to_trimesh
     notes = [] if notes is None else notes
     raw = study.raw["skin"]
@@ -802,11 +807,18 @@ def build(study, report, notes=None):
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     deep, ports = _recesses(study, ext, E, wall)
     lined = [_grown(q, wall) for m in deep for q in drawn(m, notes)]
+    stand = [m.shape for m in study.preserve if m.id != "skin"]
+    meshes = [_tm(m) for m in stand] + between(stand, [k.shape for k in study.keep_out if k.opening not in ("cut", "air") and not k.bore], b)
+    flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
+    levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
+    # (as the mounts below are drawn: 1e-5 mm off the side it touches, an arc ended 0.003 mm short of it)
+    beside = [q for m in meshes for q in _snapped(m, levels).split(only_watertight=False)]
+    seams = [(k, float(z[k]), s_) for z, e, s_ in ((lo, elo, -1.0), (hi, ehi, 1.0)) for k in range(3) if abs(z[k] - e[k]) > 1e-3]
     for port, axis, sign, floor in ports:
         n = np.asarray(E.face_normals)[:, axis]
         # (the floor looks back at the way in)
-        levels = np.unique(np.round(np.asarray(E.triangles_center)[np.abs(n + sign) < 1e-6, axis], 5))
-        lined += _lining(port, axis, sign, floor, wall, levels, [q for m in study.preserve if m.id != "skin" for q in _tm(m.shape).split(only_watertight=False)], b)
+        floors = np.unique(np.round(np.asarray(E.triangles_center)[np.abs(n + sign) < 1e-6, axis], 5))
+        lined += _lining(port, axis, sign, floor, wall, floors, beside, b, seams)
     room = _bool("cut", room, lined)
     unmade = ["where a rib meets the wall round a recess it ends there: skinribs takes it over"] if ribs and lined else []
     # a room that goes into the wall, behind the study's own skin, is cut as drawn before the mounts go in (a snap's pocket)
@@ -820,9 +832,6 @@ def build(study, report, notes=None):
             body = _bool("cut", body, drawn(m, notes))
         else:
             unmade.append(f"what {k.id} takes of the wall")
-    meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
-    flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
-    levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
     # (a part's own way in cuts what is drawn, where it meets it; a bore cuts the finished half)
     ways = [exact_manifold(k.shape) for k in study.keep_out if k.cuts and not k.bore]
     for i, m in enumerate(meshes):
@@ -837,10 +846,8 @@ def build(study, report, notes=None):
     mounts = [q for qs in each for q in qs]
     # what stands in a pocket behind the skin keeps its edges (skinribs.solid: a fillet there was cut off at the pocket's sides)
     bare = [q for m, qs in zip(meshes, each) if _in_pocket(m, ext, skin, into) for q in qs]
-    slots = [q for m in _slots(each, [r for k in study.keep_out if not (k.opening or k.bore) for r in _hull_box(k.shape)], b)
-             for q in _all(_bool("common", m, [body]), "solid")]
-    mounts += slots + [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
-    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "slots": slots, "lined": lined, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
+    mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
+    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
 
 
 def _in_pocket(m, ext, skin, into):
@@ -903,34 +910,6 @@ def _spots(f, at=(0.5, 0.3, 0.7, 0.1, 0.9)):
                 if x.IsNormalDefined():
                     n = x.Normal()
                     yield _p3(x.Value()), np.array([n.X(), n.Y(), n.Z()]) * (-1 if f.Orientation() == TopAbs_REVERSED else 1)
-
-
-def _hull_box(shape):
-    return [_box(*(np.asarray(q, float) for q in shape.bounds()))]
-
-
-def _slots(groups, rooms, b):
-    """What fills a slot between two parts drawn apart that is narrower than a rib (`b`) and holds over half a cube of that, as
-    skinribs.solid's `joined_up` does: no powder leaves it. Where the flat of one looks at the flat of another, no part's room between."""
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-    from OCP.gp import gp_Vec
-    flats = []
-    for i, qs in enumerate(groups):
-        for q in qs:
-            for f in _all(q, "face"):
-                if _type(f) == "GeomAbs_Plane" and area(f) * b > 0.5 * b ** 3 and (got := _amid(f)) is not None:
-                    flats.append((i, f, *got))
-    out = []
-    for k, (i, f, p, n) in enumerate(flats):
-        for j, g, q, m in flats[k + 1:]:
-            gap = float((q - p) @ n)
-            if i == j or n @ m > -1 + 1e-6 or not 1e-3 < gap < b or area(f) * gap < 0.5 * b ** 3:
-                continue
-            one, two = (BRepPrimAPI_MakePrism(x, gp_Vec(*(float(z) for z in gap * w))).Shape() for x, w in ((f, n), (g, m)))
-            for s in _all(_bool("common", one, [two]), "solid"):
-                if volume(s) > 0.5 * b ** 3 and all(volume(_bool("common", s, [r])) < 1e-3 for r in rooms):
-                    out.append(_solidify(s))
-    return out
 
 
 def _curve(e) -> str:
@@ -1075,8 +1054,8 @@ def _run(f, past=None, by=0.0):
 
 
 def read_feet(shape, wall_at, r, room=None, bare=None):
-    """The Feet of `shape`: the edges where something meets what it stands on, by `wall_at`(point): 0 a part drawn, 1 a port's lining or what
-    fills a slot, 2 the wall. Two of one kind meet with no fillet: the wall in its own corners, two parts as drawn. `room`: the Poly the wall is on, which a blend
+    """The Feet of `shape`: the edges where something meets what it stands on, by `wall_at`(point): 0 a part drawn (and what fills a slot between two), 1 a port's lining,
+    2 the wall. Two of one kind meet with no fillet: the wall in its own corners, two parts as drawn. `room`: the Poly the wall is on, which a blend
     follows round its corner. `bare`(point): of what stands there none has a fillet."""
     out, at = [], _inside(shape)
 
@@ -1265,6 +1244,102 @@ def _corner(p, one, two, tm, legs):
     return s if shape_valid(s) and volume(s) > 0 else None
 
 
+def _inner_corner(p, d, legs):
+    """What fills the corner at `p` that three flats square to each other make, `d` the ways into the open along their three edges: as far
+    along each as the blends of the other two reach (`legs`). In it the section of the blend along d[2], moved up that edge, shrinks toward
+    the far corner of its square as the other two blends' sections do: one patch of degree 5 by 5 that meets all three with their tangents and
+    with no curvature across, and comes down to a point on the flat square to d[2]. (Each run on to the others, mitred, left a notch where
+    `skinribs.solid` has the deepest fill: 0.3 mm beside a snap hook of a desk hub.)"""
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeSolid,
+        BRepBuilderAPI_MakeWire,
+        BRepBuilderAPI_Sewing,
+    )
+    from OCP.Geom import Geom_BezierCurve, Geom_BezierSurface
+    from OCP.OCP.collections import Array1_gp_Pnt, Array2_gp_Pnt
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from .step import shape_valid
+    A = np.asarray(d, float) * np.asarray(legs, float)[:, None]
+    a = np.array([1.0, 0.7, 0.35, 0.0, 0.0, 0.0])
+    b = a[::-1]
+
+    def at(x, y, z):
+        return p + np.array([x, y, z]) @ A
+
+    def curve(P):
+        q = Array1_gp_Pnt(1, 6)
+        for i, x in enumerate(P):
+            q.SetValue(i + 1, _p(x))
+        return BRepBuilderAPI_MakeEdge(Geom_BezierCurve(q)).Edge()
+
+    def line(u, v):
+        return BRepBuilderAPI_MakeEdge(_p(at(*u)), _p(at(*v))).Edge()
+    grid = Array2_gp_Pnt(1, 6, 1, 6)
+    for i in range(6):
+        for j in range(6):
+            grid.SetValue(i + 1, j + 1, _p(at(1 - (1 - a[j]) * (1 - b[i]), 1 - (1 - b[j]) * (1 - b[i]), a[i])))
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    sew.Add(BRepBuilderAPI_MakeFace(Geom_BezierSurface(grid), 1e-7).Face())
+    # the three sections it begins at, each a face of the block the corner is, and the three flats
+    for edge, u, v, o in ((curve([at(x, y, 1) for x, y in zip(a, b)]), (1, 0, 1), (0, 1, 1), (0, 0, 1)),
+                          (curve([at(1, y, z) for y, z in zip(b, a)]), (1, 0, 1), (1, 1, 0), (1, 0, 0)),
+                          (curve([at(x, 1, z) for x, z in zip(b, a)]), (0, 1, 1), (1, 1, 0), (0, 1, 0))):
+        w = BRepBuilderAPI_MakeWire(edge)
+        w.Add(line(v, o))
+        w.Add(line(o, u))
+        sew.Add(BRepBuilderAPI_MakeFace(w.Wire(), True).Face())
+    for q in (((0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)), ((0, 0, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1)), ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))):
+        w = BRepBuilderAPI_MakeWire()
+        for u, v in pairwise((*q, q[0])):
+            w.Add(line(u, v))
+        sew.Add(BRepBuilderAPI_MakeFace(w.Wire(), True).Face())
+    sew.Perform()
+    ex = TopExp_Explorer(sew.SewedShape(), TopAbs_SHELL)
+    if not ex.More():
+        return None
+    s = _solidify(BRepBuilderAPI_MakeSolid(TopoDS.Shell(ex.Current())).Solid())
+    return s if shape_valid(s) and volume(s) > 0 else None
+
+
+def _inner_corners(good):
+    """[solids]: `_inner_corner` at each point where three straight blends meet between three flats square to each other, the blends cut
+    back to where it begins."""
+    ends, out = {}, []
+    for f in good:
+        if not f.circle and f.ends[0] is None:
+            for p, q in ((f.a, f.b), (f.b, f.a)):
+                ends.setdefault(tuple(np.round(p, 3) + 0.0), []).append((f, p, q))
+    for met in ends.values():
+        if len(met) != 3:
+            continue
+        L = [np.linalg.norm(q - p) for _f, p, q in met]
+        d = np.array([(q - p) / x for (_f, p, q), x in zip(met, L)])
+        # how far the blends beside an edge reach along each of its flats
+        legs, sure = np.full(3, np.nan), np.abs(d @ d.T - np.eye(3)).max() < 1e-6
+        for i, (f, _p0, _q) in enumerate(met):
+            for t, leg in zip((f.tw, f.tm), f.legs):
+                k = int(np.argmax(d @ t))
+                sure &= k != i and d[k] @ t > 1 - 1e-6 and not abs(legs[k] - leg) > 1e-6
+                legs[k] = leg
+        if not sure or not np.isfinite(legs).all() or any(x < 2 * leg for x, leg in zip(L, legs)):
+            continue
+        p = np.mean([p for _f, p, _q in met], axis=0)
+        if (s := _inner_corner(p, d, legs)) is None:
+            continue
+        out.append(s)
+        for (f, p0, _q), w, leg in zip(met, d, legs):
+            if p0 is f.a:
+                f.a = f.a + leg * w
+            else:
+                f.b = f.b + leg * w
+    return out
+
+
 def _side_at(f, p):
     """The mount's outward normal at the end `p` of a foot."""
     if not f.circle:
@@ -1324,6 +1399,7 @@ def blends(feet_):
             if not bad:
                 break
     out += [q for qs in least.values() for q in qs]
+    out += _inner_corners(good)
     out += [_run(f) for f in good]
     return out, left
 
@@ -1402,7 +1478,7 @@ def half(study, report, notes=None):
     """The half as a solid, blended, cut, and what was left without a blend."""
     b = build(study, report, notes)
     s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
-    poly, lining = b["poly"].moved(b["wall"]).on, _on_any(b["lined"] + b["slots"])
+    poly, lining = b["poly"].moved(b["wall"]).on, _on_any(b["lined"])
     add, left = blends(read_feet(s, lambda p: 2 if poly(p) else int(lining(p)), 0.5 * b["wall"], b["poly"].moved(b["wall"]), _on_any(b["bare"])))
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]
