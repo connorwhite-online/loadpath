@@ -223,6 +223,43 @@ def test_gradients_match_a_step(tray):
     assert dv == pytest.approx(float(r["dvolume"][1:] @ d), rel=0.05)
 
 
+def _held_to(travel, **extra):
+    """The tray, its pad let sink by `travel` mm against the ends of its skin, away from which it is pushed."""
+    d = _tray(150.0)
+    d["goal"]["clearances"] = [{"name": "sink", "region": "mount-part", "maxTravel": travel, **extra, "relativeTo": {
+        "region": "skin", "shape": {"type": "box", "min": [-31, -19, 6], "max": [31, 19, 13]}}}]
+    return Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+
+
+@pytest.mark.parametrize("extra", [{"direction": "-z"}, {}])
+def test_how_far_a_mount_may_move_is_read_and_answers_to_the_ribs(extra):
+    it = _held_to(0.1, **extra)
+    it.prepare(it.crossed(it.layout(pitch=9.0)))
+    rng, cuts = np.random.default_rng(0), np.cumsum([b["n"] for b in it.bases])[:-1]
+    x = rng.uniform(0.5, 0.8, sum(b["n"] for b in it.bases))
+    r = it.read(1.2, np.split(x, cuts), it.bases)
+    # the pad's own nodes, and the skin's ends, between the supports, go a little way with them
+    w = it._carried()[it.carriers.index("mount-part")] @ r["u"][:, 0].reshape(-1, 3)
+    assert 0.8 * -w[2] / 0.1 < r["travel"][0] < -w[2] / 0.1
+    g = r["jacTravel"][0][1:]
+    d = -g / np.linalg.norm(g)
+
+    def smooth(x):                                           # (the peak itself hops from point to point)
+        q = it.read(1.2, np.split(x, cuts), it.bases, grads=False)
+        return q["travel"][0]
+    assert (smooth(x + 5e-3 * d) - smooth(x - 5e-3 * d)) / 1e-2 == pytest.approx(float(g @ d), rel=0.15)
+
+
+def test_ribs_are_sized_for_how_far_a_mount_may_move():
+    got = {}
+    for travel in (10.0, None):
+        it = _held_to(travel or got[10.0][0] * 10.0 / 2)            # half as far as strength alone lets it go
+        it.prepare(it.crossed(it.layout(pitch=9.0)))
+        r = size(it, symmetry=mirrored(it), iterations=9)
+        got[travel] = (max(r["travel"]), r["mass"], r["worst"])
+    assert got[None][0] <= 1.02 and got[None][2] < 1.02 and got[None][1] > got[10.0][1]
+
+
 def test_sized_ribs_are_lighter_than_a_grid_of_equal_ones():
     # 150 N: more than the bare wall carries (at 60 N it is enough, and there is nothing for a rib to win)
     it = Interior(study_from_dict(_tray(150.0)), 1.2, 1.2, cell=2.4)
@@ -371,12 +408,12 @@ def test_shells_that_take_turns_are_each_read_once(monkeypatch):
     def baseline(it, **_):
         now.update(pitch=next(turns), n=len(it.names))
         return {"ribs": SimpleNamespace(wall=1.2), "height": 0.3, "pitch": now["pitch"], "holding": [], "floor": None, "mass": 5.0,
-                "stress": np.full(now["n"], 0.9), "gap": [0.1], "worst": 0.9}
+                "stress": np.full(now["n"], 0.9), "travel": np.zeros(now["n"]), "gap": [0.1], "worst": 0.9}
 
     def confirm(study, mesh, size):
         solved.append(now["pitch"])
         moved = 1.3 if now["pitch"] < 10.0 else 0.4          # the lighter one moves too far
-        return {"safetyFactor": 5.0, "moved": moved, "use": np.full(now["n"], max(moved, 0.6)), "cases": [{"peakAt": [0, 0, 0]}] * now["n"]}
+        return {"safetyFactor": 5.0, "moved": moved, "use": np.full(now["n"], 0.6), "travel": np.full(now["n"], moved), "cases": [{"peakAt": [0, 0, 0]}] * now["n"]}
     for name, put in {"baseline": baseline, "_confirm": confirm, "hanging": lambda *a: [], "thinner": lambda *a, **k: None,
                       "thinner_said": lambda *a: None, "reasons": lambda *a: {},
                       "solid": lambda *a, **k: (trimesh.creation.box([40.0, 40.0, 1.2]), 0.0)}.items():
@@ -447,7 +484,7 @@ def test_a_quick_look_goes_on_while_nothing_holds_yet(monkeypatch):
 
         def confirm(study, mesh, size=None):
             sf = next(left)
-            return {"safetyFactor": sf, "use": np.array([1.5 / sf]), "moved": 0.1, "cases": [{"name": "push", "safetyFactor": sf, "peakAt": [0, 0, 0]}]}
+            return {"safetyFactor": sf, "use": np.array([1.5 / sf]), "travel": np.array([0.1]), "moved": 0.1, "cases": [{"name": "push", "safetyFactor": sf, "peakAt": [0, 0, 0]}]}
         monkeypatch.setattr(skinribs, "_confirm", confirm)
         r = skinribs.structure(study_from_dict(_tray(150.0)), "sized", rounds=2, cell=4.8, iterations=1)
         return r["ok"], len(r["rounds"])

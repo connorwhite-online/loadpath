@@ -547,6 +547,7 @@ class Interior:
         self.planes, self.laid = list(planes), None
         self._cells()
         self._loads()
+        self.travels = self._travels()
         self.bases = self.basis(self.planes)
         self.planes = [p for p, b in zip(self.planes, self.bases) if len(b["idx"])]
         self.bases = [b for b in self.bases if len(b["idx"])]
@@ -832,7 +833,7 @@ class Interior:
         """Displacements with every hard floor's push where the part meets it: tile forces p >= 0 with the
         given resultant, the face staying on one plane wherever it is pushed (least complementary energy).
         Returns them, `held(v)`, which puts the same contact into other right-hand sides' displacements (the
-        adjoint's, two a case), and the push on each tile."""
+        adjoint's, two a case, then one for each case of `more`), and the push on each tile."""
         kept = {}
         u = u.copy()
         for c, flats in enumerate(self.flats):
@@ -851,12 +852,12 @@ class Interior:
             u[:, c] += U @ p
             kept[c] = (T, C, A, on, [p[ends[i]:ends[i + 1]] for i in range(len(flats))])
 
-        def held(v):
+        def held(v, more=()):
             if not kept:
                 return v
             f = np.zeros_like(v)
             for c, (T, C, A, on, _) in kept.items():
-                for k in (2 * c, 2 * c + 1):
+                for k in (2 * c, 2 * c + 1, *(2 * len(self.flats) + i for i, q in enumerate(more) if q == c)):
                     f[:, k] = T @ _tied(C, T.T @ v[:, k], A, np.zeros(len(A)), on)
             return v + again(f)
         return u, held, [kept[c][4] if c in kept else [] for c in range(len(self.flats))]
@@ -1168,6 +1169,61 @@ class Interior:
             out.append(v)
         return np.array(out).reshape(len(out), m.n // 3)            # (a lid may have none)
 
+    def _travels(self) -> dict:
+        """{case: [(G, directed)]}: G @ u is how far points of a region that may not move far (`goal.clearances`) go, over how
+        far they may, counted against the best-fit rigid motion of what it is relative to, as the tetrahedra's reading is
+        (crosscheck._clearance_rows); three numbers a point where it may go no way. Of a region at most 40 points are read, and
+        400 of what it is relative to. A keep-out's lining is not read here, only there."""
+        from scipy.sparse import coo_matrix, vstack
+
+        m, out = self.model, {}
+        X = m.points().reshape(-1, 3)
+
+        def lies(region, shape):
+            on = np.ones(len(X), bool)
+            if region == "skin":
+                on &= ((self.at(self.depth) > 0) & (self.at(self.depth) < self.wall0) & (self.at(self.cut) > 0)).ravel()
+            elif region is not None:
+                on &= (self.at((self.mounts[region] < 0) & (self.taken > 0))).ravel() if region in self.mounts else False
+            if shape is not None:
+                on &= shape.sdf(X) <= 0
+            return np.nonzero(on)[0]
+
+        def moves(k):
+            """(3 len(k), all the model's displacements): where the points k go."""
+            e, q = np.divmod(k, len(m.N))
+            row = 3 * np.arange(len(k))[:, None, None] + np.arange(3)
+            col = 3 * m.conn[e][:, :, None] + np.arange(3)
+            w = np.broadcast_to(m.N[q][:, :, None], col.shape)
+            return coo_matrix((w.ravel(), (np.broadcast_to(row, col.shape).ravel(), col.ravel())), shape=(3 * len(k), m.n)).tocsr()
+
+        def turns(P, c):
+            """A small rigid motion (slide, turn about c) as it moves the points P."""
+            A = np.tile(np.eye(3, 6), (len(P), 1))
+            for i, d in enumerate(np.eye(3)):
+                A[:, 3 + i] = np.cross(d, P - c).ravel()
+            return A
+        for c in getattr(self.study.goal, "clearances", None) or []:
+            if c.region is None and c.shape is None:
+                continue
+            k = lies(c.region, c.shape)
+            to = lies(c.relative_region, c.relative_shape) if c.relative_region is not None or c.relative_shape is not None else None
+            if not len(k) or to is not None and len(to) < 3:
+                continue
+            k = k[np.linspace(0, len(k) - 1, min(len(k), 40)).astype(int)]
+            G = moves(k)
+            if to is not None:
+                to = to[np.linspace(0, len(to) - 1, min(len(to), 400)).astype(int)]
+                at = X[to].mean(axis=0)
+                G = G - coo_matrix(turns(X[k], at) @ np.linalg.pinv(turns(X[to], at))).tocsr() @ moves(to)
+            if c.direction is not None:
+                G = coo_matrix(np.kron(np.eye(len(k)), np.asarray(c.direction, float)[None])).tocsr() @ G
+            for i, name in enumerate(self.names):
+                if not c.cases or name in c.cases:
+                    out.setdefault(i, []).append((G / c.max_travel, c.direction is not None))
+        return {i: [(vstack([G for G, d in rows if d is way]).tocsr(), way) for way in (True, False) if any(d is way for _G, d in rows)]
+                for i, rows in out.items()}
+
     def zone(self, wall):
         """Which of ZONES each of the model's points lies in: the wall by the face it runs along, or what stands on it."""
         g = self.at(self.grad)
@@ -1240,6 +1296,26 @@ class Interior:
         res["stress"], res["at"], res["gap"] = [a[0] for a in adj], [a[1] for a in adj], [a[2] for a in adj]
         res["gapAt"] = [a[6] for a in adj]                  # where, mm the wall moves against the part, mm of room there
         res["u"], res["energy"], res["zones"] = u, [a[5] for a in adj], zones
+
+        def travel(c, power=power):
+            """The furthest a point that may not go far goes in case c, over how far it may, and what of u that answers to."""
+            went, pull = [], []
+            for G, way in self.travels[c]:
+                d = G @ u[:, c]
+                if way:
+                    went.append(np.maximum(d, 0.0))
+                    pull.append(lambda w, G=G: G.T @ w)
+                else:
+                    d = d.reshape(-1, 3)
+                    n = np.linalg.norm(d, axis=1)
+                    went.append(n)
+                    pull.append(lambda w, G=G, d=d, n=n: G.T @ (w[:, None] * d / np.maximum(n, 1e-12)[:, None]).ravel())
+            top = max(max(float(w.max()) for w in went), 1e-9)
+            tot = sum(float(((w / top) ** power).sum()) for w in went)
+            return top, sum(f((w / top) ** (power - 1) / tot) for f, w in zip(pull, went))
+        # (the slope is the smooth norm's, scaled to the furthest point as the gap's is)
+        gone = {c: travel(c) for c in self.travels}
+        res["travel"] = [gone[c][0] if c in gone else 0.0 for c in range(self.F.shape[1])]
         if not grads:
             return res
         # p-norm of the point stress, scaled to the averaged peak
@@ -1276,16 +1352,18 @@ class Interior:
         with ThreadPoolExecutor(_WORKERS) as pool:
             ends = list(pool.map(norms, range(len(adj))))
             rhs = [f if not self.drift else inertia_balance(f, *self.drift)[0] for e in ends for f in e[:2]]     # (rigid_free's transpose)
-            lam = held(again(np.stack(rhs, 1)))
+            rhs += [f if not self.drift else inertia_balance(f, *self.drift)[0] for _t, f in gone.values()]
+            lam = held(again(np.stack(rhs, 1)), list(gone))
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
                 # slivers flap: with them a wall's slope of -14 read -1249
                 return chain(ends[c][2] - work[0], heavy), chain(-work[1], heavy)
             rows = [g for pair in pool.map(slopes, range(len(adj))) for g in pair]
+            far = [chain(-m.energy(u[:, c], lam[:, 2 * len(adj) + i:2 * len(adj) + i + 1])[0], heavy) for i, c in enumerate(gone)]
         vals = [v for a, e in zip(adj, ends) for v in (a[0], e[4])]
         res["pnorm"] = [e[3] for e in ends]
-        res.update(dvolume=dvol, values=np.array(vals), jac=np.stack(rows), nz=nz)
+        res.update(dvolume=dvol, values=np.array(vals), jac=np.stack(rows), nz=nz, jacTravel={c: g for c, g in zip(gone, far)})
         return res
 
 
@@ -1321,7 +1399,7 @@ def ties(it: Interior, axes) -> np.ndarray:
 
 
 def size(it: Interior, wall: float | None = None, wall_max: float | None = None, start: float = 1.0,
-         iterations: int = 40, move: float = 0.15, gap_share: float = 1.0, on_progress=None, z0=None,
+         iterations: int = 40, move: float = 0.15, gap_share: float = 1.0, on_progress=None, z0=None, further=None,
          factor=None, symmetry=()):
     """Least material with every case's stress under the limit and no wall point using more than
     `gap_share` of the room between it and the part beside it (inf: no such limit)."""
@@ -1340,7 +1418,8 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     full = np.concatenate([[0.0], np.full(ns, start), np.full(sum(sizes), start) if z0 is None else z0])
     x = np.bincount(tie, weights=full, minlength=nt) / np.bincount(tie, minlength=nt)
     factor = np.ones(len(it.names)) if factor is None else np.asarray(factor, float)
-    mma = MMA(len(x), 2 * len(it.names) + (ns > 0), move=0.25, c=50.0)
+    further = np.ones(len(it.names)) if further is None else np.asarray(further, float)
+    mma = MMA(len(x), 2 * len(it.names) + len(it.travels) + (ns > 0), move=0.25, c=50.0)
     hist = []
     v0 = scale = None
     best = None
@@ -1362,6 +1441,9 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
         jac = r["jac"].copy()
         jac[0::2] *= (factor * scale / ratio)[:, None]
         jac[1::2] /= gap_share
+        for c, g in r["jacTravel"].items():                 # what may not move far
+            true = np.append(true, r["travel"][c] * further[c] - 1.0)
+            cons, jac = np.append(cons, true[-1]), np.vstack([jac, g * further[c]])
         if ns:
             # where swells run into each other the wall is still no thicker than the thickest it may be
             at = np.unravel_index(int((over := it.swollen(full[1:1 + ns])).argmax()), over.shape)
@@ -1399,9 +1481,9 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     r = it.read(wall_k, high, basis, grads=False, swells=swells)      # as it is built, less the ripples
     v = r["volume"]
     return {"ribs": Ribs(wall_k, it.width, planes, high, swells.tolist()),
-            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
+            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "travel": r["travel"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
-            "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
+            "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share, np.max(r["travel"] * further))), "history": hist, "basis": basis, "x": x}
 
 
 def _near(shape, P, reach: float, faces: bool = False):
@@ -1794,13 +1876,14 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
-             gap_share: float = 1.0, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
+             gap_share: float = 1.0, apart: float = 0.0, known: dict | None = None, on_progress=None, further=None) -> dict:
     """The plain design an engineer starts from: one wall, a square grid of ribs of one height, the mounts on
     their own feet or with webs under them; the lightest over pitch, height and wall that meets the limits `size` meets, read
     by the same model; where none does, the strongest, with `short` how far over it is. `known` keeps what
     has been read, so asking
     again with another `factor` solves only what is new."""
     factor = np.ones(len(it.names)) if factor is None else np.asarray(factor, float)
+    further = np.ones(len(it.names)) if further is None else np.asarray(further, float)
     known = {} if known is None else known
     best = strongest = None
     tried = []
@@ -1812,11 +1895,11 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 it.laid = key[:2]
             r = it.read(wall, [min(height, it.cap(p)) for p in it.planes], it.bases, grads=False)
-            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "gapAt", "floor", "energy", "zones")} | {
+            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "gapAt", "travel", "floor", "energy", "zones")} | {
                 "planes": it.planes, "holding": it.holding,
                 "caps": [it.cap(p) for p in it.planes]}
         r = known[key]
-        worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share))
+        worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share, max(r["travel"] * further)))
         mass = r["volume"] * it.material.density * 1e-3
         tried.append({"wall": wall, "pitch": pitch, "webs": {None: "none", False: "two", True: "all"}[every], "height": height,
                       "mass": mass, "worst": worst})
@@ -1880,7 +1963,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                         hi, worst, mass, r = mid, w2, m2, r2
             if best is None or mass < best["mass"]:
                 best = {"mass": mass, "volume": r["volume"], "pitch": pitch, "height": hi or 0.0, "holding": r["holding"],
-                        "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
+                        "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "travel": r["travel"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
                         "ribs": Ribs(wall, it.width, list(r["planes"]), [min(float(hi or 0.0), h) for h in r["caps"]])}
     if best is None:
@@ -1888,7 +1971,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         # solid itself to say
         worst, r, wall, height, pitch = strongest
         best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
-                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
+                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "travel": r["travel"], "floor": r["floor"],
                 "zones": r["zones"], "energy": r["energy"], "short": worst,
                 "ribs": Ribs(wall, it.width, list(r["planes"]), [min(height, h) for h in r["caps"]])}
     return best | {"tried": tried}
@@ -2023,7 +2106,7 @@ def _confirm(study, mesh, size: float) -> dict:
     moved = [max([c["deflection"] / study.goal.max_deflection if study.goal.max_deflection else 0.0] +
                  [q["travel"] / q["maxTravel"] for q in c.get("clearances") or [] if q["travel"] is not None])
              for c in r["cases"]]
-    return {"use": np.maximum(use, moved), "safetyFactor": goal / max(use), "moved": max(moved), "elements": r["elements"],
+    return {"use": np.array(use), "safetyFactor": goal / max(use), "moved": max(moved), "travel": np.array(moved), "elements": r["elements"],
             "cases": [{k: c[k] for k in ("name", "safetyFactor", "interlayerSafetyFactor", "peakStress", "peakAt", "interlayerAt", "maxDisplacement",
                                          "clearances") if c.get(k) is not None} for c in r["cases"]]}
 
@@ -2077,7 +2160,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     if design != "baseline":
         it.prepare(it.crossed(it.layout(pitch=pitch), every))
         axes = mirrored(it)
-    factor = np.full(len(it.names), first)
+    factor, further = np.full(len(it.names), first), np.ones(len(it.names))
     best, known, last, sound, slim = None, {}, None, False, None
     log, most = [], max(rounds, 5)
     read = {}                                               # {a plain shell's numbers: the solid of them and its reading}
@@ -2085,7 +2168,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         key = None
         if design == "baseline":
             walls = [f for f in (1.0, 1.2, 1.4, 1.7, 2.0) if f * wall <= make["wallMax"]]
-            r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
+            r = baseline(it, factor=factor, further=further, known=known, walls=walls, apart=make["apart"] + width,
                          on_progress=lambda e, k=k: say(dict(e, round=k)))
             if k == 0 and r.get("short") and first > 1.0:
                 # with the model's error only assumed, nothing holds: not a reason to pay for the strongest there is.
@@ -2100,7 +2183,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         else:
             if it.model is None:
                 it.prepare(it.planes)
-            go = dict(wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
+            go = dict(wall=wall, wall_max=make["wallMax"], factor=factor, further=further, symmetry=axes, iterations=iterations,
                       on_progress=lambda e, k=k: say(dict(e, round=k)))
             r = size(it, **go)
             if r["worst"] > 1.05 and every is None and not (best and best["ok"]):
@@ -2132,7 +2215,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                 read[key] = mesh, lost, tets
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
-               "use": np.round(tets["use"], 3).tolist(), "moved": round(float(tets["moved"]), 3), "model": np.round(np.array(r["stress"]), 3).tolist(),
+               "use": np.round(np.maximum(tets["use"], tets["travel"]), 3).tolist(), "moved": round(float(tets["moved"]), 3), "model": np.round(np.array(r["stress"]), 3).tolist(),
                "at": [np.round(c["peakAt"], 1).tolist() for c in tets["cases"]],
                "seconds": round(time.time() - t0, 1)}
         log.append(row)
@@ -2142,22 +2225,25 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         row["reach"] = reach = min(tets["safetyFactor"] / study.goal.safety_factor, 1.0 / max(float(tets["moved"]), 1e-9))
         if best is None or (ok, -mass if ok else reach) > (best["ok"], -best["mass"] if best["ok"] else best["reach"]):
             best = {"ok": ok, "reach": reach, "moved": float(tets["moved"]), "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
-                    "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, tets["use"]), "gap": r["gap"], "pitch": r.get("pitch", pitch),
-                    "height": r.get("height"), "thinner": thinner_said(slim, make, mass, tets["use"], r["stress"], tets["moved"]) if ok else None}
+                    "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, np.maximum(tets["use"], tets["travel"])), "gap": r["gap"], "pitch": r.get("pitch", pitch),
+                    "height": r.get("height"), "thinner": thinner_said(slim, make, mass, np.maximum(tets["use"], tets["travel"]), r["stress"], tets["moved"]) if ok else None}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
         if k + 1 >= rounds and (best["ok"] or (len(log) > 1 and reach <= log[-2]["reach"])):
             break
         # what the model missed on this solid, case by case; a case far from its limit keeps the factor it had
-        new = tets["use"] / np.maximum(r["stress"], 1e-6)
-        matters = np.maximum(tets["use"], np.array(r["stress"]) * factor) > 0.5
-        step = np.where(matters, new, factor)
-        if ok and np.all(np.abs(step - factor)[matters] < 0.07 * factor[matters]):
-            break
         # halfway there each time, so it does not swing; but a case the solid fails is corrected in full and a little
         # more: damped, the same solid came out again and a watch's back was given up at 1.44, and at 1.4999, of 1.5
-        damped = step if k == 0 else np.sqrt(step * factor)
-        factor = np.where(tets["use"] > 1.0, np.maximum(damped, 1.02 * step), damped)
+        gone, still = np.array(r["travel"]), True
+        for real, said, was in ((np.where(gone > 0, tets["use"], np.maximum(tets["use"], tets["travel"])), np.array(r["stress"]), factor),
+                                (np.where(gone > 0, tets["travel"], 0.0), gone, further)):
+            matters = np.maximum(real, said * was) > 0.5
+            step = np.where(matters, real / np.maximum(said, 1e-6), was)
+            still &= bool(np.all(np.abs(step - was)[matters] < 0.07 * was[matters]))
+            damped = step if k == 0 else np.sqrt(step * was)
+            was[:] = np.where(real > 1.0, np.maximum(damped, 1.02 * step), damped)
+        if ok and still:
+            break
     return best | {"make": make, "rounds": log, "seconds": round(time.time() - t0, 1), "interior": it}
 
 
