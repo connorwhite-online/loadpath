@@ -24,7 +24,7 @@ import weakref
 import numpy as np
 
 __all__ = [
-    "Box", "Cylinder", "Sphere", "MeshShape", "Union", "Offset", "Shell", "Sweep", "grow", "shrink", "sweep",
+    "Box", "Cylinder", "Sphere", "Streams", "MeshShape", "Union", "Offset", "Shell", "Sweep", "grow", "shrink", "sweep",
     "shape_from_spec",
     "manifold_from_trimesh", "trimesh_from_manifold",
 ]
@@ -438,6 +438,70 @@ class Sphere(Shape):
 
     def to_spec(self):
         return {"type": "sphere", "center": self.center.tolist(), "r": self.r}
+
+
+class Streams(Shape):
+    """A body shaped by the flows through it: each stream is a centreline (a cubic spline through
+    `path`, leaving straight along its first and last segment so the ends are square) and a round
+    section that grows from `r_end` at both ends to `r_mid` between, as a raised sine (zero
+    second derivative at the ends when `sharp` is 1; at 0.5 it narrows steadily into the end).
+    Streams join with a curvature-continuous union of reach `blend`. Each end is cut flat, where a
+    port or plenum sits. Assumption: this shape's own `sdf` is a distance to the nearest of 0.25 mm
+    samples of the centreline less the radius there, so it is exact on the centreline's normals
+    and a shade short where the section changes fast."""
+
+    kind = "streams"
+
+    def __init__(self, streams, blend=6.0):
+        from scipy.interpolate import CubicSpline
+        from scipy.spatial import cKDTree
+        self.blend = float(blend)
+        self.tubes, self._spec = [], []
+        for st in streams:
+            path = np.asarray(st["path"], float).reshape(-1, 3)
+            if len(path) < 2:
+                raise ValueError("a stream's path needs at least 2 points")
+            r_end, r_mid = float(st["rEnd"]), float(st.get("rMid", st["rEnd"]))
+            sharp = float(st.get("sharp", 0.5))
+            if min(r_end, r_mid) <= 0:
+                raise ValueError("stream radii must be > 0")
+            chord = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+            d0 = (path[1] - path[0]) / np.linalg.norm(path[1] - path[0])
+            d1 = (path[-1] - path[-2]) / np.linalg.norm(path[-1] - path[-2])
+            spl = CubicSpline(chord, path, bc_type=((1, d0), (1, d1)))
+            s = np.linspace(0.0, chord[-1], max(int(chord[-1] / 0.25), 16))
+            pts = spl(s)
+            u = s / chord[-1]
+            r = r_end + (r_mid - r_end) * (0.5 - 0.5 * np.cos(2 * np.pi * u)) ** sharp
+            tan = spl(s, 1)
+            tan /= np.linalg.norm(tan, axis=1)[:, None]
+            self.tubes.append((cKDTree(pts), r, pts, tan, s))
+            self._spec.append({"path": path.tolist(), "rEnd": r_end, "rMid": r_mid, "sharp": sharp})
+        self._lo = np.min([p.min(axis=0) - r.max() for _, r, p, _, _ in self.tubes], axis=0)
+        self._hi = np.max([p.max(axis=0) + r.max() for _, r, p, _, _ in self.tubes], axis=0)
+
+    def _one(self, q, tube):
+        tree, r, pts, tan, arc = tube
+        d, i = tree.query(q)
+        # the section at the point's own place along the centreline, not its nearest sample's
+        d = d - np.interp(arc[i] + np.einsum("ij,ij->i", q - pts[i], tan[i]), arc, r)
+        # flat ends: past the last sample's plane, or before the first's
+        return np.maximum(d, np.maximum((q - pts[-1]) @ tan[-1], -((q - pts[0]) @ tan[0])))
+
+    def sdf(self, p):
+        from .reconstruct import G2_SCALE, _g2_union
+        p = np.asarray(p, float)
+        q = p.reshape(-1, 3)
+        d = self._one(q, self.tubes[0])
+        for t in self.tubes[1:]:
+            d = _g2_union(d, self._one(q, t), self.blend * G2_SCALE)
+        return d.reshape(p.shape[:-1])
+
+    def bounds(self):
+        return self._lo.copy(), self._hi.copy()
+
+    def to_spec(self):
+        return {"type": "streams", "streams": self._spec, "blend": self.blend}
 
 
 _TREES = weakref.WeakKeyDictionary()     # MeshShape -> its libigl trees, beside it so a shape still pickles
@@ -1780,6 +1844,8 @@ def _shape(spec, base_dir):
         return Cone(spec["p0"], spec["p1"], spec["r0"], spec["r1"])
     if kind == "sphere":
         return Sphere(spec["center"], spec["r"])
+    if kind == "streams":
+        return Streams(spec["streams"], float(spec.get("blend", 6.0)))
     if kind == "heightfield":
         return HeightField(spec["normal"], spec["axes"], spec["origin"], spec["step"], spec["heights"],
                            spec.get("side", "below"), spec.get("offset", 0.0), spec.get("depth", 1000.0))

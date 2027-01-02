@@ -99,6 +99,25 @@ _SHAPES = {
         "required": ["type", "center", "r"],
         "additionalProperties": False,
     },
+    "streams": {
+        "type": "object",
+        "description": "A body shaped by the flows through it: each stream is a centreline (spline through "
+                       "`path`, straight along its first and last segment) with a round section growing from "
+                       "rEnd at the ends to rMid between; streams join with a curvature-continuous blend. Each "
+                       "end is cut flat, where a port or plenum sits.",
+        "properties": {"type": {"const": "streams"},
+                       "streams": {"type": "array", "minItems": 1, "items": {
+                           "type": "object",
+                           "properties": {"path": {"type": "array", "items": _VEC3, "minItems": 2},
+                                          "rEnd": _POS, "rMid": _POS,
+                                          "sharp": {"type": "number", "exclusiveMinimum": 0,
+                                                    "description": "section profile exponent (default 0.5: narrows "
+                                                                   "steadily into each end)"}},
+                           "required": ["path", "rEnd"], "additionalProperties": False}},
+                       "blend": {"type": "number", "minimum": 0, "description": "mm, reach of the join (default 6)"}},
+        "required": ["type", "streams"],
+        "additionalProperties": False,
+    },
     "heightfield": {
         "type": "object",
         "description": "One side of a surface given as heights over a plane: the points whose n.x is below "
@@ -209,7 +228,7 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "slot": "slot", "cone": "cone", "hull": "hull", "sphere": "sphere",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "slot": "slot", "cone": "cone", "hull": "hull", "sphere": "sphere", "streams": "streams",
                 "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
@@ -2738,9 +2757,23 @@ HEAT_EXCHANGER_SCHEMA = {
                        "description": "retired and ignored (with a warning): it stood hand-placed fins on each lofted "
                                       "header that no load sized; the plenum walls are the shell everywhere"},
         "exteriorBlend": {"type": "number", "minimum": 0,
-                          "description": "mm, fillet radius where the outside of the core, headers and ports meet "
-                                         "(default 0: sharp); only adds material outside, the fluid spaces stay "
-                                         "as designed"},
+                          "description": "mm, size of the curvature-continuous fillet where the outside of the core, "
+                                         "headers and ports meet (default 3 shells, the round that eases a "
+                                         "pressure wall's junction stress; 0: sharp); only adds material "
+                                         "outside, the fluid spaces stay as designed"},
+        "portBend": {"type": "number",
+                     "description": "degrees each port turns on its way out, toward the end of the core its zone lies "
+                                    "at (negative: toward its middle); the last fifth runs straight so the end is square"},
+        "portFlare": {"type": "number", "minimum": 0,
+                      "description": "mm the bore is wider than the port where it leaves the plenum, easing to the "
+                                     "port's size (limited to the plenum's lid)"},
+        "portRootSlope": {"type": "number", "exclusiveMinimum": 0,
+                          "description": "with portFlare: mm the bore narrows per mm along the port where it leaves "
+                                         "the plenum, easing to the port's size with slope and curvature 0 at the "
+                                         "open end; the radius never grows toward the port (default: a cubic ease)"},
+        "fair": {"type": "boolean",
+                 "description": "fair the skin where fillets and the core meet (default true): relaxes curvature "
+                                "steps the marching grid leaves, keeps the sheets, ceilings and port ends fixed"},
         "phase": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
                   "description": "mm: shift the TPMS against the core's low corner, which moves where the core's "
                                  "faces cut the channels (a partial channel at an edge starves)"},

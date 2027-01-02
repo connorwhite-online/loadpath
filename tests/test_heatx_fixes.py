@@ -327,3 +327,67 @@ def test_a_closed_port_mouth_reads_as_unconnected(monkeypatch):
     skirt = heatx._skirt
     monkeypatch.setattr(heatx, "_skirt", lambda *a: skirt(*a[:-1], np.full_like(a[-1], 1e3)))
     assert not any(heatx.design_heat_exchanger(hx)[1]["connected"].values())
+
+
+def test_outside_blend_is_curvature_continuous_and_defaults_to_three_shells():
+    """The outside of core, plenums and ports is joined by a G2 fillet whose size defaults to 3 shells
+    (a flowing body, not blocks stuck on a box); explicit 0 stays sharp."""
+    from loadpath.heatx import HeatExchangerSpec, _blend_outside
+
+    assert HeatExchangerSpec(core=None).exterior_blend is None
+    x = np.linspace(-6, 6, 4001)
+    k = 3.0
+    r = _blend_outside(x, 0.0 * x, k)                    # a plane against the plane through the corner
+    assert np.allclose(r[np.abs(x) > 1.4 * k * 1.38], np.minimum(x, 0.0)[np.abs(x) > 1.4 * k * 1.38])
+    assert r.min() < 0 and np.all(r <= np.minimum(x, 0.0) + 1e-12)
+    # no kink where the fillet starts: the second difference is continuous (no jump over one step)
+    dd = np.diff(r, 2) / (x[1] - x[0]) ** 2
+    assert np.abs(np.diff(dd)).max() < 5.0
+
+
+def test_fairing_keeps_the_sheets_and_ends_each_port_on_an_exact_plane():
+    """The skin is faired (fair: true) without moving the part by more than a quarter of a millimetre
+    in volume terms, and every port ends on one plane to the last digit, not a meshed ragged face."""
+    spec = {**CUBE}
+    mesh, rep = design_heat_exchanger(heat_exchanger_from_spec({**spec, "fair": False}))
+    mf, repf = design_heat_exchanger(heat_exchanger_from_spec(spec))
+    assert mf.is_watertight and abs(mf.volume - mesh.volume) < 0.03 * mesh.volume
+    for z in repf["zones"].values():
+        p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
+        plane = float(p1 @ ax) - 0.3
+        on = np.abs(mf.vertices @ ax - plane) < 1e-6
+        assert on.sum() > 8, (z["port"], on.sum())      # a face of vertices on one exact plane
+
+
+def test_bent_flared_ports_keep_the_fluids_apart_and_end_square():
+    """A port can turn and flare (portBend, portFlare): the part still isolates the fluids, stays watertight,
+    and each port still ends on one exact plane, square to where its last stretch points."""
+    spec = {**CUBE, "portBend": 30, "portFlare": 1.0}
+    mesh, rep = design_heat_exchanger(heat_exchanger_from_spec(spec))
+    assert rep["isolated"] and mesh.is_watertight
+    for z in rep["zones"].values():
+        p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
+        plane = float(p1 @ ax) - 0.3
+        assert (np.abs(mesh.vertices @ ax - plane) < 1e-4).sum() >= 8            # (a tilted plane: float32 rounding, not axis-exact)
+
+
+def test_horn_port_radius_only_shrinks_toward_the_open_end():
+    """With portRootSlope the bore starts at portDiameter/2 + portFlare and narrows to portDiameter/2 with
+    slope and curvature zero at the open end; the radius never grows on the way out, and the tube follows."""
+    from loadpath.heatx import _horn, _port_path
+
+    t = np.linspace(0.0, 1.0, 2001)
+    for m in (0.3, 1.0, 2.0, 2.5):
+        h = _horn(t, m)
+        assert abs(h[0] - 1.0) < 1e-12 and abs(h[-1]) < 1e-12 and np.all(np.diff(h) <= 1e-12), m
+        assert abs((h[1] - h[0]) / (t[1] - t[0]) + m) < 0.01 * max(m, 1)        # the root slope asked for
+        assert abs(h[-1] - h[-2]) < 1e-5 and abs(h[-1] - 2 * h[-2] + h[-3]) < 1e-7  # slope and curvature 0 at the end
+    hx = heat_exchanger_from_spec({**CUBE, "portDiameter": 10, "portLength": 12, "portFlare": 2.0, "portRootSlope": 0.3,
+                                   "portBend": 20})
+    zi = {"port": (np.zeros(3), np.array([0.0, 0.0, 16.0])), "portDiameter": 10.0, "center": np.array([3.0, 0.0, 0.0])}
+    _port_path(hx, zi, np.zeros(3))
+    rad = zi["path"][1]
+    assert abs(rad[zi["path_start"]] - 7.0) < 1e-9 and abs(rad[-1] - 5.0) < 1e-9 and np.all(np.diff(rad) <= 1e-12)
+    # behind the root (the tube only) it carries on at the same slope: wider, never narrower
+    k, path = zi["path_start"], zi["path"][0]
+    assert rad[0] > 7.0 and abs((rad[0] - rad[k]) / np.linalg.norm(path[k] - path[0]) - 0.3) < 1e-6

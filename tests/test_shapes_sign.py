@@ -8,7 +8,7 @@ import pytest
 import trimesh
 from trimesh.proximity import closest_point
 
-from loadpath.shapes import MeshShape
+from loadpath.shapes import MeshShape, shape_from_spec
 
 
 def _inside(m, pts):
@@ -267,6 +267,24 @@ def test_a_dense_mesh_is_swept_once_and_true_to_its_volume():
     got = s.to_manifold()
     assert abs(got.volume() / (2 * np.pi * (4 * 5 + 32 / 3)) - 1) < 0.005 and s.to_manifold() is got
 
+
+def test_streams_body_follows_its_centrelines_and_ends_flat():
+    """Two crossing streams: inside on each centreline, the section swells to rMid in the middle, the ends are cut
+    flat, the spec survives a round trip, and the join of the two is smooth (no jump in the signed distance)."""
+    spec = {"type": "streams", "blend": 5.0, "streams": [
+        {"path": [[0, 0, 0], [0, 0, 40], [0, 0, 80]], "rEnd": 6, "rMid": 12},
+        {"path": [[-40, 0, 40], [0, 0, 40], [40, 0, 40]], "rEnd": 6, "rMid": 12}]}
+    s = shape_from_spec(spec)
+    assert s.sdf(np.array([[0.0, 0.0, 20.0], [0.0, 0.0, 60.0], [20.0, 0.0, 40.0]])).max() < 0
+    assert s.sdf(np.array([[0.0, 0.0, 40.0]]))[0] < -10                      # a swollen middle, not a pipe
+    assert s.sdf(np.array([[0.0, 0.0, 81.0]]))[0] > 0.5                       # past the flat end
+    assert s.sdf(np.array([[0.0, 0.0, 79.0]]))[0] < 0                         # on it
+    lo, hi = s.bounds()
+    assert lo[2] <= 0 and hi[2] >= 80
+    assert shape_from_spec(s.to_spec()).sdf(np.array([[3.0, 1.0, 30.0]]))[0] == s.sdf(np.array([[3.0, 1.0, 30.0]]))[0]
+    t = np.linspace(-15, 15, 301)
+    d = s.sdf(np.stack([t, np.zeros_like(t), np.full_like(t, 55.0)], 1))
+    assert np.abs(np.diff(d)).max() < 0.15                                    # 0.1 mm steps: distance changes at most ~steps
 
 def test_kept_distance_grids_stay_within_their_limit(tmp_path, monkeypatch):
     """The newest grid is read back, and the ones not read for longest go: they once filled a disk (48 GB) and ended a design."""
