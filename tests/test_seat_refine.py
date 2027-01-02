@@ -156,6 +156,12 @@ def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, l
     res = st.run_study(study_from_dict(beam))
     tets = [o for o in res.outcomes if "tetCheck" in o.report or (o.report.get("confirm") or {}).get("method") == "tet"]
     assert tets and any(o.passes for o in tets) == left_open
+    # and the result says which check its number is from
+    for o in tets:
+        row = o.summary()["strengthCheck"]
+        assert row["safetyFactor"] == o.report["safetyFactor"] and row["size"] > 0
+        assert row["method"] == ("voxel" if "tetCheck" in o.report else "tet")
+        assert ("tets" in row) == ("tetCheck" in o.report)
 
 
 def test_a_support_in_a_hole_that_is_filled_in_is_refused():

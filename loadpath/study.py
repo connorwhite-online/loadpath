@@ -333,6 +333,7 @@ class Outcome:
             **({"calibration": r["calibration"]} if "calibration" in r else {}),
             **({"notConfirmed": True} if r.get("notConfirmed") else {}),
             **({"tetCheck": r["tetCheck"]} if "tetCheck" in r else {}),
+            **({"strengthCheck": strength_check(r)} if r.get("safetyFactor") is not None else {}),
             "cases": r.get("cases"),
             "minMember": r.get("minMember"),
             # the grid the outcome was verified on: `loadpath orient` reads
@@ -497,6 +498,28 @@ def _round_hotspots(study: Study, domain, field, mesh, rinfo, report, verify):
         report["rounds"] = [{"at": [round(float(v), 2) for v in a], "radius": round(float(r), 2)}
                             for a, r in rounds]
     return mesh, rinfo, report
+
+
+def strength_check(r: dict) -> dict:
+    """Which check the safety factor in an outcome's report `r` comes from: {method: "tet" or "voxel", safetyFactor,
+    size (mm: the finest tetrahedra or the voxels it was read on)}, `settled` and `read` (its reading before anything
+    was taken off) where the tets were read on several meshes, and `tets`, the tetrahedral reading the voxel one was
+    taken over, if it was. Kept with every result and saved baseline: the turret baselines passed on voxels over a tet
+    1.58 for 2, and their rows could not show it."""
+    def tets(c):
+        conv = c.get("convergence") or {}
+        size = min([q["elementSize"] for q in conv.get("readings") or []], default=c.get("elementSize"))
+        return {"safetyFactor": c["safetyFactor"], "size": size,
+                **({"settled": conv["settled"], "read": conv.get("read", c["safetyFactor"])} if "settled" in conv else {})}
+
+    c = r.get("confirm") or {}
+    if c.get("method") == "tet":
+        return {"method": "tet", **tets(c)}
+    # the lower of the design grid's reading and the finer confirm's is the one reported (_search._confirm)
+    fine = c.get("safetyFactor") is not None and c["safetyFactor"] <= r["safetyFactor"]
+    return {"method": "voxel", "safetyFactor": r["safetyFactor"],
+            "size": c.get("analysisPitch") if fine else r.get("analysisPitch"),
+            **({"tets": tets(r["tetCheck"])} if r.get("tetCheck") else {})}
 
 
 def _settled(study: Study, o, cc: dict, band: float) -> dict:
