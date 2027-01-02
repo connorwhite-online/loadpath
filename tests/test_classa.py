@@ -2149,6 +2149,76 @@ def test_periodic_surface_keeps_axial_knot_probes_after_step():
         assert worst["point"][0] == .5 + r/4
 
 
+def test_periodic_join_keeps_the_inward_tangent_at_a_shifted_knot():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pnt
+    from loadpath import step
+
+    # The two pcurves reach the same knot at 1.1 and .1. Subtracting
+    # the period from 1.1 lands on the wrong side of the join.
+    angles = np.arange(8) * np.pi/4
+    poles = [[[x, 100*np.cos(t), 100*np.sin(t)] for x in (-20., 20.)] for t in angles]
+    g = SU.Surface(poles, 5, 1, uperiodic=True).geom
+    g.InsertUKnot(.1, 5, 1e-10)
+    for offset in (0., .1):
+        for j in (1, 2):
+            p = g.Pole(5, j)
+            g.SetPole(5, j, gp_Pnt(p.X(), p.Y(), p.Z() + offset))
+        # Multiplicity five makes row six interpolating. The two
+        # adjacent control polygon legs give the exact tangent angle.
+        a, b = np.diff([g.Pole(i, 1).Coord() for i in (5, 6, 7)], axis=0)
+        angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))
+        shell = _shell([BRepBuilderAPI_MakeFace(g, lo, hi, 0., 1., 1e-7).Face()
+                        for lo, hi in ((.8, 1.1), (.1, .25))])
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "tube.step")
+            SU.write_step(shell, path, full_precision=True)
+            report = C.check(step.read_step(path), target="A+")
+        assert abs(report["worst"]["G1"]["value"] - angle) < 1e-9
+        assert report["pass"] == (offset == 0.)
+
+
+def test_periodic_knot_neighbours_keep_their_own_span():
+    # The third derivative of a periodic cubic is constant in each
+    # span. Even when subtraction rounds a neighbour onto the knot,
+    # only the exact hit should obey the requested one-sided limit.
+    ev = C._face_eval(_tube(_ellipse(10., 8.), n=20))
+    for knot, shift in ((.1, 1.), (.2, 1.), (.75, -1.), (0., -1.)):
+        x = knot + shift
+        u = np.array([np.nextafter(x, -np.inf), x, x, np.nextafter(x, np.inf)])
+        uv = np.column_stack((u, np.full(4, .5)))
+        left = np.zeros_like(uv, dtype=bool)
+        left[[1, 3], 0] = True
+        expected = ev.derivs([[(knot + d) % 1., .5] for d in (-.025, .025)])[3, 0]
+        np.testing.assert_allclose(ev.derivs(uv, left)[3, 0], expected[[0, 0, 1, 1]], atol=1e-8)
+
+    # The reconstructed seam lo + period is one float above the
+    # actual upper knot. That neighbour belongs to the open span.
+    knots = np.array([-.2, -.1, 0., .02, .08])
+    x = np.array([.08, np.nextafter(.08, np.inf)])
+    C._wrap_parameters(x, knots, np.ptp(knots))
+    assert x[0] == knots[0] < x[1] < knots[1]
+
+
+def test_periodic_slot_uses_the_retained_side_of_an_interior_knot():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # The left edge of this hole ends a section at 1.1 inside the
+    # face's UV box. Only its middle station is on the shifted cut.
+    angles = np.arange(20) * (2*np.pi / 20)
+    poles = [[[x, 100*np.cos(t), 100*np.sin(t)] for x in (-20., 20.)] for t in angles]
+    g = SU.Surface(poles, 3, 1, uperiodic=True).geom
+    maker = BRepBuilderAPI_MakeFace(g, .8, 1.2, 0., 1., 1e-7)
+    slot = [(1.1, .3), (1.1, .7), (1.14, .7), (1.14, .3), (1.1, .3)]
+    maker.Add(SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(slot, slot[1:])))
+    panel = C._CombFace(maker.Face())
+    u, v = np.array([.8, 1.1, 1.2]), np.array([0., .5, 1.])
+    sites, d = C._trim_derivs(panel, u, v, C._GridUV(u, v), np.ones(9, bool), 3)
+    np.testing.assert_array_equal(sites, [4])
+    np.testing.assert_allclose(d[3, 0], panel.evaluator.derivs([[.075, .5]])[3, 0], atol=1e-8)
+
+
 def test_periodic_pcurve_reaches_shifted_knots_beyond_its_endpoints():
     from OCP.Geom2d import Geom2d_BezierCurve, Geom2d_Line
     from OCP.OCP.collections import Array1_gp_Pnt2d
@@ -7380,6 +7450,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval,
          test_periodic_surface_keeps_axial_knot_probes_after_step,
+         test_periodic_join_keeps_the_inward_tangent_at_a_shifted_knot,
+         test_periodic_knot_neighbours_keep_their_own_span,
+         test_periodic_slot_uses_the_retained_side_of_an_interior_knot,
          test_periodic_pcurve_reaches_shifted_knots_beyond_its_endpoints,
          test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge,
          test_pcurve_overlap_only_cuts_at_interior_ends,

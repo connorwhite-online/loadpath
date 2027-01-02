@@ -12138,6 +12138,43 @@ The five-window batch with one GLB decode took 1.114 → 1.135 s.
 The 24 paired runs showed no clear change (+0.6%, 95% bootstrap
 interval −8.7% to +7.4% using the resampling above).
 
+### Choosing the inward derivative at a shifted knot
+
+Two faces can reach the same knot at 1.1 and 0.1. Taking a remainder
+first puts 1.1 just above 0.1, so both faces can report the right
+derivative. Locate the span against the translated knots before
+subtracting the shift. An exact hit keeps the choice of side. If
+subtraction rounds an interior probe onto a knot, keep it one float
+inside its span. This assumes the translated knots remain distinct.
+Apply the same rule to partial combs ending at a cut inside the UV box.
+
+In `test_periodic_join_keeps_the_inward_tangent_at_a_shifted_knot`
+the control polygon gives a 0.428398° break after a 0.1 mm edit.
+At `a478dd4c` the reopened STEP passed A+ with less than 10⁻¹²°
+reported. It now fails the unchanged 0.05° limit and the smooth tube
+still passes.
+
+For a separate check use the same four Carrera cells and return arc
+as above. In each direction insert 0.5 once and 2q five times in the
+unit cell, with q = 0.30, 0.35 or 0.40. Move the last free pole before
+2q in each column along the corner normal by ±0.4% of its distance to
+the common pole, or leave it in place. Map the cell to [0, 0.5] with
+period origin 0.25. Sew [0, q] to [q, 0.5] and reopen full-precision
+STEP. The two trims now meet at 1 + q and q.
+
+False A+ passes fell from 32 to zero on the 48 edited joins. All 24
+smooth controls passed. The default and 257-sample edge checks agreed
+on all decisions. OpenCascade `LocalD1` on the two explicit spans at
+(i + √0.5) / 2048 for i = 0…2047 confirmed the default peak angles
+within 0.0000012°. The original nonperiodic joined polish windows kept
+identical STEP data and zebra renders. The wiper control still failed
+distance validation.
+
+Grading the 72 reopened controls together took 251 → 286 ms over 24
+alternating warm pairs on one logical CPU with one BLAS thread. The
+median paired change was +8.5% (95% block bootstrap interval −9.3%
+to +25.4% as above). This leaves the size of any slowdown uncertain.
+
 ### Sampling open curvature combs in batches
 
 For an open graph, `combs_only=True` rejects singular grids and skips

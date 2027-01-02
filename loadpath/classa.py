@@ -137,6 +137,8 @@ full grids on translated and collapsed patches and the Carrera trials.
 Adaptive comb stations assume sorted spline knots. Checked against
 span-by-span spacing on unequal, repeated and trimmed knots, a dent
 across a periodic STEP seam and the reopened Carrera panels.
+Checked one-sided derivatives after periodic shifts against cubic
+span derivatives, control polygon angles and reopened Carrera joins.
 Open comb derivatives are checked against full grids at one-sided knots
 and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
@@ -806,6 +808,44 @@ def _identity_basis(knots, degree, count):
     return BSpline.construct_fast(np.ascontiguousarray(knots), coeff.copy(), degree)
 
 
+@njit(cache=True)
+def _wrap_parameters(x, knots, period):
+    """Map to one period while preserving the span of each original probe."""
+    lo, hi = knots[0], knots[-1]
+
+    def seam(turn):
+        # Adding hi - lo back to lo need not recover the stored knot.
+        return hi if turn == 1 else lo + turn * period
+
+    for i, t in enumerate(x):
+        if lo <= t < hi:
+            continue
+        # Division can round a seam's neighbour into the next period.
+        turn = np.floor((t - lo) / period)
+        if t < seam(turn):
+            turn -= 1
+        elif t >= seam(turn + 1):
+            turn += 1
+        shift = turn * period
+        # Compare in the trim chart, just as _periodic_knots generated
+        # the stations. Subtracting first can put 1.1 to the right of .1.
+        a, b = 0, len(knots) - 1
+        while b - a > 1:
+            mid = (a + b) // 2
+            if knots[mid] + shift <= t:
+                a = mid
+            else:
+                b = mid
+        u = t - shift
+        if t == (seam(turn) if a == 0 else knots[a] + shift):
+            u = knots[a]
+        elif u <= knots[a]:
+            u = np.nextafter(knots[a], knots[b])
+        elif u >= knots[b]:
+            u = np.nextafter(knots[b], knots[a])
+        x[i] = u
+
+
 class _BSplineFace:
     """Derivatives up to order 3 of a (rational, periodic or not) B-spline
     surface at many (u, v) at once. Tensor grids reuse whole basis rows.
@@ -977,7 +1017,8 @@ class _BSplineFace:
                 from_left = False
             w = self.wrap[k] if self.wrap is not None else None
             if w is not None:
-                x[:] = w[0] + np.mod(x - w[0], w[1])
+                degree = self.p if k == 0 else self.q
+                _wrap_parameters(x, knots[degree:-degree], w[1])
                 x[from_left & (x == lo)] = hi
             interior = from_left & (lo < x) & (x < hi)
             if interior.any():
@@ -6254,7 +6295,8 @@ def _trim_derivs(panel, us, vs, uv, inside, order):
             values = inner[repeat:][inner[repeat:] == inner[:-repeat]]
         wrap = e.wrap[axis] if e.wrap is not None else None
         if wrap is not None:
-            t = wrap[0] + np.mod(t - wrap[0], wrap[1])
+            t = t.copy()
+            _wrap_parameters(t, knots[degree:-degree], wrap[1])
             values = np.append(values, wrap[0])
         hit = np.zeros(len(t), bool)
         if len(values):
