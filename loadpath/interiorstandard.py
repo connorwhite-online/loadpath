@@ -611,9 +611,6 @@ def wiring(r) -> dict:
     if r.p.get("wires"):
         r.p = {**r.p, "wires": wiringneeds.plain(r.p["wires"], r.comps)}
     got = plugroom.rows(r, _wires(r))
-    for q in got:                                           # a lead thinner than a cell: its way may be thinner than one too
-        if q["verdict"] == "fail" and (q.get("limit") or {}).get("min", r.h) < r.h:
-            q.update(verdict="unmeasured", why=f"{q['why']}: not shown, it is thinner than the {r.h:g} mm grid this was looked for on")
     laid = leadset.rows(r)
     there = {q["subject"] for q in laid if q["verdict"] == "pass" and q.get("squeeze", 1.0) <= 0.5 * r.h}
     for q in got:                                           # one that lies there, whole and with both ends on, has a way

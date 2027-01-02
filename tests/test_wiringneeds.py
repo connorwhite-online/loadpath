@@ -135,12 +135,15 @@ def test_nothing_to_wire_passes_with_one_row():
     assert read([BOARD, {**CELL, "id": "thing", "joint": "none"}])["verdict"] == "pass"
 
 
-def test_a_lead_thinner_than_the_grid_is_not_failed_for_what_the_grid_cannot_see():
-    wall = box((2, 36, 18), (36, 2, 2)) - box((2, 20, 0.45), (36, 10, 7.3))
-    flat = {**LEAD, "cable": {"type": "fpc", "width": 6, "thickness": 0.1}, "from": {**LEAD["from"], "at": [41, 20, 7.5]}}
+@pytest.mark.parametrize("slot, verdict", [(0.45, "fail"), (0.85, "pass")])
+def test_a_lead_thinner_than_the_grid_is_not_failed_for_what_the_grid_cannot_see(slot, verdict):
+    """Each side of the slot may stand 0.3 mm nearer: 0.45 is shut at the worst sizes and 0.85 has 0.25 left, both under two cells of the
+    grid. passage.py shows which; until 2027-01-01 the first was `unmeasured`."""
+    wall = box((2, 36, 18), (36, 2, 2)) - box((2, 20, slot), (36, 10, 7.3))
+    flat = {**LEAD, "cable": {"type": "fpc", "width": 6, "thickness": 0.1}, "from": {**LEAD["from"], "at": [41, 20, 7.3 + slot / 2]}}
     r = _Reading({"exterior": tm(box((60, 40, 20), (0, 0, 0))), "components": [BOARD, CELL], "wires": [flat],
                   "parts": [{"id": "shell", "shape": tm(SHELL + wall), "process": "sls", "material": "pa12"}]}, None)
-    assert said(std.wiring(r), "lead")["verdict"] == "unmeasured"
+    assert said(std.wiring(r), "lead")["verdict"] == verdict
 
 
 def test_what_a_boards_own_designator_names_is_soldered_and_a_chain_is_one_net():

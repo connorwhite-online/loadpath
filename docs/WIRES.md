@@ -245,7 +245,7 @@ missed (a speaker called "driver" reads as a driver board until its `kind` is sa
 |---|---|---|
 | Omi pendant | two 0.4 mm cell leads, a flex to the charging contact, the motor soldered | pass, 10 of 10 |
 | indoor multi-sensor | six wires from the air sensor to J1 (JST GH), the speaker soldered | pass, 5 of 5; 22 mm of way for a 40 mm cable |
-| TinyWatch S3 | two cell wires soldered, the display's flat cable | undecided: the flat, 0.12 mm thick, turns round the board's edge in a gap of a few tenths, finer than the grid |
+| TinyWatch S3 | two cell wires soldered, the display's flat cable | pass: the flat, 0.12 mm thick, turns round the board's edge, about 11 mm at a 0.72 mm bend |
 | Ubo | no cable: two boards on headers | pass |
 | Near-DAP, Pi 3 case | one board | pass |
 
