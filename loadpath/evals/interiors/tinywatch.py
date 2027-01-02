@@ -41,6 +41,8 @@ CELL = {"id": "battery-lead", "cable": {"type": "bundle", "wires": 2, "awg": 26,
 
 
 def build():
+    import trimesh
+
     front, back, cap = (union(solids(source("tinywatch-" + p))) for p in ("front-step", "back-step", "button-step"))
     pcb = solids(source("tinywatch-pcb-step"))
     flip = np.diag([-1.0, 1.0, -1.0, 1.0])
@@ -69,7 +71,10 @@ def build():
     hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 17.2, sx * 20.0)))
     holes = {"hole-right": hole(1, 8.03), "hole-left": hole(-1, 8.03), "hole-low": hole(-1, -10.37)}
     cuts = [window, port, *holes.values()]
-    ext = minus(outer([front, back], cuts), *cuts)
+    # the maker's two screw holes, 4.6 mm across in the back, closed flush: loadpath cuts its own. Left to the seal they stayed as pits
+    # 2.7 to 3.2 mm deep, and the deeper left a screw's head no room under the board
+    screws = [trimesh.creation.cylinder(2.35, segment=[[-11.83, y, -12.5], [-11.83, y, -8.0]]) for y in (15.54, -15.46)]
+    ext = minus(outer([front, back], cuts + screws), *cuts)
     meshes = {"exterior": ext, "window": window, "port": port, "display": display, "board": board, "usbc": usb, **holes, **caps}
     brief = {
         "name": "tinywatch",
