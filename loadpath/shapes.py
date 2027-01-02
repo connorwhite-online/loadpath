@@ -575,7 +575,7 @@ class MeshShape(Shape):
             finally:
                 if os.path.exists(part):
                     os.remove(part)
-            _oldest_out(root, float(os.environ.get("LOADPATH_SDF_CACHE_MB", "2000")) * 1e6)
+            _oldest_out(root, float(os.environ.get("LOADPATH_SDF_CACHE_MB", "10000")) * 1e6)
         except OSError:
             pass
         return out
