@@ -1,5 +1,5 @@
 """
-# ci-group: study
+# ci-group: fitting
 What a plug does to a product (loadpath/connectors.py): every connector's cases, their directions and balance, and a brief that names each one.
 `--study` plans that brief too: on 2026-12-31 its 28 cases linted and balanced, in 4 minutes on a busy machine.
 """

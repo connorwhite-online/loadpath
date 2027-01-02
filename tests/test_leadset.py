@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """All leads of a product at once (loadpath/leadset.py), in boxes whose lengths, doorways and forces are known in closed form."""
 import numpy as np
 import pytest

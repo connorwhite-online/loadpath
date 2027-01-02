@@ -1,5 +1,5 @@
 """The packing eval's own answer keys: every made case has a layout that keeps its clearance."""
-# ci-group: study
+# ci-group: fitting
 import pytest
 
 pytest.importorskip("igl")

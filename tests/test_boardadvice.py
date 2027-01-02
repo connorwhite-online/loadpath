@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """
 What a change of the board would gain its case, and the other way round (loadpath/boardadvice.py), on a board of KiCad library footprints in a
 snug box: as it is, and with one flaw of a known size. Each answer was placed again to be given, so the moves here are checked against what was planted.

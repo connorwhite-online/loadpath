@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """Port openings: the connectors' own shells, the holes read off a form, and which part shows in which."""
 import numpy as np
 import pytest

@@ -1,5 +1,4 @@
 """Boards that plug onto each other (loadpath/boardstack.py).
-# ci-group: study
 
 Measured 2026-12-31 on the Ubo Pod's three boards (the makers' STEP files; the Raspberry Pi 4 from its maker's drawing), mm, against the poses found by hand
 from the maker's housing (loadpath/evals/interiors/ubo.py). The front board's 40-way socket: 0.06 from the hand pose. The side board's four plugs: 0.16 at

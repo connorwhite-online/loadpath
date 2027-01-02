@@ -1,5 +1,5 @@
 """
-# ci-group: study
+# ci-group: fitting
 What holds each part and closes the halves (loadpath/mounts.py, the seam and
 the lip in loadpath/shells.py): beam formulas worked by hand, and a small
 split box whose board and battery cannot move once the halves are on.

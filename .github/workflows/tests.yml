@@ -153,6 +153,9 @@ jobs:
               tests/test_lattice_library.py tests/test_textures.py tests/test_layerfiles.py
               tests/test_reactions.py tests/test_stock.py tests/test_fuse.py tests/test_nesting.py tests/test_fe_export.py tests/test_tpms_more.py
               tests/test_aero.py tests/test_ribs.py tests/test_patterns.py tests/test_vdb.py
+          - group: readings        # out of analysis, which ran past its 35 minutes on 2027-01-02: meshes, limits and how a part is read
+            extras: ",exterior"
+            pytest: >-
               tests/test_reconstruct_fragments.py tests/test_pinch_memory.py tests/test_study_limits.py tests/test_passes_but_wrong.py tests/test_rotor_blockage.py
               tests/test_face_bridge.py tests/test_reconstruct_slits.py tests/test_smoothing_folds.py tests/test_bundle.py
               tests/test_docpack.py tests/test_doc_claims.py tests/test_hardware.py tests/test_handcalc.py tests/test_stress_read.py tests/test_sectionread.py tests/test_checkpoint.py tests/test_stresslimit.py tests/test_submodel_size.py
@@ -180,6 +183,9 @@ jobs:
               tests/test_tune.py tests/test_brief_kinds_heatx.py tests/test_sizing.py tests/test_tetsizing.py
               tests/test_dfm_reference.py tests/test_seats.py tests/test_joints.py tests/test_unheld.py tests/test_retain.py tests/test_jointcap.py
               tests/test_insert.py
+          - group: fitting         # out of study, which ran past its 35 minutes on 2027-01-02: boards, mounts, leads and room (marked files)
+            extras: ",exterior"      # exact distances near a mesh, as in study
+            files: tests/test_boardstack.py
           - group: making          # ~17 min there
             files: >-
               tests/test_flowtopo.py tests/test_conjugate.py tests/test_heatx_fixes.py tests/test_buildsim.py tests/test_printtolerance.py

@@ -1,6 +1,6 @@
 """Where the parts inside go when no rule says (placement.py, interiorlayout.py): closed cases with the answer
 known by hand."""
-# ci-group: study
+# ci-group: fitting
 import numpy as np
 import pytest
 

@@ -3,7 +3,7 @@
 Held against a maker's own assembly: the room multisensor's STEP has its radars on. In the frame of its board file, with the modules on J6, J3 and J4 off its
 list alone: LD2450 x 11.29 to 26.29 (the maker's 11.3 to 26.3), y -22.0 to 22.0 (-22.0 to 22.0), its board's underside 7.35 mm out (7.35); SEN0609 x -13.56 to 12.44
 (-13.58 to 12.42), y -0.84 to 29.16 (-0.84 to 29.16), 6.60 out (6.74); LD2410B x 11.27 to 18.27 (11.25 to 18.25), 7.10 out (7.23). Simulated: nothing here was fitted by hand."""
-# ci-group: study
+# ci-group: fitting
 from types import SimpleNamespace
 
 import numpy as np

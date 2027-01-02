@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """The meshes of loadpath/evals/interiors: closed, one body, and none of the maker's interior in the outside."""
 import numpy as np
 import pytest

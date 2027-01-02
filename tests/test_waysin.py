@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """loadpath.waysin on boxes whose way out is a known amount wider or narrower than the part."""
 import math
 

@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """loadpath.interiorfits: the gaps in a product as tolerance chains, on boxes whose chains are known in closed form."""
 import json
 import math

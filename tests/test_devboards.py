@@ -1,5 +1,5 @@
 """Development boards by name, and a parts list beside its .kicad_pcb (loadpath/devboards.py).
-# ci-group: study
+# ci-group: fitting
 
 The 21 boards of #271, 2026-12-31, worst distance from a second source of the same maker, mm. From files, against the maker's dimensioned drawing: UNO R4 Minima, UNO R4 WiFi,
 Nano 33 BLE Rev2, Nano Matter 0.01 (outline, holes), UNO R3 0.01 (holes), 0.2 (USB-B's front) and 0.4 (the jack's, both read off the drawing); Nano 0.22 (the drawing

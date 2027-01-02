@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: fitting
 """loadpath.wiringneeds: which connections a product lacks, held to lists written by hand from the makers' documents before the
 module was; and, on boxes, what a lead or a joint has to say."""
 import os
