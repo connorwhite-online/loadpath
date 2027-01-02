@@ -238,11 +238,11 @@ def band_pod(out):
         "components": [
             {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
              "ports": [_port("batt", [-11.0, 4.0, 1.5], "-x"), _port("motor", [-11.0, -4.0, 1.5], "-x")]},
-            # 1.8 mm of room round the cell: the travel its cushioning
-            # needs. What holds it is loadpath's to draw
-            {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
-             "margin": 1.8, "kind": "pouch-cell",
-             "ports": [_port("tabs", [-11.0, 4.0, 0.0], "-x")]},
+            # 4 mm of cell with 1.8 mm of foam stuck on its upper face, which is stuck to the face that lands: taped flat to that
+            # face with the 1.8 mm left as air it had 0.09 mm of travel. What locates it is loadpath's to draw
+            {"id": "cell", "size": [22.0, 16.0, 5.8], "mass": 0.006, "against": "+z", "rotate": "z",
+             "margin": 0.4, "kind": "pouch-cell", "held": "tape",
+             "ports": [_port("tabs", [-11.0, 4.0, -0.9], "-x")]},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
              "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")],
              # coin motors come with tape on one face (vybronics.com/product/vg1040001d, as partlib.py has them)
@@ -261,7 +261,11 @@ def band_pod(out):
                 {"kind": "squeeze", "name": "pinch", "direction": "-y", "force": 10, "travel": [0.2, 0.8],
                  "hold": {"face": "-y"}, "press": {"face": "+y"}},
                 {"kind": "drop", "name": "face-drop", "lands": {"face": "+z"}, "mass": {"region": "mount-cell"},
-                 "kg": 0.006, "height": 1.2, "maxG": 2000, "maxTravel": 1.6},
+                 "kg": 0.006, "height": 1.2, "maxG": 2000, "maxTravel": 1.6,
+                 # G = J h / T. Rogers' Shock Control Design Guide: typical cushions J = 3 to 6, PORON 92-12 about 2 at 80 kJ/m3
+                 # (this fall is 111); 3 is taken, so the foam has to be an impact grade. Assumed, not measured
+                 "cushion": {"thickness": 1.8, "area": 352.0, "factor": 3.0, "what": "impact grade urethane foam on the whole face of the cell",
+                             "from": "https://tools.rogerscorp.com/documents/992/hpf/poron/industrial/Shock-Control-Design-Guide.aspx"}},
             ]},
         "material": "tpu88a", "process": "sls", "minMember": 1.0,
         "goal": {"volumeFraction": 0.3},
