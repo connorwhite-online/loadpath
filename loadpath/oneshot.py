@@ -257,7 +257,8 @@ def _onto(wanted, by, load, t, brief):
             continue                                         # it looks out through it from further in: the picture's reading stands
         at = np.vstack(near)
         move = (at.min(0) + at.max(0))[flat] / 2 + t[flat] - here
-        m["moved"] = {"by": move.round(2).tolist(), "onto": k["id"], "ok": bool((np.abs(move) <= 3 * m["sigma"]).all())}
+        # a told opening has no reading error, and a mesh's vertices still miss its middle by rounding: two of a watch's button holes, 0.00 mm off, failed
+        m["moved"] = {"by": move.round(2).tolist(), "onto": k["id"], "ok": bool((np.abs(move) <= max(3 * m["sigma"], 0.005)).all())}
         if m["moved"]["ok"]:
             for q, v in zip(flat, move):
                 m["centre"][q] += float(v)
