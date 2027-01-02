@@ -59,6 +59,12 @@ behind it. `interior.grade` runs these on the same columns as its own.
   mm), its sides in sections against the same, by no more than TRUE; and each
   round boss or hole that stands clear, against a circle. Corners, and what is
   within 2 mm of one, are not read, nor a curved wall.
+- `lowRibs`: ribs no taller than their wall is thick, over more than IDLE of a
+  part, against the same plastic in an even wall: each direction's strips bent in
+  series. A grid 0.3 mm high on 1.2 mm (1.2 wide, 8 apart) is 1.02 times as stiff
+  and 0.70 as strong, at half the wall's height 1.10, at the wall's own 1.45; made
+  no closer than TRUE, the wall itself varies by 1.12. Level walls only. Of three
+  makers' products none has any; a rail a part bears on is no rib here.
 - `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
   cantilever pushed sideways at its tip with 10 N from its weakest side: the
   sections of the part across the way it opens, followed from each tip down to
@@ -710,11 +716,11 @@ def _service(r, base: str) -> dict:
     return _measure("service", title, rows, ("battery", "geometry"))
 
 
-def _outer(r, k, side):
+def _outer(r, k, side, only=None):
     """(the stretch of printed wall that is the outside in each column, the
-    rest of the printed material), seen from `side` of axis k."""
+    rest of the printed material), seen from `side` of axis k; of the parts `only`, or all."""
     from .interior import Columns, _mesh_of, union
-    parts = union([r.cols(b.id, k) for b in r.parts])
+    parts = union([r.cols(b.id, k) for b in only or r.parts])
     e = Columns.of(_mesh_of(r.p["exterior"], r.base), k, r.frame)
 
     def last(c):
@@ -1295,6 +1301,101 @@ def ribs(r) -> dict:
                          fix="draw the rib's outline and its faces; these are the steps of the grid it was made on"))
     return _measure("ribs", "Ribs run true", rows, ("process",))
 
+
+def _low(T, h):
+    """(the low ribs of a wall, the wall's own thickness) from `T`, its thickness in each column `h` apart (nan: no wall there): what
+    stands over the even wall by no more than its thickness, is no wider than three of it (as wide as two ribs cross) and runs
+    five or more. `T` loses what stands taller, what is wider, and a strip beside both, which are no rib's."""
+    from scipy import ndimage
+    flat = np.isfinite(T)
+    with np.errstate(invalid="ignore"):                     # (inf less inf: two columns of a rail)
+        step = [np.abs(np.diff(T, axis=a, append=np.nan)) < 0.02 for a in (0, 1)]
+    even = T[flat & step[0] & step[1]]
+    if not len(even):
+        return np.zeros(T.shape, bool), None
+    n = np.bincount((even / 0.05).astype(int))
+    i = int(n.argmax())
+    t = float(np.median(even[np.abs(even / 0.05 - i - 0.5) < 1.5]))
+    if t > 2 * THICK:                                          # a rim seen end-on is no wall
+        return np.zeros(T.shape, bool), None
+
+    def grown(m, r):
+        return ndimage.distance_transform_edt(~m) * h <= r if m.any() else m
+    tall = flat & (T > 2 * t)
+    over = flat & ~tall & (T > t + 0.1)
+    wide = over & grown(ndimage.distance_transform_edt(over | tall) * h > 1.5 * t, 1.5 * t)
+    T[gone := grown(tall, 1.5 * t) | grown(wide, 0.5 * t)] = np.nan
+    lab, n = ndimage.label(over & ~gone, np.ones((3, 3)))
+    for q, s in enumerate(ndimage.find_objects(lab), 1):
+        if max(a.stop - a.start for a in s) * h < 5 * t:
+            T[lab == q] = np.nan
+    return over & np.isfinite(T), t
+
+
+def _bends_as(T, h, least):
+    """(how stiff, how strong a wall of thickness `T` (nan: none) bends against the same plastic in an even one, that wall), each
+    the better of its two directions. A strip bends in series: 1 / I of its sections, each about its own middle, averaged along
+    it, and it breaks where a face stands farthest out for its section's I."""
+    stiff = strong = 0.0
+    for M in (T, T.T):
+        M = M[np.isfinite(M).sum(1) * h >= least]
+        if len(M) < 2:
+            continue
+        n, A, S, Q = np.isfinite(M).sum(1), np.nansum(M, 1), np.nansum(M * M, 1) / 2, np.nansum(M ** 3, 1) / 3
+        I, mean = (Q - S * S / A) / n, np.nansum(M) / n.sum()
+        far = np.maximum(S / A, np.nanmax(M, 1) - S / A)
+        stiff = max(stiff, 12 / float(np.average(1 / I, weights=n)) / mean ** 3)
+        strong = max(strong, 6 / float(np.quantile(far / I, 0.9)) / mean ** 2)
+    return stiff, strong, float(np.nanmean(T))
+
+
+def low_ribs(r) -> dict:
+    """Ribs no taller than their wall is thick that make it stiffer than their own plastic spread in it by less than the wall
+    itself varies as made (TRUE of its thickness, cubed): a pattern, not ribs. Under IDLE of the part they are not judged."""
+    from .interior import AXES, _gaps, _measure, _row
+    title = "A rib stiffens its wall more than its plastic laid flat"
+    if r.p.get("exterior") is None:
+        return _measure("lowRibs", title, [_row("ribs", None, "info", "no `exterior` given to tell inside from outside")], ())
+    rows = []
+    for b in r.parts:
+        worst = None
+        for n, face in enumerate(AXES):
+            k, side = n // 2, 1 if n % 2 else -1
+            s, _ = _outer(r, k, side, [b])
+            if not len(s.cell):
+                continue
+            # the outside level, or nearly: along a wall seen on a slant a column is no thickness
+            out = np.full(s.nu * s.nv, np.nan)
+            out[s.cell] = s.hi if side > 0 else s.lo
+            out = out.reshape(s.nu, s.nv)
+            level = np.hypot(*[np.nan_to_num(np.diff(out, axis=a, append=np.nan), nan=9.0) for a in (0, 1)]) < math.tan(math.radians(15)) * s.h
+            T = np.full(s.nu * s.nv, np.nan)
+            T[s.cell] = s.hi - s.lo
+            # a rail a part bears on is there for the part
+            held = np.full(len(s.cell), np.inf)
+            for g in r.groups:
+                held = np.minimum(held, _gaps(s, r.cols(g, k), -side))
+            T[s.cell[held < 0.1]] = np.inf
+            T = np.where(level, T.reshape(s.nu, s.nv), np.nan)
+            ribs_, t = _low(T, s.h)
+            if not ribs_.any():
+                continue
+            stiff, strong, mean = _bends_as(T, s.h, 5 * t)
+            high = float(np.median(T[ribs_ & (T > t + 0.5 * (np.nanmax(T[ribs_]) - t))]) - t)
+            if stiff and (worst is None or stiff < worst[0]):
+                i = int(np.flatnonzero(ribs_.ravel())[ribs_.sum() // 2])
+                worst = stiff, strong, mean, t, high, face, s.at(i, out.ravel()[i]), float((T[ribs_] - t).sum()) * s.h ** 2
+        share = 100 * worst[-1] / abs(float(b.mesh.volume)) if worst else 0.0
+        if share <= IDLE:
+            rows.append(_row(b.id, round(share, 2), "pass", "no ribs lower than the wall they stand on is thick", unit="% of the part"))
+            continue
+        stiff, strong, mean, t, high, face, at, vol = worst
+        least = (1 + TRUE / mean) ** 3
+        rows.append(_row(b.id, round(stiff, 2), "pass" if stiff >= least else "warn",
+                         f"the ribs on the {face} wall, {high:.2f} mm high on {t:.2f}, leave it {stiff:.2f} times as stiff and {strong:.2f} times as "
+                         f"strong as the same plastic in an even {mean:.2f} mm wall", limit={"min": round(least, 2)}, at=at, ribVolume=round(vol, 1),
+                         fix="leave the ribs out and give the wall their plastic, or make them taller than the wall is thick"))
+    return _measure("lowRibs", title, rows, ("ribs", "plate"))
 
 def snap_arms(r) -> list:
     """Where the product's snaps catch, as the closing reading finds them on the solids; [] where it cannot tell."""

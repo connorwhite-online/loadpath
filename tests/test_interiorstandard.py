@@ -502,3 +502,26 @@ def test_a_snap_arm_is_named_and_does_not_excuse_the_thin_peg_beside_it(monkeypa
     assert got["shell"]["verdict"] == verdict
     arm = got["shell: snap arms"]
     assert arm["verdict"] == "warn" and arm["why"].startswith("1 snap arm") and "N on the tip" in arm["why"]
+
+
+@pytest.mark.parametrize("high, ways, block, verdict", [(0.3, 2, 7, "warn"), (0.3, 1, 7, "warn"), (1.1, 2, 7, "pass"), (3.0, 2, 7, "pass"), (0.0, 2, 7, "pass"),
+                                                       (0.3, 1, 1.5, "pass")])
+def test_a_pattern_of_low_ribs_is_no_stiffening(high, ways, block, verdict):
+    # a puck's base came out with a waffle 0.32 mm high on a 1.2 mm wall: 3 % stiffer than that plastic laid flat, and weaker.
+    # In the last case a part rests on them: rails
+    s, t, apart = shell(1.2), 1.2, 2 + 2 * ways
+    for a in range(ways if high else 0):
+        for x in range(8, (60, 40)[a] - 4, apart):
+            s = s + box([(t, 38, high + 0.1), (58, t, high + 0.1)][a], [(x, 1, 1.1), (1, x, 1.1)][a])
+    part = {"id": "block", "shape": tm(box((56, 36, 6), (2, 2, block))), "mass": 0.002}
+    r = std.low_ribs(_Reading(product(s, [part]), None))["rows"][0]
+    assert r["verdict"] == verdict, r["why"]
+    if verdict == "warn":
+        # by hand: a strip along the ribs, one rib wide apart; where others cross it, it bends in series with their own full height
+        A, B = apart * t, t * high
+        y = (A * t / 2 + B * (t + high / 2)) / (A + B)
+        bent = (apart * t ** 3 + t * high ** 3) / 12 + A * (y - t / 2) ** 2 + B * (t + high / 2 - y) ** 2
+        f = t / apart if ways == 2 else 0.0
+        bent = 1 / ((1 - f) / bent + f / (apart * (t + high) ** 3 / 12))
+        mean = t + high * (1 - (1 - t / apart) ** ways)
+        assert r["value"] == pytest.approx(12 * bent / apart / mean ** 3, abs=0.03)

@@ -1678,7 +1678,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     if not fit_only:
         from .interiorvents import vents
         say({"stage": "interior", "message": "walls"}, None)
-        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r), vents(r),
+        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.low_ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r), vents(r),
                _making(r), _material(r)]
     if product.get("fits") or product.get("moves"):
         m = _mechanism(product, base_dir, ("linesUp", "moves"))
