@@ -214,11 +214,12 @@ def minus(a, *cuts):
 
 def outside_kept(out: str, built: list = (), depth: float = 0.5, off: float = 0.15, around: float = 2.0) -> dict:
     """{opening: {"shut": mm^2, "opened": mm^2}}: how far the brief's holes differ from the maker's, for a product written
-    to `out`. Read `depth` under the outside within `around` of each opening: plastic the brief leaves where the maker's
+    to `out`. Read `depth` and 0.1 mm under the outside within `around` of each opening: plastic the brief leaves where the maker's
     parts are open, and a hole where the maker has plastic, both only more than `off` from the maker's edge.
 
     A finished part is judged against its brief, so a hole drawn wrong in the brief passes every reading there: the Pi 3
-    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31).
+    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31), and a room sensor's
+    light, which shines through 0.5 mm the maker leaves, got a hole right through (2027-01-02).
     `built`: the delivered parts' files, read in the brief's place: what loadpath itself did to a hole drawn right."""
     import glob
 
@@ -242,12 +243,13 @@ def outside_kept(out: str, built: list = (), depth: float = 0.5, off: float = 0.
         patch = trimesh.intersections.slice_mesh_plane(whole, ax, np.vstack([[h.bounds[0] - around] * 3, [h.bounds[1] + around] * 3]))
         n = int(patch.area / 0.04)
         P, f = trimesh.sample.sample_surface(patch, n, seed=1)
-        P = P - depth * patch.face_normals[f]
-        P = P[MeshShape(h).exact_sdf(P) < around]
-        a, m = asked.exact_sdf(P), maker.exact_sdf(P)
-        each = patch.area / n
-        r[k] = {"shut": round(float(((a < 0) & (m > off)).sum() * each), 2),
-                "opened": round(float(((a > 0) & (m < -off)).sum() * each), 2)}
+        each, r[k] = patch.area / n, {"shut": 0.0, "opened": 0.0}
+        for under, edge in ((depth, off), (0.1, 0.05)):          # (a film over a hole is thinner than `off` is from it)
+            Q = P - under * patch.face_normals[f]
+            Q = Q[MeshShape(h).exact_sdf(Q) < around]
+            a, m = asked.exact_sdf(Q), maker.exact_sdf(Q)
+            for said, hit in (("shut", (a < 0) & (m > off)), ("opened", (a > 0) & (m < -edge))):
+                r[k][said] = max(r[k][said], round(float(hit.sum() * each), 2))
     return r
 
 

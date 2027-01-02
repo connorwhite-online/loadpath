@@ -57,6 +57,13 @@ def test_a_hole_boxed_in_the_brief_but_rounded_by_the_maker_is_told(tmp_path):
         return I.outside_kept(out)["slot"]
     assert off(boxed)["opened"] > I.HOLE_OFF                    # four corners, 0.86 mm^2 each, on both faces
     assert max(off(traced).values()) < 0.2
+    # a light's hole the maker stops half a millimetre under the face, drawn right through
+    film = I.box([-15, -10, 0], [15, 10, 2]).difference(I.box([-2, -2, -1], [2, 2, 1.5]))
+    brief = {"exterior": "exterior.stl", "openings": [{"id": "light", "shape": "light.stl"}]}
+    for top, wrong in ((3.0, True), (1.5, False)):
+        out = str(tmp_path / f"film{top}")
+        I.write("slab", out, build=lambda: (brief, {"exterior": slab, "light": I.box([-2, -2, -1], [2, 2, top])}, {"slab": film}, {"parts": [{"shape": "slab.stl"}]}))
+        assert (I.outside_kept(out)["light"]["opened"] > I.HOLE_OFF) == wrong
 
 
 def test_an_as_built_plug_comes_out_of_the_opening_its_socket_is_lined_up_with(tmp_path):
