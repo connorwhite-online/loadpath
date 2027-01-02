@@ -1717,6 +1717,9 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
             "by": "the tooth's root" if holds(h) >= tooth - 1e-9 else "the bar bent by the catch"}
 
 
+_BOND_READ = 14.2 / 13.7                                    # tetrahedra over `_bar_carries`, a lip bar's layers sliding
+
+
 def _bar_carries(B: dict, st: dict, beside) -> tuple:
     """The pull (N) on its tooth a lip bar's root carries, and its post,
     where the pull passes `beside` (mm) the line of the root: half the bar's
@@ -1730,7 +1733,9 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     face to the other, so it is read as the checks do, over st["length"] (a
     half ball that deep has its middle 3/8 of it down). At 5 N the room
     sensor's rounded bar: 13.7 MPa here, 14.7 on 0.2 mm cells, 14.2 on
-    tetrahedra, against a bond of 18."""
+    tetrahedra, against a bond of 18. Its bar again, 3.9 mm high: 1.54 here
+    against 1.49 read of 1.5, which no wall could mend. Tetrahedra are what
+    the half is judged on, so the larger of those two errors, 1.036 (_BOND_READ), is taken out."""
     from .verify import STRESS_ALLOWANCE
     allow, w, ends, h = st["inPlane"] / STRESS_ALLOWANCE, B["width"], B["ends"], B["height"]
     arm = B["a"] + 0.5 * B["tooth"] if ends == 1 else 0.25 * B["a"]
@@ -1747,7 +1752,7 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     bar = allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2)
     if st.get("bond"):
         slide = twist * max(1.0 - 0.75 * st.get("length", 0.0) / w, 0.25) + 1.5 / ends / (w * h)
-        bar = np.minimum(bar, st["bond"] / STRESS_ALLOWANCE / np.sqrt((bend / 3.0) ** 2 + 3.0 * slide ** 2))
+        bar = np.minimum(bar, st["bond"] / STRESS_ALLOWANCE / _BOND_READ / np.sqrt((bend / 3.0) ** 2 + 3.0 * slide ** 2))
     return bar, st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
 
 
