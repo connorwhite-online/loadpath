@@ -206,6 +206,18 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     assert cleared.contains(at).tolist() == [False, False, True, True]
 
 
+def test_a_part_takes_only_the_lip_it_passes():
+    """A Raspberry Pi hangs in its cover: a panel under it goes down past the lip as the halves close, its board over the lip never does."""
+    import trimesh
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    lip = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    part = trimesh.util.concatenate([trimesh.creation.box(bounds=b) for b in ([[-18, -12, 4], [18, 12, 6]], [[5, -5, -8], [17.7, 5, 4]])])
+    got = shells._off_parts(lip, [(MeshShape(part), True)], [0, 0, 1], 1.2, (0.0, 1.5))
+    assert got.contains([[17.5, 0, 0.8], [17.95, 0, 0.8], [-17.5, 0, 0.8], [0, 12.5, 0.8]]).tolist() == [False, False, True, True]
+
+
 def test_a_lip_ends_before_a_corner_shaves_it():
     """A part's corner in the corner of a case left 1.3 mm of the lip along the next wall 0.6 mm thick."""
     from loadpath import shells

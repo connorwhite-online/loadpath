@@ -2409,6 +2409,8 @@ def _no_slivers(m, whole, n, w, over):
         root = root.offset(d, m3d.JoinType.Round, 2.0, 48)
     # (the two meet in one plane, which the turn back and the file round each its own way: a desk hub's lip came apart there, and the
     # two stretches that stood only on their root were left out of its base. What is in both runs through it)
+    # (a hair past the lip's own faces: cut to where they are, the two came out as sheets touching all along them)
+    keep, root = (q.offset(0.02, m3d.JoinType.Miter, 2.0) for q in (keep, root))
     return ((up ^ keep.extrude(hi - over[0]).translate((0.0, 0.0, over[0])))
             + (up ^ root.extrude(over[0] - lo).translate((0.0, 0.0, lo)))
             + (up ^ (keep ^ root).extrude(0.2).translate((0.0, 0.0, over[0] - 0.1)))).transform(np.linalg.inv(T)[:3])
@@ -2430,10 +2432,13 @@ def _off_parts(lip, rooms, n, w, over=None):
     m = whole = manifold_from_trimesh(lip)
     T = trimesh.geometry.align_vectors(np.asarray(n, float), [0, 0, 1])
     back = np.linalg.inv(T)[:3]
+    top = whole.transform(T[:3]).bounding_box()[5]
     for sh, goes_in in rooms:
         q = sh.to_manifold()
         if goes_in:
-            up = q.transform(T[:3])
+            up = q.transform(T[:3]).trim_by_plane((0.0, 0.0, -1.0), -top)        # (what stands over the lip never passes it)
+            if up.is_empty():
+                continue
             lo, hi = up.bounding_box()[2], up.bounding_box()[5]
             q = up.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, lo)).transform(back)
         m = m - q
@@ -3447,8 +3452,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # more of the lip than its stops' half (a Raspberry Pi's board)
         aside = {m_: _side_room(it, ext, t, C.n, _holes, build) for it in (mounting or {}).get("items") or [] if it.get("holds", True)
                  for m_ in it.get("members") or [it["id"]]}
-        in_ = {q["id"]: where.get(q["id"], "base") == "base" for q in comps}
-        bodies = [(q["shape"], in_[q["id"]], aside.get(q["id"], [])) for q in comps] + [(own[q["id"]], in_[q["id"]]) for q in comps if q["id"] in own]
+        # one the cover carries goes past it too, when the halves close: a Raspberry Pi's panel reached down into the base and
+        # had 11 mm of the lip shaved to 0.4 mm
+        bodies = [(q["shape"], True, aside.get(q["id"], [])) for q in comps] + [(own[q["id"]], True) for q in comps if q["id"] in own]
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
 
         @functools.lru_cache(maxsize=None)
@@ -3482,7 +3488,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             lip_ = _lip_mesh(bare, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room, tall=tall, bodies=bodies, least=min(lw, thin), grid=grid(lh))
             full = float(lip_.volume) if lip_ is not None else 0.0
             if lip_ is not None and not room:
-                lip_ = _off_parts(lip_, [(own[i], in_[i]) for i in in_ if i in own], C.n, lw, _free_lip(C, lh))
+                lip_ = _off_parts(lip_, [(own[q["id"]], True) for q in comps if q["id"] in own], C.n, lw, _free_lip(C, lh))
             return lip_, len(gaps), full
         bars_ = [shape_from_spec(sn["shapes"]["hook"], out_dir) for sn in snaps if bar and sn["hookOn"] == "base"]
         lip_by = dict(C=C, t=t, c=c_fit, grid=grid, mouths=[q for _i, q in strips["openings"]], seam=J.get("seam"), study=study, pkind=pkind, bars=bars_,
