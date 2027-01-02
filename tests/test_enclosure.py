@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import traceback
 from pathlib import Path
 
@@ -526,6 +527,37 @@ def test_ribs_stopped_by_the_machine_are_tried_again_not_replaced(monkeypatch):
     with pytest.raises(enc._Killed):
         run([enc._Killed("-9"), enc._Killed("-9")])
     assert run([ValueError("ribs do not hold it")]) == "ribs do not hold it"
+
+
+def test_a_wall_its_snaps_bend_open_is_kept_as_thin_as_they_were_sized_on(monkeypatch):
+    """A pocket case's base, 1.0 mm for the snaps its lid rides over, was made 1.9 mm to carry the board, and took 82 N a
+    tooth to open in place of 12. It grows only where ribs alone do not hold."""
+    from loadpath import enclosure as enc
+    from loadpath import skinribs
+    asked = []
+
+    def fresh(what, *a, even=False, **k):
+        asked.append(even)
+        if even and hard:
+            raise ValueError("safety factor 1.2 of 2")
+    monkeypatch.setattr(enc, "_fresh", fresh)
+    monkeypatch.setattr(skinribs, "covers", lambda raw: None)
+    for hard, gives, want in ((False, True, [True]), (True, True, [True, False]), (False, False, [False])):
+        asked.clear()
+        assert enc._ribs("s.json", {"name": "p"}, "o", "d", "base", False, None, gives=gives) is None and asked == want
+
+    # and the rib design has no other wall to choose then
+    class Seen(Exception):
+        pass
+
+    def interior(study, wall, width, **k):
+        raise Seen
+    made = {"wall": 1.0, "wallMax": 2.0, "width": 1.0, "pull": None, "side": 1, "draft": 0.0, "apart": 2.0, "exit": 0.0, "cutter": None}
+    monkeypatch.setattr(skinribs, "making", lambda study: made)
+    monkeypatch.setattr(skinribs, "Interior", interior)
+    with pytest.raises(Seen):
+        skinribs.structure(types.SimpleNamespace(preserve=[]), even=True)
+    assert made["wallMax"] == 1.0
 
 
 def test_drawn_check_flags_a_missing_mount():

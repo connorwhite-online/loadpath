@@ -2561,7 +2561,7 @@ def _lip_size(lv, drawn, min_member, c, by) -> tuple:
     return size, m, drawn(size["width"], size["height"], room=True)[0] if m is not None else None, gaps, full
 
 
-def _lip_read(m, room, w, h, C, t, c, grid, seam, study, pkind, bars, goal, mouths=()) -> tuple:
+def _lip_read(m, room, w, h, C, t, c, grid, seam, study, pkind, bars, goal, mouths=(), straps=()) -> tuple:
     """((lip, room) with every end square and no stub left, what it comes to) (lipruns.py); the lip None where nothing is left."""
     from . import lipruns
     from .joints import _material, _strengths
@@ -2577,7 +2577,7 @@ def _lip_read(m, room, w, h, C, t, c, grid, seam, study, pkind, bars, goal, mout
     mat = study.get("material", "pa12")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     seam = seam or {}
-    read = lipruns.read(rows, stands, C, w, h, seam.get("force"), seam.get("at"), min(st["inPlane"], st["across"]))
+    read = lipruns.read(rows, stands, C, w, h, seam.get("force"), seam.get("at"), min(st["inPlane"], st["across"]), straps)
     read["ends"] = lipruns.ends(rows, stands, C, w, c)
     return (None if got is None else trimesh_from_manifold(got), *(trimesh_from_manifold(q) for q in others)), read
 
@@ -3549,7 +3549,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             sn["deep"] = float(((got["room"].vertices - f.o) @ f.u).max())
             half = 0.5 * bar["tooth"]
             sn["pulls"] = f.box((-t, 3.0 + bar["width"] + c_fit), (-half, half), (-bar["top"] - 0.1, -bar["under"] + 0.05))
-    lip = lip_by = None
+    lip, lip_by, skinned = None, None, bare
     if lip_v is not False and lip_v is not None:
         lv = dict(lip_v) if isinstance(lip_v, dict) else {}
         # it does not stand across an opening, where nothing goes in and the light or the air is shut out
@@ -3614,7 +3614,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             return lip_, len(gaps), full
         bars_ = [shape_from_spec(sn["shapes"]["hook"], out_dir) for sn in snaps if bar and sn["hookOn"] == "base"]
         lip_by = dict(C=C, t=t, c=c_lip, grid=grid, mouths=[q for _i, q in strips["openings"]], seam=J.get("seam"), study=study, pkind=pkind, bars=bars_,
-                      goal=float((study.get("goal") or {}).get("safetyFactor") or 2.0))
+                      goal=float((study.get("goal") or {}).get("safetyFactor") or 2.0),
+                      straps=[([sn["frame"].p(0.0, e, 0.0) for e in (sn.get("span") or _bar_span(bar, c_fit, sn["side"]))[0]], sn["frame"].u)
+                              for sn in snaps if bar and sn["hookOn"] == "cover"])
         size_, m_lip, m_room, gaps_, full = _lip_size(lv, drawn, thin, c_fit, lip_by)
         if m_lip is None or m_room is None:
             warnings.append("the lip does not fit inside the wall at this cut; left off")
@@ -3631,11 +3633,17 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     halves = {sd: shape_from_spec(C.half_spec(ext, sd)) for sd in ("base", "cover")}
     # what holds each part, drawn in the half it goes into and in the other
     # one that closes on it, clear of the joints just placed (mounts.py)
-    held_in, holding = {}, None
+    held_in, holding, before = {}, None, None
+    gives_ = (snap_summary or {}).get("gives") or {}
+    if lip and mounting and gives_.get("half") == "base":
+        # cut back from the teeth before a stop is joined to it: one joined first kept its bridge, a hook 1 mm long, where the lip
+        # had been. (Read again below, with the stops on it)
+        got = _lip_lets_go(out_dir, lip, screws, snaps, gives_, skinned, C, c_fit, strips["openings"], [], lip_by)[0]
+        lip, before = got or (None, None)
     if mounting:
         _seam_on_boards(study, mounting, screws, J.get("seam"), C.n)
         held_in, holding, w_ = _draw_mounts(study, mounting, C, where, cut.get("paths") or {}, halves, ext, t, c_fit,
-                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by)
+                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by, (snap_summary or {}).get("gives"))
         warnings += w_
 
     # the faces that hold each connector's socket (capture.py): a slab on
@@ -3811,7 +3819,18 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             [shape_from_spec(q["shape"], out_dir).to_manifold() for q in pads["cover"]], C.n, c_fit), "a socket's faces",
             (C.n, lip["width"], over) if (over := _free_lip(C, lip["height"])) else None)
     if lip:
-        lip, w_ = _lip_ends(out_dir, lip, screws, **lip_by)
+        if gives_.get("half") == "base":
+            # the lip stands on the very wall the teeth bend open
+            on_base = [q["shape"] for q in study.get("preserve") or [] if held_in.get(q.get("id")) == "base"] + [q["shape"] for q in pads["base"]]
+            got, w_ = _lip_lets_go(out_dir, lip, screws, snaps, gives_, skinned, C, c_fit, strips["openings"],
+                                   [shape_from_spec(q, out_dir) for q in on_base], lip_by)
+            lip, read = got if got else (None, None)
+            if read and "pushOut" in read:
+                # (what a hand shuts it with goes up with the wall it has to spread)
+                snap_summary.update(push=round(snap_summary["push"] * read["pushOut"] / gives_["pushOut"], 2), strain=read["strain"], strainWorst=read["strain"])
+                gives_["withLip"] = {**read, "lipOff": max(read["lipOff"], (before or {}).get("lipOff", 0.0))}
+        else:
+            lip, w_ = _lip_ends(out_dir, lip, screws, **lip_by)
         warnings += w_
     if ring:
         # its beads last, on the lip that ribs, stops and sockets have left
@@ -4611,6 +4630,79 @@ def _lip_ends(out_dir, lip, screws, **by) -> tuple:
     return out, warn
 
 
+def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, c, openings, drawn, by) -> tuple:
+    """The lip kept off the wall that its own half's teeth have to bend: ((lip, how it opens), warnings), or (None, warnings) where
+    no lip is left. gives: the plan's reading of that half's bare skin, its teeth and what they may ask (`_wall_snaps`).
+
+    A lip is as thick as the wall it stands on, and the wall bends short and hard at each of its ends: a pocket case's base read 1.6%
+    strain bare, 3.2% with the lip up to 5.7 mm from each tooth (3.1 allowed), 4.1% with its board's stops as well. So the half is read
+    as it is drawn, lip and stops on it, and the breaks beside the teeth grow until it opens within what it may, or until more of a
+    break helps no further. A lip that no longer carries its own push is not taken."""
+    import shutil
+
+    from .shapes import shape_from_spec
+    from .wallsnap import Give, bare_half, judged
+    files = [os.path.join(out_dir, "cad", f"{k}.stl") for k in ("lip", "lip-room")]
+    saved = [f"{p}.whole" for p in files]
+    for a, b in zip(files, saved):
+        shutil.copy(a, b)
+    wall = bare_half(ext, C, "base", gives["wall"], [q for _i, q in openings])
+    for m in [shape_from_spec(sn["shapes"]["ledge"], out_dir) for sn in snaps] + list(drawn):
+        wall = wall + m.to_manifold()
+    teeth = [(np.array(q["at"]), np.array(q["inward"]), snaps[0]["bar"]["tooth"], gives["toothHeight"]) for q in gives["teeth"]]
+    best, lh = None, lip["height"]
+    try:
+        for more in (0.0, 3.0, 6.0, 9.0):
+            if more:
+                for a, b in zip(saved, files):
+                    shutil.copy(a, b)
+
+                def beside(_m, wider, more=more):
+                    out = []
+                    for sn in snaps:
+                        tab, _slit = sn.get("span") or _bar_span(sn["bar"], c, sn["side"])
+                        lo, hi = sorted(tab)
+                        out.append(shape_from_spec(sn["frame"].box((-2.0 - wider, sn["deep"] + wider), (lo - c - more - wider, hi + c + more + wider),
+                                                                   (-lh - 3, lh + 3))).to_manifold())
+                    return out
+                _break_lip(out_dir, beside, "the wall its snaps bend open")
+            now, warn = _lip_ends(out_dir, lip, screws, **by)
+            if best and (now is None or now.get("ok") is False and (best[1] or {}).get("ok") is not False):
+                break
+            try:
+                m = max((wall + shape_from_spec({"type": "mesh", "path": files[0]}).to_manifold() if now else wall).decompose(), key=lambda q: q.volume())
+                give = Give(m, gives["n"], gives["wall"], gives["E"], gives["nu"])
+            except ValueError as exc:
+                if best is None:
+                    return ((now, None) if now else None), warn + [f"the wall its snaps bend was not read with the lip on it: {exc}"]
+                break
+            try:
+                ride = give.ride(teeth, gives["by"])
+                read = judged(ride, give.let_go(teeth, gives["arm"], gives["way"]), gives) if ride else {"ok": False, "why": "a tooth is not on it"}
+            finally:
+                give.close()
+            read["lipOff"] = more
+            use = max(read["strain"] / gives["allowable"], read["strainAcross"] / gives["allowableAcross"]) if "strain" in read else math.inf
+            # the wall at the lip's ends comes first: a stop's own foot, a sharp corner here and rounded as it is made, no break
+            # of the lip mends
+            bends = read.get("strain", math.inf) > gives["allowable"]
+            falls = best is None or read.get("strain", math.inf) < 0.97 * best[2].get("strain", math.inf)
+            if best is None or read["ok"] or falls and (bends, use) < best[0]:
+                best = (bends, use), now, read, warn, [open(p, "rb").read() for p in files]
+            if read["ok"] or not (bends and falls) or now is None:
+                break
+        for p, b in zip(files, best[4]):
+            with open(p, "wb") as fh:
+                fh.write(b)
+    finally:
+        for p in saved:
+            os.remove(p)
+    _use, now, read, warn, _files = best
+    if not read["ok"]:
+        warn = warn + [f"snaps: with its lip and stops on it, the wall the teeth bend does not open freely: {read['why']}"]
+    return ((now, read) if now else None), warn
+
+
 def _meets(sock, port, a) -> bool:
     """Whether a plug comes to the socket through this opening: they overlap, and the line down the socket's middle along
     `a` runs through its cut. A box alone took a room sensor's air slots, 1 mm above its port, for the port, and drew
@@ -4846,11 +4938,21 @@ def _pad_breaks(pads, n, clear):
     return cuts
 
 
+def _bent(gives, ext, up) -> list:
+    """What of a half its teeth bend open: [(point, mm along the wall and in over the floor)]. Pushed at one point of its free edge a
+    wall bends at its foot over about twice its height to either side: there a tenth of what it is under the push (a cantilever plate's,
+    Jaramillo 1950). Its height is taken from the outside of the floor, which folds with it."""
+    lo, hi = np.asarray(ext.bounds(), float)
+    foot = float(np.where(up > 0, lo * up, hi * up).sum())
+    return [(np.asarray(q["at"], float), 2.0 * (float(np.asarray(q["at"], float) @ up) - foot)) for q in gives["teeth"]]
+
+
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
-                 out_dir, base_dir, lip_by=None):
+                 out_dir, base_dir, lip_by=None, gives=None):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
     Neither half's features stand where a joint is, or past the cut into
-    where the other half's wall comes down."""
+    where the other half's wall comes down; nor, where there is another
+    place, on the wall a tooth bends open (`gives`, `_wall_snaps`')."""
     import trimesh
 
     from . import mounts as mt
@@ -4915,6 +5017,9 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
         return sdf
     shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
                        {i for i in ids if where.get(i, "base") == sd} - front, kept(sd), ports=ports, cuts=cuts, shut=shut) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+    for sh in shells if gives else ():
+        if sh.id == gives["half"]:
+            sh.bends = _bent(gives, ext, sh.up)
     if front:
         # a part that goes into the cover from its front sits the other way up in it, on ledges off the side wall
         legs = {it["id"]: it["legs"] for it in mounting["items"] if it["id"] in front}

@@ -163,3 +163,17 @@ def test_the_lips_room_runs_on_past_its_ends():
     got = _past_ends(room, ends, w, c)
     assert got.is_watertight and got.bounds == pytest.approx(np.array([[0, -c, -0.05], [w + 2 * c, 20 + c, 1.95]]))
     assert got.volume == pytest.approx((w + 2 * c) * (20 * 2 + 2 * c * 1.95))
+
+
+def test_what_hangs_from_the_other_half_inside_this_ones_wall_stops_a_slide_too():
+    """A pocket case's lid hangs four stiff straps inside its base's walls. Its lip, cut back beside them so the walls can open, was read
+    as if nothing else stopped the lid sliding across."""
+    _lip, _room, rows, stands, cut = made([{"type": "box", "min": [-40, -40, -9], "max": [-20, 40, 9]}])      # none along the wall at -x
+    load = dict(load=20.0, at=[0.0, 0.0, 0.0], strength=40.0)
+    bare = lipruns.read(rows, stands, cut, W, H, **load)
+    assert [1.0, 0.0, 0.0] in bare["open"]
+    there = lipruns.read(rows, stands, cut, W, H, **load, straps=[([[28.4, y, 0.0], [28.4, y + 9.0, 0.0]], [-1.0, 0.0, 0.0]) for y in (-14.0, 5.0)])
+    assert "open" not in there and there["safetyFactor"] > 0 and there["runs"] == bare["runs"]
+    # on the side where the lip already leans on the other wall it adds nothing the first way
+    same = lipruns.read(rows, stands, cut, W, H, **load, straps=[([[-28.4, -4.0, 0.0], [-28.4, 4.0, 0.0]], [1.0, 0.0, 0.0])])
+    assert [1.0, 0.0, 0.0] in same["open"]

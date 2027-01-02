@@ -3230,22 +3230,36 @@ def _headline(out: dict) -> tuple[bool, str]:
     return not bad, said + "".join(f"; {x}" for x in s)
 
 
-def _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches=None) -> str | None:
-    """The half designed as ribs on an even wall (skinribs.design), or why not."""
+def _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches=None, gives: bool = False) -> str | None:
+    """The half designed as ribs on an even wall (skinribs.design), or why not. `gives`: a snap bends this half's wall open,
+    at the thickness the plan drew it. It is kept at that where ribs can carry the loads: made 1.9 mm for a 1.0, a pocket
+    case's wall took 82 N a tooth to open in place of 12, and strained past its plastic."""
     from .skinribs import covers
+
+    def say(text):
+        if on_progress is not None:
+            on_progress({"stage": "design", "message": f"{raw['name']}: {text}"}, None)
+
+    def ribs(**kw):
+        try:
+            _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress, **kw)
+        except _Killed as exc:
+            # says nothing about ribs: once more, and if the machine cannot do it that is the answer. The optimizer needs more
+            # memory still, and it filled a puck's base that ribs hold, with torn snap pockets
+            say(f"once more, because the {exc}")
+            _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress, **kw)
 
     why = covers(raw)
     if why is None:
         plain = os.path.join(out_dir, "conventional" if half == "whole" else f"conventional-{half}")
         try:
             try:
-                _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
-            except _Killed as exc:
-                # says nothing about ribs: once more, and if the machine cannot do it that is the answer. The optimizer needs more
-                # memory still, and it filled a puck's base that ribs hold, with torn snap pockets
-                if on_progress is not None:
-                    on_progress({"stage": "design", "message": f"{raw['name']}: once more, because the {exc}"}, None)
-                _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
+                ribs(**({"even": True} if gives else {}))
+            except ValueError as exc:
+                if not gives:
+                    raise
+                say(f"a thicker wall than its snaps were sized on, because {exc}")
+                ribs()
             if not raw.get("cooling"):
                 return None
             if (why := _fresh("heat", sp, design, pitches=pitches, on_progress=on_progress)) is None:
@@ -3374,6 +3388,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     for k in ("layout", "mounting"):
         r.pop(k, None)
     _release_memory()
+    opens = (((r["report"].get("split") or {}).get("snaps") or {}).get("gives") or {}).get("half")
     parts = {}
     for half, sp in _in_turn(halves, parts):
         raw = json.load(open(sp))
@@ -3382,7 +3397,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         code, why = 0, None
         try:
             if (feels := bool(raw.get("feel") or raw.get("switch"))) or \
-                    (why := _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches)) is not None and raw.get("cooling"):
+                    (why := _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches, gives=half == opens)) is not None and raw.get("cooling"):
                 # in a process of its own, as the check after it: what the
                 # design leaves allocated (factor pools, meshes) stayed in
                 # the process, and the speaker's delivered check (11.9 GB
