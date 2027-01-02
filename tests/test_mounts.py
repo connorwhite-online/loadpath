@@ -564,6 +564,23 @@ def test_a_press_runs_to_the_wall_under_one_top():
     assert tied and all(f["tie"]["to"] == pytest.approx(f["s"] - f["gap"]["drawn"], abs=0.01) for f in tied)
 
 
+def test_a_gusset_to_the_wall_leaves_no_groove_in_front_of_it(monkeypatch):
+    """A press held by the wall only lower down than its top had a 45 degree gusset right up to the wall: on a desk hub they met in a groove
+    0.7 mm wide that kept its powder. With less than the press's own thickness left beside the wall it is a square notch."""
+    _ext, r = _posted([mounts.Part("board", _box([-14.5, -14.5, 0], [14.5, 14.5, 1.6]), mass=0.01, kind="board")])
+    f, job = next(f for f in r["features"] if f["kind"] == "press"), r["job"]
+    view, part = job.views["cover"], job.parts["board"]
+    top = float(np.max(f["poly"][:, 1]))
+    for wall, sloped in ((1.5, False), (f["t"] + 0.5, False), (f["t"] + 1.6, True)):
+        tie = {"from": top - 9, "to": top - 1.0, "wall": wall, "out": wall + 0.72, "pts": f["pts"][:1]}
+        monkeypatch.setattr(mounts, "_side_tie", lambda *a, tie=tie, **k: dict(tie))
+        g, why = mounts._press(job, view, part, f["p"], f["n"], f["w"], f["t"])
+        assert g is not None, why
+        d = np.diff(g["poly"], axis=0)
+        slope = (np.abs(np.abs(d[:, 0]) - np.abs(d[:, 1])) < 1e-6) & (np.abs(d[:, 0]) > 0.5)
+        assert slope.any() == sloped
+
+
 def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
     """Four ribs beside a Raspberry Pi had side arms 1.4 mm in front of the wall, and the fillets half filled the slot. The wall
     is the plate across them; without it these stood free, thicker and at 1.07."""

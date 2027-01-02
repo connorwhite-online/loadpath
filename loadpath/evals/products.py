@@ -657,8 +657,9 @@ def desk_hub(out):
     The port in the end wall is the only opening drawn."""
     L, W, H = 70.0, 34.0, 18.0
     ext = _rounded_box((L, W, H), 3.0)
-    # the same port: round-ended, as the plug is
-    port = _slot((-L / 2 + 0.5, 0, -1.5), "x", (13.0, 6.0), 3.0, "y")
+    # the same port: round-ended, as the plug is, and drawn as deep as the wall it goes through. (2 mm deep in a 1.2 mm wall, the wall
+    # behind it stood in the board's way, and the socket 0.45 mm inside.)
+    port = _slot((-L / 2 - 0.1, 0, -1.5), "x", (13.0, 6.0), 2.6, "y")
     f = {"exterior": _stl(ext - port, out, "exterior.stl"), "port": _stl(port, out, "port.stl")}
     f.update(_hub_board(out))
     return {
@@ -671,7 +672,9 @@ def desk_hub(out):
         "components": [
             {"id": "board", "shape": f["board"], "mass": 0.014, "rotate": "none", "watts": 0.4},
             {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002, "connector": "usb-c",
-             "alignTo": {"opening": "port", "face": "-x", "recess": 0.4}}],
+             # the largest overmould is 12.35 x 6.5 mm, so it stays outside this port: USB-IF tests such a plug with the socket's
+             # mouth up to 0.2 mm inside (compliance document rev 1.2, p. 46 and 59; interior.SOURCES "usb-c")
+             "alignTo": {"opening": "port", "face": "-x", "recess": 0.1}}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
         "loads": {"drop": {"g": 200, "faces": ["-z", "+z"]},

@@ -1934,8 +1934,9 @@ def _press(job, view, part, p, n, w, t=None, short=0.0):
     if tie:
         # out to the side wall over the heights that have one
         down, q = float(hi[-1]) - tie["to"], [r[-1], tie["to"]]
-        if down > 0.05 and down < tie["out"] - r[-1]:
-            # (held lower than its top, under a snap's strap: a gusset at 45 degrees and not a notch, where that is clear)
+        if down > 0.05 and down < tie["wall"] - r[-1] - t:
+            # (held lower than its top, under a snap's strap: a gusset at 45 degrees and not a notch, where that is clear and leaves
+            # the gap beside the wall as wide as they are thick: one that ran up to the wall met it in a groove that kept its powder)
             x = np.linspace(0.05, 1.0, 8) * down
             more = np.vstack([np.column_stack([p + (r[-1] + x)[:, None] * n + k * t * tan, hi[-1] - x]) for k in (-0.5, 0.0, 0.5)])
             bare = [view.read(view.others(part.id), more) > CLEAR, view.read(view.way(part.id), more) > min(room, CLEAR) - 0.6 * job.space.h,
