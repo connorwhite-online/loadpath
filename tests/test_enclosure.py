@@ -303,6 +303,10 @@ def test_loads_follow_from_where_a_product_is_used():
     assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
     floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
     assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g
+    # what pushes from outside (the floor, two fingers) pushes on the skin it meets: on a bare box or ball it acts on the interior there
+    # too, which is then solid by decree (a worn pod's cover: 2,688 of 6,681 cells fixed with nothing drawn in them)
+    pushes = [ld for c in r["study"]["loadCases"] for ld in c["loads"] if (ld.get("shape") or {}).get("type") in ("box", "sphere")]
+    assert len(pushes) >= 4 and all(ld.get("region") for ld in pushes), [ld for ld in pushes if not ld.get("region")]
     # all of it, wherever its middle stands: 0.98 of 1 g was refused by the schema, and with it the whole run
     assert {ld["dynamic"] for ld in r["study"]["loadCases"][0]["loads"] if "dynamic" in ld} == {1.0}
     assert not [x for x in r["report"]["lint"] if x["level"] == "error"]

@@ -446,3 +446,32 @@ def test_putting_the_cut_skin_back_does_not_union_a_second_copy_of_it():
     cut = part + (skin ^ ko)
     assert abs(whole.volume() - cut.volume()) < 1e-4 * whole.volume()
     assert cut.num_tri() < whole.num_tri()
+
+
+def test_mounts_beside_which_nothing_grew_come_out_as_drawn():
+    """Members held to their least thickness, corners closed and faces wrapped: each coated a pod's drawn bars and posts though every
+    free cell round them was empty, and the coat's edge wandered over them (#288). Where something did grow, nothing changes."""
+    import manifold3d as m3d
+
+    from loadpath import reconstruct as R
+    from loadpath.domain import build_domain
+    from loadpath.spec import study_from_dict
+    box = {"type": "box", "min": [0, 0, 0], "max": [30, 20, 10]}
+    bars = [{"id": f"bar-{i}", "shape": {"type": "box", "min": [x, 5, 0.5], "max": [x + 1.0, 14, 4.6]}} for i, x in enumerate((6.3, 9.1, 21.6))]
+    st = study_from_dict({"name": "tray", "designSpace": box, "skin": 1.0, "preserve": bars, "material": "tpu88a", "process": "sls",
+                          "minMember": 1.0, "supports": [{"shape": {"type": "box", "min": [0, 0, 0], "max": [30, 20, 0.5]}}],
+                          "loadCases": [{"name": "push", "loads": [{"region": "bar-0", "force": [0, 0, -2]}]}], "goal": {"volumeFraction": 0.3}})
+    dom = build_domain(st, 1.0)
+    empty = np.where(dom.preserve, 1.0, 0.0)
+    drawn = m3d.Manifold.batch_boolean([R.manifold_from_trimesh(r.shape.mesh) if hasattr(r.shape, "mesh") else r.shape.to_manifold()
+                                        for r in st.preserve], m3d.OpType.Add)
+    from loadpath.shapes import manifold_from_trimesh
+
+    def coat(x):
+        """mm3 of the part over 1.5 mm off the floor (past the fillet at a bar's foot) that is not drawn"""
+        m = manifold_from_trimesh(R.reconstruct(st, dom, x)[0]) - drawn
+        return m.trim_by_plane((0, 0, 1), 2.8).trim_by_plane((0, 0, -1), -8.5).volume()
+    bare = coat(empty)
+    c = dom.mesh.elem_centers()
+    grown = coat(np.where((abs(c[:, 0] - 8.2) < 1.5) & (abs(c[:, 1] - 9.5) < 4) & (c[:, 2] < 5), 1.0, empty))
+    assert bare < 2.0 and grown > 15.0, (bare, grown)
