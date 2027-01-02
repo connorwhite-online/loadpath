@@ -44,10 +44,7 @@ to the delivered part, not to the optimizer's density field.
 
 Full tier, baseline re-saved 2026-11-03 (main `6c97b57` plus the cast fix
 that ships with it), with tet confirms, on a 4-core, 15 GB cloud machine with
-two cases at a time. All 15 cases passed then. Parts
-sized by a deflection or a clearance (the arm links, the upper arm, the wrist link, the motor mount) could then be
-passed by the voxel grid after the tetrahedral check had refused them (fixed 2027-01-02); their rows do not say which
-check passed them, and they are being rerun. Total compute time is about 5.8 hours.
+two cases at a time. All 15 cases pass. Total compute time is about 5.8 hours.
 
 "Solid" is the design space filled solid: the mass of the envelope the
 part was allowed to occupy. It is an easy baseline. A part that is 90%
@@ -57,22 +54,26 @@ draw. For comparisons with real, conventionally designed parts, see the
 
 | Case | Mass | Solid envelope | SF (goal) | Deflection (limit) | What sets the size |
 | --- | --- | --- | --- | --- | --- |
-| arm-link | 55.3 g | 125.3 g | 8.92 (3) | 0.458 mm (0.5) | deflection |
-| arm-link-driven | 48.4 g | 124.5 g | 11.2 (3) | 0.437 mm (0.5) | search step* |
-| arm-link-cast | 67.8 g | 125.3 g | 20.1 (3) | 0.478 mm (0.5) | deflection, no undercuts |
+| arm-link | 53.7 g | 125.3 g | 19.9 (3) | 0.483 mm (0.5) | deflection¶ |
+| arm-link-driven | 43.9 g | 124.5 g | 13.7 (3) | 0.497 mm (0.5) | deflection¶ |
+| arm-link-cast | 63.8 g | 125.3 g | 22.3 (3) | 0.476 mm (0.5) | deflection, no undercuts¶ |
 | arm-link-sandwich | 42.7 g | | 6.65 (3) | 0.432 mm (0.5) | fixed design (field graph) |
 | bell-crank | 23.4 g | 150.7 g | 3.22 (3) | 0.073 mm (0.1) | stress |
 | robot-turret | withheld | | | | its delivered strength was under the goal; being rechecked |
-| robot-upper-arm | 207.7 g | 1692 g | 7.33 (2) | 0.519 mm (0.54) | deflection |
+| robot-upper-arm | 180.6 g | 1692 g | 6.66 (2) | 0.522 mm (0.54) | deflection¶ |
 | robot-wrist-yoke | 17.3 g | 248.3 g | 3.88 (2) | 0.229 mm | search step* |
-| robot-wrist-link-mjf | 40.2 g | 773.5 g | 5.83 (2) | 0.490 mm | search step* (layered, tet-checked) |
+| robot-wrist-link-mjf | 37.9 g | 773.5 g | 4.41 (2) | 0.572 mm | travel at the J6 mount¶ |
 | mbb-beam | 13.8 g | 65.4 g | 1.51 (1.5) | 3.182 mm | stress |
-| motor-mount | 27.6 g | 89.2 g | 3.65 | 0.430 mm (0.5) | fixed fraction (trade-off set) |
+| motor-mount | 26.2 g | 89.2 g | 4.04 | 0.491 mm (0.5) | deflection¶ |
 | printed-hook | 24.2 g | 151.4 g | 2.73 (2.5) | 1.240 mm | stress, overhangs |
 | wall-bracket | 26.9 g | 419.2 g | 2.85 (2.5) | 0.692 mm (1.5) | stress (constrained method)† |
 | wall-bracket-fasteners | 26.5 g | 421.6 g | 2.57 (2.5) | 0.566 mm (1.5) | stress (constrained method)† |
 | lpbf-intercooler-core | 131.8 g | | | | effectiveness 0.77 (0.7), 1.0 mm wall between fluids, 126 mm² flat ceiling (limit 200) |
 | intercooler-pod-core | 1786 g | | | | effectiveness 0.77 (0.75), air 11.5 kPa, coolant 25.4 kPa; the cooler's own 10 mm / 1.5 mm core run the same way: 0.72, 16.5 kPa, 23.0 kPa, 2040 g‡ |
+
+¶ Rerun 2027-01-02 (main `d80f02d8`) on GitHub runners. These parts are sized by how far they move, and the voxel
+grid could pass one that the tetrahedral check had refused. That is fixed, and each row was delivered on tetrahedra.
+A 35.0 g wrist link saved in November moves 1.08 mm at its mount for a limit of 0.89, so 37.9 g replaces it.
 
 ‡ Same box, headers, ports and duty for both; only the cell (8 vs 10 mm), wall
 (1.0 vs 1.5 mm) and split (air's share of the void, 0.69 vs 0.66) differ. The
@@ -81,12 +82,8 @@ new core at about 74 °C charge air out against 78 °C for its current one at
 80 km/h on a 35 °C day, at the same air-side pressure drop.
 
 \* The search brackets in volume-fraction steps. The next lighter step
-(45.0 g for arm-link-driven, about 16 g for the yoke, 36-37 g for the MJF
-wrist link) did not meet the goal on the delivered mesh, so the lightest
-passing step is reported, with margin to spare. The wrist link was 31.4 g on
-the Nov 1 baseline: the stem smoothing added on Nov 3 (`6c3c642`) costs it
-about 9% at its target, because its 1.8 mm members lose more of the mesh;
-with the smoothing off the same code gives 31.4 g again.
+(about 16 g for the yoke) did not meet the goal on the delivered mesh, so the
+lightest passing step is reported, with margin to spare.
 
 † `goal.method: "auto"` now picks the constrained optimizer for these, which
 is why they dropped from 64 and 41 g. They are strong enough but not stable

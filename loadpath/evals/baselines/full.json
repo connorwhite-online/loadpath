@@ -4,74 +4,87 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.4125,
-   "mass": 67.04333521567605,
-   "massReduction": 0.46505278611298195,
-   "safetyFactor": 23.933063999661577,
-   "p5Member": 4.108201785993645,
-   "minMember": 1.5513826185214545,
-   "creaseLength": 99.64839199284297,
-   "p5Thickness": 4.831395170167712,
-   "p1Thickness": 2.298272223336894,
-   "deflection": 0.48665189520763663,
-   "iterations": 44,
-   "optimizerSeconds": 52.81182789802551,
-   "bucklingFactor": 110.95090463243899
+   "volumeFraction": 0.40534071047814546,
+   "mass": 63.78201227468746,
+   "massReduction": 0.4910752925299916,
+   "safetyFactor": 22.317372700955175,
+   "p5Member": 3.56021786578994,
+   "minMember": 1.525807656767117,
+   "creaseLength": 1.3861954063286366,
+   "p5Thickness": 5.094105270044825,
+   "p1Thickness": 4.149861553577757,
+   "deflection": 0.475902562943886,
+   "iterations": 45,
+   "optimizerSeconds": 16.11508584022522,
+   "bucklingFactor": 105.08256378415797,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 22.317372700955175,
+    "size": 1.5
+   }
   },
   "pareto": {
-   "points": 5,
+   "points": 6,
    "front": [
     [
-     54.40702880811637,
-     9.989845293729223
+     53.273410701647855,
+     13.280138653607704
     ],
     [
-     63.77854100642973,
-     17.890624498006897
+     63.78201227468746,
+     22.317372700955175
     ],
     [
-     67.04333521567605,
-     23.933063999661577
+     67.38924073384455,
+     22.435678457283412
+    ],
+    [
+     71.61625852673306,
+     23.49950768802817
+    ],
+    [
+     78.04685448690641,
+     23.564210028998712
     ]
    ],
-   "solidMass": 125.32701073163406,
+   "solidMass": 125.32701073163405,
    "target": 3.0,
-   "massAtTarget": 54.40702880811637,
+   "massAtTarget": 53.273410701647855,
    "bracketed": false,
-   "hypervolume": 1.1317589322445496
+   "hypervolume": 1.1498494954814875
   },
   "checks": [
    {
     "check": "mass",
-    "value": 67.04333521567605,
+    "value": 63.78201227468746,
     "op": "<=",
     "limit": 75,
     "pass": true
    },
    {
     "check": "massReduction",
-    "value": 0.46505278611298195,
+    "value": 0.4910752925299916,
     "op": ">=",
     "limit": 0.4,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 23.933063999661577,
+    "value": 22.317372700955175,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    },
    {
     "check": "deflection",
-    "value": 0.48665189520763663,
+    "value": 0.475902562943886,
     "op": "<=",
     "limit": 0.5,
     "pass": true
    },
    {
     "check": "keepOutIntrusion",
-    "value": 0.00198937201198901,
+    "value": 0.0,
     "op": "<=",
     "limit": 1.0,
     "pass": true
@@ -92,7 +105,7 @@
    },
    {
     "check": "member",
-    "value": 4.831395170167712,
+    "value": 5.094105270044825,
     "op": ">=",
     "limit": 2.4,
     "pass": true
@@ -106,24 +119,28 @@
    },
    {
     "check": "draft",
-    "value": 79.52968945624798,
+    "value": 98.76498081276802,
     "op": "<=",
     "limit": 300,
     "pass": true
    },
    {
     "check": "buckling",
-    "value": 110.95090463243899,
+    "value": 105.08256378415797,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    }
   ],
-  "seconds": 599.1652235984802,
+  "seconds": 466.37055706977844,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.30855644707813384,
+   "stressUtilization": 0.3268622991118975,
    "reason": "the constrained method does not apply"
+  },
+  "memory": {
+   "peakGB": 5.99,
+   "allowedGB": 15.04
   }
  },
  {
@@ -131,60 +148,65 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.2646515411868117,
-   "mass": 46.886492675125666,
-   "massReduction": 0.6217080329489078,
-   "safetyFactor": 15.322184255136552,
-   "p5Member": 3.4125000000000005,
+   "volumeFraction": 0.217021635217854,
+   "mass": 43.91405776825473,
+   "massReduction": 0.6456903823142737,
+   "safetyFactor": 13.724986554475825,
+   "p5Member": 1.4625000000000001,
    "minMember": 1.4625000000000001,
    "creaseLength": 0.0,
-   "p5Thickness": 3.151459603306834,
-   "p1Thickness": 2.9232682801304732,
-   "deflection": 0.44788755976776157,
-   "iterations": 37,
-   "optimizerSeconds": 24.554274082183838,
-   "bucklingFactor": 76.13183255601378
+   "p5Thickness": 3.3139839917767864,
+   "p1Thickness": 2.9878798814524505,
+   "deflection": 0.4968703344997802,
+   "iterations": 82,
+   "optimizerSeconds": 49.817209243774414,
+   "bucklingFactor": 59.43837090722448,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 13.724986554475825,
+    "size": 1.5
+   }
   },
   "pareto": {
    "points": 3,
    "front": [
     [
-     42.532170029192145,
-     7.909681426269927
+     42.15994982377074,
+     12.296225034873155
     ],
     [
-     46.886492675125666,
-     15.322184255136552
+     43.91405776825473,
+     13.724986554475825
     ],
     [
-     50.96021410040772,
-     19.89788776473846
+     52.9906482805369,
+     24.73437174953006
     ]
    ],
    "solidMass": 123.94260718941769,
    "target": 3.0,
-   "massAtTarget": 42.532170029192145,
+   "massAtTarget": 42.15994982377074,
    "bracketed": false,
-   "hypervolume": 1.3136795974576922
+   "hypervolume": 1.3196859291601155
   },
   "checks": [
    {
     "check": "massReduction",
-    "value": 0.6217080329489078,
+    "value": 0.6456903823142737,
     "op": ">=",
     "limit": 0.4,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 15.322184255136552,
+    "value": 13.724986554475825,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    },
    {
     "check": "deflection",
-    "value": 0.44788755976776157,
+    "value": 0.4968703344997802,
     "op": "<=",
     "limit": 0.5,
     "pass": true
@@ -212,23 +234,23 @@
    },
    {
     "check": "member",
-    "value": 3.151459603306834,
+    "value": 3.3139839917767864,
     "op": ">=",
     "limit": 2.4,
     "pass": true
    },
    {
     "check": "buckling",
-    "value": 76.13183255601378,
+    "value": 59.43837090722448,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    }
   ],
-  "seconds": 983.4353728294373,
+  "seconds": 1660.369809627533,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.26887985335634945,
+   "stressUtilization": 0.22325822368387857,
    "reason": "the constrained method does not apply"
   },
   "process": {
@@ -254,6 +276,10 @@
      "region": "horn-3"
     }
    ]
+  },
+  "memory": {
+   "peakGB": 7.42,
+   "allowedGB": 15.08
   }
  },
  {
@@ -316,60 +342,61 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.33849219992171464,
-   "mass": 54.222506782148,
-   "massReduction": 0.5655549952583625,
-   "safetyFactor": 17.976400183758017,
+   "volumeFraction": 0.31934618346359644,
+   "mass": 53.69060671181366,
+   "massReduction": 0.5698167187066514,
+   "safetyFactor": 19.90703991364213,
    "p5Member": 3.4125000000000005,
    "minMember": 1.4625000000000001,
    "creaseLength": 0.0,
-   "p5Thickness": 3.1652573389662515,
-   "p1Thickness": 2.9331572532268964,
-   "deflection": 0.4732970118367658,
-   "iterations": 44,
-   "optimizerSeconds": 62.03470587730408,
-   "bucklingFactor": 80.70356994080637
+   "p5Thickness": 3.533593473889808,
+   "p1Thickness": 3.3391120436477224,
+   "deflection": 0.4830240061040435,
+   "iterations": 68,
+   "optimizerSeconds": 16.683919191360474,
+   "bucklingFactor": 66.1472803713829,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 19.90703991364213,
+    "size": 1.5
+   }
   },
   "pareto": {
-   "points": 3,
+   "points": 2,
    "front": [
     [
-     49.93723704846691,
-     13.13816139205365
+     52.29490859555857,
+     18.51693113846206
     ],
     [
-     54.222506782148,
-     17.976400183758017
-    ],
-    [
-     58.74904932272139,
-     19.23954649206496
+     53.69060671181366,
+     19.90703991364213
     ]
    ],
    "solidMass": 124.80867817641013,
    "target": 3.0,
-   "massAtTarget": 49.93723704846691,
+   "massAtTarget": 52.29490859555857,
    "bracketed": false,
-   "hypervolume": 1.1997794099239893
+   "hypervolume": 1.1619988391890086
   },
   "checks": [
    {
     "check": "massReduction",
-    "value": 0.5655549952583625,
+    "value": 0.5698167187066514,
     "op": ">=",
     "limit": 0.4,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 17.976400183758017,
+    "value": 19.90703991364213,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    },
    {
     "check": "deflection",
-    "value": 0.4732970118367658,
+    "value": 0.4830240061040435,
     "op": "<=",
     "limit": 0.5,
     "pass": true
@@ -397,23 +424,24 @@
    },
    {
     "check": "member",
-    "value": 3.1652573389662515,
+    "value": 3.533593473889808,
     "op": ">=",
     "limit": 2.4,
     "pass": true
    },
    {
     "check": "buckling",
-    "value": 80.70356994080637,
+    "value": 66.1472803713829,
     "op": ">=",
     "limit": 3.0,
     "pass": true
    }
   ],
-  "seconds": 399.452565908432,
+  "seconds": 285.0535614490509,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.3264125973153038,
+   "stressUtilization": 0.34468149929597136,
+   "idleCompliance": 0.01,
    "reason": "deflection-bound: the search's compliance design is the right one"
   },
   "process": {
@@ -426,6 +454,10 @@
      "region": "shoulder-bearing"
     }
    ]
+  },
+  "memory": {
+   "peakGB": 4.05,
+   "allowedGB": 14.38
   }
  },
  {
@@ -765,71 +797,76 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.06631910942080296,
-   "mass": 204.66172440784476,
-   "massReduction": 0.878915650286777,
-   "safetyFactor": 10.803365159425224,
-   "p5Member": 4.930714921055802,
-   "minMember": 2.113163537595344,
-   "creaseLength": 27.616392345031496,
-   "p5Thickness": 4.712680013539406,
-   "p1Thickness": 4.040624509757414,
-   "deflection": 0.48631414964400316,
-   "iterations": 46,
-   "optimizerSeconds": 105.55439186096191,
-   "bucklingFactor": 40.67820655044034
+   "volumeFraction": 0.05550893793085805,
+   "mass": 180.64274196867845,
+   "massReduction": 0.891820961384779,
+   "safetyFactor": 6.662021688392074,
+   "p5Member": 4.8713167993540925,
+   "minMember": 2.0877071997231824,
+   "creaseLength": 29.86812714800295,
+   "p5Thickness": 5.0061785530129255,
+   "p1Thickness": 4.507320633177499,
+   "deflection": 0.521730978867532,
+   "iterations": 68,
+   "optimizerSeconds": 20.538922548294067,
+   "bucklingFactor": 38.77650067563552,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 6.662021688392074,
+    "size": 1.5
+   }
   },
   "pareto": {
-   "points": 6,
+   "points": 5,
    "front": [
     [
-     188.62141523977925,
-     6.839577967624525
+     170.4026245023969,
+     6.603361186587965
     ],
     [
-     195.83854302807902,
-     10.924529625644993
+     180.64274196867845,
+     6.662021688392074
     ],
     [
-     219.74875636148008,
-     11.25748727887665
+     213.83991497671067,
+     10.824612410072321
     ],
     [
-     336.177216981274,
-     22.531121063569117
+     335.22403107352875,
+     23.425674202694648
     ]
    ],
-   "solidMass": 1690.240934460705,
+   "solidMass": 1669.849762773372,
    "target": 2.0,
-   "massAtTarget": 188.62141523977925,
+   "massAtTarget": 170.4026245023969,
    "bracketed": false,
-   "hypervolume": 1.7768112091073436
+   "hypervolume": 1.7959066398651535
   },
   "checks": [
    {
     "check": "mass",
-    "value": 204.66172440784476,
+    "value": 180.64274196867845,
     "op": "<=",
     "limit": 214,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 10.803365159425224,
+    "value": 6.662021688392074,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    },
    {
     "check": "deflection",
-    "value": 0.48631414964400316,
+    "value": 0.521730978867532,
     "op": "<=",
     "limit": 0.54,
     "pass": true
    },
    {
     "check": "keepOutIntrusion",
-    "value": 5.074493330182626e-13,
+    "value": 0.010664828074442497,
     "op": "<=",
     "limit": 1.0,
     "pass": true
@@ -850,23 +887,24 @@
    },
    {
     "check": "boundaryCut",
-    "value": 914.4856972661659,
+    "value": 642.900210380162,
     "op": "<=",
     "limit": 1300,
     "pass": true
    },
    {
     "check": "buckling",
-    "value": 40.67820655044034,
+    "value": 38.77650067563552,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    }
   ],
-  "seconds": 2493.414736032486,
+  "seconds": 878.517041683197,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.21547612625929113,
+   "stressUtilization": 0.3132631646266024,
+   "idleCompliance": 0.062,
    "reason": "deflection-bound: the search's compliance design is the right one"
   },
   "process": {
@@ -905,6 +943,10 @@
      "fix": "y"
     }
    ]
+  },
+  "memory": {
+   "peakGB": 9.19,
+   "allowedGB": 14.36
   }
  },
  {
@@ -912,75 +954,76 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.0375,
-   "mass": 34.98835436722389,
-   "massReduction": 0.9547393527030477,
-   "safetyFactor": 2.7903409386029865,
-   "p5Member": 2.8458968843825936,
+   "volumeFraction": 0.03998733547981132,
+   "mass": 37.878461621140886,
+   "massReduction": 0.9510007337415215,
+   "safetyFactor": 4.413377185522256,
+   "p5Member": 1.833360074363167,
    "minMember": 1.833360074363167,
-   "creaseLength": 27.385916655617347,
-   "p5Thickness": 3.302132810395123,
-   "p1Thickness": 2.307020522441768,
-   "deflection": 0.6622451049478735,
-   "iterations": 59,
-   "optimizerSeconds": 30.155272722244263,
-   "bucklingFactor": 10.631000409731497
+   "creaseLength": 97.15887256664348,
+   "p5Thickness": 3.1229992972707987,
+   "p1Thickness": 2.774825973896295,
+   "deflection": 0.5719045671509512,
+   "iterations": 79,
+   "optimizerSeconds": 16.32273030281067,
+   "bucklingFactor": 11.062972946649353,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 4.413377185522256,
+    "size": 1.5
+   }
   },
   "pareto": {
    "points": 5,
    "front": [
     [
-     27.7954235052688,
-     1.6491912004129696
+     28.218527761341882,
+     2.6654685315060744
     ],
     [
-     34.98835436722389,
-     2.7903409386029865
+     36.793694269018374,
+     4.572859805006333
     ],
     [
-     41.901567602641116,
-     6.072250269123967
+     56.95028691706272,
+     9.047949856674613
     ],
     [
-     56.82133967200381,
-     8.073702738462684
-    ],
-    [
-     111.10088934666254,
-     48.34199067479567
+     112.50277848143439,
+     36.21334061899185
     ]
    ],
-   "solidMass": 773.0414047697427,
+   "solidMass": 773.0414047697425,
    "target": 2.0,
-   "massAtTarget": 30.006652546250972,
-   "bracketed": true,
-   "hypervolume": 1.9117424180788762
+   "massAtTarget": 28.218527761341882,
+   "bracketed": false,
+   "hypervolume": 1.9195916675158777
   },
   "checks": [
    {
     "check": "mass",
-    "value": 34.98835436722389,
+    "value": 37.878461621140886,
     "op": "<=",
     "limit": 46.0,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 2.7903409386029865,
+    "value": 4.413377185522256,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    },
    {
     "check": "clearanceUse",
-    "value": 0.9975869279092279,
+    "value": 0.9447632367380365,
     "op": "<=",
     "limit": 1.0,
     "pass": true
    },
    {
     "check": "keepOutIntrusion",
-    "value": 2.0699650557531347e-14,
+    "value": 5.900509310549661e-14,
     "op": "<=",
     "limit": 1.0,
     "pass": true
@@ -1001,7 +1044,7 @@
    },
    {
     "check": "member",
-    "value": 3.302132810395123,
+    "value": 3.1229992972707987,
     "op": ">=",
     "limit": 2.4,
     "pass": true
@@ -1029,16 +1072,16 @@
    },
    {
     "check": "buckling",
-    "value": 10.631000409731497,
+    "value": 11.062972946649353,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    }
   ],
-  "seconds": 3298.7663838863373,
+  "seconds": 740.8902959823608,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.22047862964436374,
+   "stressUtilization": 0.21282173725436404,
    "reason": "the constrained method does not apply"
   },
   "process": {
@@ -1055,6 +1098,10 @@
      "fix": "pin"
     }
    ]
+  },
+  "memory": {
+   "peakGB": 6.8,
+   "allowedGB": 14.4
   }
  },
  {
@@ -1371,59 +1418,64 @@
   "tier": "full",
   "pass": true,
   "best": {
-   "volumeFraction": 0.2475838849366929,
-   "mass": 26.264050727271616,
-   "massReduction": 0.7045652806311973,
-   "safetyFactor": 4.216293112992536,
-   "p5Member": 3.8562478143331473,
-   "minMember": 2.4539758818483666,
-   "creaseLength": 4.112179135190697,
-   "p5Thickness": 3.2206189153011553,
-   "p1Thickness": 3.0720623020447415,
-   "deflection": 0.4938116003400396,
-   "iterations": 48,
-   "optimizerSeconds": 156.10277581214905,
-   "bucklingFactor": 38.23594672440039
+   "volumeFraction": 0.25488963925473906,
+   "mass": 26.211536223574655,
+   "massReduction": 0.7051559971137236,
+   "safetyFactor": 4.042300319094936,
+   "p5Member": 3.4125000000000005,
+   "minMember": 1.4625000000000001,
+   "creaseLength": 0.0,
+   "p5Thickness": 2.9007294512521264,
+   "p1Thickness": 2.413096410467599,
+   "deflection": 0.4913527491142045,
+   "iterations": 61,
+   "optimizerSeconds": 6.271413326263428,
+   "bucklingFactor": 26.390299155514892,
+   "strengthCheck": {
+    "method": "tet",
+    "safetyFactor": 4.042300319094936,
+    "size": 1.5
+   }
   },
   "pareto": {
-   "points": 1,
+   "points": 3,
    "front": [
     [
-     26.264050727271616,
-     4.216293112992536
+     26.211536223574655,
+     4.042300319094936
     ]
    ],
-   "solidMass": 88.89967564876888,
+   "solidMass": 88.8996756487689,
    "target": 2.0,
-   "massAtTarget": 26.264050727271616,
+   "massAtTarget": 26.211536223574655,
    "bracketed": false,
-   "hypervolume": 1.4091305612623946
+   "hypervolume": 1.4103119942274471
   },
   "checks": [
    {
     "check": "massReduction",
-    "value": 0.7045652806311973,
+    "value": 0.7051559971137236,
     "op": ">=",
     "limit": 0.6,
     "pass": true
    },
    {
     "check": "safetyFactor",
-    "value": 4.216293112992536,
+    "value": 4.042300319094936,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    },
    {
     "check": "deflection",
-    "value": 0.4938116003400396,
+    "value": 0.4913527491142045,
     "op": "<=",
     "limit": 0.5,
     "pass": true
    },
    {
     "check": "keepOutIntrusion",
-    "value": -2.8636354355501825e-15,
+    "value": 4.901949072350087e-16,
     "op": "<=",
     "limit": 1.0,
     "pass": true
@@ -1444,111 +1496,77 @@
    },
    {
     "check": "member",
-    "value": 3.2206189153011553,
+    "value": 2.9007294512521264,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    },
    {
     "check": "buckling",
-    "value": 38.23594672440039,
+    "value": 26.390299155514892,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    }
   ],
-  "seconds": 738.7420127391815,
+  "seconds": 358.6900224685669,
   "methodChoice": {
-   "method": "constrained",
-   "stressUtilization": 0.19232436822566565,
-   "searchMass": 30.080876096293736,
-   "constrainedMass": 26.264050727271616,
-   "probe": true,
-   "reason": "stress utilization 0.19: constrained 26.3 g against search 30.1 g"
+   "method": "search",
+   "stressUtilization": 0.43350716907749176,
+   "idleCompliance": 0.154,
+   "reason": "deflection-bound: the search's compliance design is the right one"
   },
   "process": {
    "type": "fdm",
    "inferred": true,
    "overhangControl": false,
    "buildDirection": "+y",
-   "supports": {
-    "volumeFraction": 0.2475838849366929,
-    "ranking": [
-     {
-      "direction": "+y",
-      "overhangs": false,
-      "safetyFactor": 2.8456090121165403,
-      "mass": 26.264050727271616,
-      "supportVolume": 145.05302606857958,
-      "makeCost": 12.64
+   "supports": [
+    {
+     "region": "m4-a"
+    },
+    {
+     "region": "m4-b"
+    },
+    {
+     "shape": {
+      "type": "cylinder",
+      "p0": [
+       15,
+       35,
+       -1
+      ],
+      "p1": [
+       15,
+       35,
+       0.3
+      ],
+      "r": 6
      },
-     {
-      "direction": "+x",
-      "overhangs": false,
-      "safetyFactor": 4.150049841589164,
-      "mass": 26.264050727271616,
-      "supportVolume": 8955.301354176516,
-      "makeCost": 13.17
+     "fix": "z"
+    },
+    {
+     "shape": {
+      "type": "cylinder",
+      "p0": [
+       -15,
+       35,
+       -1
+      ],
+      "p1": [
+       -15,
+       35,
+       0.3
+      ],
+      "r": 6
      },
-     {
-      "direction": "-x",
-      "overhangs": false,
-      "safetyFactor": 4.150049841589164,
-      "mass": 26.264050727271616,
-      "supportVolume": 8940.235073015801,
-      "makeCost": 13.17
-     },
-     {
-      "direction": "+x",
-      "overhangs": true,
-      "safetyFactor": 2.396381945895341,
-      "mass": 23.655485183679193,
-      "supportVolume": 1612.69882865555,
-      "makeCost": 16.81
-     },
-     {
-      "direction": "+y",
-      "overhangs": true,
-      "safetyFactor": 1.3146516514792999,
-      "mass": 23.75710317056808,
-      "supportVolume": 0.0,
-      "makeCost": 17.5
-     },
-     {
-      "direction": "+z",
-      "overhangs": false,
-      "safetyFactor": 2.2867311981667777,
-      "mass": 26.264050727271616,
-      "supportVolume": 3712.395789834739,
-      "makeCost": 13.53
-     },
-     {
-      "direction": "-y",
-      "overhangs": false,
-      "safetyFactor": 2.8456090121165403,
-      "mass": 26.264050727271616,
-      "supportVolume": 37987.86487128624,
-      "makeCost": 15.55
-     },
-     {
-      "direction": "-z",
-      "overhangs": false,
-      "safetyFactor": 2.2867311981667777,
-      "mass": 26.264050727271616,
-      "supportVolume": 44560.610167441264,
-      "makeCost": 16.12
-     },
-     {
-      "direction": "-x",
-      "overhangs": true,
-      "safetyFactor": 2.319234746007382,
-      "mass": 23.6997535281286,
-      "supportVolume": 1609.5277938298013,
-      "makeCost": 16.79
-     }
-    ],
-    "chosen": "on supports"
-   }
+     "fix": "z"
+    }
+   ]
+  },
+  "memory": {
+   "peakGB": 5.62,
+   "allowedGB": 15.08
   }
  },
  {
