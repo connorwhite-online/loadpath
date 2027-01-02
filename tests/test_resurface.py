@@ -4082,6 +4082,7 @@ def test_panel_polish_refits_a_subcell_peak_after_an_unblocked_step():
 
 
 def test_panel_polish_keeps_the_first_correction_if_a_finer_peak_cannot_be_fixed():
+    from unittest.mock import patch
     from OCP.BRep import BRep_Tool
     from loadpath import panelfit, surfacing as sf
 
@@ -4107,7 +4108,26 @@ def test_panel_polish_keeps_the_first_correction_if_a_finer_peak_cannot_be_fixed
     kept, _ = improve(sample=scan, refine=True, select=select)
     first, refined = attempts
     np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(kept)).poles, first.poles)
-    accepted, _ = improve(sample=scan, refine=True)
+
+    # The tighter original limits rescale the rows. At the next
+    # subdivision the binding ray in the dent moves to a finer cell.
+    project = sf._project_heights
+    calls = []
+
+    def trace(*args, seed):
+        if calls:
+            assert seed and seed == calls[-1][1]
+        result = project(*args, seed=seed)
+        if calls:
+            cold, _ = project(*args)
+            np.testing.assert_allclose(result[0], cold, rtol=1e-12, atol=1e-12)
+        calls.append((len(args[1]), seed.copy()))
+        return result
+
+    with patch.object(sf, "_project_heights", trace):
+        accepted, _ = improve(sample=scan, refine=True)
+    assert calls[0][0] < calls[1][0] < calls[2][0]
+    assert any(i >= calls[1][0] for i, _ in calls[2][1])
     np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(accepted)).poles, refined.poles)
 
     def peak(s, t):

@@ -11,8 +11,9 @@ in-place inversion of the polish factor with triangular solves against
 the identity on a two-span crown and the Carrera fits. Checked the
 quarter-cell projection against both training grids on a rippled
 crown and the joined windshield. Compared reusing signed contacts
-against fresh solves at each windshield refit weight and on the
-Carrera roof and rear glass repair endpoints. Compared both
+against fresh solves at each windshield refit weight, on the Carrera
+roof and rear glass repair endpoints and through two subdivisions of
+a dented crown and the rear glass. Compared both
 jerk weight searches with successive doublings on a quadratic fit. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
@@ -785,7 +786,7 @@ def _repair_target(project, weight, E, jerk, *, refit=False):
 
 
 def _project_with_contacts(free, heights, evaluate, row, modes, seed):
-    """Reuse only constraint indices and signs across weights with fixed bounds."""
+    """Predict contacts by index and sign. Rebuild each row at the current scale."""
     args = free, heights, 1., evaluate, row, modes
     try:
         return sf._project_heights(*args, seed=seed)[0]
@@ -797,16 +798,17 @@ def _project_with_contacts(free, heights, evaluate, row, modes, seed):
         return sf._project_heights(*args, seed=seed)[0]
 
 
-def _repair_projection(point, E, energy, weight, system, rhs, values, constraint):
+def _repair_projection(point, E, energy, weight, system, rhs, values, constraint, *, seed=None):
     """Keep a corrected repair inside its previous jerk budget.
 
     Both solves obey the same linear ray and angle bounds. When the
     first exceeds the budget, double the jerk weight as in the repair.
     The chord between their energies bounds the convex quadratic above.
     """
-    # Both endpoints use the same displacement origin and constraints.
-    # A new correction (even on the same face) needs its own contacts.
-    seed = []
+    # A finer subdivision appends rays to the previous constraints.
+    # A turn correction in displacement coordinates starts afresh.
+    if seed is None:
+        seed = []
 
     def solve(w):
         free, modes = system(w)
@@ -1000,9 +1002,9 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             raise np.linalg.LinAlgError("Cannot invert the polish factor")
         return free, modes
 
-    # Refit weights change the free net and metric but keep the ray
-    # bounds fixed. Never carry the previous QR across this change.
-    seed = [] if refit_axes is not None else None
+    # Subdivision can tighten the original limits and append new rays.
+    # As with refit weights, keep only indices and signs, never the QR.
+    seed = [] if refit_axes is not None or sample is not None else None
 
     def project(weight):
         free, modes = system(weight)
@@ -1031,6 +1033,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             if not 0 < energy < np.inf:
                 return None
             strength = residual / energy
+            seed = None  # The turn penalty changes the objective.
             normal += strength * (P.T @ P)
             rhs += strength * (P.T @ (P @ c - angles))
             target, weight, remaining = _repair_target(project, weight, E, jerk)
@@ -1133,7 +1136,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
                 if np.any(abs(values(trial)[z.size:] - heights[z.size:]) > 1.):
                     # Project the free optimum to minimize the original
                     # fit and jerk cost under the enlarged set of bounds.
-                    p, _ = sf._project_heights(free, heights, 1., values, constraint, modes)
+                    p = _project_with_contacts(free, heights, values, constraint, modes, seed)
             else:
                 if turn and sample is not None:
                     bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, refine=refine)
@@ -1178,7 +1181,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
 
                 # The ray bounds here apply to absolute heights, so the
                 # repair's origin is zero, unlike a turn correction.
-                q = _repair_projection(np.zeros_like(c), E, jerk, weight, reuse, *finer)
+                q = _repair_projection(np.zeros_like(c), E, jerk, weight, reuse, *finer, seed=seed)
             except (ValueError, np.linalg.LinAlgError):
                 return picked
             refined = check(q, finer)

@@ -1246,6 +1246,41 @@ STEP exports and routine checks, the batch took 1.150 → 1.114 s
 median wall time over 24 warm pairs. The full batch result was
 inconclusive (−1.2%, interval −14.0% to +5.6%).
 
+### Reusing binding rays while refining inside cells
+
+The first subcell correction can tighten the original ray limits and
+append quarter and eighth points. A second subdivision appends just
+the affected sixteenths. The original samples stay in order, so carry
+their binding indices and signs forward. As for a changed jerk weight,
+rebuild the rows at the new scale, check the multipliers and scan every
+constraint. A ray can leave or change sides. Retry from the free net
+if the prediction fails. Discard the contacts when introducing a turn
+penalty or switching to a displacement correction.
+
+Against `4ceeb178` on the joined polish command, the rear glass needed
+27 → 6 full scans of the 11,697 constraints through eighths and 26 → 6
+of the 11,729 through sixteenths. All four projections ended on the
+same signed contacts as fresh QR at every pivot. Forcing both retries
+recovered the baseline solutions exactly. On 600 synthetic problems
+with tightened limits and appended rows the 1,800 projections agreed
+with bounded least squares within 5 × 10⁻¹⁴ normalized height units.
+
+Training errors changed by less than 5 × 10⁻¹⁵ mm. All five STEP data
+sections and nine PNGs matched byte for byte. Positions and normals
+matched on 768² cell centres and 200,000 independent rays per window
+(PCG64 seed 24701 in benchmark order). The rear glass retained A+ through
+389 stations and passed 270,336 cross-seam curvature walks.
+
+Replaying the complete rear glass polish from the graded blend took
+36.59 → 29.35 ms median CPU time over 100 alternating warm pairs on
+one logical CPU with one BLAS thread. The median paired reduction was
+16.8% (95% interval 12.8–21.8%, resampling adjacent pairs together).
+In 24 warm pairs the rear fit took 60.29 → 53.33 ms and the five-window
+batch with one decode, STEP exports and routine checks took 1.075 →
+1.087 s. The paired wall-time changes were inconclusive for both the
+fit (−9.8%, interval −16.9% to +6.0%) and the batch (−5.7%, interval
+−11.6% to +4.5%).
+
 ### Reusing the Cholesky factor for the polish modes
 
 Each weighted projection needs both the free heights and the inverse
