@@ -814,6 +814,24 @@ TESTS += [test_angled_stepped_and_seam_cuts, test_tolerance_stackups, test_searc
           test_silhouette_line]
 
 
+def test_a_board_goes_in_by_the_window_clear_of_it(tmp_path):
+    """A watch's socket stood 0.17 mm past its window's edge; let in that way, it was cut out of the face beside the glass."""
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}
+    ext = shape_from_spec(box([-20, -15, -12], [20, 15, 0]))
+    skin = {"thickness": 1.5, "openings": [{"id": "window", "shape": box([-15, -10, -3], [15, 10, 1])}]}
+
+    def way(half):
+        trimesh.creation.box(bounds=[[-half, -9, -5.4], [half, 9, -3.9]]).export(tmp_path / "board.stl")
+        board = shape_from_spec({"type": "mesh", "path": "board.stl"}, str(tmp_path))
+        return shells._from_the_front({"board": [(None, "nut")]}, [{"id": "board", "shape": board}], ext, skin, {"from": "-z"}, 0.25, ".")
+    assert way(14.8) == {"board": "+z"}
+    assert any("turn" in leg for leg in way(15.1)["board"]), way(15.1)       # one side first, aslant
+
+
 if __name__ == "__main__":
     bad = 0
     for t in TESTS:

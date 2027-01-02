@@ -3598,12 +3598,18 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # off, and with none read every face under or beside a socket stood that far from it, 0.15 to 0.35 mm, and held nothing)
         gap = _play_drawn(shape_from_spec(rooms[f"room-{cid}"], base_dir), sock) if f"room-{cid}" in rooms else 0.0
 
+        def room_of(c):
+            return shape_from_spec(rooms[f"room-{c}"], base_dir) if f"room-{c}" in rooms else next(c_["shape"] for c_ in comps if c_["id"] == c)
+
+        def way_of(c, sd):
+            return (ways.get(c) if where.get(c) == sd else None) or C.name(1 if sd == "base" else -1)
+
         def ways_in(sd):
             """The room of every part swept along its way into this half: what stands there is met on the way in."""
             out = []
             for c_ in comps:
-                way = (ways.get(c_["id"]) if where.get(c_["id"]) == sd else None) or C.name(1 if sd == "base" else -1)
-                room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                way = way_of(c_["id"], sd)
+                room = room_of(c_["id"])
                 if c_["id"] == cid and gap:
                     # the socket's own faces bear on it: its room only across the way it goes
                     last = way[-1] if isinstance(way, list) and not isinstance(way[-1], (int, float)) else way
@@ -3630,7 +3636,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         mine = [(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float), q) for o, q in own_port]
         for sd in ("base", "cover") if mine else ():
             own = (clear[sd] if sd in clear else ways_in(sd))[[c_["id"] for c_ in comps].index(cid)]
-            left = _through_wall(own, halves[sd], ext, mine, float(skin.get("thickness") or min_member))
+            thick = float(skin.get("thickness") or min_member)
+            bare = _assembly_path(sock, way_of(cid, sd), np.asarray(ext.bounds(), float), f"{cid}: its way in")
+            others_ = [(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float), shape_from_spec(o["shape"], base_dir), q)
+                       for o, q in zip(deep, as_cut) if not any(o is o_ for o_, _q in own_port)]
+            left = _through_wall(own, halves[sd], ext, mine, thick, _cleared(bare, room_of(cid), ext, others_))
             if left is not None:
                 _write_closed(left, os.path.join(cad, f"gate-{cid}-{sd}.stl"), f"{cid}'s way through the wall")
                 gates[sd].append({"shape": {"type": "mesh", "path": f"cad/gate-{cid}-{sd}.stl"}})
@@ -4069,8 +4079,11 @@ def _out_the_front(legs, n) -> bool:
 def _from_the_front(drilled, comps, ext, skin, sc, tol, base_dir) -> dict:
     """{board: its way in}. Boards with nuts that can go in through the far side of the product
     (a watch's display opening): the only way a screw into the board itself
-    also holds the cover, which the board then bears on."""
-    from .handoff import assembly_paths
+    also holds the cover, which the board then bears on. Clear of the opening's edge, which is seen and does not give: let go in
+    with the quarter millimetre of overlap the other ways are searched with, a watch's socket cut 0.46 x 9.6 mm out of its face
+    beside the glass. Where no slide is, it is turned as it goes: that board, its socket first into the port at 4 degrees."""
+    from .capture import _exact
+    from .handoff import GRAZE, assembly_paths
     from .motion import legs_from_spec
     from .spec import _skin
     n = -_vec_of(sc["from"])
@@ -4081,11 +4094,71 @@ def _from_the_front(drilled, comps, ext, skin, sc, tol, base_dir) -> dict:
             continue
         grp = [{**c, "insertFrom": _name(*(lambda a, g: (a, -g))(*_axis(sc["from"])))} for c in comps
                if c["id"] == cid or c.get("installedOn") == cid]
-        got = assembly_paths(grp, [cid], [("skin", _skin(dict(sk), [ext], base_dir)[1])], ext.bounds(), tol=tol,
+        got = assembly_paths(grp, [cid], [("skin", _skin(dict(sk), [ext], base_dir)[1])], ext.bounds(), tol=min(tol, GRAZE),
                              max_slide=SEARCH_SLIDE, hint_exit=True)[cid]
-        if got.get("insertFrom") is not None and _out_the_front(legs_from_spec(got["insertFrom"]), n):
-            out[cid] = got["insertFrom"]
+        way = got.get("insertFrom")
+        if way is None or not _out_the_front(legs_from_spec(way), n):
+            walls = _skin(dict(sk), [copy.copy(ext)], base_dir)[1]
+            for q in (walls.outer, walls.inner):
+                _exact(q, 1.0)
+            way = _turned_out([c["shape"] for c in grp], walls, ext.bounds(), n)
+        if way is not None and _out_the_front(legs_from_spec(way), n):
+            out[cid] = way
     return out
+
+
+def _turned_out(shapes, skin, bounds, n, most=20.0):
+    """A way out along `n` for a part that turns as it goes, as it is done by hand through a window a few tenths wider than the
+    part: lifted at one side, slid over, out; or None. enclosure._tilt_in looks on a grid of 0.3 to 0.5 mm with room to spare;
+    here a part has 0.03 to 0.1 mm beside it, so its points are read on `skin` itself (exact distances) at tilts half a degree
+    apart and slides 0.1, and of the ways out the one with most room (up to 0.1 mm) is taken, its legs then each walked (enclosure._tilt_legs)."""
+    import heapq
+
+    from .enclosure import _Pen, _surface_points, _tilt_legs
+    from .handoff import GRAZE, _samples
+    from .motion import rotation
+    from .shapes import MeshShape
+    pts = np.vstack([np.vstack([q.mesh.vertices, _surface_points(q.mesh)]) if isinstance(q, MeshShape) else _samples(q) for q in shapes])
+    few, (lo, hi) = pts[::max(1, len(pts) // 5000)], (pts.min(axis=0), pts.max(axis=0))
+    k = int(np.argmax(np.abs(n)))
+    up, c, best = np.sign(n[k]) * np.eye(3)[k], 0.5 * (lo + hi), None
+    top = float(np.max(np.asarray(bounds, float) @ up))
+    for a in np.delete(np.eye(3), k, axis=0):
+        side, read = np.cross(a, up), {}
+
+        def pose(q):
+            return 0.5 * q[0], 0.1 * q[1] * side + 0.2 * q[2] * up  # noqa: B023
+
+        def deep(q):
+            if q not in read:  # noqa: B023
+                deg, t = pose(q)  # noqa: B023
+                P = (few - c) @ rotation(a, deg).T + c + t  # noqa: B023
+                read[q] = float(-skin.sdf(P).min()), float((P @ up).min())  # noqa: B023
+            return read[q][0]  # noqa: B023
+        home = (0, 0, 0)
+        came, heap, end = {home: None}, [(max(deep(home), -0.1), 0, home)], None
+        while heap and len(read) < 6000:
+            w, _h, q = heapq.heappop(heap)
+            if w > GRAZE or best is not None and w >= best[0]:
+                break
+            if read[q][1] > top:
+                end = q
+                break
+            for m in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
+                v = tuple(x + y for x, y in zip(q, m))
+                if v not in came and abs(0.5 * v[0]) <= most and abs(v[1]) <= 20:
+                    came[v] = q
+                    heapq.heappush(heap, (max(w, deep(v), -0.1), -v[2], v))
+        if end is not None:
+            way = [end]
+            while came[way[-1]] is not None:
+                way.append(came[way[-1]])
+            best = (w, {"axis": a, "centre": c, "pitch": 0.1, "way": [pose(q) for q in way[::-1]]})
+    got = best and _tilt_legs(best[1], pts, few, _Pen(skin.sdf).penetration, (lo, hi), *bounds, GRAZE)
+    if not got:
+        return None
+    legs = got["insertFrom"] if isinstance(got["insertFrom"], list) else [got["insertFrom"]]
+    return [*legs, _name(k, up[k])] if isinstance(legs[-1], dict) and "turn" in legs[-1] else got["insertFrom"]      # (out already)
 
 
 def _head_tube(sc, n, ext, t, min_member) -> dict | None:
@@ -4390,15 +4463,30 @@ def _moved(shape, v, cad: str, name: str) -> str:
     return path
 
 
-def _through_wall(way, half, ext, ports, thick: float):
+def _cleared(way, seat, ext, openings) -> list:
+    """[(inward, depth)]: the `openings`, (inward, hole as it was given, hole as cut) each, that a part's `way` in goes past without touching the wall round
+    them, past its own place, `seat`. None of that wall is in its way, and the room to spare drawn round the part is no
+    reason to cut it: a watch's socket goes by 0.1 mm inside its window and the room round it took 0.46 mm off the rim."""
+    out = []
+    m = (way.to_manifold() - seat.to_manifold()) ^ ext.to_manifold()
+    for a, q, cut in openings:
+        depth = float(np.max(np.asarray(q.bounds(), float) @ a))
+        if (m - cut.to_manifold()).trim_by_plane(tuple(-a), -depth).volume() <= 0.01:
+            out.append((a, depth))
+    return out
+
+
+def _through_wall(way, half, ext, ports, thick: float, cleared=()):
     """What a part's `way` in takes off this half's wall, `thick`, beside the `ports` it stands in, (inward, hole) each;
-    None for nothing. A sliver of less than a hundredth of a cubic millimetre is no wall."""
+    None for nothing. A sliver of less than a hundredth of a cubic millimetre is no wall. cleared: `_cleared`'s."""
     import manifold3d as m3d
 
     from .shapes import trimesh_from_manifold
     if not ports:
         return None
     m, out = way.to_manifold() ^ half.to_manifold(), []
+    for a, depth in cleared:
+        m = m.trim_by_plane(tuple(a), depth)
     for a, q in ports:
         # no deeper than the hole is
         out.append(m.trim_by_plane(tuple(-a), -float(np.max(np.asarray(q.bounds(), float) @ a))))
@@ -4410,7 +4498,11 @@ def _through_wall(way, half, ext, ports, thick: float):
         return None
     # (what of it is inside the shell takes nothing off)
     P = np.vstack([trimesh_from_manifold(wall).triangles_center, trimesh_from_manifold(wall).sample(4000, seed=0)])
-    return trimesh_from_manifold(m) if (ext.sdf(P) > -thick + 0.05).any() else None
+    if not (ext.sdf(P) > -thick + 0.05).any():
+        return None
+    # (a turn's sweep leaves crumbs of no volume, and slivers the file's single precision tears open)
+    left = [q for q in m.simplify(0.002).decompose() if q.volume() > 0.01]
+    return trimesh_from_manifold(m3d.Manifold.batch_boolean(left, m3d.OpType.Add))
 
 
 class _Before:
