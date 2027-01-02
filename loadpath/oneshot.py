@@ -199,7 +199,7 @@ def _apart(brief, base, marks):
         solid = m3.Manifold.batch_boolean([m3.Manifold(m3.Mesh(np.asarray(m.vertices + t, np.float32), np.asarray(m.faces, np.uint32))) for m in mesh.values()], m3.OpType.Add)
         if solid.is_empty():
             continue
-        crews[r["id"]] = {"solid": solid, "opening": a, "margin": max(k.get("margin", 0.0) for k in crew)}
+        crews[r["id"]] = {"solid": solid, "opening": a, "who": set(mesh), "margin": max(k.get("margin", 0.0) for k in crew)}
     clear = lambda A, B, need: (A ^ B).volume() < 1e-6 and A.min_gap(B, need + 1.0) >= need
     for _ in range(len(crews)):
         moved = False
@@ -210,7 +210,9 @@ def _apart(brief, base, marks):
                 continue
             for me, other in ((A, B), (B, A)):
                 o = me["opening"]
-                for k in range(3) if not o.get("told") and o["sigma"] > 0 and not o.get("moved") else ():
+                # another part put it there; its own, laid at this very opening, says nothing of where that is (a watch's right button, 2027-01-02)
+                fixed = o.get("moved") and o["moved"].get("onto") not in me["who"]
+                for k in range(3) if not o.get("told") and o["sigma"] > 0 and not fixed else ():
                     for way in (-1, 1) if k != "xyz".index(o["face"][1]) and "xyz"[k] not in o["centredOn"] else ():
                         gone = o.get("apart", [0.0, 0.0, 0.0])[k]
                         at = lambda v: me["solid"].translate(tuple(way * v * np.eye(3)[k]))

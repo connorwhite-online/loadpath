@@ -169,10 +169,10 @@ def test_two_parts_in_one_place_say_which_opening_was_misread(tmp_path):
                             {"id": "button", "shape": "button.stl", "margin": 0.1, "alignTo": {"opening": "hole", "face": "+y", "recess": -2.0}}]}
     marks = lambda z, **k: [{"id": "window", "face": "+z", "centre": [0.0, 0.0, 12.0], "sigma": 0.2, "centredOn": []},
                             {"id": "hole", "face": "+y", "centre": [0.0, 16.0, z], "sigma": 0.3, "centredOn": [], **k}]
-    m = marks(7.9)
-    oneshot._apart(brief, str(tmp_path), m)                                          # top at 10.4, the display from 10.0: 0.4 in, and 0.1 to clear
-    assert np.allclose(m[1]["centre"], [0, 16, 7.4], atol=0.02) and "apart" not in m[0]
-    for m in (marks(7.3), marks(9.0), marks(7.9, told=True)):                        # clear; past three sigmas; told, and the window cannot move that far
+    for m in (marks(7.9), marks(7.9, moved={"by": [0.0, 0.0], "onto": "button", "ok": True})):      # (laid at its own hole, it "confirms" it)
+        oneshot._apart(brief, str(tmp_path), m)                                      # top at 10.4, the display from 10.0: 0.4 in, and 0.1 to clear
+        assert np.allclose(m[1]["centre"], [0, 16, 7.4], atol=0.02) and "apart" not in m[0]
+    for m in (marks(7.3), marks(9.0), marks(7.9, told=True), marks(7.9, moved={"onto": "board"})):                        # clear; past three sigmas; told, or set by another part, and the window cannot move that far
         was = [list(k["centre"]) for k in m]
         oneshot._apart(brief, str(tmp_path), m)
         assert [k["centre"] for k in m] == was
