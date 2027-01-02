@@ -299,6 +299,36 @@ def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_
     why, _, rep = route(t - 5.0)
     assert why.startswith("the ribbed wall runs too hot: part") and not rep["passes"]
 
+    def stopped(what, *args, **kw):
+        raise E._Killed("ribs process ended with code -9 and no result (out of memory?)")
+    monkeypatch.setattr(E, "_fresh", stopped)
+    raw = _tray(cooling=warm(85.0))
+    assert "out of memory" in E._ribs(str(tmp_path / "tray.study.json"), raw, str(tmp_path), str(design), "whole", False, None)
+    with pytest.raises(E._Killed):
+        E._ribs(str(tmp_path / "tray.study.json"), _tray(), str(tmp_path), str(design), "whole", False, None)
+
+
+def test_a_solid_too_big_for_the_machine_is_read_on_what_fits_or_not_at_all(monkeypatch):
+    """A 105 g speaker's check asked for 1.4 million elements and was stopped for memory (#291). The elements are as fine as
+    the machine takes, as long as they still fill the wall."""
+    import trimesh
+
+    from loadpath import crosscheck, skinribs
+    got = {}
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: got.update(size=size) or
+                        {"cases": [{"name": "push", "safetyFactor": 2.0, "deflection": 0.0}], "elements": 1})
+    plate = trimesh.creation.box((40.0, 40.0, 1.2))
+    study = study_from_dict(_tray())
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "6")
+    skinribs._confirm(study, plate, 0.9)
+    assert got["size"] == 0.9
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.15")
+    skinribs._confirm(study, plate, 0.9)
+    assert 0.9 < got["size"] < 1.3
+    monkeypatch.setattr(skinribs, "_meshed_share", lambda mesh, size: 0.9)
+    with pytest.raises(ValueError, match="memory"):
+        skinribs._confirm(study, plate, 0.9)
+
 
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):
     out, made, high = {}, [], 3.0

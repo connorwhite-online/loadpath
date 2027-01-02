@@ -3104,8 +3104,10 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches=None) -> s
                 return None
             if (why := _fresh("heat", sp, design, pitches=pitches, on_progress=on_progress)) is None:
                 return None
-        except _Killed:
-            raise
+        except _Killed as exc:
+            if not raw.get("cooling"):
+                raise
+            why = f"the {exc}"                        # (a cooling design's own grid is coarse: a speaker's took 4 GB of the 14 that stopped its ribs)
         except (ValueError, RuntimeError) as exc:
             why = str(exc)
     if on_progress is not None:

@@ -1832,13 +1832,32 @@ def hanging(study, mesh, least: float) -> list:
     return out
 
 
+# the least share of a solid's volume its tetrahedra may fill: less, and a wall has holes in it (a 1.2 mm plate is filled
+# 0.975 to 1.0 by elements of 0.6 to 1.6 mm, a 105 g speaker 0.990 by 1.2 mm)
+FILLED = 0.95
+
+
+def _meshed_share(mesh, size: float) -> float:
+    """The share of the solid's volume that its elements fill."""
+    from .crosscheck import _tet_mesh
+
+    p, t = _tet_mesh(mesh, size)
+    a = p[t]
+    return float(np.abs(np.einsum("ij,ij->i", np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), a[:, 3] - a[:, 0])).sum() / 6.0 / abs(mesh.volume))
+
+
 def _confirm(study, mesh, size: float) -> dict:
     """Each case's load over what the delivered solid may carry, read on tetrahedra (crosscheck). Elements
     as long as the wall is thick leave holes in it: at 1.2 mm on a 1.2 mm wall the sensor puck moved 12 mm
     in a side drop and read 0.35; at 0.9 mm, 1.8 mm and 2.24."""
-    from .crosscheck import crosscheck
+    from .crosscheck import crosscheck, fit_size
 
-    r = crosscheck(study, mesh, size=size)
+    # no larger than fills the machine: a speaker of 105 g is 1.4 million elements at 0.9 mm, and its run was killed at
+    # 13.9 GB on a 15 GB machine with nothing delivered (#291)
+    fits = fit_size(float(mesh.volume), size)
+    if fits > size and _meshed_share(mesh, fits) < FILLED:
+        raise ValueError(f"its solid takes elements of {size:.2g} mm to read and {fits:.2g} mm is the finest this machine has the memory for")
+    r = crosscheck(study, mesh, size=fits)
     goal = study.goal.safety_factor
     use = [goal / max(min(c["safetyFactor"], c.get("interlayerSafetyFactor") or 1e9), 1e-6) for c in r["cases"]]
     # how far things move, where the study limits it: a share of its limit as the stress is of its own
