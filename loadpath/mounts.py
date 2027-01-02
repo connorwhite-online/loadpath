@@ -3504,12 +3504,13 @@ def _report(job, part, feats, drop, why, home, warnings):
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
     by = "tape" if part.taped and not part.held else part.held
-    bond = (next((f["bond"] for f in feats if f.get("bond")), None) or _bond(job, part, home)) if by in GLUED else None
+    pad = next((f for f in feats if f.get("bond")), None)
+    bond = (pad["bond"] if pad else _bond(job, part, home)) if by in GLUED else None
     tape = None
     if bond:
         # the glue line holds it every way, over its whole patch: read at the ribs' few seats alone, which can stand
         # side by side, a pad of 0.3 g loaded them with 3,100 N
-        cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
+        cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond", "pad": pad and pad["shell"]}) for q in bond["points"]
                for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
             extra.setdefault(name, []).append({"by": f"held:{bond.get('by', by)}", "gap": bond["gap"], "area": round(bond["area"], 1)})
@@ -3788,7 +3789,9 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                         rows_.append({"region": f"mount-{pid}", "force": _r(push, 4), "at": _r(c["p"], 3)})
                     elif c["what"] in ("bond", "wall"):
                         q = np.asarray(c["p"], float)
-                        rows_.append({"region": "skin", "force": _r(push, 4), "shape": {
+                        # (stuck to what is drawn for it, a raised floor or a pad: the wall behind that is out of reach)
+                        rid = name.get((pid, _half(c["pad"])), "skin") if c.get("pad") else "skin"
+                        rows_.append({"region": rid, "force": _r(push, 4), "shape": {
                             "type": "box", "min": _r(q - 1.5), "max": _r(q + 1.5)}})
                     else:
                         o = c["what"].split(":")[1]
