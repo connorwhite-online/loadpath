@@ -823,9 +823,10 @@ def _short_of_steps(mesh, view, p, n, e, t, gap):
 _SEAM = "past the seam, against the other half's wall"
 
 
-def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
+def _rib(job, view, part, p, n, w, seat=True, t=None, low=False, under=False):
     """_rib_at with its stop up past the part's centre of mass, or, where
-    something is in the way of that (or `low`), 1 mm up the part's edge."""
+    something is in the way of that (or `low`), 1 mm up the part's edge.
+    under: or as high as what covers it leaves, for a way nothing else closes."""
     got, why = _rib_at(job, view, part, p, n, w, seat, t, low=low)
     # (not for a motor past the seam: it shakes about its middle, and a pendant's on four such stops could turn; it is glued instead)
     if not low and got is None and why in ("another part or its way in", "a clip's room", "an opening beside it", *([_SEAM] if part.kind != "motor" else [])):
@@ -835,8 +836,9 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
             # hangs 0.9 mm under its lid's edge: with no seat below it the board lay on its plug's end alone, 44 mm long)
             got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="seat")
             got = got if got and got["seat"] else None
-    # (a stop alone, for a way nothing else closes: as a first rib round a speaker's cell it took the room its arms need)
-    if not low and not seat and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
+    # (never unasked: as a first rib round a speaker's cell it took the room its arms need, and made deeper, a sound stop of a dev
+    # board came back as one of these, 1.2 mm deep and 3.5 mm free, at 0.08 of its load)
+    if under and not low and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
         got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="under")
     return (got, None) if got is not None else (None, why)
 
@@ -1953,7 +1955,7 @@ def _remade(job, view, part, f, w, t) -> dict | None:
     if f["kind"] == "press":
         h, _ = _press(job, view, part, f["p"], f["n"], w, t=t)
     else:
-        h, _ = _rib(job, view, part, f["p"], f["n"], w, seat=f["seat"], t=t)
+        h, _ = _rib(job, view, part, f["p"], f["n"], w, seat=f["seat"], t=t, under=f["low"] == "under")
     if h is None or not _side_section(h) or any(
             sid != view.shell.id and not _clear_of(h["pts"], o, 0.6) for sid, o in job.fixed_pts.items()):
         return None
@@ -2927,7 +2929,7 @@ def _across(job, ov, part, feats, add, corners=False):
         def tried(s, w, firm, t, slide):
             """(the least margin, the stop) at the nearest place that takes one, or None."""
             f, _why = _try_near(job, ov, part, ed, s, w, slide=slide, taken=[g["at_s"] for g in got],  # noqa: B023
-                                make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t), firm=firm)
+                                make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t, under=True), firm=firm)
             if f is None or any(k != ov.shell.id and not _clear_of(f["pts"], q, 0.6) for k, q in job.fixed_pts.items()):
                 return None
             f["edge"], f["firm"] = ei, firm  # noqa: B023

@@ -591,6 +591,17 @@ def _buttoned(through, slack=0.25, ring=13.2):
     return mounts.hold(ext, parts, [lower, upper], 1.5, "petg", "fdm", None, 1.0, 1.5, {k: 1000.0 for k in ("-x", "+x", "-y", "+y", "-z", "+z")})
 
 
+def test_a_stop_made_deeper_is_not_traded_for_a_free_standing_one(monkeypatch):
+    """A dev board's sound stop, tried deeper where there was no room, came back 1.2 mm deep and 3.5 mm free, at 0.08 of its load:
+    the stop under what covers a part is for a way nothing else closes."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(mounts, "_rib_at", lambda *a, low=False, **k: ({"low": "under", "seat": False}, None) if low == "under" else (None, mounts._SEAM))
+    part, f = SimpleNamespace(kind="board"), {"p": None, "n": None, "seat": False, "low": False}
+    assert mounts._resized(None, None, part, f, 4.0, 1.0) is None
+    assert mounts._rib(None, None, part, None, None, 4.0, seat=False, under=True)[0]["low"] == "under"
+    assert mounts._resized(None, None, part, {**f, "low": "under"}, 4.0, 1.0)["low"] == "under"
+
+
 def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board(tmp_path):
     """A watch's three buttons stood on ten posts 0.67 mm off, in holes 0.14 to 0.5 mm off; and its board was left to lean on
     two of them through foam."""
