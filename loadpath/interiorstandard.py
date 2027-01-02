@@ -492,6 +492,28 @@ def open_rows(r) -> list[dict]:
     return rows + shape_rows(r)
 
 
+def _behind(r, o):
+    """The space behind a part that fills the opening `o` but for SHUT of it (a watch's display in its window), a Manifold,
+    or None: what stands there is the next part's seat. It is neither seen nor in the way of anything that passes."""
+    import manifold3d as m3d
+    from .interior import _mesh_of
+    from .shapes import manifold_from_trimesh
+    from .spec import _frame, _leg_direction
+    R = _frame(_leg_direction(o["inward"], f"opening {o.get('id')}"))
+    T = np.hstack([R, np.zeros((3, 1))])
+    hole = manifold_from_trimesh(_mesh_of(o["shape"], r.base)).transform(T)
+    wide = hole.project()
+    deep = None
+    for b in r.comps.values():
+        q = manifold_from_trimesh(b.mesh).transform(T) ^ hole
+        if q.volume() > 0 and (q.project() ^ wide).area() >= (1 - SHUT / 100) * wide.area():
+            z = q.bounding_box()[5]
+            deep = z if deep is None else min(deep, z)
+    if deep is None:
+        return None
+    return wide.offset(5.0, m3d.JoinType.Round).extrude(1e3).translate((0, 0, deep)).transform(np.hstack([R.T, np.zeros((3, 1))]))
+
+
 def shape_rows(r) -> list[dict]:
     """Each opening's outline in the housing against the one drawn, and a square one in front of a round-ended part."""
     from . import featureshape as fs
@@ -504,7 +526,7 @@ def shape_rows(r) -> list[dict]:
     ext = _mesh_of(r.p["exterior"], r.base) if r.p.get("exterior") is not None else None
     try:
         got = fs.openings({b.id: manifold_from_trimesh(b.mesh) for b in r.parts},
-                          [{**o, "shape": _mesh_of(o["shape"], r.base)} for o in given], ext, acc)
+                          [{**o, "shape": _mesh_of(o["shape"], r.base), "behind": _behind(r, o)} for o in given], ext, acc)
     except ValueError as e:                            # a mesh that is not closed has no exact section
         return [_row(f"{o.get('id')}: shape", None, "unmeasured", str(e)) for o in given]
     rows = []

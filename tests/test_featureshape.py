@@ -155,6 +155,23 @@ def test_the_interior_report_names_the_shape_and_the_square_port():
     assert said["square", "square"] == {"usb: shape": "pass", "usbc in usb: square opening": "fail"}
 
 
+def test_a_ledge_behind_the_part_that_fills_an_opening_is_not_in_it():
+    """A watch's board sits on ledges under its display, in the window both came in by: 3.4 mm of the window was called shut."""
+    from loadpath.interior import _Reading
+    from loadpath.interiorstandard import shape_rows
+    window, glass = box((-8, -8, -1), (8, 8, 1.2)), box((-7.9, -7.9, 0), (7.9, 7.9, 0.6))
+
+    def verdict(z, *parts):
+        case = CASE - window - box((-8, -8, 1), (8, 8, 2)) + box((-8, -2, z), (-4, 2, z + 0.4))
+        r = _Reading({"exterior": tm(OUT), "parts": [{"id": "case", "shape": tm(case), "process": "sls", "material": "pa12"}],
+                      "components": [{"id": f"c{i}", "shape": tm(q)} for i, q in enumerate(parts)],
+                      "openings": [{"id": "window", "inward": "+z", "depth": 1.5, "shape": tm(window)}]}, None)
+        return shape_rows(r)[0]["verdict"]
+    small = box((-4, -7.9, 0), (4, 7.9, 0.6))
+    assert verdict(0.9, glass) == "pass" and verdict(0.9, small) == "fail"
+    assert verdict(0.1, glass) == "fail"
+
+
 def test_a_port_drawn_by_shapes_is_kept_as_one_drawn_by_a_mesh_is():
     """An exterior given as a subtract of shapes: a box round its port used to be cut through the skin as the box."""
     from loadpath.sharp import exact_manifold

@@ -294,7 +294,8 @@ def _exterior(ext):
 def openings(parts: dict, given: list, exterior, accuracy: float | None, within=None, cutter: float = 0.0,
              fittings=None) -> list[dict]:
     """Every opening of a skin, body by body: [{"id", "ok", "drawn", "bodies", "lost": [at, ..], "outline", **read()}], the worst
-    body's reading. `given`: [{"id", "shape": a Shape or trimesh, "inward", "depth"}]; `exterior`: the solid outside, a trimesh or MeshShape
+    body's reading. `given`: [{"id", "shape": a Shape or trimesh, "inward", "depth"}], and
+    "behind": a Manifold of what lies behind a part that fills it, which nobody looks at; `exterior`: the solid outside, a trimesh or MeshShape
     ("drawn": it draws the opening itself); None where it is not known: then the opening's own shape is what is meant and a torn
     mouth cannot be told from a curved face, so only what is missing at every depth counts. `within`: the half of it (a Manifold) that
     `parts` are to fill, where they are not the whole. `fittings`: what the study itself draws besides the skin (a rail's lip in an
@@ -326,6 +327,7 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
         for b, c, drawn in own:
             hole = (b + c) - skin if skin is not None else c
             hole = hole - fittings if fittings is not None else hole
+            hole = hole - o["behind"] if o.get("behind") is not None else hole
             solid = skin
             if skin is None:                              # all round the hole, as far as it is looked at
                 lo, hi = np.asarray(c.bounding_box()[:3]), np.asarray(c.bounding_box()[3:])
