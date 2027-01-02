@@ -1727,7 +1727,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # what the ball leaves along a corner is 0.21 of its radius squared across, 0.05 b^2, and keeps the fillet it
         # has (rounded so everywhere, a ribbed tray took 5 % more than it was weighed at); a slot is where it leaves
         # half a cube of the rib's width within the width about
-        left = np.clip(np.minimum(fill, q) / step + 0.5, 0.0, 1.0) * ((fill > 0) & (q > 0))
+        # (and the ball goes by the nodes: up to half a step off the middle of a gap it fitted it did not go into, and the 1.4 mm behind a
+        # desk hub's post came out half shut, in torn webs)
+        sure = fill - 0.5 * step
+        left = np.clip(np.minimum(sure, q) / step + 0.5, 0.0, 1.0) * ((sure > 0) & (q > 0))
         slot = (left > 0) & (uniform_filter(left, wide := 2 * int(round(b / step)) + 1, mode="constant") * (wide * step) ** 3 > 0.5 * b ** 3)
         if not slot.any():
             return field
