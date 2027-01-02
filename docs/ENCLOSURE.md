@@ -546,6 +546,12 @@ No corner of the STL is farther than 0.03 mm from it; between corners a curved f
 they cut inside the curve (`ownFacets`, at most 0.1 mm at a rib's top). Where ribs cross or end on a mount, what the optimizer grew,
 and an outside that curves freely are still facets. `checks.json` says how many under `parts.<half>.step`, or why no file was written.
 
+A ribbed half with a box-like outside is then built again as a CAD solid from its drawing: walls, mounts and smooth blends, with no facets
+(`halfcad.py`). That file takes the other's place (`"from": "construction"`) when it is a valid solid, stays within the process's own
+accuracy of the STL (0.3 mm for sintered nylon; drawn faces within 0.03 mm), goes no deeper into any part's room, and has no more open,
+creased or uneven joins. Otherwise the file above stays, and `construction.why` says what was off. The desk hub's cover is built this way:
+its open and creased joins went from 3,074 to 2. Its base is not yet.
+
 `checks.json` reads the delivered halves, not the optimizer's grid:
 
 | check | base | cover |

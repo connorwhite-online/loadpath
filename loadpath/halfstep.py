@@ -910,8 +910,11 @@ def deliver(study_path: str, design_dir: str) -> dict:
     if (report or {}).get("format") != "loadpath.structure/1":
         skin = raw.get("skin")
         report = {"wall": skin.get("thickness") if isinstance(skin, dict) else skin}
-    return write(study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path))), trimesh.load(stl, force="mesh"), report,
-                 os.path.splitext(stl)[0] + ".step", name=raw["name"])
+    from .halfcad import instead
+
+    study, mesh, path = study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path))), trimesh.load(stl, force="mesh"), os.path.splitext(stl)[0] + ".step"
+    # the half built from its construction where that comes out right, else the one read off the STL
+    return instead(study, mesh, report, write(study, mesh, report, path, name=raw["name"]), path, name=raw["name"])
 
 
 def main(argv=None) -> int:
