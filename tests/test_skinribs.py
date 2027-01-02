@@ -1,9 +1,11 @@
 # ci-group: analysis
 """An even wall with sized ribs (skinribs.py) on a small shell with a mount standing off its floor."""
+import json
 import os
 
 import numpy as np
 import pytest
+import trimesh
 
 pytest.importorskip("numba")
 from loadpath import skinribs
@@ -256,6 +258,40 @@ def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monke
     high = 0.0
     assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["mass"] == 10.0
     assert made == ["baseline"]
+
+
+def test_a_quick_look_goes_on_while_nothing_holds_yet(monkeypatch):
+    """A room sensor's cover was given up at 1.49 of 1.5 after a quick run's two rounds; what stops getting stronger is not gone on with."""
+    sized, once = skinribs.size, []
+    monkeypatch.setattr(skinribs, "size", lambda *a, **k: once[0] if once else once.append(sized(*a, **k)) or once[0])
+    monkeypatch.setattr(skinribs, "solid", lambda *_a, **_k: (trimesh.creation.box((60, 36, 2)), 0.0))
+    monkeypatch.setattr(skinribs, "hanging", lambda *_: [])
+    monkeypatch.setattr(skinribs.Interior, "landed", lambda self, _: None)
+    monkeypatch.setattr(skinribs, "reasons", lambda *_: [])
+
+    def go(reads):
+        left = iter(reads)
+
+        def confirm(study, mesh, size=None):
+            sf = next(left)
+            return {"safetyFactor": sf, "use": np.array([1.5 / sf]), "moved": 0.1, "cases": [{"name": "push", "safetyFactor": sf, "peakAt": [0, 0, 0]}]}
+        monkeypatch.setattr(skinribs, "_confirm", confirm)
+        r = skinribs.structure(study_from_dict(_tray(150.0)), "sized", rounds=2, cell=4.8, iterations=1)
+        return r["ok"], len(r["rounds"])
+
+    assert go([1.2, 1.45, 1.49, 1.6]) == (True, 4)
+    assert go([1.2, 1.45, 1.44]) == (False, 3)
+
+
+def test_the_strongest_that_does_not_hold_is_there_to_look_at(tmp_path):
+    for folder, stem, sf in (("design", "structure", 0.85), ("plain", "conventional", 1.09)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / f"{stem}.stl").write_text(stem)
+        (tmp_path / folder / f"{stem}.json").write_text(json.dumps({"study": "s", "safetyFactor": sf, "goal": 1.5, "mass": 9.0, "ok": False}))
+    part = skinribs.strongest(str(tmp_path / "design"), str(tmp_path / "plain"))
+    with open(part) as fh, open(tmp_path / "design" / "report.json") as rep:
+        assert fh.read() == "conventional" and json.load(rep)["passes"] is False
+    assert skinribs.strongest(str(tmp_path / "none"), str(tmp_path / "none")) is None
 
 
 def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():

@@ -3081,6 +3081,9 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
                 import sys
                 code = subprocess.run([sys.executable, "-m", "loadpath"] + argv,
                                       stdout=sys.stderr, check=False).returncode
+                if _delivered(design, raw["name"])[0] is None:
+                    from .skinribs import strongest
+                    strongest(design, os.path.join(out_dir, "conventional" if half == "whole" else f"conventional-{half}"))
         except ValueError as exc:
             parts[half] = {"ok": False, "error": str(exc), "designSeconds": round(time.time() - t0, 1)}
             continue

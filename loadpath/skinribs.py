@@ -1853,7 +1853,9 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     """Size a study's structure (`design` "sized", or "baseline" for the plain shell and rib grid), build the
     solid, read it on tetrahedra and size again with each case's error taken out, until the solid itself
     carries every case at the study's safety factor. The lightest solid that passes is returned; `ok` is
-    False where none did and the strongest is returned instead. `first`: what the first round takes the
+    False where none did and the strongest is returned instead. `rounds`: how many to take once one carries them; until
+    then it goes on as long as each solid is stronger than the last, five at least (a quick look's two gave a room
+    sensor's cover up at 1.49 of 1.5, and nothing was delivered). `first`: what the first round takes the
     model to miss (on the sensor puck, cells of two walls read 0.75 of the tetrahedra's peak)."""
     from .reconstruct import _release_memory
 
@@ -1870,8 +1872,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         axes = mirrored(it)
     factor = np.full(len(it.names), first)
     best, known, last, sound = None, {}, None, False
-    log = []
-    for k in range(rounds):
+    log, most = [], max(rounds, 5)
+    for k in range(most):
         if design == "baseline":
             walls = [f for f in (1.0, 1.2, 1.4, 1.7, 2.0) if f * wall <= make["wallMax"]]
             r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
@@ -1899,7 +1901,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
         loose = [] if sound else hanging(study, mesh, wall)
         sound = not loose
-        if loose and not it.tied and k + 1 < rounds:
+        if loose and not it.tied and k + 1 < most:
             say({"message": "tying to the wall: " + ", ".join(f"{q['id']} at {q['at']}" for q in loose), "round": k})
             it.tie(loose)
             known, last, it.laid = {}, None, None
@@ -1929,6 +1931,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                     "height": r.get("height")}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
+        if k + 1 >= rounds and (best["ok"] or (len(log) > 1 and tets["safetyFactor"] <= log[-2]["safetyFactor"])):
+            break
         # what the model missed on this solid, case by case; a case far from its limit keeps the factor it had
         new = tets["use"] / np.maximum(r["stress"], 1e-6)
         matters = np.maximum(tets["use"], np.array(r["stress"]) * factor) > 0.5
@@ -2065,6 +2069,32 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
     with open(os.path.join(out_dir, "report.json"), "w") as fh:
         json.dump(rep, fh, indent=1, default=float)
     return {"passes": True, "design": kind, "mass": rep["mass"], "summary": text}
+
+
+def strongest(out_dir: str, plain_dir: str) -> str | None:
+    """Where neither design holds and nothing else made a part: the stronger of the two written as <out>/<study name>.stl
+    with its report.json, `passes` False, so what was drawn is looked at and read. None where none was drawn."""
+    import json
+    import shutil
+
+    got = []
+    for kind, folder in (("sized", out_dir), ("baseline", plain_dir)):
+        stem = os.path.join(folder, FILES[kind])
+        if os.path.exists(stem + ".json") and os.path.exists(stem + ".stl"):
+            with open(stem + ".json") as fh:
+                rep = json.load(fh)
+            if rep.get("safetyFactor") is not None:
+                got.append((rep["safetyFactor"], stem, rep))
+    if not got:
+        return None
+    sf, stem, rep = max(got, key=lambda q: q[0])
+    part = os.path.join(out_dir, rep["study"] + ".stl")
+    shutil.copyfile(stem + ".stl", part)
+    rep = dict(rep, stl=rep["study"] + ".stl", passes=False,
+               summary=f"DOES NOT HOLD: {rep['mass']:.2f} g, safety factor {sf:.2f} of {rep['goal']:g} on tetrahedra; the strongest of the ribs tried")
+    with open(os.path.join(out_dir, "report.json"), "w") as fh:
+        json.dump(rep, fh, indent=1, default=float)
+    return part
 
 
 def main(argv=None) -> int:
