@@ -6188,6 +6188,15 @@
           ],
           "description": "'bearing': a shaft, pin or bearing ring in the bore pushes on the half of it the force faces, square to the wall (the optimizer and the checks solve it as a rigid ring that only pushes, on a part a tenth as stiff as steel or less, per direction for a force of unknown direction); its axial part bears on the faces that face it. 'flat': something hard and flat (a floor a product lands on) pushes with this net force, hardest where the part is stiff behind the face; structure \"ribs\" solves for that, and every other reading spreads it evenly"
         },
+        "body": {
+          "type": "string",
+          "description": "With 'flat': the stiff part whose straight edge leans on the wall here. Every such load of one part in a case is solved as one contact by structure \"ribs\": together they carry its force and its turn, each where the wall is stiff. Every other reading takes them as written"
+        },
+        "gap": {
+          "type": "number",
+          "minimum": 0,
+          "description": "With 'body': mm between that part and the wall here"
+        },
         "mateStrength": {
           "type": "number",
           "exclusiveMinimum": 0,

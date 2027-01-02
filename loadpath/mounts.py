@@ -4523,15 +4523,22 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                 for (_f, c), x, push in zip(cs, got["f"], got["push"]):
                     if c["what"] == "wall" and x >= 0.01 * max(size, 1e-3):
                         edge.setdefault(tuple(np.round(c["d"], 3)), []).append((np.asarray(c["p"], float), x, push))
-                for on in edge.values():
-                    if len(on) > 1:
-                        # one hard straight edge: this is the push and where its middle is, and the sizing solves for where along
-                        # the wall it bears, which is where the wall is stiff (solid beside a room sensor's vents, 1 mm bars between them)
-                        q, x = np.array([o[0] for o in on]), np.array([o[1] for o in on])
-                        rows_.append({"region": "skin", "force": _r(sum(o[2] for o in on), 4), "at": _r(x @ q / x.sum(), 3), "distribution": "flat",
-                                      "shape": {"type": "box", "min": _r(q.min(axis=0) - 1.5), "max": _r(q.max(axis=0) + 1.5)}})
+                for d, on in edge.items():
+                    # one hard straight edge: this is its push and where the middle of that is, and the sizing solves for where along
+                    # the walls it bears, which is where they are stiff (solid beside a room sensor's vents, 1 mm bars between them)
+                    q, x = np.array([o[0] for o in on]), np.array([o[1] for o in on])
+                    all_ = [c for _f, c in cs if c["what"] == "wall" and np.allclose(c["d"], d, atol=1e-3)]
+                    k, span = int(np.argmax(np.abs(d))), np.array([c["p"] for c in all_])
+                    lo, hi = span.min(axis=0), span.max(axis=0)
+                    pad = np.where(np.arange(3) == k, 1.5, np.maximum(0.5 - 0.5 * (hi - lo), 0.0))
+                    push = sum(o[2] for o in on)
+                    if abs(push[k]) >= 0.7 * np.linalg.norm(push):
+                        rows_.append({"region": "skin", "force": _r(push, 4), "at": _r(x @ q / x.sum(), 3), "distribution": "flat",
+                                      "body": pid, "gap": all_[0]["gap"], "shape": {"type": "box", "min": _r(lo - pad), "max": _r(hi + pad)}})
+                    else:
+                        on.clear()
                 for (f, c), x, push in zip(cs, got["f"], got["push"]):
-                    if x < 0.01 * max(size, 1e-3) or c["what"] == "wall" and len(edge[tuple(np.round(c["d"], 3))]) > 1:
+                    if x < 0.01 * max(size, 1e-3) or c["what"] == "wall" and edge[tuple(np.round(c["d"], 3))]:
                         continue
                     if f is not None:
                         # a step left out (`_no_step`): the floor under it carries the part

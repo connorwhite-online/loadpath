@@ -415,6 +415,10 @@ _LOAD = {
                                         "floor a product lands on) pushes with this net force, hardest where the "
                                         "part is stiff behind the face; structure \"ribs\" solves for that, and "
                                         "every other reading spreads it evenly"},
+        "body": {"type": "string", "description": "With 'flat': the stiff part whose straight edge leans on the wall here. Every such load "
+                 "of one part in a case is solved as one contact by structure \"ribs\": together they carry its force and its turn, each "
+                 "where the wall is stiff. Every other reading takes them as written"},
+        "gap": {"type": "number", "minimum": 0, "description": "With 'body': mm between that part and the wall here"},
         "mateStrength": {**_POS, "description":
                          "MPa: what the joint between the part and the `mate` body takes (a structural foam tape 0.48, "
                          "an epoxy by its data sheet). The checks read the contact the finished part gives and hold "

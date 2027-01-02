@@ -150,6 +150,10 @@ class Load:
     # body carries the force to wherever the part meets it, so the region
     # is room for contact, not a face the part has to fill (mate.py).
     mate: np.ndarray | None = None
+    # A "flat" push that is a stiff part's edge leaning on a wall `gap` mm off it: the part's name. All of one part's in a case are one
+    # contact problem, its force and its turn theirs to carry between them (skinribs.py).
+    body: str | None = None
+    gap: float = 0.0
     mate_strength: float | None = None      # MPa: what holds the body on (glue, tape); None: as strong as the part
 
 
@@ -2263,7 +2267,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
 
                 mate = parse_mate(ld, label, region in {r.id for r in keep_out}, dist, spread or cone)
             loads.append(Load(region, shape, f, m, dist, direction=spread, cone=cone, mate=mate,
-                              mate_strength=ld.get("mateStrength") if mate is not None else None))
+                              mate_strength=ld.get("mateStrength") if mate is not None else None,
+                              body=ld.get("body") if dist == "flat" else None, gap=float(ld.get("gap") or 0.0)))
         if not loads and not c.get("_clamp"):
             # (fasteners.py's preload case is the screws' clamp alone when their seats carry it)
             raise ValueError(f"loadCases[{ci}] has no loads")

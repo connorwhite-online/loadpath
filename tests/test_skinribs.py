@@ -69,6 +69,24 @@ def test_an_edge_leans_where_the_wall_is_stiff():
     assert push[at[:, 2] < 4].sum() > 1.3 * push[at[:, 2] > 9.5].sum()
 
 
+def test_a_stiff_part_leans_on_the_walls_that_hold_it():
+    """A board between the two side walls of a tray, pushed at one end and turning through its play: what it puts on both, wherever the
+    brief's plan put it, adds up to the same force and turn, and goes to the stiff end of a wall, not to the bar over a slot in it."""
+    d = _tray()
+    d["skin"]["openings"].append({"shape": {"type": "box", "min": [-18, 16, 1.5], "max": [18, 19, 7]}, "inward": "-y", "depth": 1.4})
+    wall = lambda y, F, x: {"region": "skin", "force": [0, F, 0], "at": [x, y, 8.0], "distribution": "flat", "body": "board", "gap": 0.2,
+                            "shape": {"type": "box", "min": [-26, min(y, y * 18.5 / 17.4), 7.2], "max": [26, max(y, y * 18.5 / 17.4), 8.8]}}
+    d["loadCases"][0]["loads"] = [wall(17.4, 20, -12.0), wall(-17.4, -6, 20.0)]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    got = it.read(1.2, [], it.bases, grads=False)["floor"][0]
+    x = [f["at"][:, 0] for f in it.flats[0]]
+    assert min(p.min() for p in got) >= 0
+    assert got[0].sum() - got[1].sum() == pytest.approx(14.0, abs=1e-3)
+    assert got[0] @ x[0] - got[1] @ x[1] == pytest.approx(20 * -12.0 - 6 * 20.0, rel=0.03)
+    assert got[0][x[0] < -18].sum() > 0.8 * got[0].sum()
+
+
 def test_a_half_that_holds_nothing_is_read_too():
     """A flat lid has no mount in it (a debug box's cover): its wall is still pushed and read."""
     d = _tray(preserve=[], keepOut=[])

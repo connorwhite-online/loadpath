@@ -136,13 +136,19 @@ def _hard(load) -> bool:
     return load.distribution == "flat" and (not np.any(load.moment) or load.shape is not None)
 
 
+def _rubs(load):
+    """What of a stiff part's push on a wall runs along it: friction."""
+    F = np.asarray(load.force, float)
+    return F * (np.arange(3) != int(np.argmax(np.abs(F))))
+
+
 def _push(C, w, A, b, even):
     """Least 1/2 p'Cp + p'w with A p = b and p >= 0, from the even push (primal active set): the push of a hard
     flat floor. Returns p and which tiles it pushes on."""
     p, on = even.copy(), np.ones(len(C), bool)
     for _ in range(6 * len(C)):
         q = _tied(C, w, A, b, on)
-        if np.all(q[on] >= -1e-9 * b[0]):
+        if np.all(q[on] >= -1e-9 * even.sum()):
             p = np.maximum(q, 0.0)
             i = np.nonzero(on)[0]
             slope = C @ p + w
@@ -778,7 +784,9 @@ class Interior:
                             w = on_skin & (d <= d[on_skin].min() + self.w)
                     w = w.astype(float)
                     if _hard(ld):                           # the edge of a part that leans on the wall
-                        flats.append(self._tiles(w, ld.force, ld.shape, ld.moment))
+                        flats.append(self._tiles(w, ld.force, ld.shape, ld.moment, ld.body, ld.gap))
+                        if ld.body:
+                            f += m.load(w, _rubs(ld))
                         continue
                     f += m.load(w, ld.force, ld.moment)
                     continue
@@ -814,21 +822,25 @@ class Interior:
         self.counted = held > self.band
         self.skin_solid = solid
 
-    def _tiles(self, w, force, shape, moment=(0.0, 0.0, 0.0)):
+    def _tiles(self, w, force, shape, moment=(0.0, 0.0, 0.0), body=None, gap=0.0):
         """The face a hard floor pushes on in about _TILES tiles: the nodal force of one newton on each,
         their centres, and the resultant (the even push's own, which keeps the case in balance; one with a `moment` about the
-        middle of its box goes through the point that gives)."""
+        middle of its box goes through the point that gives). With a `body` it is square to the wall, and read by sub-cells across it."""
         from .shapes import Box
 
         on, sub = np.nonzero(w)
         P = self.model.points_of(np.arange(len(w)))[on, sub]
+        force = np.asarray(force, float)
+        k = int(np.argmax(np.abs(force)))
+        if body:
+            force = force * (np.arange(3) == k)
         size = float(np.linalg.norm(force))
-        n = np.asarray(force, float) / size
-        k = int(np.argmax(np.abs(n)))
+        n = force / size
         across = [a for a in range(3) if a != k]
         lo, hi = P.min(0) - 0.5 * self.w, P.max(0) + 0.5 * self.w
         side = max(np.sqrt(np.prod((hi - lo)[across]) / _TILES), self.h)
-        cut = np.maximum(np.round((hi - lo)[across] / side).astype(int), 1)
+        fine = np.where((hi - lo)[across] < (hi - lo)[across].max(), self.w, side) if body else side
+        cut = np.maximum(np.round((hi - lo)[across] / fine).astype(int), 1)
         ij = np.minimum(((P[:, across] - lo[across]) / (hi - lo)[across] * cut).astype(int), cut - 1)
         kind, tile = np.unique(ij[:, 0] * cut[1] + ij[:, 1], return_inverse=True)
         share = np.bincount(tile) / len(P)
@@ -856,7 +868,8 @@ class Interior:
             tight = 1e4 * np.diag(1.0 / np.maximum(np.append(1.0, (hi - lo)[across]), 1e-9))
             even = nnls(np.vstack([tight @ fit, np.eye(len(share))]), np.concatenate([tight @ total, even]))[0]
             total = fit @ even                              # (to the last digit; a point past the outermost tiles comes back to them)
-        return {"unit": sp.hstack(units, format="csc"), "fit": fit, "sum": total, "even": even, "n": n, "boxes": boxes}
+        return {"unit": sp.hstack(units, format="csc"), "fit": fit, "sum": total, "even": even, "n": n, "boxes": boxes,
+                "body": body, "gap": gap, "at": np.array([P[tile == t].mean(0) for t in range(len(kind))]), "along": across[int(np.argmax((hi - lo)[across]))]}
 
     def landed(self, pushes):
         """The study with each hard floor's push written out tile by tile, for a reader that takes forces."""
@@ -867,13 +880,30 @@ class Interior:
         cases = []
         for case, ps, flats in zip(self.study.load_cases, pushes, self.flats):
             loads = [ld for ld in case.loads if not _hard(ld)]
+            loads += [replace(ld, force=_rubs(ld), moment=np.zeros(3), distribution="uniform", body=None, gap=0.0)
+                      for ld in case.loads if _hard(ld) and ld.body and np.any(_rubs(ld))]
             loads += [Load(None, box, q * f["n"]) for f, p in zip(flats, ps) for box, q in zip(f["boxes"], p) if q > 0]
             cases.append(replace(case, loads=loads))
         return replace(self.study, load_cases=cases) if any(self.flats) else self.study
 
+    @staticmethod
+    def _wrench(flats, n):
+        """What the tiles of every wall one stiff part leans on have to add up to between them: its force each way they push, and its
+        turn in its own plane. Which wall takes what, and where along it, is the contact's. (Not its turn about the edge itself: the
+        edge bears at the height where the wall is stiff, half its 1.6 mm off at most, and what the part rests on, 50 mm apart, holds that.)"""
+        f = max((f for _, f in flats), key=lambda f: np.ptp(f["at"][:, f["along"]]))
+        up = np.cross(f["n"], np.eye(3)[f["along"]])
+        at = np.concatenate([f["at"] for _, f in flats]).mean(0)
+        rows = np.zeros((4, n))
+        for on, f in flats:
+            rows[:3, on] = f["n"][:, None]
+            rows[3, on] = np.cross(f["at"] - at, f["n"]) @ up
+        return rows[np.abs(rows).max(axis=1) > 1e-9]
+
     def _floor(self, again, u):
         """Displacements with every hard floor's push where the part meets it: tile forces p >= 0 with the
         given resultant, the face staying on one plane wherever it is pushed (least complementary energy).
+        What one stiff part puts on several walls is solved together, each wall a gap away from it (`Load.body`).
         Returns them, `held(v)`, which puts the same contact into other right-hand sides' displacements (the
         adjoint's, two a case, then one for each case of `more`), and the push on each tile."""
         kept = {}
@@ -884,13 +914,22 @@ class Interior:
             T = sp.hstack([f["unit"] for f in flats], format="csc")
             U = again(T.toarray())
             ends = np.cumsum([0] + [f["unit"].shape[1] for f in flats])
-            A = np.zeros((3 * len(flats), T.shape[1]))
+            even = np.concatenate([f["even"] for f in flats])
+            A, b = [], []
             for i, f in enumerate(flats):
-                A[3 * i:3 * i + 3, ends[i]:ends[i + 1]] = f["fit"]
-            b = np.concatenate([f["sum"] for f in flats])
+                if not f["body"]:
+                    rows = np.zeros((3, len(even)))
+                    rows[:, ends[i]:ends[i + 1]] = f["fit"]
+                    A.append(rows)
+                    b.append(f["sum"])
+            for body in dict.fromkeys(f["body"] for f in flats if f["body"]):
+                rows = self._wrench([(slice(ends[i], ends[i + 1]), f) for i, f in enumerate(flats) if f["body"] == body], len(even))
+                A.append(rows)
+                b.append(rows @ even)
+            A, b = np.concatenate(A), np.concatenate(b)
             C = T.T @ U
             C = 0.5 * (C + C.T)
-            p, on = _push(C, T.T @ u[:, c], A, b, np.concatenate([f["even"] for f in flats]))
+            p, on = _push(C, T.T @ u[:, c] + np.repeat([f["gap"] for f in flats], np.diff(ends)), A, b, even)
             u[:, c] += U @ p
             kept[c] = (T, C, A, on, [p[ends[i]:ends[i + 1]] for i in range(len(flats))])
 
