@@ -328,26 +328,22 @@ def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_
         E._ribs(str(tmp_path / "tray.study.json"), _tray(), str(tmp_path), str(design), "whole", False, None)
 
 
-def test_a_solid_too_big_for_the_machine_is_read_on_what_fits_or_not_at_all(monkeypatch):
-    """A 105 g speaker's check asked for 1.4 million elements and was stopped for memory (#291). The elements are as fine as
-    the machine takes, as long as they still fill the wall."""
+def test_a_solid_too_big_for_the_machine_is_said_so_before_it_is_sized(monkeypatch):
+    """A 105 g speaker's check was stopped for memory after 25 minutes of sizing, with nothing delivered, and coarser elements
+    read it wrongly (#291). Whether its tetrahedra fit is asked first, of what is drawn, and again of each solid."""
     import trimesh
 
     from loadpath import crosscheck, skinribs
-    got = {}
-    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: got.update(size=size) or
-                        {"cases": [{"name": "push", "safetyFactor": 2.0, "deflection": 0.0}], "elements": 1})
-    plate = trimesh.creation.box((40.0, 40.0, 1.2))
-    study = study_from_dict(_tray())
-    monkeypatch.setenv("LOADPATH_TET_MEMORY", "6")
-    skinribs._confirm(study, plate, 0.9)
-    assert got["size"] == 0.9
-    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.15")
-    skinribs._confirm(study, plate, 0.9)
-    assert 0.9 < got["size"] < 1.3
-    monkeypatch.setattr(skinribs, "_meshed_share", lambda mesh, size: 0.9)
-    with pytest.raises(ValueError, match="memory"):
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: {"cases": [{"name": "push", "safetyFactor": 2.0}], "elements": size})
+    plate, study = trimesh.creation.box((40.0, 40.0, 1.2)), study_from_dict(_tray())
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.5")
+    assert skinribs._confirm(study, plate, 0.9)["elements"] == 0.9
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.2")                 # 1,920 mm3 on 0.9 mm: 37,000 elements, 0.37 GB
+    with pytest.raises(skinribs.TooBig, match="memory|room"):
         skinribs._confirm(study, plate, 0.9)
+    monkeypatch.setattr(skinribs, "Interior", lambda *a, **k: pytest.fail("sized before it was asked"))
+    with pytest.raises(skinribs.TooBig):
+        skinribs.structure(study)
 
 
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):

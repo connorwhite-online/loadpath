@@ -1837,32 +1837,36 @@ def hanging(study, mesh, least: float) -> list:
     return out
 
 
-# the least share of a solid's volume its tetrahedra may fill: less, and a wall has holes in it (a 1.2 mm plate is filled
-# 0.975 to 1.0 by elements of 0.6 to 1.6 mm, a 105 g speaker 0.990 by 1.2 mm)
-FILLED = 0.95
+class TooBig(ValueError):
+    """A solid whose tetrahedra, as fine as its walls ask, this machine has no memory to read."""
 
 
-def _meshed_share(mesh, size: float) -> float:
-    """The share of the solid's volume that its elements fill."""
-    from .crosscheck import _tet_mesh
+# read on a 105 g speaker: 667k elements of 1.2 mm in its 82.3 cm3, 6.7 GB
+_ELEMENTS, _ELEMENT_BYTES = 14.0, 10_100
 
-    p, t = _tet_mesh(mesh, size)
-    a = p[t]
-    return float(np.abs(np.einsum("ij,ij->i", np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), a[:, 3] - a[:, 0])).sum() / 6.0 / abs(mesh.volume))
+
+def _fits(volume: float, size: float) -> None:
+    """Raises TooBig where a solid of `volume` mm3 on elements of `size` takes more than 85% of the machine's memory. Coarser
+    elements are no way out: that speaker's 1 mm clip fingers came apart on 1.14 mm, and a wall of 88 g read 0.01 of the 1.5
+    asked (#291)."""
+    import os
+
+    from .study import _machine_bytes
+    need = _ELEMENTS * abs(volume) / size ** 3 * _ELEMENT_BYTES
+    given = os.environ.get("LOADPATH_TET_MEMORY")
+    room = float(given) * 1e9 if given else 0.85 * (_machine_bytes() or np.inf)
+    if need > room:
+        raise TooBig(f"its walls take {need / 1e9:.0f} GB to read on elements of {size:.2g} mm, and this machine has room for {room / 1e9:.0f}")
 
 
 def _confirm(study, mesh, size: float) -> dict:
     """Each case's load over what the delivered solid may carry, read on tetrahedra (crosscheck). Elements
     as long as the wall is thick leave holes in it: at 1.2 mm on a 1.2 mm wall the sensor puck moved 12 mm
     in a side drop and read 0.35; at 0.9 mm, 1.8 mm and 2.24."""
-    from .crosscheck import crosscheck, fit_size
+    from .crosscheck import crosscheck
 
-    # no larger than fills the machine: a speaker of 105 g is 1.4 million elements at 0.9 mm, and its run was killed at
-    # 13.9 GB on a 15 GB machine with nothing delivered (#291)
-    fits = fit_size(float(mesh.volume), size)
-    if fits > size and _meshed_share(mesh, fits) < FILLED:
-        raise ValueError(f"its solid takes elements of {size:.2g} mm to read and {fits:.2g} mm is the finest this machine has the memory for")
-    r = crosscheck(study, mesh, size=fits)
+    _fits(float(mesh.volume), size)
+    r = crosscheck(study, mesh, size=size)
     goal = study.goal.safety_factor
     use = [goal / max(min(c["safetyFactor"], c.get("interlayerSafetyFactor") or 1e9), 1e-6) for c in r["cases"]]
     # how far things move, where the study limits it: a share of its limit as the stress is of its own
@@ -1909,11 +1913,13 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     sensor's cover up at 1.49 of 1.5, and nothing was delivered). `first`: what the first round takes the
     model to miss (on the sensor puck, cells of two walls read 0.75 of the tetrahedra's peak)."""
     from .reconstruct import _release_memory
+    from .sharp import exact_manifold
 
     say = on_progress or (lambda e: None)
     t0 = time.time()
     make = making(study)
     wall, width = make["wall"], make["width"]
+    _fits(sum(float(exact_manifold(r.shape).volume()) for r in study.preserve), 0.75 * min(wall, width))      # (no lighter than what is drawn)
     it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
                   apart=make["apart"], exit=make["exit"], cutter=make["cutter"])
     pitch = max(pitch or 8.0 * width, make["apart"] + width)
