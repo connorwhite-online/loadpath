@@ -617,9 +617,16 @@ def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board(tmp_path):
     mounts.into_study(study, r, str(tmp_path), {"button": "base", "board": "base"})
     (row,) = study["loadCases"][0]["loads"]
     assert row["region"] == "skin" and row["force"] == pytest.approx([-2e-4 * 350 * 9.81, 0, 0], abs=1e-3) and row["shape"]["max"][1] > 15
-    # its flange 1 mm behind the wall is its stroke, not an open side
-    b = _buttoned(True, ring=12.5)["parts"]["button"]
-    assert b["caught"] and b["stops"]["+y"] == [{"by": "wall", "gap": pytest.approx(1.1, abs=0.15)}]
+    # its flange 1 mm behind the wall would slide that far out: each half's wall comes up to it there, round the stem, and no
+    # further than the seam (a watch's three slid 0.9 mm, 0.2 on the maker's own)
+    r = _buttoned(True, ring=12.5)
+    b, pads = r["parts"]["button"], [f for f in r["features"] if f["part"] == "button"]
+    assert b["caught"] and not b["open"] and b["stops"]["+y"][0]["by"] == "pad" and b["stops"]["+y"][0]["gap"] < 0.3
+    assert {f["shell"] for f in pads} == {"base", "cover"} and all(f["kind"] == "pad" for f in pads)
+    assert (pads[0]["solid"] ^ pads[1]["solid"]).is_empty() and pads[0]["solid"].min_gap(pads[1]["solid"], 1.0) < 0.5
+    import manifold3d as m3d
+    stem = m3d.Manifold.cube([4.4, 4.0, 4.4]).translate([-2.2, 12.5, -2.2])
+    assert all((f["solid"] ^ stem).volume() < 1e-3 for f in pads)
 
 
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
@@ -1082,10 +1089,10 @@ def test_two_holders_closer_than_a_wall_become_one():
 
     import manifold3d as m3d
 
-    def joined(gap, beside=None, tall=5.0):
+    def joined(gap, beside=None, tall=5.0, arm=0.0):
         cube = lambda w, h, x: m3d.Manifold.cube([w, 3.0, h]).translate([x, 0.0, 0.0])  # noqa: E731
         feats = [{"part": "a", "kind": "rib", "shell": "base", "solid": cube(2.0, 6.0, 0.0)},
-                 {"part": "b", "kind": "press", "shell": "base", "solid": cube(2.0, tall, 2.0 + gap)}]
+                 {"part": "b", "kind": "press", "shell": "base", "solid": cube(2.0, tall, 2.0 + gap) + cube(2.0 + gap, arm, 1.0)}]
         part = mounts.Part("c", _box(*(beside or ([20, 20, 20], [21, 21, 21]))))
         view = SimpleNamespace(R=np.eye(3), s0=0.0, local=np.asarray, shell=SimpleNamespace(lip=None),
                                way=lambda q: None, read=lambda v, p: np.full(len(p), 1.0))
@@ -1098,6 +1105,9 @@ def test_two_holders_closer_than_a_wall_become_one():
     more = f["solid"] - m3d.Manifold.cube([2.0, 3.0, 6.0])
     lo, hi = np.reshape(more.bounding_box(), (2, 3))
     assert hi[2] == pytest.approx(5.0) and lo[1] > -1e-3 and hi[1] < 3.001 and more.volume() == pytest.approx(0.3 * 3 * 5, rel=0.1)
+    # two that meet low down leave no slot over that either (a pendant's post and its half's lip, 0.16 mm wide and 1 mm deep)
+    f = joined(0.3, arm=1.0)
+    assert (m3d.Manifold.cube([0.2, 2.5, 3.5]).translate([2.05, 0.25, 1.2]) - f["solid"]).volume() < 1e-3
     # a gap a wall wide clears, and a part that stands in it keeps its room
     assert "joins" not in joined(0.9)
     assert "joins" not in joined(0.7, ([2.3, 1.0, 1.0], [2.4, 2.0, 9.0]))

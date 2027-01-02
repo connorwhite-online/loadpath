@@ -1699,6 +1699,9 @@ def _joined(job, feats) -> None:
         m = m.trim_by_plane((0.0, 0.0, 1.0), lo).trim_by_plane((0.0, 0.0, -1.0), -hi)
         return unary_union([sg.Polygon(r).buffer(0) for r in m.project().simplify(0.005).to_polygons()
                             if len(r) > 2]) if not m.is_empty() else sg.Polygon()
+
+    def shut(q):
+        return q.buffer(0.5 * reach).buffer(-0.5 * reach)
     # (a gap wider than the walls beside it clears, whatever its width: interiorstandard.slots)
     reach = min(job.min_slot, job.t)
     still = [f for f in feats if f.get("solid") is not None and f["kind"] not in ("clip", "latch")]
@@ -1709,25 +1712,31 @@ def _joined(job, feats) -> None:
         lip = [{"solid": view.shell.lip}] if view.shell.lip is not None else []
         for f, g in [*combinations(mine, 2), *((f, q) for f in mine for q in lip)]:
             gap = f["solid"].min_gap(g["solid"], reach)
-            if not 1e-3 < gap < reach - 1e-3:
+            # (two that meet somewhere may still leave a slot beside where they do: a pendant's post and its lip, 0.16 by 1 mm)
+            if gap > reach - 1e-3:
                 continue
             a, b = f["solid"].transform(turn), g["solid"].transform(turn)
             lo, hi = max(a.bounding_box()[2], b.bounding_box()[2]), min(a.bounding_box()[5], b.bounding_box()[5])
-            if hi - lo < 1e-3:
+            # (more than the round such a closing leaves in a corner of 60 degrees, which is no slot)
+            least, fill = 0.68 * (0.5 * reach) ** 2 if gap <= 1e-3 else 0.0, m3d.Manifold()
+            # height by height, between the levels where either changes: an arm may cross to the lip over an open slot
+            zs = [z for m in (a, b) for z in np.asarray(m.to_mesh().vert_properties)[:, 2] if lo < z < hi]
+            zs = np.unique(np.round([lo, *zs, hi], 1)).clip(lo, hi)
+            for z0, z1 in zip(zs[:-1], zs[1:]):
+                if z1 - z0 < 0.05:
+                    continue
+                pa, pb = plan(a, z0 + 0.01, z1 - 0.01), plan(b, z0 + 0.01, z1 - 0.01)
+                near = pa.buffer(2 * reach).intersection(pb.buffer(2 * reach))
+                pa, pb = pa.intersection(near), pb.intersection(near)
+                both = shut(pa.union(pb))
+                add = both.difference(unary_union([shut(pa), shut(pb)])).buffer(-0.02).buffer(0.05).intersection(both)
+                add = [q for q in getattr(add, "geoms", [add]) if q.geom_type == "Polygon" and q.area > least and max(q.distance(pa), q.distance(pb)) < 1e-3]
+                if add:
+                    flat = m3d.CrossSection([np.asarray(c.coords)[:-1] for q in add for c in (q.exterior, *q.interiors)], m3d.FillRule.EvenOdd)
+                    foot = view.s0 if gap > 1e-3 else z0       # (two that meet already stand on each other below)
+                    fill = fill + m3d.Manifold.extrude(flat, z1 - foot).translate((0.0, 0.0, foot))
+            if fill.is_empty():
                 continue
-            a, b = plan(a, lo, hi), plan(b, lo, hi)
-            near = a.buffer(2 * reach).intersection(b.buffer(2 * reach))
-            a, b = a.intersection(near), b.intersection(near)
-
-            def shut(q):
-                return q.buffer(0.5 * reach).buffer(-0.5 * reach)
-            both = shut(a.union(b))
-            add = both.difference(unary_union([shut(a), shut(b)])).buffer(-0.02).buffer(0.05).intersection(both)
-            add = [q for q in getattr(add, "geoms", [add]) if q.geom_type == "Polygon" and max(q.distance(a), q.distance(b)) < 1e-3]
-            if not add:
-                continue
-            flat = m3d.CrossSection([np.asarray(c.coords)[:-1] for q in add for c in (q.exterior, *q.interiors)], m3d.FillRule.EvenOdd)
-            fill = m3d.Manifold.extrude(flat, hi - view.s0).translate((0.0, 0.0, view.s0))
             fill = fill.transform(np.hstack([view.R.T, np.zeros((3, 1))])) ^ job.solid_ext
             off = min([CLEAR] + [q["gap"]["drawn"] for q in (f, g) if q.get("gap")])
             if not all(_off(q, fill - f["solid"] - g["solid"], off) for q in job.parts.values()) or any(
@@ -2830,11 +2839,12 @@ def _land(job, view, part, drop) -> dict | None:
             "solid": man.transform(np.hstack([view.R.T, np.zeros((3, 1))]))}
 
 
-def _side_pad(job, view, part) -> dict | None:
+def _side_pad(job, view, part, d=None) -> dict | None:
     """A pad on the side wall behind a flat face that stands along it (a coin motor on its edge, 0.5 to 0.9 mm off a
     pendant's round wall): the wall's own curve met the motor on one line, and it swung about that. The pad is all of that
     face its half has wall behind and nothing else in front of, flat, the fit's play off the part. None further off than two
-    walls (assumed: past that it is a post), or where the process sinks over it or cannot draw it (moulding)."""
+    walls (assumed: past that it is a post), or where the process sinks over it or cannot draw it (moulding). d: only behind
+    a face that looks that way, clear of the part's own way in (a button's flange, whose stem comes in past the pad)."""
     import manifold3d as m3d
     import shapely
     import shapely.geometry as sg
@@ -2848,6 +2858,8 @@ def _side_pad(job, view, part) -> dict | None:
     F = np.column_stack([F, np.round((part.mesh.triangles_center * F).sum(axis=1), 1)])
     for key in np.unique(F[np.abs(F[:, :3] @ view.up) < 0.1], axis=0):
         n = key[:3] / np.linalg.norm(key[:3])
+        if d is not None and n @ d < 0.95:
+            continue
         u = np.cross(view.up, n)
         u /= np.linalg.norm(u)
         R = np.stack([u, np.cross(n, u), n])                     # local = R world
@@ -2856,20 +2868,30 @@ def _side_pad(job, view, part) -> dict | None:
         face = unary_union([sg.Polygon(t[:, :2]) for t in T])
         if face.area < (3 * job.t) ** 2:
             continue
-        a, b, c, d = face.bounds
-        G = np.stack(np.meshgrid(np.arange(a, c + h, h), np.arange(b, d + h, h), indexing="ij"), -1)
+        if d is not None:
+            # (a wall wider all round: what laps a hole by less than the process forms is still a step of its wall)
+            face = face.buffer(job.t, join_style=2)
+        a, b, c, e = face.bounds
+        G = np.stack(np.meshgrid(np.arange(a, c + h, h), np.arange(b, e + h, h), indexing="ij"), -1)
         q = G.reshape(-1, 2)
         gap = job.gap(part, n, float(np.ptp(part.mesh.vertices @ n)))
         ts = np.arange(0.0, 2.0 * job.skin + 0.05, 0.1)
         W = np.column_stack([np.repeat(q, len(ts), axis=0), level + np.tile(ts, len(q))]) @ R
-        wall = (view.read(view.solid, view.local(W)) < 0.0).reshape(len(q), -1)
+        # (a flange that lies across the seam gets half of its face from each half: neither past it)
+        wall = (view.read(view.solid, view.local(W)) < (0.0 if d is None else -0.5 * h)).reshape(len(q), -1)
         far = np.where(wall.any(axis=1), ts[np.argmax(wall, axis=1)], np.inf)
         near = (view.read(view.others(part.id), view.local(W)) < CLEAR).reshape(len(q), -1) & (ts[None, :] <= far[:, None])
         on = shapely.contains_xy(face, q[:, 0], q[:, 1]) & np.isfinite(far) & (far >= gap["drawn"]) & ~near.any(axis=1)
         on &= ~view.shell.loses(W).reshape(len(q), -1)[:, ts <= gap["drawn"] + 0.1].any(axis=1)
-        w = max(int(math.ceil(0.5 * job.t / h)), 1)              # no narrower than the process forms
+        if d is not None:
+            # (in it, not near it: the hole's own wall, which the pad stands on, keeps the stem's room)
+            own = view.read(view.way(part.id), view.local(W)).reshape(len(q), -1) < 0.0
+            on &= ~(own & (ts[None, :] >= gap["drawn"]) & (ts[None, :] <= far[:, None])).any(axis=1)
+        w = max(int(math.ceil(0.5 * (job.t / h - 1.0) - 1e-6)), 1)      # no narrower than the process forms
         ball = np.hypot(*np.mgrid[-w:w + 1, -w:w + 1]) <= w
         tag, _n = label(binary_opening(np.pad(on.reshape(G.shape[:2]), w), ball)[w:-w, w:-w])
+        if d is not None:
+            tag = np.minimum(tag, 1)                            # (both sides of a stem, or the flange tips on the one)
         size = np.bincount(tag.ravel())
         size[0] = 0
         if size.any() and (best is None or size.max() > best[0]):
@@ -2881,10 +2903,12 @@ def _side_pad(job, view, part) -> dict | None:
     e, g = 0.5 * h, gap["drawn"]
     # (each cell a hair wide of its own, or rounding leaves slits between them)
     area = unary_union([sg.box(x - e, y - e, x + e, y + e).buffer(1e-3) for x, y in at]).buffer(-e).buffer(e).simplify(0.1 * h)
-    if area.geom_type != "Polygon":
+    # (a slanted edge of cells is a stair: straightened by less than a cell, its corners rounded)
+    area = area.simplify(0.8 * h).buffer(-h).buffer(2 * h).buffer(-h)
+    if area.geom_type != "Polygon" and d is None:
         return None
-    ring = np.asarray(sg.polygon.orient(area, 1.0).exterior.coords)[:-1]
-    man = m3d.Manifold.extrude(m3d.CrossSection([ring]), deep - g + 0.3).translate((0.0, 0.0, level + g))
+    flat = m3d.CrossSection([np.asarray(c.coords)[:-1] for q in getattr(area, "geoms", [area]) for c in (q.exterior, *q.interiors)], m3d.FillRule.EvenOdd)
+    man = m3d.Manifold.extrude(flat, deep - g + 0.3).translate((0.0, 0.0, level + g))
     rim = np.vstack([np.column_stack([at, np.full(len(at), level + z)]) for z in (g, 0.5 * (g + deep), deep)]) @ R
     L = view.local(rim)
     lo, hi = L.min(axis=0), L.max(axis=0)
@@ -3013,7 +3037,7 @@ def _pocket(job, view, part, bond) -> dict | None:
     gap = job.gap(part, view.world(np.array([1.0, 0.0, 0.0])), size)
     top = float(lo + min(job.t, 0.5 * (hi - lo)))
     whole = sg.Polygon(_outline(part.mesh, view.R))
-    pad = None
+    pad, cell = None, 0.0
     if not bond or bond["d"] @ view.up > -0.7:
         # what lies under it: filled if all of it is wall, no further down than the part is wide
         a, b, c, d = whole.bounds
@@ -3082,7 +3106,13 @@ def _pocket(job, view, part, bond) -> dict | None:
                                                                         float(np.ptp(m.vertices, axis=0).max()))["drawn"]))
                 for o in job.parts.values() if o.id != part.id for m in (o.mesh, *o.riders)
                 if (z := m.vertices @ view.up).min() < lo - pad["gap"] + CLEAR and z.max() > base]
-        area, under = (g.difference(unary_union([*deep, taken])) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
+        # (what is narrower than two walls in that neighbour's outline is not followed, and no thin tip is left beside it: a
+        # board's own notches came out as teeth on a pendant's cups)
+        deep = unary_union(deep).buffer(job.t).buffer(-job.t)
+        if taken.difference(deep.buffer(2 * cell)).is_empty:
+            taken = sg.Polygon()
+        gone, r = deep.union(taken), 0.45 * job.t
+        area, under = (g.difference(gone).buffer(-r).buffer(r) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
         for g in (area, under):                        # (the rim's foot goes down with it)
             for h in [] if g.is_empty else getattr(g, "geoms", [g]):
                 h = sg.polygon.orient(h, 1.0)
@@ -3182,9 +3212,10 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
             if now:
                 got, gone = now, [*gone, f]
         # nor does a motor its glue holds want a second rib, where it is as well held on the largest (a sliver 0.8 mm wide
-        # stood beside a pendant's)
+        # stood beside a pendant's), or any beside the pad it is glued to
+        stuck = any(f["part"] == p.id and f["kind"] == "pad" and f.get("bond") for f in feats)
         ribs = [f for f in feats if f["part"] == p.id and f["kind"] == "rib" and not any(f is g for g in gone)]
-        for f in sorted(ribs, key=lambda f: f["solid"].volume())[:-1] if p.kind == "motor" and (glued or p.taped) else []:
+        for f in sorted(ribs, key=lambda f: f["solid"].volume())[:None if stuck else -1] if p.kind == "motor" and (glued or p.taped) else []:
             now = without([*gone, f])
             if now:
                 got, gone = now, [*gone, f]
@@ -3306,7 +3337,21 @@ def _place(job, parts, shells, drop):
             # further off than the hole does (a watch's three, 0.67 mm to the hole's 0.14 to 0.50, on ten posts)
             r = _report(job, p, [], drop, {}, home_of[p.id], [])
             if not r["open"] and not r["unbalanced"] and not any(q["by"].startswith("pad:") for v in r["stops"].values() for q in v):
-                caught[p.id] = {**r, "caught": True, "note": "held by its own opening and the parts beside it: nothing is drawn for it"}
+                # one whose flange is further off the wall than a stop would be drawn gets a face there on
+                # that wall (a watch's three slid 0.9 mm; on the maker's own its front stands 0.06 to 0.16 mm off each flange)
+                pads = []
+                for k, (q, *_more) in r["stops"].items():
+                    d = _vec(k)
+                    if q["by"] == "wall" and q["gap"] > max(0.5, job.gap(p, d, float(np.ptp(p.mesh.vertices @ d)), halves=2)["drawn"]):
+                        pads += [f for v in job.views.values() if (f := _side_pad(job, v, p, d))]
+                if pads:
+                    now = _report(job, p, pads, drop, {}, home_of[p.id], [])
+                    r, pads = (now, pads) if not now["open"] and not now["unbalanced"] else (r, [])
+                feats += pads
+                for f in pads:
+                    job.fixed_pts[f["shell"]] = np.vstack([job.fixed_pts.get(f["shell"], np.zeros((0, 3))), f["pts"]])
+                caught[p.id] = {**r, "caught": True, "note": "held by its own opening and the parts beside it: " + (
+                    "a face on the wall behind its flange takes up its play" if pads else "nothing is drawn for it")}
                 continue
         view = job.views[home_of[p.id].id]
         rim = _pocket(job, view, p, _bond(job, p, home_of[p.id])) if p.held in GLUED else \
@@ -3416,27 +3461,33 @@ def _place(job, parts, shells, drop):
         mine, said = [f for f in feats if f["part"] == p.id], []
         r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
         rocks = p.kind == "motor" and not p.held and _swings(p, home_of[p.id].up)
-        if (r["unbalanced"] or rocks) and p.kind == "motor" and not p.held and not p.taped and _tapes(job, p, home_of[p.id], drop):
+        pad, lies = None, _bond(job, p, home_of[p.id]) if p.taped and p.kind == "motor" else None
+        if (r["unbalanced"] or r["open"] or rocks or lies) and p.kind == "motor" and not p.held and not home_of[p.id].front:
+            pad = _side_pad(job, job.views[home_of[p.id].id], p)
+            if pad:
+                pad["bond"] = _stuck_on(job, p, pad)
+            if lies and not (pad and pad["bond"] and pad["bond"]["area"] > 2 * lies["area"]):
+                pad = None                             # (the tape has as much to hold by; twice: assumed, for what the pad costs)
+        if (r["unbalanced"] or rocks) and p.kind == "motor" and not p.held and not p.taped and not (pad and pad["bond"]) \
+                and _tapes(job, p, home_of[p.id], drop):
             # stopped every way, but by ribs that stand on one side of its middle: it tips off them (a pendant's disc
             # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
             p.taped, said = True, []
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
-        elif (r["unbalanced"] or r["open"] or rocks) and p.kind == "motor" and not p.held and not p.taped and not home_of[p.id].front:
-            pad = _side_pad(job, job.views[home_of[p.id].id], p)
-            if pad:
-                was, now = p.contacts, []
-                # stuck to it where that holds: beside a pendant's cell nothing printed fits on its other side, and between
-                # stops a millimetre apart it rocked 1.4 mm
-                pad["bond"] = _stuck_on(job, p, pad)
-                p.taped = bool(pad["bond"])
-                r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
-                still = rocks and not p.taped and _swings(p, home_of[p.id].up)
-                if (len(r2["open"]), sum(r2["unbalanced"].values()), still) < (len(r["open"]), sum(r["unbalanced"].values()), rocks):
-                    r, said = r2, now
-                    feats.append(pad)
-                    job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
-                else:
-                    p.contacts, p.taped = was, False
+        elif pad:
+            was, now = p.contacts, []
+            # stuck to it where that holds: beside a pendant's cell nothing printed fits on its other side, and between
+            # stops a millimetre apart it rocked 1.4 mm
+            p.taped = bool(pad["bond"])
+            r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
+            still = rocks and not p.taped and _swings(p, home_of[p.id].up)
+            # (or where its tape met the round of a wall on a line: 2.4 mm2 of a pendant's motor, where the pad has 13)
+            if (len(r2["open"]), sum(r2["unbalanced"].values()), still) < (len(r["open"]), sum(r["unbalanced"].values()), rocks or bool(lies)):
+                r, said = r2, now
+                feats.append(pad)
+                job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
+            else:
+                p.contacts, p.taped = was, bool(lies)
         if (r["unbalanced"] or r["open"]) and not p.held and not p.taped and p.kind != "motor" and p.kind not in CELLS \
                 and _under(job, p, feats, shells, drop, add, [c for _f, c in p.contacts]):
             mine, said = [f for f in feats if f["part"] == p.id], []
