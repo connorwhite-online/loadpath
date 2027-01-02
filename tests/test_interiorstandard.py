@@ -454,3 +454,38 @@ def test_the_other_halfs_ledge_is_no_stub_of_the_lip():
     assert verdict(ledge, base - box((17, 19), (-3, 3), (-2, 0.1))) == ("pass", 2)
     bit = box((17.9, 18.9), (-0.5, 0.5), (-2, 1.5))
     assert verdict(cover - bit, base + bit)[0] == "fail"                       # the lip's own, as short
+
+
+def test_a_reading_not_taken_is_not_called_a_failure():
+    from loadpath.interior import _verdict
+    un, bad = {"measure": "assembly", "subject": None, "why": "not measured"}, {"measure": "pieces", "subject": "lid", "why": "two"}
+    assert _verdict([]) == "" and _verdict([un]) == "NOT SHOWN TO WORK: not checked: assembly. "
+    assert _verdict([bad, un]) == "NOT A WORKING PRODUCT: lid in loose pieces. Not checked: assembly. "
+
+
+def test_a_blunt_crease_under_a_chamfer_is_not_a_bend():
+    """A room sensor's back, 1 mm of wall under a 45 degree chamfer: the blunt inner crease read as a bend 1.5 mm either side of it."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+
+    def prism(pts, y0, y1):
+        q = m3d.CrossSection([pts]).extrude(y1 - y0).rotate([90, 0, 0])
+        return q.translate([0, y1, 0])
+    k, w, c = 1.0 * np.tan(np.pi / 8), 30.0, 8.0                        # the mitre of a 1 mm wall
+    out = [(-w + c, 0), (w - c, 0), (w, c), (w, 20), (-w, 20), (-w, c)]
+    bed = [(-w + c + k, 1), (w - c - k, 1), (w - 1, c + k), (w - 1, 19), (-w + 1, 19), (-w + 1, c + k)]
+    blunt = []                                                          # each of the four creases cut by 0.06 mm, over 0.6
+    for i, p in enumerate(bed):
+        if i in (3, 4):
+            blunt.append(p)
+            continue
+        for q in (bed[i - 1], bed[(i + 1) % 6]):
+            d = np.subtract(q, p)
+            blunt.append(tuple(np.add(p, 0.3 * d / np.linalg.norm(d))))
+    ext = prism(out, 0, 40)
+    part = ext - prism(blunt, 1, 39)
+    p = {"exterior": trimesh_from_manifold(ext), "parts": [{"id": "back", "shape": trimesh_from_manifold(part), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "block", "shape": tm(box((8, 8, 8), (-4, 16, 5)))}]}
+    r = std.smooth(_Reading(p, None))["rows"][0]
+    assert r["verdict"] == "pass" and r["value"] < 3, r

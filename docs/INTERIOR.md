@@ -119,7 +119,7 @@ under the same `format`.
 is held, nothing is loose inside, the halves locate each other, it goes
 together and stays shut. The report's `mustPass` lists what fails of these, and
 the summary starts with it: `NOT A WORKING PRODUCT: battery not held; ...`,
-however many other readings pass.
+however many other readings pass. One of these that could not be read opens it with `NOT SHOWN TO WORK: not checked: assembly` instead.
 
 `floor` is the play a seat needs so the part goes in when both come out at
 their tolerances: the root sum square of the process's accuracy and the

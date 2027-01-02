@@ -1521,6 +1521,14 @@ def _said(short) -> str:
     return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
 
 
+def _verdict(short) -> str:
+    """What the summary opens with. A reading that could not be taken says so, not that the product fails it: a room sensor whose
+    only open question was a declared clamp read "does not go together or stay shut"."""
+    bad, un = ([f for f in short if (f["why"] == "not measured") == q] for q in (False, True))
+    return (f"NOT A WORKING PRODUCT: {_said(bad)}. " if bad else "") + "".join(
+        f"{'Not' if bad else 'NOT SHOWN TO WORK: not'} checked: {', '.join(f['measure'] for f in un)}. " if un else "")
+
+
 def _mechanism(product, base_dir, ask=None) -> dict:
     """What turns or sits in a bore (mechfit.py), as a measure. In a product with components the other questions are the older measures'."""
     from .mechfit import grade as mechanism
@@ -1583,7 +1591,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     judged = sum(m["judged"] for m in ms)
     return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un and fit["verdict"] in ("pass", "marginal"),
             "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
-            "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
+            "summary": (_verdict(short) + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
                         + (f"; not measured: {', '.join(un)}" if un else "")
                         + (f"; fit not decided: {'; '.join(fit['needs'])}" if fit["needs"] else "")),
