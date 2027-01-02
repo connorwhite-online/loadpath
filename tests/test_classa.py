@@ -6000,10 +6000,12 @@ def test_mesh_form_dense_field_keeps_corner_weights_and_directions():
     weights = np.array([[1., 0., 0.], [.25, 0., .75], [.75, 0., .25],
                         [.125, .5, .375], [0., 1., 0.], [.5, .25, .25]])
     closest = np.einsum("ij,ijk->ik", weights, V[mesh.F[t]])
-    original = mesh._field(closest, t)
+    # Even this six-site comb should use the corner walk. Request
+    # floating-point traps to get the independent array calculation.
+    with np.errstate(all="raise"):
+        original = mesh._field(closest, t)
     compiled = hasattr(C._mesh_field_rows, "py_func")
-    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 0), \
-            patch.object(C, "_mesh_field_rows", wraps=C._mesh_field_rows) as kernel:
+    with patch.object(C, "_mesh_field_rows", wraps=C._mesh_field_rows) as kernel:
         field = mesh._field(closest, t)
         assert kernel.call_count == int(compiled)
         with np.errstate(invalid="raise"):
@@ -6018,6 +6020,21 @@ def test_mesh_form_dense_field_keeps_corner_weights_and_directions():
                 op = sum(a * mesh.S[j] for a, j in zip(w, face))
                 np.testing.assert_allclose(value, (p @ op @ p) / max(p @ p, 1e-300), atol=1e-14)
         assert kernel.call_count == int(compiled)
+
+
+def test_mesh_form_corner_walk_matches_numpy_on_strided_sites():
+    rng = np.random.default_rng(17)
+    vertices = rng.normal(size=(24, 3))
+    mesh = C.MeshForm(vertices, np.arange(24).reshape(-1, 3), rng.normal(size=vertices.shape))
+    ids = rng.integers(len(mesh.F), size=257)[::-1]
+    weights = rng.dirichlet(np.ones(3), len(ids))
+    points = np.empty((len(ids), 6))[:, ::2]
+    points[:] = np.einsum("ij,ijk->ik", weights, vertices[mesh.F[ids]])
+    with np.errstate(all="raise"):
+        operators, normals = mesh._interpolate(points, ids)
+    actual, directions = mesh._interpolate(points, ids)
+    np.testing.assert_array_equal(actual, operators)
+    np.testing.assert_array_equal(directions, normals)
 
 
 def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
@@ -6046,7 +6063,6 @@ def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
 
 def test_mesh_form_thin_facets_keep_their_feet_and_field_in_each_order():
     from itertools import permutations
-    from unittest.mock import patch
 
     # A slightly lower regular triangle must lose to the segment.
     # The sliver has a real interior with weights (.4, .3, .3).
@@ -6065,8 +6081,8 @@ def test_mesh_form_thin_facets_keep_their_feet_and_field_in_each_order():
                 foot, ids = search(np.array([query]))
                 np.testing.assert_array_equal(ids, [0])
                 np.testing.assert_allclose(foot, [expected], rtol=0., atol=1e-15)
-                for budget in (0, SU._BASIS_CACHE_MAX_ENTRY):
-                    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+                for invalid in ("warn", "raise"):
+                    with np.errstate(invalid=invalid):
                         field, _ = mesh._interpolate(foot, ids)
                     np.testing.assert_allclose(np.diag(field[0]), weights, rtol=0., atol=1e-15)
 
@@ -7599,6 +7615,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_fit_matches_six_edge_equations, test_mesh_form_vertex_sums_keep_corner_order,
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
+         test_mesh_form_corner_walk_matches_numpy_on_strided_sites,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_mesh_form_reuses_only_the_selected_offset_planes, test_mesh_form_fallback_searches_past_nearby_centroids,
          test_mesh_form_prefers_a_plane_only_at_equal_distance,

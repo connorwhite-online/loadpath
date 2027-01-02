@@ -8482,7 +8482,9 @@ class MeshForm:
     the triangle selected by `_nearest` at its closest point. Checked
     on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
     section, over R), collinear segments and thin facets with known
-    closest-point weights: tests/test_classa.py."""
+    closest-point weights. Corner interpolation was checked against
+    NumPy on small and dense Carrera grids (tests/test_classa.py and
+    docs/CLASS-A.md)."""
 
     def __init__(self, V, F, N=None):
         from scipy.spatial import cKDTree
@@ -8582,13 +8584,9 @@ class MeshForm:
         return self._field(closest, t), offsets
 
     def _interpolate(self, closest, t):
-        from .surfacing import _BASIS_CACHE_MAX_ENTRY
-
-        # At the operator gather the array path holds six XYZ vectors,
-        # six Gram scalars, three weights and three 3x3 tensors per site.
-        scratch = (6*3 + 6 + 3 + 3*9) * closest.itemsize * len(t)
-        if (scratch > _BASIS_CACHE_MAX_ENTRY and hasattr(_mesh_field_rows, "py_func")
-                and _jit_errors_ok()):
+        # Even a small comb would gather three 3x3 tensors per site.
+        # Read the corners in place unless NumPy needs to diagnose them.
+        if hasattr(_mesh_field_rows, "py_func") and _jit_errors_ok():
             field = _mesh_field_rows(self.V, self.F, self.N, self.S, closest, t, self._thin, self._collapsed)
             if field is not None:
                 return field

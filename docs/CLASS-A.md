@@ -7618,16 +7618,33 @@ At minimum 12, the full checks took 118 to 120 ms in the first run
 and 172 to 173 ms in the second. The mesh checks still flagged five
 windows at minimum 129. The separate sewn join grades stayed A+.
 
-### Interpolating dense mesh references
+### Interpolating mesh references
 
-When the temporary arrays for interpolation would exceed the 2 MiB
-basis cache entry limit, `MeshForm` reads each triangle's three corners
-directly. It retains the interpolated tensor and unit normal for both
-comb directions. The array calculation remains available for smaller
-grids, disabled JIT, floating-point traps and nonfinite results.
+`MeshForm` reads each triangle's three corners directly at all grid
+sizes. It retains the interpolated tensor and unit normal for both
+comb directions. Disabled JIT, floating-point traps and nonfinite
+kernel results still use the array calculation.
 
-Against `adf2e788`, repeat the four-window comparison above on the same
-reopened shells and first-hit meshes. For interpolation alone, record
+Previously the loop ran only when estimated temporary storage exceeded
+the 2 MiB basis cache entry limit. A 67 × 67 grid fell just below it.
+Against `7887aef6`, replaying the closest points and facet IDs from six
+reopened Carrera STEP windows (24 faces) at minimum grid 65 took
+57.88 → 8.02 CPU ms for interpolation alone (48 warm pairs). Detailed
+mesh-reference inspection took 323 → 267 ms wall time and 3.21 → 1.70 MB
+peak traced allocation. Median paired time saved was 17.2% (95% bootstrap
+interval 15.2–19.3%, resampling adjacent opposite-order pairs). These
+72 warm pairs used one logical CPU and excluded STEP loading and mesh
+construction. With the closest-point search initialized, the first
+interpolation on one such grid took 2.5 → 1,749 ms with an empty JIT
+cache and 2.4 → 6.1 ms with a primed disk cache (five fresh processes
+each). A single small inspection can be slower.
+
+All 96 face readings at minima 12, 33, 65 and 129 matched, including
+76 failures at the same locations. All tensor and normal components
+matched NumPy at 547,224 comb sites and 4,096 extra UV sites per face.
+
+The original dense-grid comparison against `adf2e788` used the four
+reopened shells and first-hit meshes above. For interpolation alone, record
 the closest points and triangle indices from each reference call, then
 time `mesh._field(closest, t)` once per face, releasing the result before
 the next face. Use 32 alternating warm pairs for interpolation and 16 for
