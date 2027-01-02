@@ -217,7 +217,15 @@ class Interior:
 
         ops = raw.get("openings")
         self.openings = skin_openings(ops, ext, study.base_dir) if ops else []
-        self.outside = self._filled(ops)
+        # what stands at an opening's side and is no wall ("rim": "wall") ends where the wall does, however thick that comes out:
+        # no cut at the study's own skin, but the opening's sides left out of what the wall is measured from
+        # (one that goes round no opening whole, like a slot open at its end, is cut as it is drawn)
+        pairs = list(zip(ops or [], self.openings))
+        off = [o.get("rim") == "wall" and any(self._round(sh.bounds(), *q) for q in pairs if q[0].get("depth") is not None) for o, sh in pairs]
+        bare = [sh.bounds() for (_, sh), b in zip(pairs, off) if b]
+        ops, self.openings = ([q[i] for q, b in zip(pairs, off) if not b] for i in (0, 1))
+        self.ops = ops
+        self.outside = self._filled(ops, bare)
         for q in [self.outside] * (self.outside is not ext) + [whole for whole, *_ in self.lined]:
             _exact(q, wall + self.most + 2.0)
         for _, port, *_ in self.lined:
@@ -425,13 +433,22 @@ class Interior:
         deep = mid.min() - np.median(mouth)
         return (ax, sign, start + sign * float(mid.max())) if np.isfinite(deep) and deep > skin + 0.5 else None
 
-    def _filled(self, ops):
+    @staticmethod
+    def _round(bead, o, q) -> bool:
+        """Whether what has these bounds goes all the way round an opening."""
+        from .spec import _leg_direction
+        (b0, b1), (lo, hi) = (np.asarray(b, float) for b in (bead, q.bounds()))
+        way = np.argmax(np.abs(_leg_direction(o.get("inward", "+z"), "inward")))
+        return bool((np.minimum(b1, hi) > np.maximum(b0, lo)).all() and (np.delete(np.maximum(b0 - lo, hi - b1), way) < 0.1).all())
+
+    def _filled(self, ops, bare=()):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
         round the slots cut through it and the web on it (a room sensor's cover). One that a part stands in over half its
         mouth is no slot but a pocket, whose sides are the outside's and have their wall (round a watch's display they were
         left out, and the room broke into the pocket). The exterior itself where it is drawn whole. `lined` keeps, of each opening whose
-        sides are drawn faces, the exterior with that one filled as well, the opening, and its floor (axis, sign, where): for `under`."""
+        sides are drawn faces, the exterior with that one filled as well, the opening, and its floor (axis, sign, where): for `under`.
+        `bare`: the bounds of what comes off round an opening whose sides have no wall, whatever stands in it."""
         from .shapes import MeshShape, main_piece, trimesh_from_manifold
         from .sharp import exact_manifold
         from .spec import _leg_direction
@@ -443,7 +460,7 @@ class Interior:
             floor = self._lined(o, q)
             if floor:
                 lined.append((o, q, floor))
-            elif not self._filling(o, q)[0]:
+            elif any(self._round(b, o, q) for b in bare) or not self._filling(o, q)[0]:
                 cut.append((o, q))
         self.lined = []
         if not cut and not lined:
@@ -519,7 +536,7 @@ class Interior:
         from .spec import _leg_direction
         go = 0.5 * skin * np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
         drawn, ext = exact_manifold(drawn), exact_manifold(self.ext)
-        for q, other in zip(self.openings, (self.study.raw.get("skin") or {}).get("openings") or []):
+        for q, other in zip(self.openings, self.ops):
             ext = ext - exact_manifold(q) if other.get("depth") is not None else ext
         # in the way of the opening, and out in the open half a skin further on. What of it is air is cut too, so that no
         # face of the cut lies in the face it opens

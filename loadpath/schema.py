@@ -2279,8 +2279,9 @@ STUDY_SCHEMA = {
                                        "description": "the socket behind it ('usb-c'), where no keepOut stands in it: nothing grows as far "
                                                       "in as its plug comes. An opening with a known shell's own outline is read as that "
                                                       "port; 'none' says it is not one"},
-                         "rim": {"type": "boolean", "description": "no way through: only the skin's bead round an opening is "
-                                                                   "taken off here, and nothing keeps clear of it"}},
+                         "rim": {"enum": [True, False, "wall"], "description":
+                                 "no way through: only the skin's bead round an opening is taken off here, and nothing keeps clear "
+                                 "of it. 'wall': it is all of that bead, so a wall built thicker than the skin is thick there too"}},
                          "required": ["shape"], "additionalProperties": False},
                          "description": "where the exterior opens into the interior (an underside a flap "
                                         "closes, a port): no skin inside them. The exterior's solid ends at an "

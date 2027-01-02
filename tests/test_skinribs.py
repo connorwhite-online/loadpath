@@ -729,6 +729,32 @@ def test_a_pocket_a_part_stands_in_keeps_its_side_walls():
     assert solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)[0].contains(at)[0]
 
 
+def test_a_wall_a_load_makes_thicker_is_thick_round_a_hole_too():
+    """What lines a hole's sides is taken off a split's halves (placement._Rim), and was cut at the thickness the plan started from: a
+    media player's lid, its wall taken from 1.0 mm to 1.2, stayed 1.0 within 2 mm of its eight holes, and read 0.99 of 1.5 there."""
+    from loadpath.placement import _Rim
+    from loadpath.shapes import MeshShape, shape_from_spec, trimesh_from_manifold
+    raw = _tray(preserve=[], keepOut=[{"id": "display", "bore": False, "shape": {"type": "box", "min": [-8.8, -7.8, 0], "max": [8.8, 7.8, 1.2]}}])
+    hole = {"type": "box", "min": [-9, -8, -1], "max": [9, 8, 1.6]}
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], hole]}
+    whole = MeshShape(trimesh_from_manifold(shape_from_spec(raw["designSpace"]).to_manifold()))
+    sh = shape_from_spec(hole)
+    bead, = _Rim(whole, 1.2, {"hole": {"shape": sh, "region": sh}}).bead(whole)
+    lo, hi = bead.bounds
+    raw["skin"]["openings"] += [{"shape": hole, "inward": "+z", "depth": 1.4},
+                                {"shape": {"type": "box", "min": lo.tolist(), "max": hi.tolist()}, "rim": "wall"}]
+    assert lo[0] < -10 and hi[0] > 10 and lo[2] > 1.0
+    raw["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [14, -6, 0], "max": [20, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    beside = [[9.4, 0.0, 1.6], [10.5, 0.0, 1.6], [0.0, 9.4, 1.6], [14.0, 0.0, 1.6]]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    thick = solid(it, Ribs(1.7, 1.2, [], []), pitch=0.4)[0]
+    assert thick.contains(beside).all() and not thick.contains([[9.4, 0.0, 1.8], [0.0, 0.0, 1.6]]).any()
+    bare = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)[0]
+    assert not bare.contains(np.array(beside) - [0, 0, 0.3]).any()          # at the skin's own thickness it is off as before
+    assert bare.contains(np.array(beside) - [0, 0, 0.5]).all()
+
+
 def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
     """A desk hub's exterior is drawn with its port 2 mm deep in a 1.2 mm wall. Filled like an air slot, the port lost the last
     0.8 mm of its sides all the way round: every millimetre of its rim read as not drawn (#221)."""

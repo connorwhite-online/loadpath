@@ -286,7 +286,7 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
     if rim is not None and any(rec.get("intoRim") for rec in lay["components"].values()):
         for i, m in enumerate(rim.bead(exterior)):
             p = _write_mesh(m, os.path.join(cad, f"bead-{i}.stl"))
-            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": True})
+            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": "wall"})
         return out
     for cid, rec in lay["components"].items():
         r = rec.get("intoRim")
