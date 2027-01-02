@@ -281,7 +281,10 @@ def test_kept_distance_grids_stay_within_their_limit(tmp_path, monkeypatch):
     assert len(kept()) == 2                                       # room for both
     os.utime(next(p for p in tmp_path.iterdir() if p != old), (2, 2))
     assert (shape._exact_band(grid, np.zeros(3), 1.0, 1.0) == first).all()
-    assert min(p.stat().st_mtime for p in tmp_path.iterdir() if p != old) > 2      # read again is kept longest
+    mine = next(p for p in tmp_path.iterdir() if p != old)
+    assert mine.stat().st_mtime > 2                               # read again is kept longest
+    mine.write_bytes(b"")                                         # what a full disk leaves
+    assert (shape._exact_band(grid, np.zeros(3), 1.0, 1.0) == first).all() and mine.stat().st_size
     monkeypatch.setenv("LOADPATH_SDF_CACHE_MB", "0.001")
     shape._exact_band(grid, np.ones(3), 1.0, 1.0)
     assert len(kept()) == 1 and "old.npy" not in kept()

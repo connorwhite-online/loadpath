@@ -554,7 +554,7 @@ class MeshShape(Shape):
             out = np.load(path)
             os.utime(path)                                  # read again is kept longest
             return out
-        except (OSError, ValueError):
+        except (OSError, ValueError, EOFError):             # none, or one a full disk cut short
             pass
         band = np.abs(dist) <= width + pitch
         idx = np.argwhere(band)
