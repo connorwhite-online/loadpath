@@ -47,7 +47,7 @@ What sets each number:
   beside it, whichever is lighter (`_brace`). Two along one side of a part are
   one stop, run on between them (`_joined`); a press by itself is a round boss
   with one flat top (`_boss`).
-- *How many.* A weak stop is made deeper, then broader (`BROAD`, `_wider`), and
+- *How many.* A weak stop is made deeper, then broader (`THICK`, `_wider`), and
   only then does its edge get another. A press goes beside the other half's
   stop, not under it, so that its end runs to the wall with no notch.
 - *Glued and taped parts* sit in one rim round their outline (`_pocket`), not
@@ -98,9 +98,11 @@ BEAR = 1.5
 # puts on a product's internal parts, as `interiorstandard.PRESS`. Taking it for a hand or a blast nozzle is a choice.
 SIDE_PUSH = 10.0
 FRICTION = 0.2                      # a part on its printed stops; nylon on dry metal, as elsewhere here
-# A weak stop is made this many walls wide before its edge gets another: a few broad stops, not a comb. (A choice. They are the
-# length of a boss, not a rib's thickness: where the part is moulded the old 3 stands, as thick plastic sinks.)
-BROAD = 5.0
+# A weak stop is made deeper and broader before its edge gets another: a few broad stops, not a comb. What is limited is how
+# thick that gets, the smaller of the two: 3.0 mm, above which a sintered block holds heat and shrinks out of shape (Stratasys
+# Direct, SLS design guide, 2023: walls 1.0 to 3.0 mm, and "no special design requirements for ribs" besides). Its length is the
+# part's own edge. Moulded, 3 walls wide as before, as thick plastic sinks.
+THICK = 3.0
 _KNOCK_G = 5.0                      # a product with no drop load is still handled (enclosure's rattle.g default)
 
 
@@ -607,7 +609,6 @@ class _Job:
         self.st = _strengths(self.mat, process)
         self.t = max(float(min_member), _min_wall(process))
         self.sf = float(safety)
-        self.broad = self.t * (3.0 if process == "moulding" else BROAD)
         # a slot narrower than this cannot be cleared of powder or support
         self.min_slot = float((PROCESSES.get(process) or {}).get("minHole", 1.0))
         self.holes = dict(HOLES.get(process) or {}) or None
@@ -893,23 +894,49 @@ def _wall_across(job, view, part, d, reach, step=0.05) -> float:
     return job.facing[key]
 
 
-def _stepped_back(view, xy, hi, side, oth, out) -> np.ndarray:
-    """The tops `hi` of a stop's columns, each (`out`: those past the part) no higher than the seam, the other parts and the
-    product's outside leave it, none higher than the one before it; nan where nothing of it can stand."""
-    hi = np.array(hi, float)
+def _stepped_back(view, xy, hi, side, oth, out, r):
+    """(radii, points, tops) of a stop's columns at `r`, `xy` from tops `hi`, each (`out`: those past the part) no higher than the
+    seam, the other parts and the product's outside leave it, none higher than the one before it; nan where nothing of it can
+    stand. Where the seam ends it, it ends exactly there: on the parting face, and in one upright step under the other half's
+    wall. Looked for 0.1 mm apart, a desk hub's stood 0.04 mm under the face of the wall they run into, with a crumb on top."""
+    hi, r, xy, out = np.array(hi, float), np.array(r, float), np.array(xy, float), np.array(out, bool)
+    across = np.array([-0.5, 0.0, 0.5])[:, None] * np.asarray(side, float)
+
+    def free(c, s):
+        """Whether the seam leaves all of a column over c at heights s."""
+        q = np.column_stack([np.repeat(c + across, len(s), axis=0), np.tile(s, 3)])
+        return np.ones(len(s), bool) if view.shell.keep is None else (view.shell.keep(view.world(q)) <= 1e-6).reshape(3, -1).all(axis=0)
+
+    def between(ok, no, test):
+        for _ in range(24):
+            mid = 0.5 * (ok + no)
+            ok, no = (mid, no) if test(mid) else (ok, mid)
+        return ok
+    seam = np.zeros(len(hi), bool)
     for i in np.nonzero(out)[0]:
         s = np.arange(hi[i], view.s0, -0.1)
-        q = np.vstack([np.column_stack([np.tile(xy[i] + k * side, (len(s), 1)), s]) for k in (-0.5, 0.0, 0.5)])
+        q = np.vstack([np.column_stack([np.tile(xy[i] + k, (len(s), 1)), s]) for k in across])
         bad = (view.read(oth, q) < CLEAR) | (view.read(view.job.space.ext, q) > -0.4 * view.job.skin)
-        bad, lost, wall = (v.reshape(3, -1) for v in (bad, view.shell.loses(view.world(q)), view.read(view.solid, q) < 0.0))
-        end = int(np.argmax(wall.all(axis=0))) if wall.all(axis=0).any() else len(s)
-        lost = np.nonzero(lost.any(axis=0)[:end])[0]                 # (the seam takes none of it, down to its own wall)
-        ok = np.nonzero(~bad.any(axis=0)[:end])[0]
+        bad, wall = (v.reshape(3, -1).any(axis=0) if a else v.reshape(3, -1).all(axis=0) for a, v in ((1, bad), (0, view.read(view.solid, q) < 0.0)))
+        lost = ~free(xy[i], s)
+        end = int(np.argmax(wall)) if wall.any() else len(s)
+        lost = np.nonzero(lost[:end])[0]                             # (the seam takes none of it, down to its own wall)
+        ok = np.nonzero(~bad[:end])[0]
         ok = ok[ok > lost[-1]] if len(lost) else ok
         hi[i] = s[ok[0]] if len(ok) else np.nan
+        if len(ok) and len(lost) and ok[0] == lost[-1] + 1:
+            hi[i], seam[i] = round(between(s[ok[0]], s[lost[-1]], lambda z: free(xy[i], np.array([z]))[0]), 5), True
     k = np.nonzero(out)[0]
     hi[k] = np.minimum.accumulate(hi[k])
-    return hi
+    for i in k[1:][::-1]:
+        if seam[i] and hi[i - 1] - hi[i] > 0.02 and out[i - 1]:
+            up = np.append(np.arange(hi[i] + 0.01, hi[i - 1], 0.1), hi[i - 1])
+            f = between(0.0, 1.0, lambda f: free(xy[i - 1] + f * (xy[i] - xy[i - 1]), up).all())
+            c, x = xy[i - 1] + f * (xy[i] - xy[i - 1]), r[i - 1] + f * (r[i] - r[i - 1])
+            r, xy = np.insert(r, i, [x, x]), np.insert(xy, i, [c, c], axis=0)
+            hi, out = np.insert(hi, i, [hi[i - 1], hi[i]]), np.insert(out, i, True)
+            out = np.insert(out, i, True)
+    return r, xy, hi
 
 
 def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False, off=0.0):
@@ -995,7 +1022,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False, 
         if low == "under" and not view.shell.front:
             # its back steps down under the other half's wall, to stand on its own side wall as deep as there is room: a
             # watch's stop past the seam, straight up from its floor, stood 9 mm free and 2 mm deep
-            hi = _stepped_back(view, xy, hi, t * tan, oth, rs > gd - 1e-6)
+            rs, xy, hi = _stepped_back(view, xy, hi, t * tan, oth, rs > gd - 1e-6, rs)
             end = int(np.argmin(np.append(np.isfinite(hi), False)))
             rs, hi, xy = rs[:end], hi[:end], xy[:end]
             if end < 2 or hi[rs > gd - 1e-6].max(initial=-1e9) < stop - 1e-6:
@@ -1557,15 +1584,25 @@ def _walled(job, view, part) -> list:
 def _resized(job, view, part, f, w, t):
     """Rib f at another depth and thickness, or None: one the part rests on
     is not traded for a stop at its side alone."""
+    if job.process != "moulding" and min(w, t) > max(THICK, min(f["w"], f["t"])):
+        return None
     got, _why = _rib(job, view, part, f["p"], f["n"], float(w), seat=f["seat"], t=t, low=f["low"])
     return None if got is not None and f["seat"] and not got["seat"] else got
+
+
+def _broadest(job, f) -> float:
+    """mm a stop may run along its edge: all of it, where it stays thin the other way (`THICK`)."""
+    if job.process == "moulding":
+        return 3 * job.t
+    ed = f.get("ed")
+    return max(THICK, ed["L"] if ed and ed["kind"] == "edge" and f["w"] <= THICK else 0.0)
 
 
 def _wider(job, view, part, f, t, mates=()):
     """Rib f made `t` wide, or None: where it stands, or, with something in the way on one side (a pin row, a socket), grown to
     the other alone, along its edge and clear of the others on it."""
     g, ed = _resized(job, view, part, f, f["w"], t), f.get("ed")
-    if g is not None or ed is None:
+    if g is not None or ed is None or job.process != "moulding" and min(f["w"], t) > THICK:
         return g
     for d in (0.5 * (t - f["t"]), t - f["t"]):
         for sg in (1.0, -1.0):
@@ -1625,8 +1662,8 @@ def _size_ribs(job, view, part, feats, loads):
             # (deeper first where it bends: widened first, a button's stop slid to where no depth was left)
             if not thin or any(r["id"] in ("stop-bending", "foot-bending") and not r["pass"] for r in f["checks"]):
                 g = _resized(job, view, part, f, 1.12 * f["w"], f["t"])
-            if g is None and f["t"] < job.broad:
-                g = _wider(job, view, part, f, min(1.15 * f["t"], job.broad), feats)
+            if g is None and f["t"] < _broadest(job, f):
+                g = _wider(job, view, part, f, min(1.15 * f["t"], _broadest(job, f)), feats)
             if g is None:
                 break
             g.update(edge=f["edge"], at_s=g.get("at_s", f["at_s"]), ed=f.get("ed"), peak=f["peak"])
@@ -1669,7 +1706,7 @@ def _yielded(job, view, part, feats, loads, grown=0):
     # even, and still short: thicker where there is room for it, and shared again
     wide = []
     for f, m in zip(best, margins(best)):
-        g = _wider(job, view, part, f, min(1.15 * f["t"], job.broad), best) if m < 1.0 and f["t"] < job.broad else None
+        g = _wider(job, view, part, f, min(1.15 * f["t"], _broadest(job, f)), best) if m < 1.0 and f["t"] < _broadest(job, f) else None
         wide.append(f if g is None else {**g, "edge": f["edge"], "at_s": g.get("at_s", f["at_s"]), "ed": f.get("ed"), "peak": f["peak"],
                                          "checks": _rib_checks(job, view, g, f["peak"]["seat"], f["peak"]["stop"])})
     if all(g is f for g, f in zip(wide, best)):
