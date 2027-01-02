@@ -132,3 +132,12 @@ def test_a_flat_side_that_runs_into_a_round_foot_is_drawn_flat():
     v, f, n = _creased(V, F)
     side = np.cross(V[1] - V[0], V[2] - V[0])
     assert (n[f[:2]] @ (side / np.linalg.norm(side))).min() > np.cos(np.radians(2))
+
+
+def test_a_part_is_drawn_from_below_its_ground():
+    import trimesh
+
+    if not available():
+        return
+    im = _img(trimesh.creation.box((10, 10, 10)), camera=((0, -30, -40), (0, 0, 0), (0, 0, 1)))       # crashed: the ground has no face of the mesh to read
+    assert np.isfinite(im).all() and im.std() >= 0

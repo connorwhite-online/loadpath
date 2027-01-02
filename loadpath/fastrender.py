@@ -268,7 +268,9 @@ def _gbuffer_py(pid, uu, vv, gid, tfar, V, F, VN, C, W, H, eye, nd, r, u, tx_, t
         ln = (nx * nx + ny * ny + nz * nz) ** 0.5 + 1e-30
         nx, ny, nz = nx / ln, ny / ln, nz / ln
         s = nx * dx + ny * dy + nz * dz
-        if s > 0:
+        if s > 0 and gid[i] == 1:                    # the ground from below
+            nz = -nz
+        elif s > 0:
             p, q = V[f[0]], V[f[1]]
             e0, e1, e2, g0, g1, g2 = q[0] - p[0], q[1] - p[1], q[2] - p[2], V[f[2], 0] - p[0], V[f[2], 1] - p[1], V[f[2], 2] - p[2]
             h0, h1, h2 = e1 * g2 - e2 * g1, e2 * g0 - e0 * g2, e0 * g1 - e1 * g0
