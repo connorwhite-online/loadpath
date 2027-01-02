@@ -1184,6 +1184,30 @@ def test_two_holders_closer_than_a_wall_become_one():
     assert "joins" not in joined(0.7, ([2.3, 1.0, 1.0], [2.4, 2.0, 9.0]))
 
 
+def test_a_holder_is_not_joined_to_an_end_of_the_lip_that_is_not_delivered():
+    """A desk hub's post ran on to the raw end of the lip; squared off, the lip ended 0.5 mm further on and the post kept a hooked stub."""
+    from types import SimpleNamespace
+
+    import manifold3d as m3d
+
+    def joined(raw, made, cover=()):
+        bar = lambda y: m3d.Manifold.cube([1.2, 10.0, 3.0]).translate([0.0, y, 4.0])  # noqa: E731
+        view = SimpleNamespace(R=np.eye(3), s0=0.0, local=np.asarray, way=lambda q: None, read=lambda v, p: np.full(len(p), 1.0),
+                               shell=SimpleNamespace(lip=bar(raw), lip_ends=None if made is None else bar(made)))
+        f = {"part": "a", "kind": "rib", "shell": "base", "solid": m3d.Manifold.cube([1.2, 1.2, 7.0])}
+        job = SimpleNamespace(min_slot=2.0, t=1.2, skin=1.0, parts={"c": mounts.Part("c", _box([20, 20, 20], [21, 21, 21]))},
+                              views={"base": view, "cover": SimpleNamespace(**{**vars(view), "shell": SimpleNamespace(lip=None)})},
+                              space=SimpleNamespace(ext=None), solid_ext=m3d.Manifold.cube([60, 60, 60], True))
+        mounts._joined(job, [f, *cover])
+        return f.get("joins")
+    assert joined(1.7, None) == joined(1.7, 1.7) == 0.5
+    assert joined(1.7, 3.3) is None
+    # nor where a holder of the other half comes down through the lip, which breaks there
+    through = {"part": "a", "kind": "rib", "shell": "cover", "solid": m3d.Manifold.cube([1.0, 1.0, 2.0]).translate([0.1, 3.0, 9.0]),
+               "p": np.array([0.0, 3.5]), "n": np.array([1.0, 0.0]), "width": 1.0, "poly": np.array([[0.0, 0.0], [1.2, 9.0]])}
+    assert joined(1.7, 1.7, [through]) is None
+
+
 def test_a_stop_stands_off_as_far_as_a_neighbour_leaves():
     """A watch's display, square, reaches 0.27 mm past its board's round corner: the display goes in first, past where the
     stop would stand, so it stands that much further out."""
