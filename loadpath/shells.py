@@ -1790,7 +1790,8 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
             "by": "the tooth's root" if holds(h) >= tooth - 1e-9 else "the bar bent by the catch"}
 
 
-_BOND_READ = 14.2 / 13.7 * 1.50 / 1.46                      # tetrahedra over `_bar_carries`, a lip bar's layers sliding
+_BOND_READ = 14.2 / 13.7                                    # tetrahedra over `_bar_carries`, a lip bar's layers sliding
+_POST_READ = 1.50 / 1.455                                   # and its post, parting at the end of the slit
 
 
 def _bar_carries(B: dict, st: dict, beside) -> tuple:
@@ -1808,8 +1809,9 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     sensor's rounded bar: 13.7 MPa here, 14.7 on 0.2 mm cells, 14.2 on
     tetrahedra, against a bond of 18. Its bar again, 3.9 mm high: 1.54 here
     against 1.49 read of 1.5, which no wall could mend. Tetrahedra are what
-    the half is judged on, so the error was taken out, 1.036; drawn to that, the same sensor with other ribs read 1.46 to
-    1.54 of 1.5 from one mesh to the next (16 g of wall and ribs for 9 read 1.49), so the lowest is, 1.064 (_BOND_READ)."""
+    the half is judged on, so the larger of those two errors, 1.036 (_BOND_READ), is taken out. So is the post's, 1.031
+    (_POST_READ, with what two decimals may hide): that sensor's, 7.9 mm long and drawn to 1.50 and 1.53 here, read 1.46 and
+    1.49, and 7 g more wall and ribs left it at 1.49."""
     from .verify import STRESS_ALLOWANCE
     allow, w, ends, h = st["inPlane"] / STRESS_ALLOWANCE, B["width"], B["ends"], B["height"]
     arm = B["a"] + 0.5 * B["tooth"] if ends == 1 else 0.25 * B["a"]
@@ -1827,7 +1829,7 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     if st.get("bond"):
         slide = twist * max(1.0 - 0.75 * st.get("length", 0.0) / w, 0.25) + 1.5 / ends / (w * h)
         bar = np.minimum(bar, st["bond"] / STRESS_ALLOWANCE / _BOND_READ / np.sqrt((bend / 3.0) ** 2 + 3.0 * slide ** 2))
-    return bar, st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
+    return bar, st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / _POST_READ / post
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
