@@ -1416,6 +1416,50 @@ def _near(shape, P, reach: float, faces: bool = False):
     return out
 
 
+def between(shapes, rooms, b: float) -> list:
+    """What fills each slot between two drawn shapes narrower than a rib (`b`): [trimesh]. Where a flat of one looks at a flat of another
+    the prism between the two, where it holds over half a cube of that width and no room is in it.
+
+    Read off the grid (`joined_up`) such a fill thinned out 0.07 mm short of the edges of the shapes it joins: a film thinner than a step is
+    not on a grid. Drawn, it ends flush with them (a desk hub's press rib under its snap hook, #270)."""
+    import manifold3d as m3d
+
+    from .shapes import trimesh_from_manifold
+    from .sharp import exact_manifold
+    flats = []
+    for i, sh in enumerate(shapes):
+        m = trimesh_from_manifold(exact_manifold(sh))
+        n = np.asarray(m.face_normals)
+        key = np.round(np.c_[n, (n * np.asarray(m.triangles_center)).sum(1)], 4) + 0.0
+        _, which = np.unique(key, axis=0, return_inverse=True)
+        which = which.ravel()
+        area = np.bincount(which, weights=m.area_faces)
+        for k in np.flatnonzero(area * b > 0.5 * b ** 3):
+            f = np.flatnonzero(which == k)
+            flats.append((i, np.asarray(m.triangles)[f], n[f[0]], float(area[k])))
+
+    def prism(T, n, far):
+        """The triangles of one flat, carried `far` along its normal."""
+        a = int(np.argmax(np.abs(n)))
+        x = np.roll(np.eye(3)[a], 1)
+        x = x - (x @ n) * n
+        x /= np.linalg.norm(x)
+        R = np.array([x, np.cross(n, x), n])
+        q = T @ R.T
+        return m3d.Manifold.extrude(m3d.CrossSection(list(q[:, :, :2]), m3d.FillRule.NonZero), far).translate(
+            (0.0, 0.0, float(q[..., 2].mean()))).transform(np.hstack([R.T, np.zeros((3, 1))]))
+    out = []
+    for k, (i, S, n, area) in enumerate(flats):
+        for j, T, m, other in flats[k + 1:]:
+            gap = float((T[0, 0] - S[0, 0]) @ n)
+            if i == j or n @ m > -1 + 1e-6 or not 1e-3 < gap < b or min(area, other) * gap < 0.5 * b ** 3:
+                continue
+            for q in (prism(S, n, gap) ^ prism(T, m, gap)).decompose():
+                if q.volume() > 0.5 * b ** 3 and all((q ^ exact_manifold(r)).volume() < 1e-3 for r in rooms):
+                    out.append(trimesh_from_manifold(q))
+    return out
+
+
 def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = None):
     """The part (trimesh): the exterior itself, less its openings, less the room inside.
 
@@ -1519,6 +1563,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
             (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
     kept_out = [k for k in st.keep_out if k.opening not in ("cut", "air")]   # (`opened` has the openings)
+    mounts += [MeshShape(q) for q in between(mounts, [k.shape for k in kept_out if not k.bore], b)]
     exact = [k for k in kept_out if behind(k)]
     rooms = [k.shape for k in kept_out if k not in exact]
     # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through
