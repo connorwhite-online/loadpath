@@ -3483,7 +3483,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             sn["deep"] = float(((got["room"].vertices - f.o) @ f.u).max())
             half = 0.5 * bar["tooth"]
             sn["pulls"] = f.box((-t, 3.0 + bar["width"] + c_fit), (-half, half), (-bar["top"] - 0.1, -bar["under"] + 0.05))
-    lip = lip_by = None
+    lip, lip_by, skinned = None, None, bare
     if lip_v is not False and lip_v is not None:
         lv = dict(lip_v) if isinstance(lip_v, dict) else {}
         # it does not stand across an opening, where nothing goes in and the light or the air is shut out
@@ -3751,7 +3751,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         if gives_.get("half") == "base":
             # the lip stands on the very wall the teeth bend open
             on_base = [q["shape"] for q in study.get("preserve") or [] if held_in.get(q.get("id")) == "base"] + [q["shape"] for q in pads["base"]]
-            got, w_ = _lip_lets_go(out_dir, lip, screws, snaps, gives_, bare, C, t, c_fit, strips["openings"],
+            got, w_ = _lip_lets_go(out_dir, lip, screws, snaps, gives_, skinned, C, c_fit, strips["openings"],
                                    [shape_from_spec(q, out_dir) for q in on_base], lip_by)
             lip, read = got if got else (None, None)
             if read and "pushOut" in read:
@@ -4474,7 +4474,7 @@ def _lip_ends(out_dir, lip, screws, **by) -> tuple:
     return out, warn
 
 
-def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, t, c, openings, drawn, by) -> tuple:
+def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, c, openings, drawn, by) -> tuple:
     """The lip kept off the wall that its own half's teeth have to bend: ((lip, how it opens), warnings), or (None, warnings) where
     no lip is left. gives: the plan's reading of that half's bare skin, its teeth and what they may ask (`_wall_snaps`).
 
@@ -4490,7 +4490,7 @@ def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, t, c, openings, dra
     saved = [f"{p}.whole" for p in files]
     for a, b in zip(files, saved):
         shutil.copy(a, b)
-    wall = bare_half(ext, C, "base", t, [q for _i, q in openings])
+    wall = bare_half(ext, C, "base", gives["wall"], [q for _i, q in openings])
     for m in [shape_from_spec(sn["shapes"]["ledge"], out_dir) for sn in snaps] + list(drawn):
         wall = wall + m.to_manifold()
     teeth = [(np.array(q["at"]), np.array(q["inward"]), snaps[0]["bar"]["tooth"], gives["toothHeight"]) for q in gives["teeth"]]
@@ -4515,7 +4515,7 @@ def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, t, c, openings, dra
                 break
             try:
                 m = max((wall + shape_from_spec({"type": "mesh", "path": files[0]}).to_manifold() if now else wall).decompose(), key=lambda q: q.volume())
-                give = Give(m, gives["n"], t, gives["E"], gives["nu"])
+                give = Give(m, gives["n"], gives["wall"], gives["E"], gives["nu"])
             except ValueError as exc:
                 if best is None:
                     return ((now, None) if now else None), warn + [f"the wall its snaps bend was not read with the lip on it: {exc}"]
