@@ -126,3 +126,22 @@ def test_a_joint_lines_groove_has_the_width_the_picture_shows(tmp_path):
     marked = px(np.array([[x, -20, 2.1] for x in np.linspace(-22, 22, 6)]))
     read = {n: groove(_Fit(box, camera), Image.open(tmp_path / f"{n}.png").convert("RGB"), marked, 2, 2.1) for n in ("cut", "plain")}
     assert np.allclose(read["cut"], [1.2, 2.8], atol=0.25) and read["plain"] is None
+
+
+def test_two_slots_whose_rims_touch_stay_two():
+    """A room sensor's last two slots touched at a stray pixel at each end, and came out as one square hole (2027-01-02)."""
+    from scipy import ndimage as ndi
+
+    from loadpath.picturedetail import _barred
+
+    grey, edge = np.full((60, 40), 0.7), np.zeros((60, 40), bool)
+    for x in (8, 22):                                                  # two slots 10 wide, 4 of face between
+        grey[10:50, x:x + 10] = 0.5
+        edge[10:50, [x, x + 9]] = edge[[10, 49], x:x + 10] = True
+    edge[[12, 47], 19:21] = True                                       # the touch
+    line = ndi.binary_dilation(edge, np.ones((3, 3)))
+    assert ndi.label(line, np.ones((3, 3)))[1] == 1
+    lab, n = ndi.label(_barred(grey, line, ndi.binary_fill_holes(line), line))
+    assert n == 2 and all(q[1].stop - q[1].start <= 11 for q in ndi.find_objects(lab))
+    grey[10:50, 18:22] = 0.5                                           # dark all across: one hole with a line in it
+    assert ndi.label(_barred(grey, line, ndi.binary_fill_holes(line), line))[1] == 1

@@ -36,13 +36,18 @@ def _lines(r, tol):
     return L
 
 
+def _grey(rgb):
+    """Brightness, 0 to 1 over the picture's range."""
+    g = np.asarray(rgb, float)[..., :3] @ np.array([0.299, 0.587, 0.114])
+    lo, hi = np.percentile(g, [1, 99])
+    return (g - lo) / max(hi - lo, 1e-6)
+
+
 def _rise(rgb, sigma):
     """Height of the brightness step at each pixel, of the picture's range, read at `sigma` pixels and at twice that."""
     from scipy import ndimage as ndi
 
-    g = rgb[..., :3] @ np.array([0.299, 0.587, 0.114])
-    lo, hi = np.percentile(g, [1, 99])
-    g = (g - lo) / max(hi - lo, 1e-6)
+    g = _grey(rgb)
     return [ndi.gaussian_gradient_magnitude(g, s) * s * np.sqrt(2 * np.pi) for s in (sigma, 2 * sigma)]
 
 
@@ -173,6 +178,29 @@ def _walls(fit, found, left):
             h["centre"][[k for k in range(3) if k != "xyz".index(h["face"][1])][b]] += side * far / 2
 
 
+def _barred(grey, line, whole, lines):
+    """What one line shuts in, `whole`, without the bars between holes. The rims of two neighbours can touch at a stray pixel; the bar between
+    them is then shut in too, and a room sensor's last two slots became one square hole (2027-01-02). A cell shut in that is as bright as
+    the face outside, and without which the rest falls in two, is such a bar. The cell alone is not enough: a slot's lit wall is as bright."""
+    from scipy import ndimage as ndi
+
+    ring = np.ones((3, 3), bool)
+
+    def parts(w):
+        return ndi.binary_opening(ndi.binary_erosion(w, ring), ring)
+
+    face = ndi.binary_dilation(whole, ring, 3) & ~whole & ~lines
+    cells, n = ndi.label(whole & ~line)
+    if n < 2 or not face.any():
+        return parts(whole)
+    face = np.median(grey[face])
+    for k in range(1, n + 1):
+        cell = cells == k
+        if abs(np.median(grey[cell]) - face) < STEP and ndi.label(parts(whole & ~cell))[1] > ndi.label(parts(whole))[1]:
+            whole = whole & ~cell
+    return parts(whole)
+
+
 def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
     """The small openings a picture shows in the body of `fit` (a `oneview.PictureFit`): regions closed by a line where the brightness
     steps, laid on the face they are on. `within`, `skip`: boolean pixel masks, only there, not there. Holes of one size on one
@@ -188,6 +216,7 @@ def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
     H, W = rgb.shape[:2]
     rise = ndi.maximum_filter(_rise(rgb, sigma)[0], 3)
     edge = reference.reference_edges(rgb[..., :3], sigma) & (rise > STEP + (HOLE - STEP) / 2)
+    grey = _grey(rgb)
     ring, largest = np.ones((3, 3), bool), max(H, W) / 8            # a window or the outline itself is no hole: windows are marked by hand
 
     def closed(edge):
@@ -195,7 +224,7 @@ def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
         for i, box in enumerate(ndi.find_objects(line), 1):
             if max(q.stop - q.start for q in box) <= largest:
                 whole = ndi.binary_fill_holes(np.pad(line[box] == i, 1))
-                full[box] |= ndi.binary_opening(ndi.binary_erosion(whole, ring), ring)[1:-1, 1:-1]
+                full[box] |= _barred(np.pad(grey[box], 1, mode="edge"), np.pad(line[box] == i, 1), whole, np.pad(line[box] > 0, 1))[1:-1, 1:-1]
         return full
 
     full = closed(edge)
