@@ -645,6 +645,22 @@ def test_a_front_boards_ledges_stand_in_the_window_it_came_in_by():
     assert sum(q.get("count", 0) for q in r["parts"]["board"]["stops"]["-z"] if q["by"] == "seat") >= 4, r["warnings"]
 
 
+def test_a_front_board_has_its_play_beside_its_solder_pins():
+    """A watch's ledges fitted round its board's solder joints with no play: the board could not be put in."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 30, 10], True) - m3d.Manifold.cube([34, 24, 6], True).translate([0, 0, 5])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -4.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True)
+    pins = manifold_from_trimesh(_box([-11, -8, -1.6], [11, 8, 0]))           # 1 mm in from every edge, 0.2 mm down
+    board = mounts.Part("board", trimesh_from_manifold(manifold_from_trimesh(_box([-12, -9, -1.4], [12, 9, 0.3])) + pins), mass=0.004, kind="board")
+    job = mounts._Job(ext, [board], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+    f, why = mounts._rib_at(job, job.views["cover^"], board, np.array([0.0, -9.0]), np.array([0.0, -1.0]), 1.0)
+    assert f and f["seat"], why
+    assert f["poly"][:, 0].min() > -1.0 + 0.9 * f["gap"]["drawn"]
+
+
 def test_a_front_boards_ledges_reach_the_outer_wall():
     """Under a display's floor the first wall a ledge meets is that floor's own edge: a watch's ended there, 0.9 mm of it."""
     import manifold3d as m3d

@@ -686,7 +686,7 @@ def _short_of_steps(mesh, view, p, n, e, t, gap):
         level = np.nonzero(np.abs(np.diff(H)) < 0.05)[0]       # past the round of a cylinder's side, which is no step
         if not len(level):
             continue
-        down = np.nonzero(-np.diff(H[level[0]:]) > 0.2)[0]      # four times as steep as what it may bear on
+        down = np.nonzero(-np.diff(H[level[0]:]) > 0.1)[0]      # twice as steep as what it may bear on
         if len(down):
             e = min(e, float(r[level[0] + down[0]]) - gap)
     return e if e > 2.0 * gap else None        # the part may move a gap off it and still bears
@@ -753,7 +753,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
     if short > 0.02:
         g = {**g, **{k: round(g[k] + short, 3) for k in ("built", "drawn", "worst")}}
     gd = g["drawn"]
-    if e and not view.shell.front:
+    if e:
         e = _short_of_steps(mesh, view, p, n, e, t, gd)
     # up to the part's centre of mass at least, so a side load does not tip
     # it over the stop, and never past the part's own edge
