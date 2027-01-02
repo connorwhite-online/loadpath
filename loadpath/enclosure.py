@@ -1165,8 +1165,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     todo = [k for k, v in mounts.items() if v["shape"] is None]
     if todo:
         from . import mounts as _mt
-        items, others = _mounting_items(todo, comps, byid, root, lay, paths, mounts, b.get("material", "pa12"),
-                                        _process_kind(study))
+        items, others = _mounting_items(todo, comps, byid, root, lay, paths, mounts, b.get("material", "pa12"), _process_kind(study),
+                                        {root(cn["component"]) for cn in _listify(loads.get("connector")) if cn["component"] in byid})
 
         def cradles(ids):
             got, w_ = _mounts(comps, byid, root, lay, {} if split else paths, comp_shapes, exterior, ext_spec,
@@ -1271,9 +1271,9 @@ def _process_kind(study):
     return _process_of(study)[0]
 
 
-def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, process=None):
+def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, process=None, plugged=()):
     """What mounts.py needs to know of each part it holds, and of the parts
-    it only has to keep clear of."""
+    it only has to keep clear of. plugged: the parts a plug pushes on."""
     from .interiorfits import seat_play
     from .mounts import PART_TOL, part_kind
     if isinstance(material, list):
@@ -1297,7 +1297,10 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
               "held": held.get("by") if isinstance(held, dict) else held,
               "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
               "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process, room=room),
-              "external": bool(c.get("external")), "holds": cid in todo, "through": bool(c.get("through"))}
+              "external": bool(c.get("external")), "holds": cid in todo,
+              # may move in its opening, and be stopped by it: a button, a light pipe. Not a board, whose pins through a lid are
+              # soldered to it, nor what a plug pushes on
+              "through": bool(c.get("through")) and part_kind(c) != "board" and cid not in plugged}
         (out if cid in todo else others).append(it)
     return out, others
 

@@ -583,6 +583,19 @@ def test_plug_loads_go_through_the_boards_mount():
     assert [c.get("safetyFactor") for c in cc][-2:] == [1.0, 1.0], cc
 
 
+def test_only_a_button_is_left_to_its_opening_to_hold():
+    """A dev board whose two pin rows stand out through its lid counted as a button its hole stops: nothing was drawn to hold
+    it, and the cap on its shift under the plug named a mount that was not there. Nor does a hole hold what a plug pushes on."""
+    import trimesh
+
+    from loadpath.enclosure import _mounting_items
+    comps = [{"id": i, "mass": 0.001, "through": ["hole"]} for i in ("board", "button", "jack")] + [{"id": "lens", "mass": 0.001}]
+    byid = {c["id"]: c for c in comps}
+    lay = {"meshes": {i: trimesh.creation.box((5, 5, 2)) for i in byid}, "components": {i: {"centre": [0, 0, 0]} for i in byid}}
+    items, others = _mounting_items(list(byid), comps, byid, lambda i: i, lay, {}, {}, "petg", "fdm", {"jack"})
+    assert not others and {it["id"]: it["through"] for it in items} == {"board": False, "button": True, "jack": False, "lens": False}
+
+
 def test_keep_out_insert_from_a_vector_is_one_straight_way_out():
     # shells.apply_split writes a tilted parting line's way out as a vector;
     # it once read as a path of three legs with no lengths and failed lint
