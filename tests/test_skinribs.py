@@ -747,6 +747,25 @@ def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
     assert Interior(study_from_dict(with_part, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4).lined       # a socket in its mouth is no reason
 
 
+def test_a_port_drawn_just_through_the_wall_gets_no_collar(tmp_path):
+    """Drawn as deep as the wall, with its plug's socket in its mouth, a desk hub's port was taken for a pocket that needs a wall of its own:
+    a collar 1.2 mm high stood round it on the inside, and took the foot of the post beside it."""
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    raw = _tray(preserve=[], keepOut=[])
+    port = {"type": "box", "min": [-4, -3, -1], "max": [4, 3, 1.2]}
+    ext = trimesh_from_manifold(shape_from_spec(raw["designSpace"]).to_manifold() - shape_from_spec(port).to_manifold())
+    ext.export(tmp_path / "ext.stl")
+    raw["designSpace"] = {"type": "mesh", "path": "ext.stl"}
+    raw["skin"]["openings"] += [{"shape": port, "inward": "+z", "depth": 1.4}]
+    raw["keepOut"] = [{"id": "socket", "bore": False, "shape": {"type": "box", "min": [-3.8, -2.8, 0.1], "max": [3.8, 2.8, 8]}}]
+    raw["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [8, -6, 0], "max": [16, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(raw, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert part.contains([[4.6, 0.0, 1.0], [0.0, 3.6, 1.0]]).all()
+    assert not part.contains([[4.6, 0.0, 1.5], [-4.6, 0.0, 1.5], [0.0, 3.6, 1.5], [0.0, 0.0, 1.0]]).any()
+
+
 def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():
     """A watch's port reaches below the floor of its display's window, and stopped 0.02 mm from the window's side."""
     raw = _tray()
