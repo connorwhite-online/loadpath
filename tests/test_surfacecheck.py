@@ -2989,6 +2989,31 @@ def test_zebra_wide_rows_skip_empty_columns_and_keep_tolerated_edges():
                 np.testing.assert_array_equal(actual, expected)
 
 
+def test_zebra_depth_floor_keeps_tolerated_corners_in_front_of_a_tie():
+    from loadpath.raster import _raster
+
+    width = 40
+    # Just outside the nearest corner, *two* weights can be negative.
+    # The sample then beats a previous depth equal to the closest vertex.
+    # Exercise both the small box and the row-clipped path.
+    for span in (3., 32.):
+        for offsets in (None, np.tile([-.25, .25], width//2)):
+            shift = 0. if offsets is None else offsets[0]
+            x, y = .5 + shift + span*9e-10, .5 - shift + span*9e-10
+            vertices = np.array([[x+span, y, 10.], [x, y+span, 10.], [x, y, 2.]])
+            faces = np.array([[0, 1, 2], [0, 1, 2]])
+            for perspective in (False, True):
+                depth = np.full((width, width), 2.)
+                owner = np.full(depth.shape, -1)
+                expected = depth.copy(), owner.copy()
+                _raster(vertices[faces], width, width, *expected, perspective, offsets)
+                _raster(vertices, width, width, depth, owner, perspective, offsets, faces=faces, early_depth=True)
+                assert depth[0, 0] < 2.
+                assert owner[0, 0] == 0  # the duplicate cannot win a depth tie
+                np.testing.assert_array_equal(depth, expected[0])
+                np.testing.assert_array_equal(owner, expected[1])
+
+
 def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
     from loadpath.raster import _raster
 

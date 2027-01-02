@@ -27,6 +27,8 @@ Tighter dense zebra bounds were checked against the original inclusive
 boxes on rotated samples, grazing edges and the Carrera fixtures.
 Row clipping was checked against box traversal for depth and triangle
 ownership on full Carrera mesh views with regular and rotated samples.
+Early depth rejection was checked against full barycentric tests on
+overlapping triangles and five Carrera mesh views with both lenses.
 
 A camera in a spec:
 
@@ -256,7 +258,7 @@ _EPS = np.finfo(np.float64).eps
 
 @njit(cache=True)
 def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, faces=None,
-            face_map=None):
+            face_map=None, early_depth=False):
     """Nearest depth wins. S holds projected triangles or vertices indexed by faces."""
     # The mesh renderer supplies consecutive triples. Zebra grids already
     # share projected vertices, so read their indices in triangle order.
@@ -279,6 +281,15 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
         margin = .5 - 4 * _EPS * max(W, H)
         if offsets is not None and offsets.size:
             margin -= max(abs(offsets.min()), abs(offsets.max()))
+    # Dense mesh views often draw many layers at the same cell. Allow
+    # for two barycentric weights down to -_EDGE_TOL. Orthographic depth
+    # can undershoot the nearest vertex by at most twice that tolerance
+    # times the largest depth. Perspective reciprocal depth can exceed
+    # its maximum by at most the same fraction, so this bound also covers
+    # the inverted result. Allow 32 eps for c, the sum and reciprocals.
+    guard = None
+    if early_depth and tiles is None and vertices.dtype == np.dtype(np.float64):
+        guard = 2*_EDGE_TOL + 32*_EPS
     base = 0
     for patch in range(patches):
         if face_map is None:
@@ -303,9 +314,10 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
                 stop = min(start + group, size)
                 if _touches_tile(grid, indices, start, stop, counts, owner.shape[1]):
                     _raster_range(grid, indices, start, stop, W, H, depth, owner,
-                                  perspective, offsets, tiles, base, margin)
+                                  perspective, offsets, tiles, base, margin, guard)
         else:
-            _raster_range(grid, indices, 0, size, W, H, depth, owner, perspective, offsets, tiles, base, margin)
+            _raster_range(grid, indices, 0, size, W, H, depth, owner,
+                          perspective, offsets, tiles, base, margin, guard)
         base += size
 
 
@@ -429,15 +441,15 @@ def _scan_bounds(edges, row, ia, ib):
 
 
 @njit
-def _raster_wide(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, margin):
+def _raster_wide(corners, den, near, t, depth, owner, perspective, offsets, ia, ib, ja, jb, margin):
     edges = _scan_edges(corners, den, margin)
     for j in range(ja, jb + 1):
         lo, hi = _scan_bounds(edges, j, ia, ib)
-        _raster_box(corners, den, t, depth, owner, perspective, offsets, lo, hi, j, j, 0, 0)
+        _raster_box(corners, den, t, depth, owner, perspective, offsets, lo, hi, j, j, 0, 0, near)
 
 
 @njit
-def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base, margin):
+def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base, margin, guard):
     for t in range(start, stop):
         if faces is None:
             a, b, c = 3*t, 3*t + 1, 3*t + 2
@@ -457,6 +469,9 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
         ja, jb = max(ja, 0), min(jb, H - 1)
         if ia > ib or ja > jb:
             continue
+        near = None
+        if guard is not None:
+            near = min(z0, z1, z2) - guard*max(z0, z1, z2)
         if perspective:  # reciprocal depth varies linearly in screen space
             z0, z1, z2 = 1.0 / z0, 1.0 / z1, 1.0 / z2
         corners = x0, y0, z0, x1, y1, z1, x2, y2, z2
@@ -464,10 +479,10 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
             # On Carrera meshes the three edge limits paid for themselves
             # from eight columns across, on both regular and rotated grids.
             if margin > 0. and ib - ia + 1 >= 8:
-                _raster_wide(corners, den, base + t, depth, owner, perspective, offsets,
+                _raster_wide(corners, den, near, base + t, depth, owner, perspective, offsets,
                              ia, ib, ja, jb, margin)
                 continue
-            _raster_box(corners, den, base + t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
+            _raster_box(corners, den, base + t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0, near)
             continue
 
         # Sparse zebra pixels map to vertically stacked k × k tiles.
@@ -482,16 +497,18 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
                 x = tx * k
                 _raster_box(corners, den, base + t, depth, owner, perspective, offsets,
                             max(ia, x), min(ib, x+k-1), max(ja, y), min(jb, y+k-1),
-                            -x, tile*k - y)
+                            -x, tile*k - y, None)
 
 
 @njit(inline="always")
-def _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, dx, dy):
+def _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, dx, dy, near):
     """Keep sample positions in sensor coordinates. Translate only the buffer addresses."""
     x0, y0, z0, x1, y1, z1, x2, y2, z2 = corners
     for j in range(ja, jb + 1):
         for i in range(ia, ib + 1):
             row, col = j + dy, i + dx
+            if near is not None and depth[row, col] <= near:
+                continue
             px, py = _sample_xy_jit(i, j, offsets)
             a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
             b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den

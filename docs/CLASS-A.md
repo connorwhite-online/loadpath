@@ -9772,6 +9772,20 @@ a closer view of the nose the complete still peaked at 230.34 →
 separate `tracemalloc` measurements. Compiling and checking the
 reflection loop once took another 300 ms with the rasterizer warm.
 
+Dense mesh zebra views skip the barycentric test where the stored
+depth already beats or ties a lower bound for the triangle. Using
+the nearest vertex alone would lose samples just outside a corner.
+The bound allows two slightly negative edge weights and rounding
+in either lens. Single-layer spline grids keep the ordinary test.
+
+On the Carrera front view at 1920 × 1080 with four rotated samples
+per pixel, this skipped 12,007,301 of 23,502,161 candidate tests.
+Complete stills took 537.82 → 427.78 ms in perspective and 405.70 →
+318.42 ms in orthographic projection (medians of 12 alternating
+warm pairs on one CPU). All 50 visibility passes matched in depth
+and triangle ownership. All 704 sweep frames and 26,061,384 mesh
+angles matched exactly.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all

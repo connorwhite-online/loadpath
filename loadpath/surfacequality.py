@@ -3069,7 +3069,9 @@ def _mesh_zebra_samples(mesh, camera, normals, *, k=1, offsets=None):
     depth = np.full((height, width), np.inf)
     owner = _zebra_owners((height, width), faces)
     if shared:
-        _raster(screen, width, height, depth, owner, camera.perspective, offsets, faces=faces)
+        # Overlapping mesh layers benefit from early depth rejection.
+        # Keep the ordinary path for single-layer spline grids.
+        _raster(screen, width, height, depth, owner, camera.perspective, offsets, faces=faces, early_depth=True)
     else:
         _raster(screen.reshape(-1, 3, 3), width, height, depth, owner, camera.perspective, offsets)
         screen = project(vertices)
