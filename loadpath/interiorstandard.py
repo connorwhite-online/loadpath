@@ -886,9 +886,8 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
 
 
 def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
-    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within two cells' width of where it was
-    one cell back (63 degrees), so a gap that ends at the ribs' tops goes no further. (At 45 degrees a brace that met the wall at
-    48 was not followed out, and the wedge under it, open below and on both sides, read as a slot.)"""
+    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within a cell's width of where it was
+    one cell back (45 degrees), so a gap that ends at the ribs' tops goes no further."""
     at, got, edge = {}, set(patch.tolist()), list(patch)
     for a, q in enumerate(cell.tolist()):
         at.setdefault(q, []).append(a)
@@ -898,17 +897,29 @@ def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
             u, v = divmod(int(cell[a]), nv)
             for q in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
                 for e in at.get(q[0] * nv + q[1], ()) if 0 <= q[1] < nv else ():
-                    if e not in got and abs(lo[e] - lo[a]) <= 2 * h and abs(hi[e] - hi[a]) <= 2 * h:
+                    if e not in got and abs(lo[e] - lo[a]) <= h and abs(hi[e] - hi[a]) <= h:
                         got.add(e)
                         new.append(e)
         edge = new
     return np.array(sorted(got))
 
 
+def _corner(nv, h, cell, wide) -> bool:
+    """Whether a gap is a corner: its width grows by as much as it is followed, 45 degrees between its walls, read as the slope of
+    the plane through it. 0.9 for 1, since a drawn 45 is read on cells. The 45 is a choice: a printed brace's own slope."""
+    u, v = np.divmod(np.asarray(cell), nv)
+    A = np.column_stack([u * h, v * h, np.ones(len(u))])
+    if len(u) < 4 or np.linalg.matrix_rank(A - A.mean(0) * [1, 1, 0]) < 2:
+        return False
+    (a, b, _), *_ = np.linalg.lstsq(A, wide, rcond=None)
+    return bool(np.hypot(a, b) >= 0.9)
+
+
 def _slots(r, b) -> list[dict]:
     """The narrow air gaps of a part, widest patch first (see `slots`). Only the foot of a gap, where both ribs' blends run in
     under a gap wider than the ribs, is none: powder falls out of what opens upward (read on sections of the 67 mm puck,
-    1.2 mm ribs 2.0 apart, 1.1 at the floor)."""
+    1.2 mm ribs 2.0 apart, 1.1 at the floor). Nor is a corner: two walls that open from each other at 45 degrees or more, as under
+    a brace and behind a post's sloped back. Nothing wedges in what widens outward (`_corner`)."""
     from scipy import ndimage
 
     from .interior import TOUCH, Columns, _shared
@@ -933,7 +944,7 @@ def _slots(r, b) -> list[dict]:
         for q in range(1, n + 1):
             j = np.flatnonzero(own == q)
             w, d = float(np.median(wide[j])), float(deep[j].max())
-            if d > w + c.h:
+            if d > w + c.h and not _corner(c.nv, c.h, air.cell[j], wide[j]):
                 g = _along(c.nv, c.h, *every, kept[j], int(math.ceil(d / c.h)))
                 if np.median((every[2] - every[1])[g]) >= np.median(thick[g]):
                     continue

@@ -420,12 +420,12 @@ def test_the_blended_foot_of_a_wide_gap_is_no_slot(gap, verdict):
     assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
 
 
-@pytest.mark.parametrize("slope, verdict", [(0.89, "pass"), (0.0, "fail")])
-def test_the_wedge_under_a_brace_is_no_slot(slope, verdict):
-    # a hub's 1.2 mm rib, braced to the side wall at 42 degrees off level: powder falls out below. Level over a gap of 0.7 it stays
+@pytest.mark.parametrize("out, drop, verdict", [(4.0, 3.56, "pass"), (1.6, 1.6, "pass"), (0.7, 0.0, "fail"), (0.8, 3.0, "fail")])
+def test_a_corner_under_a_sloped_rib_is_no_slot(out, drop, verdict):
+    # ribs off a side wall: a hub's brace 42 degrees off level, a remote's post 45 behind the lip, both open below; straight down
+    # 0.7 off the wall, and a wedge of 15 degrees, powder stays
     import manifold3d as m3
-    out = 4.0 if slope else 0.7
-    rib = m3.CrossSection([[(0, 10), (0, 0), (out, -slope * out), (out, -7), (out + 3, -7), (out + 3, 10)]], m3.FillRule.NonZero).extrude(1.2 if slope else 10)
+    rib = m3.CrossSection([[(0, 10), (0, 0), (out, -drop), (out, -7), (out + 3, -7), (out + 3, 10)]], m3.FillRule.NonZero).extrude(1.2 if verdict == "pass" else 10)
     p = product(shell(1.2) + (rib.rotate((90, 0, 0)).translate((1.2, 20, 11)) ^ box((60, 40, 20), (0, 0, 0))), [BLOCK])
     p["parts"][0]["process"] = "sls"
     assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
