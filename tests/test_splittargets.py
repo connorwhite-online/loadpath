@@ -56,6 +56,17 @@ def test_each_target_is_on_its_own_half():
     assert not [x for st in r["studies"].values() for x in lint(st, "study") if x["level"] == "error"]
 
 
+def test_a_wall_too_stiff_for_the_pinch_is_said_before_the_search():
+    """Nothing added inside softens a wall: the box's 1.5 mm closed reads over twice the 50 N/mm a 10 N, 0.2 mm pinch allows."""
+    r = _split(_study(feel={"targets": [PINCH]}))
+    say = [w for w in r["report"]["warnings"] if w.startswith("pinch: the 1.5 mm wall alone")]
+    assert len(say) == 1 and "it takes a wall of about" in say[0], r["report"]["warnings"]
+    assert 0.6 < float(say[0].split("a wall of about ")[1].split(" mm")[0]) < 1.4
+    easy = {**PINCH, "travel": [0.02, 0.8]}
+    r = _split(_study(feel={"targets": [easy]}))
+    assert not [w for w in r["report"]["warnings"] if "wall alone" in w]
+
+
 def test_a_press_is_on_the_dome_and_comes_back_into_the_seat():
     st = _study(switch=SWITCH)
     st["preserve"].append(PLUNGER)

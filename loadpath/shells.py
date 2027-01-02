@@ -3691,6 +3691,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         if study.get("feel"):
             rims = {sd: _on_wall(_rim(ext, C, sd), {"skin": skin}) for sd in halves}
             got, targets = splittargets.feel_of_halves(study, halves, ext, held_in, side_of, rims, base_dir)
+            sk_t = skin.get("thickness") if isinstance(skin, dict) else skin
+            if isinstance(sk_t, (int, float)) and sk_t > 0:
+                warnings += [r["say"] for r in splittargets.wall_alone(study, ext, float(sk_t), base_dir)]
             for sd, b_ in got.items():
                 asked[sd]["feel"] = b_
         if study.get("switch"):

@@ -219,6 +219,53 @@ def switch_of_halves(study, halves, ext, held_in, side_of, seat=None) -> tuple[d
     return {top: b}, {"half": under, "case": case, "limit": limit}, rows
 
 
+def wall_alone(raw: dict, ext, thickness: float, base_dir=None, pitch: float = 1.0) -> list:
+    """The squeezes a closed product's bare wall is already too stiff for, before anything is drawn in it: [{"name", "stiffness",
+    "most", "gives" (mm at the force), "wall" (mm that would be inside, or None), "say"}]. raw: the whole product's study. Nothing
+    added inside can soften a wall, so a search for such a target only ever ends with the least it may draw, and misses."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    from .feel import feel_readings_cut
+    from .spec import study_from_dict
+    ask = [t for t in (raw.get("feel") or {}).get("targets") or [] if t.get("kind") == "squeeze"]
+    if not ask:
+        return []
+    st = study_from_dict({**{k: v for k, v in raw.items() if k not in ("fasteners", "switch")}, "feel": {"targets": ask}}, base_dir)
+    lo, hi = (np.asarray(v, float) for v in ext.bounds())
+    h = min(0.25, thickness / 3.0)
+    ax = [np.arange(lo[i] - 2 * h, hi[i] + 2.5 * h, h) for i in range(3)]
+    G = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    d = ext.sdf(G).reshape([len(a) for a in ax])
+
+    def read(t):
+        v, f, _n, _c = marching_cubes(np.maximum(d, -t - d), 0.0, spacing=(h,) * 3, gradient_direction="ascent")
+        rows, _info = feel_readings_cut(st, trimesh.Trimesh(v + lo - 2 * h, f), max(pitch, 0.5))
+        return {r["name"]: (float(r["directions"][0]["stiffness"]), r["maxStiffness"]) for r in rows}
+
+    now = read(thickness)
+    over = {n: v for n, v in now.items() if v[1] is not None and v[0] > 1.1 * v[1]}       # (read on a 1 mm grid: 78 and 85 on one wall)
+    if not over:
+        return []
+    k = max(v[0] / v[1] for v in over.values())
+    t1 = thickness * k ** (-1 / 2.5)             # between a wall's stretching (t) and its bending (t^3); read, then set right
+    then = read(t1) if t1 > 1.2 * h else {}
+    out = []
+    for n, (got, most) in over.items():
+        wall = None
+        if n in then and then[n][0] < got:
+            p = float(np.log(got / then[n][0]) / np.log(thickness / t1))
+            wall = round(thickness * (most / got) ** (1 / max(p, 1.0)), 2)
+        F = next((float(t["force"]) for t in ask if (t.get("name") or "") == n and t.get("force") is not None), None)
+        gives = None if F is None else F / got
+        out.append({"name": n, "stiffness": round(got, 1), "most": round(most, 1), "gives": gives and round(gives, 3), "wall": wall,
+                    "say": f"{n}: the {thickness:g} mm wall alone, closed and with nothing in it, is {got:.0f} N/mm where at most {most:.0f} is asked"
+                           + (f" ({gives:.2g} mm at {F:g} N)" if gives else "") + ". Nothing drawn inside makes it softer: "
+                           + (f"it takes a wall of about {wall:g} mm, " if wall else "it takes a thinner wall, ")
+                           + "a softer material, or a target that lets it give less"})
+    return out
+
+
 def read_closed(study, halves: dict, apart: dict, pitch: float | None = None) -> list:
     """The squeezes of a split product read on its two halves together. study: the whole product's, with its `feel` block; halves:
     {half: delivered mesh}; apart: {target: [N/mm of each half by itself]}. A lip and snaps with a gap between them carry
