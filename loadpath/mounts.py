@@ -1164,7 +1164,7 @@ def _rib_contacts(view, f):
     if f["n"] is not None and f["engage"] > 0.2:
         s = 0.5 * (f["sa"] + f["stop"])
         out.append({"p": view.world(np.append(f["p"] + f["gap"]["drawn"] * f["n"], s)), "d": view.world(_leaning(n3, f)),
-                    "what": "stop", "half": (0.4, 0.5 * f["t"], 0.5 * f["engage"])})
+                    "what": "stop", "gap": f["gap"]["drawn"], "half": (0.4, 0.5 * f["t"], 0.5 * f["engage"])})
     return out
 
 
@@ -1348,7 +1348,7 @@ def _on_walls(job, view, part, feats, drop_g) -> float:
     (`_firm`), else on any."""
     cs = [(f, c) for f in feats for c in _rib_contacts(view, f) if c["what"] == "stop"]
     rest = [c for f in feats for c in _rib_contacts(view, f) if c["what"] != "stop"]
-    rest += _screwed(view, part) + _walled(job, view, part) + _pressed(job, view, part)
+    rest += _screwed(view, part) + _walled(job, view, part, [c for _f, c in cs]) + _pressed(job, view, part)
     weak = [not _firm(view, f) for f, _c in cs]
     top = [0.0, 0.0]
     for _n, F, at in _loads_of(job, part, drop_g):
@@ -1373,7 +1373,7 @@ def _rounds(job, view, part, drop_g, beside=False, corners=False):
                 low[f["edge"]] = min(low.get(f["edge"], 9e9), _met(r))
         worst = min(low.values(), default=9e9)
         cs = [c for f in feats for c in _rib_contacts(view, f)]
-        cs += _screwed(view, part) + _walled(job, view, part) + _pressed(job, view, part)
+        cs += _screwed(view, part) + _walled(job, view, part, cs) + _pressed(job, view, part)
         loose = sum(reactions(cs, F, at, mu=FRICTION)["left"] > 0.05 for _n, F, at in loads)
         if best is None or loose < best[0] or (loose == best[0] and worst > best[1] + 0.02):
             best = (loose, worst, feats, whys)
@@ -1455,7 +1455,7 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
 
     def lefts(fs, more=()):
         cs = [c for f in fs for c in _rib_contacts(view, f)]
-        cs += _walled(job, view, part) + list(more)
+        cs += _walled(job, view, part, cs) + list(more)
         return [reactions(cs, F, at)["left"] for _n, F, at in loads], cs
     for _ in range(8):
         now = round(margin(feats), 3)
@@ -1531,10 +1531,11 @@ def _screwed(view, part) -> list:
     return [{"p": q, "d": s * view.world(np.eye(3)[k])} for q in part.pulls for k in (0, 1) for s in (1.0, -1.0)]
 
 
-def _walled(job, view, part) -> list:
+def _walled(job, view, part, ribs=()) -> list:
     """The product's own walls where they stop the part no later than a rib would (`_on_wall`, within the gap a rib is drawn
     at). Without them a room sensor's cable, pulled sideways, went into the ribs on its board's other two sides, 8.5 N on a
-    bar between two air slots, while the board lay 0.2 mm off the wall it was pulled against."""
+    bar between two air slots, while the board lay 0.2 mm off the wall it was pulled against.
+    ribs: the part's own contacts; no wall behind one of them (`_behind`)."""
     if part.id not in job.leans:
         on = job.leans[part.id] = []
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
@@ -1544,8 +1545,21 @@ def _walled(job, view, part) -> list:
             at = _on_wall(job, part, d, min(_BOND, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)))["drawn"]))
             # (a neighbour nearer than the wall is the stop there, and `_report` says what it takes)
             if at is not None and not any(g < at[1] for _o, g in _beside(job, part, d, reach=0.5)):
-                on += [{"p": q, "d": d, "what": "wall"} for q in at[0]]
-    return list(job.leans[part.id])
+                on += [{"p": q, "d": d, "what": "wall", "gap": at[1]} for q in at[0]]
+    return [c for c in job.leans[part.id] if not _behind(c, ribs, 4.0 * job.skin)]
+
+
+def _behind(wall, ribs, near) -> bool:
+    """A place on the wall the part does not get to: between two of its own stops that way which stand nearer, or within `near` of
+    one. The wall goes with the stop that stands on it: a room sensor's, pushed 0.11 mm by the one at its board's corner, had gone
+    0.13 mm 2 mm along and 0.12 at 4 (wallfem.py), and the board stayed 0.2 off it. Counted in, it took 19 N there beside the stop's 10."""
+    same = [c for c in ribs if c["what"] == "stop" and "gap" in c and c["d"] @ wall["d"] > 0.9 and c["gap"] < wall["gap"] - 0.05]
+    if not same:
+        return False
+    X = np.array([c["p"] - wall["p"] for c in same])
+    X -= np.outer(X @ wall["d"], wall["d"])
+    far = np.linalg.norm(X, axis=1)
+    return bool(far.min() <= near or any(a @ b < -0.9 * np.linalg.norm(a) * np.linalg.norm(b) for a in X for b in X))
 
 
 def _resized(job, view, part, f, w, t):
@@ -1560,7 +1574,7 @@ def _size_ribs(job, view, part, feats, loads):
     # it stands keeps the depth that fits and its check says so
     for _ in range(3):
         cs = [(i, c) for i, f in enumerate(feats) for c in _rib_contacts(view, f)]
-        more = _screwed(view, part) + _walled(job, view, part)
+        more = _screwed(view, part) + _walled(job, view, part, [c for _i, c in cs])
         peak = {i: {"seat": 0.0, "stop": 0.0} for i in range(len(feats))}
         for _nm, F, at in loads:
             r = reactions([c for _, c in cs] + more, F, at, mu=FRICTION)
@@ -1624,7 +1638,7 @@ def _yielded(job, view, part, feats, loads, grown=0):
     if not any(crushed) or sum(m < 1.0 for m in now) != sum(crushed):      # (or one that fails another way sets the margin)
         return feats
     cs = [(i, c) for i, f in enumerate(feats) for c in _rib_contacts(view, f)]
-    more = _screwed(view, part) + _walled(job, view, part)
+    more = _screwed(view, part) + _walled(job, view, part, [c for _i, c in cs])
     shy, best, last = np.ones(len(feats)), feats, now
     for _ in range(30):
         shy = np.clip(shy / np.sqrt(np.clip(last, 0.2, 5.0)), 0.05, 20.0)
@@ -3792,7 +3806,7 @@ def _report(job, part, feats, drop, why, home, warnings):
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
     # (what a rib stops the part may meet the wall first)
-    cs += [(None, c) for c in _walled(job, job.views[home.id], part)
+    cs += [(None, c) for c in _walled(job, job.views[home.id], part, [c for f, c in cs if f is not None])
            if not part.taped and not any(r["by"] == "wall" for r in extra.get(_axis_name(c["d"]), []))]
     by = "tape" if part.taped and not part.held else part.held
     pad = next((f for f in feats if f.get("bond")), None)

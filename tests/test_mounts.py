@@ -1101,6 +1101,19 @@ def test_a_post_by_its_own_halfs_lip_runs_into_it():
         assert more.is_empty() or more.bounding_box()[2] >= 4.0 - 1e-6
 
 
+def test_a_wall_gives_with_the_stop_that_stands_on_it():
+    """A room sensor's board pressed on its stop, and 19 N more were put on the wall 1 and 2 mm beside it, 0.2 mm further off: that wall
+    goes with the stop, and the front half came out a third short of what it has to hold."""
+    x = np.array([1.0, 0.0, 0.0])
+    at = lambda y, gap, what="stop": {"p": np.array([30.0 + gap, y, 0.0]), "d": x, "what": what, "gap": gap}
+    ribs = [at(-20.0, 0.1), at(20.0, 0.1)]
+    gone = lambda y, gap=0.3, ribs=ribs: mounts._behind(at(y, gap, "wall"), ribs, 4.0)
+    assert gone(18.0) and gone(0.0) and gone(23.0)
+    assert not gone(28.0)                                       # past them the part can tip onto it
+    assert not gone(18.0, gap=0.1) and not gone(18.0, ribs=[])   # no further off than the stop; no stop that way
+    assert not gone(18.0, ribs=[{**r, "d": -x} for r in ribs])
+
+
 def test_two_holders_closer_than_a_wall_become_one():
     """Round a pendant's board, posts and magnets' cups each drawn alone stood 0 to 0.4 mm apart."""
     from types import SimpleNamespace
