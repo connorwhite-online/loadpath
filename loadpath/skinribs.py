@@ -383,8 +383,8 @@ class Interior:
             f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
 
     def _lined(self, o, q):
-        """(axis, sign, where its floor lies) if the exterior is drawn hollow at an opening deeper than the skin, down to a floor,
-        or None: its sides are then drawn faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
+        """(axis, sign, where its floor lies, how deep that is, whether it is lined) if the exterior is drawn hollow at an opening down to a
+        floor, or None. Deeper than the skin, its sides are drawn faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
         A desk hub's port, drawn 2 mm deep in a 1.2 mm wall, was filled and lost the last 0.8 mm of its lining all round (#221)."""
         from shapely.geometry import Polygon
 
@@ -415,7 +415,7 @@ class Interior:
         mid[:, flat] = [Polygon(loop[:, flat]).representative_point().coords[0] for loop in loops]
         mid = met(mid)
         deep = mid.min() - np.median(mouth)
-        return (ax, sign, start + sign * float(mid.max())) if np.isfinite(deep) and deep > skin + 0.5 else None
+        return (ax, sign, start + sign * float(mid.max()), float(deep), deep > skin + 0.5) if np.isfinite(deep) else None
 
     def _filled(self, ops):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
@@ -433,9 +433,11 @@ class Interior:
             if o.get("depth") is None:
                 continue
             floor = self._lined(o, q)
-            if floor:
-                lined.append((o, q, floor))
-            elif not self._filling(o, q)[0]:
+            if floor and floor[-1]:
+                lined.append((o, q, floor[:3]))
+            # (drawn just as deep as the wall, it is a way through and no pocket: its floor is the room's own face. With its plug's socket
+            # in it, a desk hub's port got a collar 1.2 mm high on the inside that holds nothing and took a post's foot)
+            elif not self._filling(o, q)[0] or floor and abs(floor[3] - self.wall0) < 0.1:
                 cut.append((o, q))
         self.lined = []
         if not cut and not lined:
@@ -1493,6 +1495,9 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def lattice(a, P, order=1):
         c = ((P - it.lo) / it.w - 0.5).T
         return map_coordinates(a, c, order=order, mode="nearest")
+    from .halfcad import room_of
+    # (the inner wall's corners are ours, whatever the outside's are: they leave each flat with no curvature, in the STL and the STEP alike)
+    inner = None if swollen.any() or it.slope else room_of(trimesh_from_manifold(exact_manifold(ext)), wall, max(ribs.heights, default=0.0) >= 0.05)
     bends = spline_filter(swollen, output=np.float32) if swollen.any() else None
 
     def swells(P):
@@ -1604,6 +1609,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             # which the wall model leaves out (0.19 mm at the foot of an 11 mm wall at 1 degree)
             up = it.side * ((it.box[1] if it.side > 0 else it.box[0])[it.pull] - P[:, it.pull])
             f = f - it.slope * np.maximum(up, 0.0) * (1.0 - np.abs(lattice(it.grad[..., it.pull], P)))
+        if inner is not None:
+            f = np.minimum(f, inner.inside(P) + lattice(it.lift, P))
         reach = lattice(it.reach, P)
         # a thicker wall stays open at the ports, and is as thick beside one as anywhere: `lift`, read off cells as wide
         # as the wall is thick, thinned it over the last of them. It counts from inside the port
