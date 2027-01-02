@@ -1986,6 +1986,32 @@ With one decode, five fits, STEP export and checks, the 24 warm pairs
 took 1.044 → 1.083 s excluding rendering. The paired change was
 inconclusive (+1.6%, interval −7.2% to +9.6%).
 
+### Scattered rays on joined STEP panels
+
+The independent audit groups rays by face once. A stable sort keeps
+each face's probes in input order. Rays on a seam still use the lower
+cell. Keep the UV multiply before the division so rounding cannot
+move a probe across a knot. Scattered and staggered distances share
+the same XYZ calculation.
+
+Against `06ec992d`, positions, normals and distances matched byte for
+byte for the 50,000 random rays on each of the five joined polish
+windows (seed 5731). The four clean windows kept A+ across 16 joins.
+The wiper control still failed distance. A second check used 200,000
+fresh rays per window (PCG64 seed 25101 in benchmark order).
+
+With source hits ready, checking all 250,000 distances including STEP
+evaluation and statistics took 106.88 → 85.88 ms. Peak traced allocation
+fell from 5.61 to 2.41 MB. The median paired time fell 17.2% (95%
+bootstrap interval 12.7–22.3% less, 64 warm pairs on one logical CPU
+with one BLAS thread, resampling adjacent pairs of opposite order).
+
+The complete five-window audit adds full-assembly ray casting and
+A+ inspection on the already opened faces. Excluding plots, its median
+was 421 → 389 ms. The change was inconclusive (12 pairs, −4.5% with
+interval −17.5% to +6.3%). Both versions peaked at 18.0 MB. The
+standard fit timer excludes this audit.
+
 ## From a concept silhouette
 
 ```sh

@@ -3176,6 +3176,39 @@ def test_panel_grid_assigns_repeated_seams_to_the_lower_cell():
         np.testing.assert_array_equal(normals[..., 0], -slope / np.sqrt(1. + slope**2))
 
 
+def test_panel_scattered_probes_keep_seam_owners_and_input_order():
+    from loadpath import classa, panel, surfacing as sf
+
+    chart = object.__new__(panel._PanelMap)
+    chart.lines = np.arange(3.), np.arange(4.)
+    chart.frame = np.eye(3)
+    bounds = np.array([[.25, .5], [.75, .75]])
+    chart.faces = {}
+    # Each occupied cell is z = slope*x + 2*y on a trimmed parameter range.
+    # Store faces out of order and leave the two unvisited cells unevaluable.
+    for i, j in [(1, 0), (0, 2), (0, 1), (0, 0), (1, 1), (1, 2)]:
+        slope = 3*i + j
+        poles = [[[x, y, slope*x + 2*y] for y in (j-2., j+2.)] for x in (i-.5, i+1.5)]
+        ev = None if i and j else classa._BSplineFace.from_surface(sf.Surface(poles, 1, 1))
+        chart.faces[i, j] = ev, bounds, np.array([[i, j], [i+1, j+1]], float)
+
+    xy = np.array([[1.5, 1], [1, 1], [1, 3], [1.25, .5], [1, 1], [.5, 1.25], [0, 0]])
+    expected = np.column_stack((xy, [6.5, 2., 8., 4.75, 2., 3., 0.]))
+    slope = np.array([3., 0., 2., 3., 0., 1., 0.])
+    points, normals = chart.evaluate(xy)
+    np.testing.assert_array_equal(points, expected)
+    directions = np.column_stack((-slope, -2*np.ones(len(xy)), np.ones(len(xy))))
+    np.testing.assert_allclose(normals, directions / np.sqrt(5 + slope[:, None]**2))
+
+    report, errors = chart.deviation(xy, np.zeros(len(xy)), 1.)
+    np.testing.assert_array_equal(errors, expected[:, 2])
+    assert report["maxAt"] == [1., 3., 0.] and report["stepPoint"] == [1., 3., 8.]
+
+    probes = np.array([[.1, .3], [1.25, .2]], np.float32)
+    np.testing.assert_array_equal(chart.evaluate(probes, normals=False)[0],
+                                  chart.evaluate(probes.astype(float), normals=False)[0])
+
+
 def test_panel_grid_keeps_numpy_diagnostics_at_a_collapsed_end():
     from loadpath import classa, panel, surfacing as sf
 
