@@ -830,7 +830,7 @@ def score(out, brief, clock=None, base="."):
     stuck = [r["subject"] for m in inside.get("measures", []) if m["id"] == "assembly" for r in m["rows"] if r["verdict"] == "fail"]
     rows["closure"] = {"ok": any(joints.values()) and not any(str(k).startswith("shell-") for k in stuck),
                        "value": (", ".join(f"{v} {k}" for k, v in joints.items()) or "nothing joins the halves")
-                       + (f"; no way found to assemble {', '.join(map(str, stuck))}" if stuck else "")}
+                       + (f"; the way in fails for {', '.join(map(str, stuck))} (see interior)" if stuck else "")}
     goal = (brief.get("goal") or {}).get("safetyFactor", 1.0)
     sf = {k: (h.get("verify") or {}).get("safetyFactor") for k, h in halves.items()}
     rows["strength"] = {"ok": bool(sf) and all(v is not None and v >= 0.98 * goal for v in sf.values()),
