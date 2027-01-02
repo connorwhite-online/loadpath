@@ -3406,16 +3406,18 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         except ValueError as exc:
             parts[half] = {"ok": False, "error": str(exc), "designSeconds": round(time.time() - t0, 1)}
             continue
+        # the same half as a STEP solid (halfstep.py), or why there is none: it decides no gate. Before the check, which reads the STL
+        # that comes off it
+        try:
+            step = {"ok": False, "path": None, "why": "a quick run writes none"} if quick else _fresh("step", sp, design)
+        except Exception as exc:                          # noqa: BLE001 - the STL is the deliverable
+            step = {"ok": False, "path": None, "why": f"{type(exc).__name__}: {exc}"}
         chk = _fresh("check", sp, design, quick=quick, on_progress=on_progress)
+        chk["step"] = step
         chk["designSeconds"] = round(time.time() - t0, 1)
         if why:
             chk["notRibs"] = why                      # why the general optimizer designed it
         chk["ok"] = bool(chk["ok"] and code in (0, None))
-        # the same half as a STEP solid (halfstep.py), or why there is none: it decides nothing
-        try:
-            chk["step"] = {"ok": False, "path": None, "why": "a quick run writes none"} if quick else _fresh("step", sp, design)
-        except Exception as exc:                          # noqa: BLE001 - the STL is the deliverable
-            chk["step"] = {"ok": False, "path": None, "why": f"{type(exc).__name__}: {exc}"}
         parts[half] = chk
     out = {"ok": all(p.get("ok") for p in parts.values()), "parts": parts}
     snaps = (r["report"].get("split") or {}).get("snaps") or {}

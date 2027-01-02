@@ -275,6 +275,17 @@ def test_what_is_delivered_is_the_construction_or_else_the_stls_own(tmp_path, ha
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))
     assert r["ok"] and r["from"] == "construction" and r["path"].endswith("half.step"), r
     assert sorted(q.name for q in design.iterdir()) == ["half.step", "half.stl", "report.json"]
+    # and its STL is that solid's own faces, closed, with no blend left in facets of the grid
+    import trimesh
+
+    from loadpath.sharp import mesh_distance
+    from loadpath.step import read_step, shape_to_trimesh
+    stl, solid = trimesh.load(design / "half.stl"), shape_to_trimesh(read_step(r["path"]), deflection=0.002, angle=0.1)
+    assert stl.is_watertight and r["stl"]["triangles"] == len(stl.faces) and np.abs(mesh_distance(solid, stl.triangles_center, cap=1.0)).max() < 0.02
+    def steps(m):                                                            # where its facets turn as they should only at an edge
+        turn = np.degrees(m.face_adjacency_angles)
+        return ((turn > 15) & (turn < 40)).sum()
+    assert steps(stl) < 0.1 * steps(mesh), (steps(stl), steps(mesh))
     # a mesh the construction does not match (here a wall cut thinner than it says) has the file read off it
     (design / "report.json").write_text(json.dumps({**report, "wall": 1.8}))
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))

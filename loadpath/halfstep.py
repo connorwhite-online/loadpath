@@ -51,6 +51,8 @@ BOW = 0.02         # mm: a flat of a mesh is one facet of something round where 
 RISE = 0.1         # mm: how far a rib's facets, as the room's grid cut them, may stand inside the profile it was drawn at
 COARSE = 0.05      # mm: how far a drawn round's own facets may stand inside it
 NEAR = 0.026       # mm: how far a corner is moved onto a drawn round, at most: 2 TOL less what the check's own chords take
+CHORD = 0.01       # mm: how far an STL off the CAD half may cut inside its rounds
+TURN = 0.15        # rad between two of its facets there
 SIMPLE = 1e-3      # mm: what the room's grid cut a flat or a round into is joined up again within this
 
 
@@ -896,7 +898,8 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
 
 def deliver(study_path: str, design_dir: str) -> dict:
     """`write` for a half as `loadpath enclosure --run` leaves it: a .step beside its .stl. A half the optimizer or a switch or feel
-    design made has its exterior, the skin moved in from it and what is drawn; what was grown is facets."""
+    design made has its exterior, the skin moved in from it and what is drawn; what was grown is facets. Where the STEP is the half's own
+    construction (halfcad.py) the .stl is drawn off it, so the two are one shape: `check_delivered` reads the part after this."""
     import trimesh
 
     from .enclosure import _delivered
@@ -914,7 +917,29 @@ def deliver(study_path: str, design_dir: str) -> dict:
 
     study, mesh, path = study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path))), trimesh.load(stl, force="mesh"), os.path.splitext(stl)[0] + ".step"
     # the half built from its construction where that comes out right, else the one read off the STL
-    return instead(study, mesh, report, write(study, mesh, report, path, name=raw["name"]), path, name=raw["name"])
+    out = instead(study, mesh, report, write(study, mesh, report, path, name=raw["name"]), path, name=raw["name"])
+    if out["ok"] and out.get("from") == "construction" and (fine := facets(path)) is not None:
+        fine.export(stl)
+        out["stl"] = {"from": "the STEP", "triangles": len(fine.faces), "was": len(mesh.faces)}
+    return out
+
+
+def facets(path: str):
+    """The STL of the CAD half at `path`: its own faces to CHORD and TURN, closed, or None where the mesher leaves it open. The one
+    skinribs.solid draws has its blends on a grid of 0.3 mm, two facets to a blend's leg: round the corner of a desk hub's post they met at
+    31 degrees."""
+    from .shapes import closed_in_file
+    from .step import read_step, shape_to_trimesh
+    shape = read_step(path)
+    for chord in (CHORD, 0.5 * CHORD, 2 * CHORD):            # (one face in 200 stayed out of a hub's cover at one of them)
+        mesh = shape_to_trimesh(shape, deflection=chord, angle=TURN)
+        mesh.merge_vertices(digits_vertex=5)                 # (a corner's node is a few nm off itself in the faces that meet there)
+        F = mesh.faces
+        mesh.update_faces((F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0]))
+        mesh = closed_in_file(mesh)
+        if mesh is not None and mesh.body_count == 1:
+            return mesh
+    return None
 
 
 def main(argv=None) -> int:
