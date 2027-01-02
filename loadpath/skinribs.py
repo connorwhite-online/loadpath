@@ -1334,7 +1334,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         if held:
             # its top as it is drawn, not off the cells: read there, it wavered where the outside turns a corner
             web = np.maximum.reduce([web] + [f - (-sign * P[:, k] - np.interp(P[:, u], x, t)) for k, sign, u, x, t in held])
-            H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
+            H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * r))
         top = f - H
         # where a rib runs out it leaves the fillet's reach by more than a step of the grid, and not at once: just at that reach
         # the field bends at the wall's own face, and marching cubes put the face 0.015 mm off in a stripe under every rib of no

@@ -387,3 +387,16 @@ def test_a_rib_with_a_saw_tooth_top_fails(tall, count):
     assert (len(got) >= count) if count else not got
     if count:
         assert got[0][0] >= 8 and got[0][1] > 8
+
+
+@pytest.mark.parametrize("top, count", [("level", 0), ("straight", 0), ("hangs", 1)])
+def test_a_rib_that_hangs_between_its_posts_fails(top, count):
+    """A 40 mm rib on a 1.2 mm plate: level, down to the plate at 45 degrees either side, or hanging 3 mm like a cloth over three posts."""
+    np, sh = pytest.importorskip("numpy"), pytest.importorskip("shapely")
+    y = np.linspace(-20, 20, 81)
+    z = {"level": np.full(81, 7.0), "straight": np.clip(21 - np.abs(y), 1.1, 7.0), "hangs": 7 - 3 * np.sin(np.pi * (y + 20) / 20) ** 2}[top]
+    rib = trimesh.creation.extrude_polygon(sh.Polygon([(-20, 1), *zip(y, z), (20, 1)]), 1.2)
+    rib.apply_transform([[0, 0, 1, -0.5], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]])
+    plate = trimesh.creation.box(bounds=[[-15, -25, 0], [15, 25, 1.2]])
+    got = std._sags(trimesh.boolean.union([plate, rib]), trimesh.creation.box(bounds=[[-15, -25, 0], [15, 25, 30]]))
+    assert bool(got) == bool(count)

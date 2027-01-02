@@ -49,6 +49,11 @@ behind it. `interior.grade` runs these on the same columns as its own.
   are listed and not judged.
 - `teeth`: sharp edges that run to and fro five times or more in a row, by
   more than TOOTH: grid steps the smoothing did not reach. Makers' CAD: none.
+- `sags`: the free edge of a rib that hangs or curls: for 4 mm or more it bends
+  one way while it also leaves the outside by over 0.4 mm. A rib's top is level off
+  the wall it stands on or a straight line, its corners and fillets shorter than that
+  (read on two pucks' ribs: sags on the one seen to hang like cloth, none once level). Makers' CAD, a
+  watch and a room sensor: none;
 - `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
   cantilever pushed sideways at its tip with 10 N from its weakest side: the
   sections of the part across the way it opens, followed from each tip down to
@@ -951,6 +956,63 @@ def teeth(r) -> dict:
                          limit={"max": 0}, at=got[0][2] if got else None,
                          fix="draw the edge as a line; the teeth are steps of the grid it was made on"))
     return _measure("teeth", "Edges run clean", rows, ("process",))
+
+
+def _sags(mesh, ext, step: float = 1.0, leave: float = 0.4, least: float = 4.0) -> list[tuple]:
+    """[(mm long, at)] of the runs of thin ribs' free edges, on sections `step` apart, that bend slowly one way (over
+    1 mm at most a radius of 30 and at least of 2) while their height off `ext`, the outside, changes by over `leave`."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    near = cKDTree(trimesh.sample.sample_surface(ext, 200000, seed=0)[0])
+    out, du, k = [], 0.25, 4
+    for a in range(3):
+        o = [i for i in range(3) if i != a]
+        for c in np.arange(mesh.bounds[0][a] + 0.5 * step, mesh.bounds[1][a], step):
+            sec = mesh.section(plane_normal=np.eye(3)[a], plane_origin=np.eye(3)[a] * c)
+            for line in sec.discrete if sec is not None else []:
+                p = line[:, o]
+                at = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+                if at[-1] < 2 * least or np.linalg.norm(p[0] - p[-1]) > 1e-3:
+                    continue
+                n = int(at[-1] / du)
+                P = np.full((n, 3), float(c))
+                for i, j in enumerate(o):
+                    P[:, j] = np.interp(np.arange(n) * at[-1] / n, at, p[:, i])
+                q, h = P[:, o], near.query(P)[0]
+                f, b = np.roll(q, -k, 0) - q, q - np.roll(q, k, 0)
+                turn = np.arctan2(f[:, 0] * b[:, 1] - f[:, 1] * b[:, 0], (f * b).sum(1))
+                turn = (turn + np.roll(turn, 1) + np.roll(turn, -1)) / 3
+                way = np.where((np.abs(turn) > 0.03) & (np.abs(turn) < 0.45) & (h > 1.0), np.sign(turn), 0)
+                cut = np.r_[0, np.nonzero(np.diff(way))[0] + 1, n]
+                for i, j in zip(cut[:-1], cut[1:]):
+                    if not way[i] or (j - i) * du < least or np.ptp(h[i:j]) < leave:
+                        continue
+                    m = (i + j) // 2
+                    t = (f[m] + b[m]) / np.linalg.norm(f[m] + b[m])
+                    # a rib: just inside its edge, there is air 2 mm to either side
+                    inside = np.repeat(P[m][None], 6, 0)
+                    inside[:3, o] += 0.4 * np.array([-t[1], t[0]])
+                    inside[3:, o] -= 0.4 * np.array([-t[1], t[0]])
+                    inside[:, a] += np.tile([0.0, -2.0, 2.0], 2)
+                    if any(x[0] and not x[1] and not x[2] for x in mesh.contains(inside).reshape(2, 3)):
+                        out.append(((j - i) * du, [round(float(x), 1) for x in P[m]]))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def sags(r) -> dict:
+    """Ribs whose free edge hangs or curls."""
+    from .interior import _measure, _mesh_of, _row
+    title, rows = "Ribs run level or straight", []
+    if r.p.get("exterior") is None:
+        return _measure("sags", title, [_row("ribs", None, "info", "no `exterior` given to read them against")], ())
+    ext = _mesh_of(r.p["exterior"], r.base)
+    for b in r.parts:
+        got = _sags(b.mesh, ext)
+        rows.append(_row(b.id, max((q[0] for q in got), default=0.0), "fail" if got else "pass", "every rib's edge is level or a straight line"
+                         if not got else f"a rib's edge hangs or curls in {len(got)} place{'s' if len(got) > 1 else ''}, the longest {got[0][0]:.0f} mm",
+                         unit="mm", limit={"max": 0}, at=got[0][1] if got else None,
+                         fix="give each rib one height, and end it in a straight line"))
+    return _measure("sags", title, rows, ("process",))
 
 
 def posts(r) -> dict:
