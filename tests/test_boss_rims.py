@@ -98,6 +98,30 @@ def test_a_seat_under_a_screw_head_keeps_a_whole_wall_round_it():
     assert info["watertight"] and seat["raggedShare"] < RAGGED and seat["tornPatch"] < 3, seat
 
 
+@pytest.mark.parametrize("gap", [5.0, 7.0])
+def test_a_gap_between_two_members_over_a_seat_stays_open(gap):
+    """Two legs leave a seat's boss side by side, a screw's head between them: the gap over the head is the body's own. The cover closed it
+    with a strap the body never had (23 to 25 of these 27 points were solid; 3% of a wall bracket, `_cover`)."""
+    raw = {**ELBOW, "minMember": 3.0, "designSpace": [{"type": "box", "min": [-15, -15, 0], "max": [34, 15, 20]}],
+           "preserve": [{"id": "seat", "shape": {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 6, "r": 6}}],
+           "keepOut": [{"id": "screw", "shape": {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 20, "r": 2.75}},
+                       {"id": "head", "shape": {"type": "cylinder", "p0": [0, 0, 6], "p1": [0, 0, 25], "r": 5.5}}],
+           "supports": [{"region": "screw"}],
+           "loadCases": [{"name": "push", "loads": [{"shape": {"type": "box", "min": [30, -15, 0], "max": [34, 15, 20]}, "force": [0, 0, -100]}]}],
+           "resolution": {"pitch": 1.8}}
+    st = study_from_dict(raw)
+    d = build_domain(st)
+    c = d.mesh.elem_centers()
+    high = np.abs(c[:, 2] - 7.0) - 6.0
+    legs = np.maximum(np.maximum(np.abs(np.abs(c[:, 1]) - gap / 2 - 3.0) - 3.0, high), -5.0 - c[:, 0])      # 6 mm wide each
+    x = np.clip(0.5 - np.minimum(legs, np.maximum(28.0 - c[:, 0], high)) / d.pitch, 0.0, 1.0)
+    mesh, info = rc.reconstruct(st, d, np.where(d.preserve, 1.0, x))
+    in_gap = [[a, b, h] for a in (6.0, 6.5, 7.0) for b in (-1.0, 0.0, 1.0) for h in (7.5, 8.5, 9.5)]
+    assert info["watertight"] and mesh.contains(in_gap).sum() <= 3
+    seat = transitions(st, mesh)["regions"][0]
+    assert seat["raggedShare"] < 0.5 * RAGGED and seat["tornPatch"] < 3, seat
+
+
 def _back_and_forth(mesh, z, side):
     """Degrees the outline of the flat face on z = `z` turns beyond one full turn, the worst of its rims, read every 0.25 mm: teeth too
     fine for `transitions` (an elbow's cast boss reads 4% ragged with and without them)."""
