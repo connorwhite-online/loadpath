@@ -4388,6 +4388,37 @@ def test_panel_polish_brackets_the_repair_budget_inside_the_same_bounds():
     assert project(1.) is None
 
 
+def test_panel_polish_rebuilds_repair_contacts_and_retries_a_dependent_seed():
+    from unittest.mock import patch
+    from loadpath import panelfit, surfacing as sf
+
+    # Only the first coordinate costs jerk. Both signs bind at the
+    # first weight. At the second, the last row can lose rank and
+    # become slack, so the remaining constraint must be solved afresh.
+    point = np.array([0., 1.5, 0.])
+    rows = np.eye(3)[1:]
+    project = sf._project_heights
+    starts = []
+
+    def trace(*args, seed):
+        starts.append(sorted(seed))
+        return project(*args, seed=seed)
+
+    def system(w):
+        release = w == 2. and dependent
+        free = np.array([2/w, 3., 0. if release else -4.])
+        return free, np.diag([1/np.sqrt(w), 1/w, 0. if release else 1.])
+
+    for dependent in (False, True):
+        starts.clear()
+        with patch.object(sf, "_project_heights", trace):
+            p = panelfit._repair_projection(point, np.diag([1., 0., 0.]), 2., 1., system,
+                                            np.zeros(2), lambda q: q[1:], rows.__getitem__)
+        assert starts == [[], [(0, 1.), (1, -1.)]] + ([[]] if dependent else [])
+        np.testing.assert_allclose(p, [4/3, 2.5, -1/3 if dependent else -1.])
+        assert np.max(abs(p[1:] - point[1:])) <= 1.
+
+
 def test_panel_polish_extends_only_to_the_first_residual_minimum():
     from loadpath.panelfit import _repair_fraction
 

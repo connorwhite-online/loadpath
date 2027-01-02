@@ -9,7 +9,8 @@ the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the quarter-cell projection against both training grids on a rippled
 crown and the joined windshield. Compared reusing signed contacts
-against fresh solves at each windshield refit weight. Compared both
+against fresh solves at each windshield refit weight and on the
+Carrera roof and rear glass repair endpoints. Compared both
 jerk weight searches with successive doublings on a quadratic fit. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
@@ -781,6 +782,19 @@ def _repair_target(project, weight, E, jerk, *, refit=False):
     return *best, remaining
 
 
+def _project_with_contacts(free, heights, evaluate, row, modes, seed):
+    """Reuse only constraint indices and signs across weights with fixed bounds."""
+    args = free, heights, 1., evaluate, row, modes
+    try:
+        return sf._project_heights(*args, seed=seed)[0]
+    except (ValueError, np.linalg.LinAlgError):
+        if not seed:
+            raise
+        # The new metric can make the proposed contacts dependent.
+        seed.clear()
+        return sf._project_heights(*args, seed=seed)[0]
+
+
 def _repair_projection(point, E, energy, weight, system, rhs, values, constraint):
     """Keep a corrected repair inside its previous jerk budget.
 
@@ -788,9 +802,13 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
     first exceeds the budget, double the jerk weight as in the repair.
     The chord between their energies bounds the convex quadratic above.
     """
+    # Both endpoints use the same displacement origin and constraints.
+    # A new correction (even on the same face) needs its own contacts.
+    seed = []
+
     def solve(w):
         free, modes = system(w)
-        shift, _ = sf._project_heights(free - point, rhs, 1., values, constraint, modes)
+        shift = _project_with_contacts(free - point, rhs, values, constraint, modes, seed)
         p = point + shift
         return p, p @ (E @ p)
 
@@ -981,14 +999,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
 
     def project(weight):
         free, modes = system(weight)
-        args = free, z.ravel() / limit, 1., evaluate, row, modes
-        try:
-            target, _ = sf._project_heights(*args, seed=seed)
-        except (ValueError, np.linalg.LinAlgError):
-            if not seed:
-                raise
-            seed.clear()
-            target, _ = sf._project_heights(*args, seed=seed)
+        target = _project_with_contacts(free, z.ravel() / limit, evaluate, row, modes, seed)
         return target, (free, modes)
 
     penalty = None
