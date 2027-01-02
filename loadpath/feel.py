@@ -29,6 +29,17 @@ where the product is held and where the load comes in:
   impact.py); the shell's own mass is left out (the part's deceleration is
   what is asked for).
 
+  A thin soft shell often cannot be that spring: a part laid flat against
+  the wall that lands has the wall behind it and no travel. What gives then
+  is a pad between the two, `cushion`: {"thickness": mm, "area": mm2 (the
+  part's face on it), "factor": J}. J = G T / h is what a foam's maker reads
+  on it (1 is a perfect cushion, most are 3 to 6; CUSHION), so the pad's
+  peak is G = J h / T, and the pad too thin for maxG is refused with the
+  thickness it takes. The structure is then asked only to stand behind the
+  pad: under its peak push it gives no more than maxTravel. Lay the pad out
+  as a part (or as part of the one it is stuck to), so nothing hard is
+  drawn in its room.
+
 - `isolate`: keeping handling vibration away from a part (a microphone
   capsule on its mount, `kg`) while the hand (`hold`) shakes the body. The
   mount and the structure to the hand are a suspension of natural
@@ -98,6 +109,26 @@ def drop_response(k: float, kg: float, height: float) -> dict:
     force = float(np.sqrt(2.0 * energy * k))
     return {"peakForce": force, "peakG": force / (kg * G0), "travel": float(np.sqrt(2.0 * energy / k)),
             "seconds": float(np.pi * np.sqrt(kg / (k * 1000.0)))}
+
+
+# Typical cushions read J = 3 to 6, a perfect one 1: Rogers Corporation, Shock Control Design Guide (J, the cushioning efficiency, and
+# its sizing by energy density), https://tools.rogerscorp.com/documents/992/hpf/poron/industrial/Shock-Control-Design-Guide.aspx (read 2027-01-02)
+CUSHION = (3.0, 6.0)
+
+
+def cushion_response(pad: dict, kg: float, height: float) -> dict:
+    """The peak of a fall of `height` m onto `pad` (a drop target's `cushion`) with something stiff behind it: G = J h / T. And
+    the energy it takes per volume (kJ/m3), which a foam's J is read at: it holds only near there."""
+    t, a, j = (float(pad[k]) for k in ("thickness", "area", "factor"))
+    if min(t, a) <= 0 or j < 1:
+        raise ValueError("cushion: thickness (mm) and area (mm2) are positive, and factor (J = G T / h) is 1 for a perfect cushion, more for a real one")
+    g = j * 1000.0 * height / t
+    return {"peakG": g, "peakForce": g * kg * G0, "energyDensity": kg * G0 * height * 1e6 / (a * t)}
+
+
+def pad_for(height: float, max_g: float) -> tuple:
+    """The thinnest and thickest pad (mm) a fall of `height` m at under `max_g` takes, for the typical cushions (CUSHION)."""
+    return tuple(j * 1000.0 * height / max_g for j in CUSHION)
 
 
 def isolation_ratio(t_max: float, eta: float) -> float:
@@ -318,7 +349,18 @@ def feel_from_study(study, domain: Domain, only_zone: str | None = None) -> list
                 raise ValueError(f"{lab}: a drop that does not land on a face needs a direction")
             dirs = [d]
             kmin, kmax = drop_window(float(t["kg"]), float(t["height"]), t.get("maxG"), t.get("maxTravel"))
-            params = {k: t[k] for k in ("kg", "height", "maxG", "maxTravel") if k in t}
+            params = {k: t[k] for k in ("kg", "height", "maxG", "maxTravel", "cushion") if k in t}
+            if t.get("cushion"):
+                try:
+                    pad = cushion_response(t["cushion"], float(t["kg"]), float(t["height"]))
+                except (KeyError, ValueError) as e:
+                    raise ValueError(f"{lab}.cushion: thickness (mm), area (mm2) and factor (J = G T / h) are needed: {e}") from None
+                if t.get("maxG") and pad["peakG"] > 1.001 * float(t["maxG"]):
+                    raise ValueError(f"{lab} ({name}): a {float(t['cushion']['thickness']):g} mm pad of cushion factor {float(t['cushion']['factor']):g} "
+                                     f"peaks at {pad['peakG']:.0f} g in a {float(t['height']):g} m fall, over the {float(t['maxG']):g} allowed: it takes "
+                                     f"{float(t['cushion']['factor']) * 1000 * float(t['height']) / float(t['maxG']):.2g} mm of that foam")
+                # the pad is the spring; what is behind it only has to stand there
+                kmin, kmax = (pad["peakForce"] / float(t["maxTravel"]) if t.get("maxTravel") else None), None
         elif kind == "isolate":
             hold_spec, load_spec = t["hold"], t["mount"]
             dirs = [(_AXES[a.strip("+-").lower()], 1) for a in t.get("directions", ["x", "y", "z"])]
@@ -566,8 +608,17 @@ def feel_readings(prob: FeelProblem, xp: np.ndarray, comp=None, targets=None) ->
             r = {"direction": ("-" if sg < 0 else "+") + "xyz"[ax], "stiffness": k, "ok": _ok(k, t)}
             if t.kind in ("squeeze", "touch") and "force" in t.params:
                 r["travel"] = float(t.params["force"]) * c
+            elif t.kind == "drop" and t.params.get("cushion"):
+                pad = cushion_response(t.params["cushion"], float(t.params["kg"]), float(t.params["height"]))
+                r.update({**pad, "behind": pad["peakForce"] / k})
             elif t.kind == "drop":
-                r.update(drop_response(k, float(t.params["kg"]), float(t.params["height"])))
+                kg, h = float(t.params["kg"]), float(t.params["height"])
+                r.update(drop_response(k, kg, h))
+                if t.params.get("maxG") and r["peakG"] > 1.02 * float(t.params["maxG"]):
+                    top = float(t.params["maxG"])
+                    r["say"] = (f"{t.name}: {r['travel']:.2g} mm of give where a spring needs {2000 * h / top:.2g} mm for {top:g} g. "
+                                f"Where the wall itself lands nothing drawn can give that much: lay the part on a foam pad {pad_for(h, top)[0]:.2g} to "
+                                f"{pad_for(h, top)[1]:.2g} mm thick (the best of them to the usual), with nothing hard in its room, and name it as the target's `cushion`")
             elif t.kind == "isolate":
                 fn = float(np.sqrt(k * 1000.0 / t.params["kg"]) / (2 * np.pi))
                 r["frequency"] = fn
