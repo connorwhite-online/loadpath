@@ -77,6 +77,21 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_grid_unit_normals_write_only_the_selected_rectangle():
+    rng = np.random.default_rng(87)
+    du, dv = rng.standard_normal((2, 15, 3))
+    expected = np.cross(du, dv)
+    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+    grid = np.zeros((6, 9, 3))
+    block = grid[1:4, 2:7]
+    assert C._grid_unit_normals(du, dv, block)
+    np.testing.assert_array_equal(block.reshape(-1, 3), expected)
+    block.fill(0.)
+    assert not grid.any()
+    dv[-1] = du[-1]
+    assert not C._grid_unit_normals(du, dv, block)
+
+
 def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
     rng = np.random.default_rng(175)
     n = 37
@@ -431,6 +446,27 @@ def _slope_join(degree, interior, slopes):
     for index, slope in slopes.items():
         poles[index, 1, 2] = slope
     return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
+
+
+def test_join_spans_resample_sparse_intervals_and_coincident_knots():
+    from unittest.mock import patch
+
+    # Each quarter span needs extra sites at 12 but not at 36.
+    # At 13 the regular grid itself includes the central knot.
+    shell = _slope_join(5, [.25, .5], {3: .01})
+    fresh = C._Inspection(shell)
+    expected = {n: C._edge_parameters(fresh.topology[1], n, fresh.evaluators)[0]
+                for n in (12, 13, 36)}
+    for budget, calls in [(0, 4), (SU._BASIS_CACHE_MAX_ENTRY, 1)]:
+        inspection = C._Inspection(shell)
+        edges, ev = inspection.topology[1], inspection.evaluators
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(C, "_join_spans", wraps=C._join_spans) as prepare:
+            for n in (12, 13, 36, 12):
+                actual, = C._edge_parameters(edges, n, ev, inspection=inspection)
+                np.testing.assert_array_equal(actual, expected[n])
+                assert np.count_nonzero(actual == .5) == 1
+        assert prepare.call_count == calls
 
 
 def test_panel_grade_resamples_a_join_that_passes_the_coarse_grid():
@@ -992,6 +1028,10 @@ def test_rational_speed_can_hide_an_interior_curvature_break():
         assert edge["pointJump"] == [.8 if reverse else .2, 0., 0.]
         assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
         assert report["class"] == "none"
+        # Reusing the finer grid's geometry must preserve the weight peak.
+        inspection = C._Inspection(shell)
+        C.check(inspection, samples=36, faces=False)
+        assert C.check(inspection, detail=True, faces=False)["edges"] == report["edges"]
 
 
 def test_turning_weight_probes_match_scalar_spline_on_clipped_pieces():
@@ -5895,6 +5935,30 @@ def test_mesh_form_thin_facets_keep_their_feet_and_field_in_each_order():
                     np.testing.assert_allclose(np.diag(field[0]), weights, rtol=0., atol=1e-15)
 
 
+def test_mesh_form_reuses_only_the_selected_offset_planes():
+    from unittest.mock import patch
+
+    # The first and third facets have winding opposite their supplied
+    # normals. The last facet is a segment and has no offset plane.
+    V = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+                  [2., 0., 0.], [2., 1., 0.], [2., 0., 1.]])
+    N = np.repeat([[0., 0., 1.], [-1., 0., 0.]], 3, axis=0)
+    mesh = C.MeshForm(V, [[0, 2, 1], [1, 2, 3], [3, 4, 5], [0, 0, 1]], N)
+    ids = np.array([2, 0, 3, 2, 0, 2, 0, 2])
+    feet = V[[3, 0, 1, 4, 2, 5, 1, 3]]
+    points = feet + np.array([[.5, 0., 0.], [0., 0., .25], [0., 0., 1.],
+                              [-.25, 0., 0.], [0., 0., -.5], [1., 0., 0.],
+                              [0., 0., .75], [-.5, 0., 0.]])
+    expected = np.array([-.5, .25, 0., .25, -.5, -1., .75, .5])
+    with patch.object(mesh, "_offset_normals", wraps=mesh._offset_normals) as normals:
+        np.testing.assert_array_equal(mesh._offset(points, feet, ids), expected)
+        normals.assert_called_once()
+        np.testing.assert_array_equal(normals.call_args.args[0], [0, 2, 3])
+    np.testing.assert_array_equal(mesh._offset(points[:-1], feet[:-1], ids[:-1]), expected[:-1])
+    mesh.N *= -1
+    np.testing.assert_array_equal(mesh._offset(points, feet, ids), -expected)
+
+
 def test_mesh_form_fallback_searches_past_nearby_centroids():
     from unittest.mock import patch
     from loadpath import closestjit
@@ -6456,6 +6520,33 @@ def test_trimmed_comb_callbacks_keep_the_full_tangent_grid():
             assert actual[key] == baseline[key]
 
 
+def test_reference_noise_keeps_the_station_minimum_on_every_face():
+    # A 10 mm reference wave over the right plane vanishes at each
+    # of 12 stations. The requested eight steps per wave resolve it.
+    shape = _shell([_graph(lambda x, y: 0., x0, x0 + 110, 0, 10).face() for x0 in (0, 110)])
+    k = 2 * np.pi / 10
+
+    def phase(points):
+        return k * np.maximum(points[:, 0] - 110, 0.)
+
+    def reference(points, tangents):
+        a = phase(points)
+        slope = .01 * k * (1 - np.cos(a)) * np.sin(a)
+        second = .01 * k**2 * (np.cos(a) - np.cos(2*a))
+        return second * tangents[:, 0]**2 / (1 + slope**2)**1.5
+
+    reference.noise = .001
+    for offsets in (False, True):
+        if offsets:
+            reference.offset = lambda points: -.005 * (1 - np.cos(phase(points)))**2
+        result = C.check(shape, reference=reference, refine_grid=89, detail=True)
+        flat, wave = sorted(result["faceMetrics"], key=lambda m: m["ripple"]["deg"])
+        assert flat["grid"] == wave["grid"] == 89
+        assert not flat["wiggle"] and wave["wiggle"]
+        assert wave["ripple"]["deg"] > C.KINK_DEG
+        assert result["class"] == "none"
+
+
 def test_mesh_comb_samples_once_per_face_grid():
     from unittest.mock import patch
 
@@ -6531,8 +6622,10 @@ def test_ripple_crossings_and_visibility_limits():
     assert C._ripple(None, seg, offset=off, shortest=np.nextafter(L/2, np.inf)) == (0., 0., 0.)
     split = np.r_[off, np.nan, 2 * off]
     np.testing.assert_allclose(C._ripple(None, np.ones(14), offset=split), (2 * peak[0], 2 * amp, L))
+    assert C._ripple(None, np.ones(14), offset=split, locate=True)[1] == 11
     split[3::8] = np.nan
     assert C._ripple(None, np.ones(14), offset=split) == (0., 0., 0.)
+    assert C._ripple(None, np.ones(14), offset=split, locate=True)[1] is None
 
 
 def test_wrapped_ripple_follows_the_original_nonuniform_steps():
@@ -6585,6 +6678,39 @@ def test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam():
             r = m["ripple"]
             np.testing.assert_allclose([r["um"], r["mm"], r["deg"]], [6., 4.5, np.degrees(.016*np.pi**2/3)])
             assert m["simple"] and m["wiggle"] and not report["pass"], m
+            assert r["axis"] == "u" and not r["closed"] and r["point"] == [1.91, 0., 0.]
+            failure, = report["failures"]
+            assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+            assert failure["point"] == r["point"] and failure["value"] == r["deg"]
+            assert failure["unit"] == "deg" and failure["limit"] == C.KINK_DEG
+
+
+def test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet():
+    from unittest.mock import patch
+
+    # Two planes with no curvature extrema. The V profile has a 6 um
+    # crest at x=3 and a 12 um crest at x=9, both at y=3.
+    shape = _shell([_graph(lambda x, y: 0., x, x+6, 0, 6).face() for x in (0, 6)])
+
+    def reference(points, tangents):
+        return np.zeros(len(points))
+
+    def offset(points):
+        x, y, _ = points.T
+        width = np.where(x < 6, 1 - ((x-3)/3)**2, 2 * (1 - ((x-9)/3)**2))
+        return .001 * width * np.take([3., -7., 1., 6., 1., -7., 3.], np.rint(y).astype(int))
+
+    reference.offset = offset
+    report = C.check(shape, grid=7, reference=reference, limit=1)
+    assert report["counts"]["wiggleFaces"] == 2
+    failure, = report["failures"]
+    assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+    assert failure["axis"] == "v" and failure["point"] == [9., 3., 0.]
+    np.testing.assert_allclose([failure["amplitudeUm"], failure["wavelengthMm"]], [12., 4.5])
+    with patch.object(Q, "_closeups") as draw:
+        C.failure_sheet(shape, report, "sheet.png")
+        _, items, titles, *_ = draw.call_args.args
+        assert items[0]["centre"] == failure["point"] and "V ripple" in titles[0]
 
 
 def test_ripple_keeps_the_first_tied_half_wave():
@@ -6594,6 +6720,9 @@ def test_ripple_keeps_the_first_tied_half_wave():
     r = np.array([1., 0., 1., -2., -2., -2.])
     assert C._ripple_peak(s, r, 0., 0.)[1:] == (1., 6.)
     assert C._ripple_peak(s[-1] - s[::-1], r[::-1], 0., 0.)[1:] == (2., 12.)
+    crest = np.empty(1, np.intp)
+    C._ripple_peak(s, r, 0., 0., crest)
+    assert crest[0] == 0
 
 
 def test_ripple_reuses_the_directional_section_lengths():
@@ -6955,6 +7084,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_grid_unit_normals_write_only_the_selected_rectangle,
          test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
          test_edge_peak_sites_keep_first_ties_and_diagnostic_order,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
@@ -7023,6 +7153,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_join_spans_resample_sparse_intervals_and_coincident_knots,
          test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval,
@@ -7172,13 +7303,15 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
-         test_mesh_form_fallback_searches_past_nearby_centroids,
+         test_mesh_form_reuses_only_the_selected_offset_planes, test_mesh_form_fallback_searches_past_nearby_centroids,
          test_mesh_form_prefers_a_plane_only_at_equal_distance,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
+         test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,
          test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,
+         test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,
@@ -7386,6 +7519,24 @@ def test_bump_form_uses_interior_stations_when_endpoint_curvatures_match():
         k[n//2] += sign
         assert not C._form_dominates(k, s, C._curvature_blocks(k), *args, lobes)
         assert not C._bump_is_form(k, s, *args)
+
+
+def test_bump_form_controls_bound_interior_turns_and_leave_room_for_rounding():
+    # The trend peaks at 3/4 with both inner Bernstein controls at 1.
+    # Comparing only the endpoints would miss the turn entirely.
+    n = C._FORM_MIN_SPAN
+    s = np.linspace(0., 4., n + 1)
+    t = s / 4
+    lobes = n//8, n//2, 3*n//4
+    margin = 256 * np.finfo(float).eps * 4**2 * 1.5
+    for sign in (1., -1.):
+        args = 0, n, 4., sign*.75, -sign*.75
+        for span in (.5, .75, np.nextafter(1., 2.), 1.25):
+            k = sign * (3*t*(1-t))
+            k[lobes[0]] -= sign*.25
+            k[lobes[1]] += sign*(span - .25)
+            assert C._added_dominates(k, s, *args, lobes, margin) == (span == 1.25)
+            assert C._bump_is_form(k, s, *args) == (span < .75)
 
 
 def test_long_bump_beats_cutoff_by_one_float_on_a_sloping_form():
@@ -7650,6 +7801,24 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational, sampl
             station = t[::step][j]
             uv = [station, cuts[i]] if axis == "u" else [cuts[i], station]
             assert row["uv"] == (uv if value else None)
+
+
+def test_section_bumps_rebuild_arc_from_each_end_at_the_limit():
+    # A unit-spaced bump exactly at the limit. The end intervals
+    # differ in both speed and parameter width, away from the bump.
+    eps = np.radians(C.KINK_DEG)
+    k = eps * np.array([0., 0., 0., -1., 2., -1., 0., 0., 0., 0.])
+    speed = np.ones_like(k)
+    speed[-1] = 3.
+    steps = np.ones(len(k) - 1)
+    steps[0], steps[-1] = .75, .25
+    arc = np.full_like(k, np.nan)
+    original = k.copy()
+    for direction, station in ((1, 4), (-1, 5)):
+        assert C._section_bump(k, speed, steps, eps, direction, arc) == (eps, station)
+        np.testing.assert_array_equal(k, original)
+        lengths = .5 * (speed[1:] + speed[:-1]) * steps
+        np.testing.assert_array_equal(arc, np.r_[0., np.cumsum(lengths[::direction])])
 
 
 @pytest.mark.parametrize("axis", ["u", "v"])

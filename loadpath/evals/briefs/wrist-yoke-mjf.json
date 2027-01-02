@@ -142,7 +142,8 @@
       }
      ]
     },
-    "bore": false
+    "bore": false,
+    "cutsPreserve": true
    },
    {
     "id": "pivot",

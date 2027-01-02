@@ -24,7 +24,7 @@ from scipy import ndimage
 from .domain import Domain
 from .edtops import edt
 from .mate import HeldFace, carry_to_face, mated_faces, rolled_rim
-from .shapes import _SLIVER, manifold_from_trimesh, stl_weld, trimesh_from_manifold
+from .shapes import _SLIVER, Cylinder, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
 __all__ = ["reconstruct", "ReconstructOptions"]
@@ -1239,6 +1239,32 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
 HELD = 0.5           # density beside a drawn shape from which its edge cells stay as full as analysed: the surface's level
 
 
+def _filter_shed(domain: Domain, min_member):
+    """The density the optimizer's filter leaves round the drawn cells when nothing grows beside them, on the level
+    `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge."""
+    from .simp import GridFilter, filter_radius
+
+    r = filter_radius(domain, min_member)
+    h = GridFilter(domain, r)
+    f = (h @ domain.preserve.astype(float)) / h.sum()
+    return domain.full_grid(np.clip(0.5 + r / domain.pitch * (f - 0.5), 0.0, 1.0))
+
+
+def _without_shed(grid, domain: Domain, preserve, min_member):
+    """The field without what the density filter alone sheds round the drawn shapes: 0.14 in a cell beside a boss, 0.57
+    where the design space ends at it. That is not material that grew. Meshed, it stood 1 mm proud of an arm link's
+    shoulder boss and was cut flat by the design box. A cell keeps its density within a cell of more than the shapes
+    account for; elsewhere it takes the shape's own level where that is less."""
+    shed = _filter_shed(domain, min_member)
+    idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
+    sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
+    out = (sd >= 0.25 * domain.pitch) & (shed > 0)
+    grew = np.where(sd < 0.25 * domain.pitch, 0.0, (grid - shed) / np.maximum(1.0 - shed, 1e-9))
+    keep = _ease01(ndimage.maximum_filter(grew, 3, mode="nearest") / HELD)
+    level = np.minimum(grid, np.clip(0.5 - DRAWN_SINK - sd / domain.pitch, 0.0, 1.0))
+    return np.where(out, level + (grid - level) * keep, grid)
+
+
 def _drawn_level(grid, domain: Domain, preserve):
     """The field with each drawn shape at its own surface: cells in it, or whose centre is within a
     quarter cell outside, take the density that puts the 0.5 level DRAWN_SINK under the drawn face.
@@ -1265,10 +1291,11 @@ def _drawn_level(grid, domain: Domain, preserve):
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
-                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
+                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None,
+                wall=None):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0:
-        grid = _drawn_level(grid, domain, preserve)
+        grid = _drawn_level(_without_shed(grid, domain, preserve, min_member), domain, preserve)
     pad = 3
     # Pad with void, so material that reaches the design space's boundary
     # rounds off just inside it: the exact intersection with the design
@@ -1284,8 +1311,15 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         edge = np.pad(np.pad(grid, pad - 1, mode="edge"), 1)
         idx = np.stack(np.meshgrid(*[np.arange(n) for n in padded.shape], indexing="ij"), -1).reshape(-1, 3)
         centers = domain.origin + (idx - pad + 0.5) * domain.pitch
-        near = (_grid_min_sdf(flush, padded.shape, domain.pitch, centers) < 1.5 * domain.pitch).reshape(padded.shape)
-        padded = np.where(near, edge, padded)
+        # A part seats on a cylinder's end, never on its round side: past a design space face that only touches the side
+        # the edge is void like any other, or the side is carried straight out and cut flat there.
+        past = (idx < pad) | (idx >= np.asarray(padded.shape) - pad)
+        near = np.zeros(len(idx), bool)
+        for s in flush:
+            d = _grid_min_sdf([s], padded.shape, domain.pitch, centers)
+            side = np.abs(s.axis) < 1e-6 if isinstance(s, Cylinder) else np.zeros(3, bool)
+            near |= (d < 1.5 * domain.pitch) & ~(past & side).any(axis=1)
+        padded = np.where(near.reshape(padded.shape), edge, padded)
     if mates:
         # a face a body sits on: the contact runs on to it, and the exact cut ends it there (mate.py)
         active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
@@ -1574,6 +1608,20 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 fine = fine * room.reshape(fine.shape)
     if fine.max() < o.level:
         raise ValueError("the optimized density never reaches solid; nothing to mesh")
+    seats = []
+    if mates and o.fillet and o.blend > 0 and draft is None:
+        # the plate behind a face a body sits on comes out whole, with one flat back (seatband.py)
+        from .seatband import complete
+
+        fine, seats = complete(fine, sdfs.pts, origin, step, o.level, mates, keep_out, preserve, min_member, wall or 0.0,
+                               o.blend, domain.pitch, design)
+    wraps = []
+    if preserve and o.fillet and o.blend > 0 and draft is None:
+        # a drawn mounting plate thinner than a member, carried by the body, has the body round its whole rim
+        from .seatband import wrap
+
+        fine, wraps = wrap(fine, sdfs.pts, origin, step, o.level, preserve, design, keep_out, min_member, wall or 0.0,
+                           o.blend, domain.pitch)
     # One more layer of void all round: marching cubes leaves the surface open
     # wherever the field is solid on the array's edge, and smoothing, the
     # fillet and the closing above can carry it there through the single
@@ -1584,6 +1632,10 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     fine = np.pad(fine, 1)
     origin = origin - step
     mesh = _meshed(fine, origin, step, o.level, min_member if parting is None else None)
+    if seats:
+        mesh.metadata["seats"] = seats
+    if wraps:
+        mesh.metadata["wrapped"] = wraps
     if parting is not None:
         mesh.metadata["parting"] = parting
     return mesh
@@ -1648,7 +1700,7 @@ def _flat_faces(shape):
     lateral) with lateral(p) the distance from p's projection to the face
     (0 on it). Box faces, square or turned, and cylinder end caps;
     anything else has none."""
-    from .shapes import Box, Cylinder, OrientedBox
+    from .shapes import Box, OrientedBox
 
     out = []
     if isinstance(shape, OrientedBox):
@@ -1778,8 +1830,6 @@ def _run_out_on_cylinders(mesh, preserve, step: float):
     arm link). Heights over the cylinder are mapped so the fillet leaves the face itself with no slope (`_run_out`),
     within six steps of where a member stands on it and easing off towards the boss's ends."""
     from scipy.spatial import cKDTree
-
-    from .shapes import Cylinder
 
     d0 = FOOT_SINK * step
     width = FOOT_RISE * step
@@ -2936,6 +2986,58 @@ def reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstru
     return mesh, info
 
 
+def _take_out(part, study, cut_ko):
+    """`part` less the cutting keep-outs, with the skin a way in took put back."""
+    import manifold3d as m3d
+
+    from .sharp import exact_manifold
+
+    ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
+    _diag('keep-outs', ko)
+    part = part - ko
+    _diag('part - keep-outs', part)
+    skin = [r for r in study.preserve if r.id == "skin"]
+    if skin and any(not r.bore for r in cut_ko):
+        # a way in does not cut the exterior; only a bore does
+        sk = exact_manifold(skin[0].shape)
+        bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
+        # put back only the skin the keep-outs took out (the skin elsewhere is in the part already, and a union
+        # of the part with a second copy of the whole skin broke its coincident faces into slivers: 845k
+        # triangles became 1.96M on the Dream Recorder, 1.2M of the pinch read's 1.6M under 0.005 mm2, 15 GB)
+        sk = sk ^ ko
+        part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
+        _diag('part + skin', part)
+    return part
+
+
+def drawn_fault(study) -> str | None:
+    """What the study draws (its preserved shapes, less its keep-outs and the real parts' bodies, with nothing grown),
+    united and finished as a part is, when that is no sound solid: the drawn shapes and the bodies that meet where it
+    fails, and how. None when it is sound."""
+    import manifold3d as m3d
+
+    from .buildcheck import INTRUDE, _distance, sound_check
+    from .sharp import exact_manifold
+
+    if not study.preserve:
+        return None
+    part = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+    cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
+    if cut_ko:
+        part = _take_out(part, study, cut_ko)
+    part, _ = _fill_pinches(_join_slivers(part))
+    if bodies := [exact_manifold(r.body) for r in study.keep_out if getattr(r, "body", None) is not None]:
+        part = part - m3d.Manifold.batch_boolean(bodies, m3d.OpType.Add)
+    row = sound_check(_unfold_float32(_drop_slivers(trimesh_from_manifold(part))))
+    if row["ok"]:
+        return None
+    near = [(what, r.id) for what, rs in (("drawn", study.preserve), ("keep-out", study.keep_out)) for r in rs
+            if _distance(trimesh_from_manifold(exact_manifold(r.shape)), [row["at"]])[0] <= INTRUDE
+            or getattr(r, "body", None) is not None
+            and _distance(trimesh_from_manifold(exact_manifold(r.body)), [row["at"]])[0] <= INTRUDE]
+    return (", ".join(f"{what} {i!r}" for what, i in near) or "the drawn shapes") + f" at {tuple(row['at'])}: {row['detail']}"
+
+
 def _reconstructed(study: Study, domain: Domain, xphys: np.ndarray, opts: ReconstructOptions | None = None):
     free = getattr(domain, "stock_free", None)
     if free is not None and free.any():
@@ -3115,7 +3217,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = _isosurface(domain, xphys, o, [r.shape for r in study.keep_out], study.min_member,
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
-                          bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle)
+                          bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle,
+                          wall=_process_min_wall(study))
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch
@@ -3125,6 +3228,9 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = None
     parting = iso.metadata.get("parting") if iso is not None else None
     info = {"isoTriangles": int(len(iso.faces)) if iso is not None else 0}
+    for key in ("seats", "wrapped"):
+        if iso is not None and iso.metadata.get(key):
+            info[key] = iso.metadata[key]
     if bridged:
         info["bridged"] = bridged
     if iso is None:
@@ -3246,21 +3352,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             organic_raw = part
     cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
     if cut_ko:
-        ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
-        _diag('keep-outs', ko)
-        part = part - ko
-        _diag('part - keep-outs', part)
-        skin = [r for r in study.preserve if r.id == "skin"]
-        if skin and any(not r.bore for r in cut_ko):
-            # a way in does not cut the exterior; only a bore does
-            sk = exact_manifold(skin[0].shape)
-            bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
-            # put back only the skin the keep-outs took out (the skin elsewhere is in the part already, and a union
-            # of the part with a second copy of the whole skin broke its coincident faces into slivers: 845k
-            # triangles became 1.96M on the Dream Recorder, 1.2M of the pinch read's 1.6M under 0.005 mm2, 15 GB)
-            sk = sk ^ ko
-            part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
-            _diag('part + skin', part)
+        part = _take_out(part, study, cut_ko)
 
     # decompose() lists an enclosed cavity as a body of negative volume: it
     # is the part's (a sealed plenum's), not a fragment
@@ -3401,6 +3493,16 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             again = None
         if again is not None and _stl_watertight(again):
             mesh = again
+    if mesh_block.get("edgeBreak"):
+        from .edgebreak import break_edges, turned_caps
+
+        mesh, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
+        # where a cutter runs out of a face it leaves slivers that an STL's weld tears open
+        mesh = _drop_slivers(mesh)
+        weld = trimesh_from_manifold(manifold_from_trimesh(type(mesh)(*stl_weld(mesh.vertices, mesh.faces), process=False)).simplify(1e-5))
+        weld = _drop_slivers(weld)
+        weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
+        mesh = weld if _stl_watertight(weld) else mesh
     mesh = _unfold_float32(mesh, info)
     if parting is not None:
         mesh.metadata["parting"] = parting

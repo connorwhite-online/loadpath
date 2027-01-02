@@ -6651,6 +6651,30 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Keeping the requested density on each reference comb
+
+With `reference` and no explicit `grid`, `check` applies the
+`refine_grid` minimum to each face. Previously the reference noise
+allowance in mm replaced the station count after the first face. On two
+110 mm planes, 12 stations missed a 10 mm reference wave on the
+second plane entirely. At the requested 89 stations the offset test
+read 3.28° and failed the unchanged 1° limit.
+
+Against `c6beafa2`, checking six reopened four-face Carrera windows
+against their source meshes at minima 12, 33, 65 and 129 matched
+separate face readings in 96 of 96 cases, up from 42. At 65, each
+window went from 67, 16, 16, 16 stations per axis to 67 on all four
+faces. Both windshield ripple readings above 1° fell below the
+limit. The other five windows still failed against the mesh.
+
+Median wall time for all six rose from 196 to 384 ms and from 189 to
+365 ms on repeat. With a fixed `grid=65`, reports matched and timings
+varied (447 to 419 ms, then 365 to 384 ms). Each run used ten alternating
+warm pairs on one logical CPU, excluding STEP input and mesh setup.
+Releasing each face's grids before sampling the next reduced peak
+traced allocations from 24.74 to 19.46 MB for the four-face windshield
+at `grid=513` without a reference.
+
 ### Skipping exterior samples in curvature combs
 
 The regular spline calculation now skips normals, curvatures and rates
@@ -7570,6 +7594,30 @@ compilation and grid construction took 13.0 → 16.0 s with other
 checks running on the host. All 384 ordinary and 256 mirrored
 reference reports still matched on the reopened windows.
 
+### Reusing a reference triangle’s offset plane
+
+The signed offset uses the plane of the closest triangle, oriented
+by the sum of its three corner normals. When there are at least twice
+as many sites as mesh triangles, compute that normal once for each
+triangle hit in the call. This at least halves the number of plane
+calculations. Every site still uses its own closest point. Skipping
+unused triangles preserves floating-point diagnostics on sparse hits.
+
+On six reopened four-face Carrera windows against their source meshes,
+the automatic grids at minima 12, 33, 65 and 129 gave 547,224 offsets.
+All matched byte for byte against `2eb02462`. At minimum 65, the 24
+grids of 67 × 67 sites needed 3,665 normals instead of 107,736.
+
+At minimum 129 the count fell from 405,600 to 3,710. The median time
+to check all six windows against their meshes at A+ fell from 841 to
+711 ms and from 1,226 to 1,027 ms on a repeat with the starting order
+reversed. Each run used 12 alternating warm pairs on one logical CPU,
+excluding setup. Peak traced allocation for the offset calculation
+fell from 3.38 to 0.98 MB. Small batches still calculate per site.
+At minimum 12, the full checks took 118 to 120 ms in the first run
+and 172 to 173 ms in the second. The mesh checks still flagged five
+windows at minimum 129. The separate sewn join grades stayed A+.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB
@@ -7752,6 +7800,30 @@ The standard joined fit and grades without a reference made zero
 calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
+
+### Locating the crest of a reference ripple
+
+A face can fail the 1° ripple check even with zero curvature extrema.
+For a visible half-wave, `check` now reports its angle, limit, axis,
+amplitude in µm and wavelength in mm. The point on the inspected
+face is the first sample attaining the largest absolute detrended
+offset in that half-wave. A trim or seam can change the order of
+samples, so map the crest back to the original grid before reading
+XYZ. The zebra sheet centres there. Among failing faces, list visible
+ripples by decreasing angle, then count failures by excess over the
+larger of the reference and ordinary extrema limits.
+
+On six sewn Carrera windows at grid minima 12, 33, 65 and 129, all
+76 failing faces across the 24 checks had reported zero or one
+extremum against a limit of two. All 76 now give the failing angle
+and crest. Compared with separate OpenCascade D1 sampling and a
+separate quadratic fit to the same signed mesh offsets, the median
+distance from each failure marker to its face's sampled crest fell
+from 243.55 to 0.0049 mm. The maximum fell from 414.14 to 0.0069 mm
+with XYZ rounded to 0.01 mm. All grades and ripple measurements
+stayed the same. At minimum 129, checking all six windows took
+1,078 → 1,102 ms (12 alternating warm pairs, one logical CPU).
+The repeat shared the CPU with another job and took 2,152 → 2,184 ms.
 
 ### Following a trimmed reference section across a seam
 
@@ -9472,6 +9544,47 @@ returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
+Use `ZebraView.image` to change stripe density or light direction while
+keeping the camera fixed. The first RGB still at a new density can reuse
+the shading loop compiled by a previous scan. With a cold loop it uses
+NumPy. Both paths align the lookup table to the phase and recompute
+samples near gray-level transitions with the original RGB arithmetic.
+
+On a reopened Carrera windshield at 960 × 540 with four samples per
+pixel, 12 density changes took 21.54 ms with a warm loop (previously
+34.56 ms) and 31.79 ms with NumPy (previously 34.40 ms). Twelve light
+changes with a warm loop took 88.63 ms, down from 102.36 ms. These are
+medians of 18 alternating pairs on a prepared view, excluding compilation.
+Across six reopened panels and two additional windshield resolutions,
+both paths matched direct RGB shading byte for byte on all 768 images.
+
+When the light changes, `ZebraView` releases the previous angles and
+phase index before projecting new angles. Changing only the stripe
+density keeps the angles. A paused sweep holds its own shader until
+it finishes or is discarded, so it can resume after either change.
+
+On the same windshield at 1920 × 1080 with four samples per pixel,
+rotating the light over six stills reduced peak allocations from
+55.30 to 37.06 MB. Six two-frame sweeps fell from 62.15 to 43.91 MB.
+These `tracemalloc` peaks include the lighting cache and exclude the
+prepared visibility and rays. Median times over 16 alternating pairs
+changed by at most 1% for both rotations. All 1,280 frames checked on
+six reopened panels, including interleaved sweeps, matched direct shading.
+
+For supersampled RGB sweeps with a fixed background color, the compiled
+renderer groups pixels with equal visible counts in each sensor subrow.
+Each span stores one missing-sample count. Empty spans copy the background.
+Covered pixels need only one rounded average unless the background is
+colored and coverage is partial. A dense reference with 64-bit sums
+matched all 448 frames on the Carrera mesh and six reopened STEP panels.
+
+At 1920 × 1080 with four rotated samples per pixel, a warm 12-frame
+sweep took 44.51 → 38.55 ms on the full mesh and 46.29 → 40.74 ms on
+the windshield. These are medians of 20 alternating pairs on prepared
+views. Compiling the averaging loop costs more up front. On a 960 × 540
+windshield the first call took 450 → 595 ms with an empty compiler
+cache and 3.91 → 4.62 ms with cached code (six pairs each).
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all
@@ -9777,16 +9890,44 @@ timings include building the 480 KiB index and exclude creating the
 snapshot. All pixels matched. Alternating the density on every call
 showed no clear speed change.
 
-Scan sweeps share the RGB renderer's compiled loop for shifting indices,
-looking up shades and finding uncertain samples. These samples still use
+Scan sweeps share the RGB renderer's compiled loop for looking up
+shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space
 serves all offsets and frames. Without Numba, the lookup uses NumPy.
 
-For a NumPy sweep or cached still with at least 65,536 indexed
-samples, the renderer shifts the gray table once per frame. It moves
-the bins that need exact shading by the same offset. Each strip can
-then read its original indices directly. Shorter scans still share
-the fixed table and shift the indices when needed.
+Both paths align the gray table and the bins that need exact shading
+once per frame. Each strip can then read its original indices directly.
+Scans with fewer than 65,536 indexed samples and RGB sweeps with
+angles that need 64-bit indices before wrapping use a wider guard
+around transitions. The renderer caches two adjacent turns of this
+fixed table and takes a one-turn slice at the frame's phase. The
+extra turn costs 64 KiB per process when first needed.
+
+Against `9515d9b6`, a 240-frame sweep on the reopened Carrera
+windshield at 1920 × 1080 took 2.878 → 2.775 s in regular mode and
+3.004 → 2.775 s in compact mode. These are wall-time medians over
+six alternating warm pairs per mode on one logical CPU, including
+setup and playback with four rotated samples per pixel, a 35° light
+and 145 stripes. A cached 48-frame RGB sweep at 640 × 320 with
+72.5 stripes took 18.70 → 17.71 ms (12 pairs, playback only).
+Across six reopened windows, all 6,006 grayscale frames per mode
+and 468 RGB frames matched direct shading with NumPy and Numba.
+
+When writing scan columns into image rows, power-of-two heights can
+put many columns in the same CPU cache set. The renderer copies these
+columns in small groups. For example, four samples per pixel at 2048
+rows put consecutive columns of 16-bit sums 4096 bytes apart. On the
+test CPU, groups of eight kept the active lines in that set.
+
+Against `b0fa6993`, a 72-frame sweep on the reopened Carrera windshield
+at 1024 × 1024 took 682 → 568 ms (12 alternating pairs). At 2048 × 2048,
+36 frames took 1.837 → 1.475 s (10 pairs). These are warm wall-time
+medians on one logical CPU including setup, with four rotated samples
+per pixel, a 35° light and 145 stripes. At 1920 × 1080 the columns
+already use one copy per strip. The 48-frame control took 756 → 788 ms
+(12 pairs) and 806 → 818 ms on repeat (24 pairs), with no clear
+direction across pairs. All 6,318 frames per scan mode matched direct
+shading on the six reopened windows.
 
 Against `33e594e2`, replaying a 24-frame sweep on a cached Carrera
 windshield scan took 417 → 334 ms at 1280 × 720 (10 pairs) and
@@ -12457,6 +12598,37 @@ windshield, 65 U sections took 2.52 → 0.88 s and 2.87 → 1.10 s in
 at 629 → 644 ms and 716 → 731 ms. Short windows below the
 2,048-interval cutoff skip this comparison.
 
+#### When the added curvature spans more than the form
+
+A long section with a local bump can pass the form comparison without
+another walk. Subtract the same Hermite trend at the centre and its
+two flanking extrema. Include zero at the start. Their range is a
+lower bound on the full sampled range of added curvature. With endpoint
+curvatures A and B, slopes a and b and arc length w, the cubic lies
+between the smallest and largest of its Bernstein controls A,
+A + wa/3, B − wb/3 and B. The normalized stations stay in [0, 1]
+even after rounding on a nondecreasing arc. Pad both ends with the
+existing rounding guard. Only a strict separation skips the curvature
+comparison. The swing, offset penalty and tie order stay the same.
+
+On the two-axis Carrera windshield from `e28a19f2`, 2,976 windows
+reached these checks on the 102 walks described above. The new bound
+settled 227 in favour of the added curvature. The block comparison
+ruled out 2,717 as form. All 227 decisions matched the full sampled
+comparison. Repeating the search without either bound kept every
+score and first winning station. Six dome STEP examples gave another
+1,004 such decisions across 240 walks, including a narrow dent.
+
+After the other checks finished, 17 local U sections in both
+directions took 222 → 209 ms at 65,537 stations, 441 → 413 ms at
+131,073 and 978 → 875 ms at 262,145. These are median elapsed times
+over 24, 16 and 12 alternating warm pairs on one Xeon 8573C logical
+CPU, including derivatives. Over the whole windshield at 65,537
+stations, 65 sections took 811 → 775 ms along U and 505 → 448 ms
+along V. Full-span U was faster in only five of eight pairs. The
+gain depends on how often the added range clears the bound. The
+default face check took 16.23 → 16.39 ms across 32 pairs.
+
 #### Choosing when to compare curvature ranges
 
 Overlapping windows often fail the same test. When the cubic form's
@@ -12581,6 +12753,24 @@ walking V (17 cuts from 0.5 to 0.75, 262,145 stations, both walks).
 Time varied by case. All 904 dense windshield readings and 1,228
 readings across the six windows and their alternative fits matched
 in angle and location. The diagnostic leaves the grade unchanged.
+
+Once the regularity checks pass, each open cut is one unbroken row.
+Score that row directly and reuse one arc length buffer per batch.
+For a reverse walk, flip the private curvature row in place, then
+restore it. This keeps the same contiguous inputs as the face grader
+and avoids compiling another version of the scorer. Accumulate arc
+length from zero for each walk, reversing the actual parameter
+intervals along with the speeds. Subtracting forward distances from
+the total can round differently and move a peak.
+
+Against `dc88db2e`, peak traced allocations on the reopened two-axis
+windshield fell from 77.0 to 72.8 MB walking U and 68.3 to 64.1 MB
+walking V (11 offset cuts, 524,289 stations each, both directions).
+Median time fell from 1,342 to 1,330 ms along U and rose from 512
+to 530 ms along V (eight warm pairs on one logical CPU). Shorter scans
+can peak during derivative evaluation and save no memory. All 904 dense
+windshield readings and 1,228 readings across the 18 fits retained
+their angles and peak locations.
 
 ### How deep a wave inside a face is
 

@@ -424,11 +424,13 @@ def shell_volumes(V, F):
     return ren[fl], vol[used]
 
 
-def straightened(V, F, sharp: float = 15.0, rounds: int = 12):
+def straightened(V, F, sharp: float = 15.0, rounds: int = 12, move: float | None = None):
     """The faces of a closed mesh read off a grid, its edges turned where that shortens the folds: marching cubes joins
     the points along a sloping edge the way each cell happens to lie, and half of those edges came out in steps a cell high
     though every point is on the surface (the 45 degree end of a puck's web). Two faces' shared edge is turned
-    when the sum of length times fold angle round them drops: least absolute curvature picks the straight crease."""
+    when the sum of length times fold angle round them drops: least absolute curvature picks the straight crease.
+    move: mm the surface may go with an edge, where the faces are as long as the part and not a cell: a room sensor's side, 40 mm
+    of it, turned onto the lip behind it and took a wedge 1.5 mm deep off the outside."""
     F = np.asarray(F, np.int64).copy()
     n = len(V)
 
@@ -467,6 +469,9 @@ def straightened(V, F, sharp: float = 15.0, rounds: int = 12):
         there = np.searchsorted(key[order], np.stack([c * n + d, d * n + c]))
         taken = (key[order][np.minimum(there, len(key) - 1)] == np.stack([c * n + d, d * n + c])).any(0)
         gain = np.where(taken | ((N1 * mean).sum(1) <= 0.2) | ((N2 * mean).sum(1) <= 0.2) | (np.minimum(s1, s2) < 1e-9), 0.0, old - new)
+        if move is not None:                                                # the old edge and the new one pass each other this far apart
+            across = np.cross(V[b] - V[a], V[d] - V[c])
+            gain[np.abs((across * (V[c] - V[a])).sum(1)) > move * np.linalg.norm(across, axis=1)] = 0.0
         k = np.nonzero(gain > 1e-3 * np.maximum(old, 1e-9))[0]
         if not len(k):
             break

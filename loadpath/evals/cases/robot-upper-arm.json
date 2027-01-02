@@ -139,6 +139,16 @@
       }
     },
     {
+      "id": "j3-motor-passage",
+      "bore": false,
+      "shape": {
+        "type": "cylinder",
+        "p0": [0, -95, 387],
+        "p1": [0, -74, 387],
+        "r": 31
+      }
+    },
+    {
       "id": "forearm-sweep",
       "shape": {
         "type": "cylinder",

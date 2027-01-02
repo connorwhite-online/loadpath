@@ -33,7 +33,9 @@ def fe_model(study: Study, mesh, size: float | None = None, mesher: str | None =
     size."""
     from .crosscheck import (_boundary_faces, _capture_tolerance, _load_vectors, _p2_mesh, _supports_on, _tet_mesh,
                              element_size, fit_size)
+    from .shells import as_landed
 
+    study = as_landed(study, mesh)
     asked = size or element_size(study)
     size = asked if size else fit_size(float(mesh.volume), asked)
     pts, tets = _tet_mesh(mesh, size, mesher=mesher)
@@ -41,6 +43,10 @@ def fe_model(study: Study, mesh, size: float | None = None, mesher: str | None =
     surf = np.unique(bfaces)
     tol = _capture_tolerance(mesh, size)
     loads = _load_vectors(study, pts, surf, tol, bfaces)
+    if study.balanced:
+        from .balance import at_rest, tet_mass
+        mass = tet_mass(pts, tets)
+        loads = [(n, at_rest(n, f, pts, mass), ln) for n, f, ln in loads]
     nodes, conn, edges = _p2_mesh(pts, tets)
     # a load on a corner node only (the cross-check's lumping): the
     # mid-nodes carry none, as the native solve has it
@@ -205,7 +211,7 @@ def export_fe(study: Study, mesh, path: str, fmt: str | None = None, size: float
     fmt = (fmt or {"bdf": "nastran", "nas": "nastran", "dat": "nastran", "inp": "abaqus"}.get(ext, "")).lower()
     if fmt not in ("nastran", "abaqus"):
         raise ValueError("format must be nastran (.bdf, .nas, .dat) or abaqus (.inp)")
-    if study.self_equilibrated:
+    if study.self_equilibrated and not study.balanced:
         raise ValueError("the deck needs supports: a part held by pressure alone or inertia relief has none to "
                          "write (Nastran's would take a SUPORT card)")
     model = fe_model(study, mesh, size, mesher)

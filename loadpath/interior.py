@@ -81,6 +81,7 @@ FORMAT = "loadpath.interior/1"
 AXES = ("-x", "+x", "-y", "+y", "-z", "+z")
 BED_SKIN = 0.5           # mm: SOURCES "bed"
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
+_HELD_BY = "joint", "plug", "pad", "maxPull", "maxSide"        # what a wire's end says of its joint (leadset.py reads them)
 
 SOURCES = {
     "making": {"what": "support volume (zero if supportFree requested), support, powder and resin that cannot leave, panels that "
@@ -119,6 +120,10 @@ SOURCES = {
             "from": "https://files.prusa3d.com/wp-content/uploads/repository/PrusaSlicer-settings-master/live/PrusaResearch/"
                     "1.4.0.ini", "read": "2026-12-31"},
     **STANDARD,
+    "vents": {"what": "air passes a vent when 2% of it or more is open and leads to the air the heat is made in; how much, from the "
+                      "difference in weight of the air inside and out. A part that makes heat is held to its own `maxTemp`",
+              "from": "loadpath.interiorvents: Linden, Lane-Serff & Smeed 1990; Brown & Solvason 1962; Sampson 1891 and Dagan, "
+                      "Weinbaum & Pfeffer 1982 for small holes; the 2% is a choice (the grid's own error)"},
     "geometry": {"what": "a part goes in or comes out only along a path it fits through", "from": "geometry"},
 }
 
@@ -438,7 +443,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
-    comps, plans = [], _planned(out_dir)
+    comps, plans, clips = [], _planned(out_dir), _clips(out_dir)
     for k in study.get("keepOut") or []:
         c = said.get(k.get("id"), {} if not said else None)
         if c is None or not k.get("body"):
@@ -449,14 +454,16 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
-                                           "tolerance", "growth", "joint", "watts", "role") if a in c},
+                                           "tolerance", "growth", "joint", "watts", "maxTemp", "role") if a in c},
                       **({"pads": pads} if pads else {}),
-                      **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
+                      **({"clips": clips[k["id"]]} if k["id"] in clips else {}),
+                      **({"connector": said_} if (said_ := plugs.get(k["id"]) or (c.get("connector") if c.get("alignTo") else None)) else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
     given = brief.get("openings") or []
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
             **{a: o[a] for a in ("shape", "inward", "depth") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
+    _stand_in(comps, ops, plugs, out_dir)
     pushes = (brief.get("loads") or {}).get("press") or []
     placed = _placed(out_dir) if brief.get("wires") else {}
     laid = _laid(out_dir) if brief.get("wires") else {}
@@ -464,10 +471,31 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
               **({"length": laid[i], "sources": {**(w.get("sources") or {}), "length": "as laid (wires.py)"}} if w.get("length") is None and (i := w.get("id") or f"wire-{n}") in laid else {})}
              for n, w in enumerate(brief.get("wires") or [])]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
-            "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
+            "openings": ops, "assembly": brief.get("assembly"), "rest": brief.get("rest"), "wires": wires, **_lip(out_dir),
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
+
+
+def _stand_in(comps, ops, plugs, out_dir):
+    """A socket that no `alignTo` lines up, but a cable goes in from outside (a load of its plug): the opening its middle is in front of, the
+    smallest. A board from a parts list is lined up by one port alone, and its others were read by nothing."""
+    from .shapes import shape_from_spec
+    for c in comps:
+        if c.get("alignTo") or c["id"] not in plugs:
+            continue
+        mid, held = np.mean(shape_from_spec(c["shape"], out_dir).bounds(), axis=0), []
+        for o in ops:
+            if o.get("inward") is None:
+                continue
+            k, lo, hi = "xyz".index(o["inward"][-1]), *(np.asarray(v, float) for v in shape_from_spec(o["shape"], out_dir).bounds())
+            s = -1.0 if o["inward"][0] == "-" else 1.0
+            across = [a for a in range(3) if a != k]
+            if s * mid[k] > s * (lo if s > 0 else hi)[k] and (lo[across] < mid[across]).all() and (mid[across] < hi[across]).all():
+                # (of two in line, one on each side of the product, the nearer)
+                held.append((abs(mid[k] - 0.5 * (lo + hi)[k]), float(np.prod((hi - lo)[across])), o["id"]))
+        if held:
+            c["alignTo"] = {"opening": min(held)[2]}
 
 
 def _joined(out_dir) -> str:
@@ -501,12 +529,32 @@ def _joint(out_dir) -> dict | None:
     return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}}
 
 
+def _lip(out_dir) -> dict:
+    """The lip the split drew, {"lip": {height, width}}."""
+    p = os.path.join(out_dir, "enclosure.json")
+    lip = ((json.load(open(p)).get("split") or {}).get("lip") or {}) if os.path.exists(p) else {}
+    return {"lip": {k: lip[k] for k in ("height", "width")}} if lip.get("height") else {}
+
+
 def _planned(out_dir) -> dict:
     """What mounts.py planned to hold each component with: {id: record}."""
     p = os.path.join(out_dir, "enclosure.json")
     r = json.load(open(p)) if os.path.exists(p) else {}
     h = r.get("holding") or (r.get("split") or {}).get("holding") or {}
     return h.get("parts") or {}
+
+
+def _clips(out_dir) -> dict:
+    """{component: its planned clips over an edge, [{"in", "at", "faces", "width", "gives"}]}. `gives` is the bend mounts.py
+    sized the arm for, times what its strain has to spare: linear, as that strain is."""
+    p = os.path.join(out_dir, "enclosure.json")
+    r = json.load(open(p)) if os.path.exists(p) else {}
+    out = {}
+    for f in ((r.get("holding") or (r.get("split") or {}).get("holding") or {}).get("features") or []):
+        sf = [c["sf"] / c["target"] for c in f.get("checks") or [] if c["id"] == "strain"]
+        if f.get("kind") == "clip" and f.get("width") and f.get("at") and sf:
+            out.setdefault(f["part"], []).append({**{k: f[k] for k in ("in", "at", "faces", "width")}, "gives": round(f["bends"] * min(sf), 2)})
+    return out
 
 
 def _pads(plan: dict) -> dict:
@@ -536,14 +584,14 @@ def _wire_end(e, comps, placed):
     from .wires import _port_world
     if isinstance(e, dict):
         name = e.get("component") or e.get("part") or e.get("body")
-        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction", "joint", "plug") if k in e}}
+        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction", *_HELD_BY) if k in e}}
     name, _, port = str(e).partition(".")
     port = next((q for q in (comps.get(name) or {}).get("ports") or [] if q.get("id") == port), {})
     try:
         q = _port_world(e, comps, placed)
     except ValueError:
         q = None
-    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {}), **{k: port[k] for k in ("joint", "plug") if k in port}}
+    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {}), **{k: port[k] for k in _HELD_BY if k in port}}
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:
@@ -622,7 +670,7 @@ class _Reading:
         on = self.comps[g].d.get("installedOn")
         if on in [b.id for b in self.parts]:
             return on, "as said"
-        if _declared(self, g) not in ("tape", "glue"):
+        if _declared(self, g) not in ("tape", "glue", "foam"):
             return None, None
         near = []
         for b in self.parts:
@@ -659,16 +707,11 @@ class _Reading:
         return self._made[b.id]
 
     def accuracy_of(self, b) -> tuple[float, str]:
-        from .dfm_reference import material_entry
-        pr, mat = b.d.get("process"), b.d.get("material")
-        pr = pr.get("type") if isinstance(pr, dict) else pr
-        mat = mat.get("name") if isinstance(mat, dict) else mat
-        if b.d.get("accuracy") is not None:
-            return float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
-        e = material_entry(mat, pr)
-        if e is None:
-            raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
-        return float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
+        from .interiorfits import _wall
+        a, src = _wall(self, b.id)
+        if a is None:
+            raise ValueError(f"part {b.id}: {src}; give `accuracy` (+- mm)")
+        return a, src if b.d.get("accuracy") is None else f"{b.id}: {src}"
 
     def accuracy(self) -> tuple[float, str]:
         """The least accurate part's."""
@@ -1069,11 +1112,31 @@ def _at_worst(q) -> dict:
                 read=q["read"], share=q["short"], most=q["most"], fix=f"{q['add']:.2f} mm more room on that side, or less play")
 
 
+def _clear_ahead(r, k, s, face, m):
+    """(cells with no printed part further out along axis `k` than `face`, the piece of them most of the port `m` looks
+    into, or None)."""
+    from scipy import ndimage
+    f = r.frame[k]
+    free = np.ones((f[3], f[4]), bool)
+    for p in r.parts:
+        pc = r.cols(p.id, k)
+        free.ravel()[pc.cell[(pc.hi if s > 0 else -pc.lo) > s * face + TOUCH]] = False
+    lab, _ = ndimage.label(free)
+    seen = lab[m & free]
+    return free, (lab == np.bincount(seen)[1:].argmax() + 1 if len(seen) else None)
+
+
+def _runs_out(win) -> bool:
+    """Whether a space on the grid reaches the grid's edge: open to the side."""
+    return bool(win[0].any() or win[-1].any() or win[:, 0].any() or win[:, -1].any())
+
+
 def _openings(r: _Reading, travel=None) -> dict:
     """`travel` given, each port is also read at its worst case."""
     from scipy import ndimage
 
-    from .interiorfits import edges, plug_of, port_rows
+    from .interiorfits import edges, grip_room, plug_of, port_rows
+    from .portshape import connector_of
     rows = []
     ops = {o.get("id"): o for o in r.p.get("openings") or []}
     for i, b in r.comps.items():
@@ -1091,23 +1154,26 @@ def _openings(r: _Reading, travel=None) -> dict:
         c = Columns.of(b.mesh, k, r.frame)
         face = c.hi.max() if s > 0 else c.lo.min()
         front = c.take(np.abs((c.hi if s > 0 else c.lo) - face) < 0.3)       # its mating face, as placement.py
-        free = np.ones((f[3], f[4]), bool)
         outer = inner = -math.inf
-        for p in r.parts:
-            pc = r.cols(p.id, k)
-            ahead = (pc.hi if s > 0 else -pc.lo) > s * face + TOUCH
-            free.ravel()[pc.cell[ahead]] = False
         m = front.mask()
+        free, win = _clear_ahead(r, k, s, face, m)
+        # a part that stands out of its opening (a button, a charging contact) has nothing ahead of it: its opening is
+        # read where the wall first closes round it, going back along the part, and its outline there
+        at = face
+        if win is not None and _runs_out(win):
+            back = c.lo.min() if s > 0 else c.hi.max()
+            for z in np.arange(s * face - 0.1, s * back, -0.1):
+                there = c.take((c.lo <= s * z) & (c.hi >= s * z)).mask()
+                free_, win_ = _clear_ahead(r, k, s, s * z, there) if there.any() else (None, None)
+                if win_ is not None and not _runs_out(win_):
+                    at, m, free, win = s * z, there, free_, win_
+                    break
         blocked = float((m & ~free).sum()) / max(1, int(m.sum()))
-        lab, _ = ndimage.label(free)
-        ids = np.unique(lab[m & free])
-        ids = ids[ids > 0]
-        if not len(ids):
+        if win is None:
             rows.append(_row(name, 1.0, "fail", "the port is wholly behind material", unit="share covered",
                              limit={"max": 0.0}, fix="move the part or the opening"))
             continue
-        win = lab == np.bincount(lab[m & free])[1:].argmax() + 1
-        if win[0].any() or win[-1].any() or win[:, 0].any() or win[:, -1].any():
+        if _runs_out(win):
             rows.append(_row(name, None, "unmeasured", "the space in front of the port runs past the product's side, "
                                                        "so there is no closed opening to line up with"))
             continue
@@ -1136,7 +1202,7 @@ def _openings(r: _Reading, travel=None) -> dict:
             wall = sorted((s * outer - s * 1e-6, s * max(inner, s * face)))      # what the plug passes on its way in
             fine = edges(r, i, k, s, face, wall, mid, plug=plug)
         else:
-            fine = edges(r, i, k, s, face, wall, mid, behind)
+            fine = edges(r, i, k, s, at, wall, mid, behind)
         if fine:
             edge = np.array([[fine[q + "xyz"[(k + j) % 3]] for q in "-+"] for j in (1, 2)])
         off = np.abs(edge[:, 1] - edge[:, 0]) / 2
@@ -1150,13 +1216,30 @@ def _openings(r: _Reading, travel=None) -> dict:
         rows.append(_row(f"{name}: centring", o, "pass" if o <= floor + h / 2 else "fail",
                          f"centre {o:.2f} mm off the opening's; the parts' tolerances explain {floor:.2f}",
                          limit={"max": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="line the part up with the opening"))
+        if at != face and next(g for g, ids_ in r.groups.items() if i in ids_) == i:
+            # (one on a board is put where the board is, and is read as any port below.) Its opening is its own seat: the
+            # room there is `clearance`'s to judge, and touching the edge is how the hole guides it. What is left to ask
+            # here is that nothing covers it (`across`: whose worst sizes answer for the hole, fitreport.py)
+            out_by = f"{-recess:.2f} mm proud" if recess < 0 else f"its face {recess:.2f} mm inside the opening's edge"
+            rows.append(_row(f"{name}: stands out of it", -float(recess), "pass" if blocked < 0.01 else "fail",
+                             f"{out_by}, nearest edge {lo_m:.2f} mm away" + (f", {100 * blocked:.0f}% of it covered" if blocked >= 0.01 else ""),
+                             fit="linesUp", part=i, case="drawn", across=list(an), margins=margins, fix="open the hole to the part's outline"))
+            continue
         rows.append(_row(f"{name}: room round the port", lo_m, "pass" if lo_m >= floor - h / 2 and blocked < 0.01
                          else "fail", f"nearest edge {lo_m:.2f} mm from the " + ("port's mouth, which stands behind the wall"
                                                                               if behind else "port") + (f", {100 * blocked:.0f}% of the port covered"
                                                                          if blocked >= 0.01 else ""),
                          limit={"min": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="widen the opening on its near side"))
+        kind = connector_of({"id": i, **b.d})
+        room = need = None
+        if kind in PLUGS and recess > PLUGS[kind]["recess"][0]:
+            # the overmould has to go in: its own room on each side, where the port stands
+            m = dict(zip(("wide", "thin"), PLUGS[kind]["overmould"]), round=True)
+            room = edges(r, i, k, s, face, sorted((s * outer - s * 1e-6, s * max(inner, s * face))), mid, plug=m)
+            need = grip_room(r, k, b)
+        beside = _beside(r, i, k, s, outer, mid, [np.ptp(fu), np.ptp(fv)], PLUGS[kind]["overmould"]) if kind in PLUGS else None
         rows.append(_plug(f"{name}: plug reach", b, float(recess), sorted((np.ptp(iu) + 1) * h for iu in (iu, iv)),
-                          r.accuracy()[0]))
+                          r.accuracy()[0], room and min(room.values()), need, beside and (beside[0] - s * face, beside[1])))
         for q in port_rows(r, travel, i, a["opening"], k, margins) if travel else ():
             rows.append(_at_worst(q))
     from .interiorstandard import open_rows
@@ -1168,8 +1251,29 @@ def _openings(r: _Reading, travel=None) -> dict:
     return _measure("openings", "Openings line up with their ports", rows, ("fit", "process", "component", "usb-c"))
 
 
-def _plug(name, b, recess, window, acc) -> dict:
-    """Can the plug go home? Its overmould either stays outside or fits in the opening."""
+def _beside(r, i, k, s, edge, mid, span, mould):
+    """(how far out, along the way a plug leaves port `i`, and the id of) the outermost body that stands farther out than the opening's own
+    `edge` under the plug's overmould, or None: a raised rim, a ledge over the port, a button next to it. The overmould is round-ended, as
+    portshape has it, on the port's middle `mid`, along its longer side `span`; it is read a cell inside its outline, the grid's own error."""
+    u0, v0, h, nu, nv = r.frame[k]
+    u, v = u0 + np.arange(nu) * h - mid[(k + 1) % 3], v0 + np.arange(nv) * h - mid[(k + 2) % 3]
+    a, c = np.meshgrid(u, v, indexing="ij")
+    if span[0] < span[1]:
+        a, c = c, a
+    under = (np.hypot(np.maximum(np.abs(a) - (mould[0] - mould[1]) / 2, 0.0), c) < mould[1] / 2 - h).ravel()
+    best = None
+    for q in [p.id for p in r.parts] + [q for q in r.comps if q != i]:
+        x = r.cols(q, k)
+        top = (x.hi if s > 0 else -x.lo)[under[x.cell]]
+        if len(top) and top.max() > max(edge + TOUCH, best[0] if best else -math.inf):
+            best = float(top.max()), q
+    return best
+
+
+def _plug(name, b, recess, window, acc, room=None, need=None, beside=None) -> dict:
+    """Can the plug go home? Its overmould either stays outside or goes into the opening: `room` mm a side as drawn, `need` with the wall's edge
+    and the socket's place on its board at their limits (portshape.grip_gap). `beside`: (mm in front of the port, id) of what the overmould
+    meets farther out than the opening's edge (_beside): it stops there, whatever room the opening has."""
     kind, said = b.d.get("connector"), None
     if not kind and any(w in b.id.lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")):
         kind, said = "usb-c", "read as USB-C from its name; say `connector` to change that"
@@ -1178,12 +1282,18 @@ def _plug(name, b, recess, window, acc) -> dict:
     if p is None:
         return _row(name, recess, "info", at + "; no limit is known for this plug")
     (wide, thin), (tested, most) = p["overmould"], p["recess"]
-    fits = window[1] >= wide + acc and window[0] >= thin + acc
+    need = acc if need is None else need
     size = f"the opening is {window[1]:.1f} x {window[0]:.1f} mm and the largest overmould {wide:g} x {thin:g}"
-    v = "pass" if fits or recess <= tested else "warn" if recess <= most else "fail"
-    return _row(name, recess, v, f"{at}; {size}" + ("" if v == "pass" else ", so it stops at the wall"),
-                limit={"max": tested, "most": most, "or opening": [round(wide + acc, 2), round(thin + acc, 2)]},
-                fix=f"bring the port within {tested:g} mm of the surface, or let the overmould in",
+    goes = room is not None and room >= 0.0
+    if beside is not None:
+        recess, goes = beside[0], False
+        at += f"; {beside[1]} stands {beside[0]:.2f} mm in front of it beside the opening, under the overmould"
+    v = "pass" if recess <= tested or goes and room >= need - TOUCH else "warn" if recess <= most or goes else "fail"
+    why = "" if recess <= tested else f", {room:.2f} mm of room at its nearest edge and {need:.2f} needed" if goes else ", so it stops at the wall"
+    return _row(name, recess, v, f"{at}; {size}" + why,
+                limit={"max": tested, "most": most, "or opening": [round(wide + 2 * need, 2), round(thin + 2 * need, 2)]},
+                fix=f"keep {wide:g} x {thin:g} mm round the port clear of {beside[1]}" if beside is not None else
+                f"bring the port within {tested:g} mm of the surface, or let the overmould in (a brief's opening: `plug: \"enters\"`)",
                 **({"assumed": said} if said else {}))
 
 
@@ -1519,6 +1629,14 @@ def _said(short) -> str:
     return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
 
 
+def _verdict(short) -> str:
+    """What the summary opens with. A reading that could not be taken says so, not that the product fails it: a room sensor whose
+    only open question was a declared clamp read "does not go together or stay shut"."""
+    bad, un = ([f for f in short if (f["why"] == "not measured") == q] for q in (False, True))
+    return (f"NOT A WORKING PRODUCT: {_said(bad)}. " if bad else "") + "".join(
+        f"{'Not' if bad else 'NOT SHOWN TO WORK: not'} checked: {', '.join(f['measure'] for f in un)}. " if un else "")
+
+
 def _mechanism(product, base_dir, ask=None) -> dict:
     """What turns or sits in a bore (mechfit.py), as a measure. In a product with components the other questions are the older measures'."""
     from .mechfit import grade as mechanism
@@ -1558,8 +1676,9 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]
     if not fit_only:
+        from .interiorvents import vents
         say({"stage": "interior", "message": "walls"}, None)
-        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
+        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r), vents(r),
                _making(r), _material(r)]
     if product.get("fits") or product.get("moves"):
         m = _mechanism(product, base_dir, ("linesUp", "moves"))
@@ -1581,7 +1700,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     judged = sum(m["judged"] for m in ms)
     return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un and fit["verdict"] in ("pass", "marginal"),
             "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
-            "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
+            "summary": (_verdict(short) + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
                         + (f"; not measured: {', '.join(un)}" if un else "")
                         + (f"; fit not decided: {'; '.join(fit['needs'])}" if fit["needs"] else "")),

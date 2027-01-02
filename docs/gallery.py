@@ -359,6 +359,9 @@ def write_docs(rows, evals):
         fh.write("\n".join(g))
 
 
+WITHHELD = {"robot-turret"}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("cases", nargs="*", help="only these cases (default: every case in the scorecard)")
@@ -370,6 +373,9 @@ def main(argv=None):
         os.makedirs(os.path.join(IMAGES, d), exist_ok=True)
     with open(os.path.join(args.evals, "scorecard.json")) as fh:
         rows = json.load(fh)
+    # cases whose delivered numbers are under recheck are not published (2027-01-02: the turret
+    # was delivered below its strength goal); remove a name here once it is rechecked
+    rows = [r for r in rows if r["case"] not in WITHHELD]
     for row in rows:
         if args.cases and row["case"] not in args.cases:
             continue

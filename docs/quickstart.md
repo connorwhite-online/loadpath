@@ -95,7 +95,7 @@ order.
 **Before you print the final part, consider `"goal": {"restarts": 3}`.** A
 safety-factor search lands in the local optimum its starting fraction leads
 to. Started at 0.8x and 1.25x the study's `volumeFraction`, the same eval
-parts delivered 68.7-80.6 g (wall bracket), 140.7-150.1 g (the robot-arm turret) and
+parts delivered 68.7-80.6 g (wall bracket) and
 20.5-22.0 g (the robot-arm wrist yoke). `restarts: N` runs the search from N starts
 (the study's own, then 0.8x, 1.25x, 0.65x, 1.5x, ...) and delivers the
 lightest part that confirmed. It takes N times as long, so leave it at 1 while

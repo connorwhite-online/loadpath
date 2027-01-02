@@ -1,0 +1,47 @@
+[
+ {
+  "id": "turret-fdm",
+  "volumeFraction": 0.2,
+  "pass": true,
+  "mass": 60.8,
+  "safetyFactors": {
+   "arm": 13.89,
+   "slew": 32.29
+  },
+  "target": 2,
+  "check": {
+   "method": "voxel",
+   "maxCells": 60000
+  }
+ },
+ {
+  "id": "wrist-link-mjf",
+  "volumeFraction": 0.25,
+  "pass": true,
+  "mass": 15.4,
+  "safetyFactors": {
+   "payload": 6.31,
+   "stall": 4.93
+  },
+  "target": 2,
+  "check": {
+   "method": "voxel",
+   "maxCells": 60000
+  }
+ },
+ {
+  "id": "wrist-yoke-mjf",
+  "volumeFraction": 0.25,
+  "pass": true,
+  "mass": 9.7,
+  "safetyFactors": {
+   "hang": 26.71,
+   "twist": 2.62
+  },
+  "target": 2,
+  "check": {
+   "method": "voxel",
+   "maxCells": 60000
+  }
+ }
+]

@@ -119,6 +119,10 @@ products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
 Edge maxima use the first tied site in probe order. Checked against
 per-edge NumPy reductions on uneven runs and reopened Carrera joins.
+Grid normal writes use XYZ summation order, checked against NumPy
+on the reopened Carrera windows and at singular tangents.
+Reusing span boundaries and side probes assumes unchanged oriented joins.
+Checked against fresh sampling on a multi-span quintic and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -1165,6 +1169,22 @@ def _dot3(a, b):
 @njit(cache=True, inline="always")
 def _cross3(a, b):
     return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+
+@njit(cache=True)
+def _grid_unit_normals(du, dv, out):
+    """Write a rectangular patch directly into a possibly strided XYZ grid."""
+    k = 0
+    for i in range(out.shape[0]):
+        for j in range(out.shape[1]):
+            area = _cross3(du[k], dv[k])
+            length = np.sqrt(_dot3(area, area))
+            if not 0. < length < np.inf:
+                return False  # Let NumPy diagnose the whole patch.
+            for axis in range(3):
+                out[i, j, axis] = area[axis] / length
+            k += 1
+    return True
 
 
 @njit(cache=True, error_model="numpy")
@@ -2242,9 +2262,9 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     yield from modes(a, bounds[-1], left, ends[1])
 
 
-def _span_probes(sides, t, weight_modes=None):
-    """Probe each face's spans and their common refinement in edge parameters."""
-    probes, spans = [], []
+def _join_spans(sides, weight_modes):
+    """Intervals and special sites independent of the regular edge grid."""
+    intervals, fixed, spans = [], [], []
     for edge, face, ev in sides:
         if not isinstance(ev, _BSplineFace):
             continue
@@ -2252,14 +2272,14 @@ def _span_probes(sides, t, weight_modes=None):
         degree = max(ev.p, ev.q)
         # Splitting a sparse interval moves its interior probes. Keep
         # the previous sites too, so an existing peak cannot disappear.
-        probes.extend(_interval_probes(bounds, degree, t))
+        intervals.append((degree, bounds))
         if extra:
             split = np.unique(np.concatenate((bounds, extra)))
             if len(split) > len(bounds):
-                probes.extend(_interval_probes(split, degree, t))
+                intervals.append((degree, split))
                 bounds = split
         if ev.wrap is None and edge is not None:
-            probes.extend(_side_probes(edge, face, ev, bounds, weight_modes))
+            fixed.extend(_side_probes(edge, face, ev, bounds, weight_modes))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
@@ -2275,7 +2295,20 @@ def _span_probes(sides, t, weight_modes=None):
             gap = np.minimum(cuts - base[i-1], base[i] - cuts)
             new = cuts[gap > np.finfo(float).eps * (base[-1] - base[0])]
             if len(new):
-                probes.extend(_interval_probes(np.union1d(base, new), degree, t))
+                intervals.append((degree, np.union1d(base, new)))
+    return intervals, fixed
+
+
+def _span_probes(sides, t, weight_modes=None, *, inspection=None, index=None):
+    """Probe each face's spans and their common refinement in edge parameters."""
+    if inspection is None:
+        intervals, fixed = _join_spans(sides, weight_modes)
+    else:
+        intervals, fixed = inspection.join_spans(index, sides, weight_modes)
+    # A span sparse at the first grade can be dense at the next.
+    probes = list(fixed)
+    for degree, bounds in intervals:
+        probes.extend(_interval_probes(bounds, degree, t))
     return probes
 
 
@@ -2323,7 +2356,7 @@ def _edge_uses(e, fa, fb, ids):
     return ((e, fa), (other, fb))
 
 
-def _edge_parameters(edges, samples, ev):
+def _edge_parameters(edges, samples, ev, *, inspection=None):
     from OCP.BRep import BRep_Tool
 
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
@@ -2334,7 +2367,7 @@ def _edge_parameters(edges, samples, ev):
         t = t0 + ts * (t1 - t0)
         if ev:
             sides = ((edge, f, ev[i]) for (edge, f), i in zip(_edge_uses(e, fa, fb, ids), ids))
-            extra = _span_probes(sides, t, weight_modes)
+            extra = _span_probes(sides, t, weight_modes, inspection=inspection, index=idx)
             if extra:
                 # Both sides often supply the same two insets. Sort
                 # only the distinct extras and keep the regular grid first.
@@ -5478,11 +5511,11 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 
 
-def _edge_metrics(topology, samples, size, ev):
+def _edge_metrics(topology, samples, size, ev, *, inspection=None):
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
-    params = _edge_parameters(edges, samples, ev)
+    params = _edge_parameters(edges, samples, ev, inspection=inspection)
     S = _edge_samples(topology, samples, ev, params=params)
     rows, info, retry = _measure_edges(S, size, ev, params=params)
     if retry:
@@ -5775,6 +5808,31 @@ def section_bumps_both(surface, axis, sections, samples):
     return _section_bump_walks(surface, axis, sections, samples, (1, -1))
 
 
+@njit(cache=True)
+def _section_bump(k, speed, steps, eps, direction, arc):
+    """Score one validated open cut, measuring length from the requested end."""
+    # _section_combs checked every station. There are no gaps to
+    # split or seams to wrap. Reverse the actual intervals too, since
+    # even a linspace can have unequal steps.
+    speed, steps = speed[::direction], steps[::direction]
+    arc[0] = 0.
+    for i in range(1, len(k)):
+        arc[i] = arc[i-1] + 0.5 * (speed[i-1] + speed[i]) * steps[i-1]
+
+    # Keep the grader's contiguous _bump signature in both directions.
+    # A strided view would compile the entire scorer again after grading.
+    def reverse_row():
+        for j in range(len(k) // 2):
+            k[j], k[-1-j] = k[-1-j], k[j]
+
+    if direction < 0:
+        reverse_row()
+    result = _bump(k, arc, eps, np.int64(0), 0.)
+    if direction < 0:
+        reverse_row()
+    return result
+
+
 def _section_bump_walks(surface, axis, sections, samples, directions):
     from .surfacing import Surface, _probe_block_size, _probe_blocks
 
@@ -5791,26 +5849,22 @@ def _section_bump_walks(surface, axis, sections, samples, directions):
     e = _BSplineFace.from_surface(surface, cache_grid=True)
     along = np.linspace(0., 1., int(samples))
     steps = np.diff(along)
-    walks = [slice(None, None, d) for d in directions]
-    results = tuple([] for _ in walks)
+    results = tuple([] for _ in directions)
     eps = np.radians(KINK_DEG)
-    closed = np.zeros(1, bool)
     # Keep complete scalar walks for the scorer, even across strip edges.
     # Share the basis work across at least a span's worth of cuts.
     transverse_degree = e.q if axis == "u" else e.p
     batch = max(transverse_degree + 1, _probe_block_size(along.nbytes))
     for rows in _probe_blocks(len(cuts), batch):
         speed, curvature = _section_combs(e, axis, cuts[rows], along)
-        for walk, result in zip(walks, results):
-            # Even a linspace can have unequal steps. Reverse the steps
-            # with the samples and accumulate length from the new start.
-            path, ds = along[walk], steps[walk]
+        arc = np.empty_like(along)
+        for direction, result in zip(directions, results):
+            path = along[::direction]
             for r, t in enumerate(cuts[rows]):
-                value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], ds, closed, eps,
-                                          0., np.inf)
+                value, i = _section_bump(curvature[r], speed[r], steps, eps, direction, arc)
                 uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
                 result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
-        del speed, curvature
+        del speed, curvature, arc
     return results
 
 
@@ -5948,9 +6002,13 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     visible when that reaches the same KINK_DEG the extrema walk uses:
     no new constant, and at L = 40 mm the line sits at 18 um, between the
     10 um ripple that passes the flat rule and the 50 um that fails it.
-    "ripple" reports the worst half-wave {um, mm, deg}. "wiggle" is then
-    the reference verdict. With both inputs, "addedExtrema" describes
-    the form difference on the reported curve without changing that
+    "ripple" reports the worst half-wave {um, mm, deg}, its sampled crest
+    on the face ("point"), varying parameter ("axis") and section closure
+    ("closed"). These last three are None without a wave. Checked on a
+    trimmed cylinder across its seam and six reopened Carrera windows.
+    "wiggle" is then the reference verdict. With both inputs,
+    "addedExtrema" describes the form difference on the reported
+    curve without changing that
     verdict. "simple" keeps the flat-limit verdict (a
     designer-simple score: at most one bump and one dip per open curve)."""
     if info is not None:
@@ -6034,6 +6092,21 @@ class _Inspection:
         self.topology = _topology(self.shape, seams=True)
         self.panels = [_CombFace(f) for f in self.topology[0]]
         self.evaluators = [p.evaluator for p in self.panels]
+        self._spans = {}
+        self._span_bytes = 0
+
+    def join_spans(self, index, sides, weight_modes):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+        # A topology index includes both oriented uses, even on a self-seam.
+        if index in self._spans:
+            return self._spans[index]
+        intervals, fixed = _join_spans(sides, weight_modes)
+        size = sum(bounds.nbytes for _, bounds in intervals) + 8 * len(fixed)
+        if size and self._span_bytes + size <= _BASIS_CACHE_MAX_ENTRY:
+            self._spans[index] = intervals, np.asarray(fixed)
+            self._span_bytes += size
+        return intervals, fixed
 
     @cached_property
     def size(self):
@@ -6435,7 +6508,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     # side effects and still get every original call in order.
     mesh = form if reference is None else reference if form is None else None
     share = _can_share_mesh_samples(mesh)
-    for fi, face in enumerate(faces):
+
+    def measure(fi, face):
+        """Append one reading and return the panel only if it needs a finer grid."""
+        nonlocal size, gap
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
@@ -6471,7 +6547,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     us, vs, uv, inside = local
         kept = inside.size if panel.rectangle else np.count_nonzero(inside)
         if kept < 3:
-            continue
+            return None
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
         D = ends = combs = rates = None
@@ -6509,6 +6585,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         rep = (-EXTREMA_OPEN, 0, False, None, 0)       # the iso-curve furthest over its limit: (excess, extrema, closed, turn, added)
         simple = False                                 # an iso-curve over the flat limit (`reference` mode)
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
+        ripple_at = ripple_axis = ripple_closed = None
         field = offsets = None
         bump, bump_at = 0.0, None
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
@@ -6629,7 +6706,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 KR = np.where(np.isnan(K), np.nan, KR)
                 KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
                 ref_ = _comb_sections(KR, seg, closed, eps, True)
-                floor = float(getattr(reference, "noise", 0.0))
+                noise = float(getattr(reference, "noise", 0.0))
                 shortest = 2.0 * float(getattr(reference, "resolution", 0.0))
                 if hasattr(reference, "offset"):
                     # what the face adds, read as its distance off the reference: a point comb aliases a
@@ -6637,10 +6714,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest,
+                                       closed=closed[r], locate=True)
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest,
+                                       closed=closed[r], locate=True)
                                for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
@@ -6651,9 +6730,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 if ref_ is not None:
                     simple |= count > lim
                     ref_count = len(next(ref_)[2])
-                    rip = ripple_[r]
+                    rip, crest = ripple_[r]
                     if rip[0] > worst_ripple[0]:
                         worst_ripple = rip
+                        ripple_at = r * g + crest if tag == "v" else crest * g + r
+                        ripple_axis, ripple_closed = tag, bool(loop)
                     lim = max(lim, ref_count)
                     if rip[0] >= eps:
                         lim = min(lim, count - 1)      # a visible ripple fails the curve whatever its count
@@ -6675,7 +6756,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
-            continue
+            return None
 
         def location(i):
             xyz = point(i) if point is not None else D[0, 0][i]
@@ -6691,10 +6772,20 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     **({"addedExtrema": int(added)} if form is not None else {}),
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
-                                   "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
+                                   "deg": float(np.degrees(worst_ripple[0])),
+                                   "axis": ripple_axis, "closed": ripple_closed,
+                                   "point": None if ripple_at is None else location(ripple_at)}} if reference is not None else {}),
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
         if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+            return panel
+        return None
+
+    # Release the derivative and comb grids before refining this panel
+    # or sampling the next face. Only the small reading survives in out.
+    for fi, face in enumerate(faces):
+        panel = measure(fi, face)
+        if panel is not None:
             # The lobes set a bump's size, and one beside the face's edge can
             # fall within a station or two of it: three windshield fits read
             # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump
@@ -6706,10 +6797,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
 
 
 @njit(cache=True)
-def _ripple_peak(s, r, floor, shortest):
-    """Read the detrended half-waves in order, keeping the first worst turn."""
+def _ripple_peak(s, r, floor, shortest, crest=None):
+    """Keep the first worst turn and optionally write its first crest index."""
     best = (0.0, 0.0, 0.0)
     start, left, amp = 0, s[0], abs(r[0])
+    top = 0
     for j in range(1, len(r) + 1):
         if j == len(r):
             right = s[-1]
@@ -6718,19 +6810,23 @@ def _ripple_peak(s, r, floor, shortest):
             # half-wave isn't shortened by a sample at every crossing.
             right = s[j - 1] + (s[j] - s[j - 1]) * r[j - 1] / (r[j - 1] - r[j])
         else:
-            amp = max(amp, abs(r[j]))
+            if abs(r[j]) > amp:
+                amp, top = abs(r[j]), j
             continue
         if j - start >= 3 and not (amp <= floor or right - left < shortest):
             L = 2.0 * float(right - left)
             turn = 4.0 * np.pi ** 2 * float(amp) / L
             if turn > best[0]:
                 best = (turn, float(amp), L)
+                if crest is not None:
+                    crest[0] = top
         if j < len(r):
             start, left, amp = j, right, abs(r[j])
+            top = j
     return best
 
 
-def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
+def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, locate=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
@@ -6742,21 +6838,24 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
     shorter than `shortest` (mm: two edges of a reference mesh, the least
     that carries a crest), which the reference cannot show. With `offset`
     (mm at the samples) the face's distance off the reference is read
-    directly in place of the twice-integrated dk."""
+    directly in place of the twice-integrated dk. With locate, return the
+    reading and the winning crest's station in the original sample order."""
     best = (0.0, 0.0, 0.0)
+    at = None
+    crest = np.empty(1, np.intp) if locate else None
     values = dk if offset is None else offset
     ok = ~np.isnan(values)
     if ok.all():
-        runs = ((values, seg[:len(values) - 1]),)
+        runs = ((values, seg[:len(values) - 1], range(len(values))),)
     elif closed:
         # A gap cuts the ring, the parameter seam does not. Follow the
         # comb's sample order, dropping the duplicate endpoint. Each
         # interval uses the outgoing length at its original start site.
-        runs = ((values[idx], seg[idx[:-1]]) for idx, _ in _stretches(ok, True))
+        runs = ((values[idx], seg[idx[:-1]], idx) for idx, _ in _stretches(ok, True))
     else:
         edges = np.flatnonzero(np.diff(ok, prepend=False, append=False))
-        runs = ((values[a:b], seg[a:b - 1]) for a, b in zip(edges[::2], edges[1::2]))
-    for row, ds in runs:
+        runs = ((values[a:b], seg[a:b - 1], range(a, b)) for a, b in zip(edges[::2], edges[1::2]))
+    for row, ds, indices in runs:
         n = len(row)
         if n < 5:
             continue
@@ -6775,10 +6874,12 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
         else:
             d = row
         r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
-        peak = _ripple_peak(s, r, floor, shortest)
+        peak = _ripple_peak(s, r, floor, shortest, crest)
         if peak[0] > best[0]:
             best = peak
-    return best
+            if locate:
+                at = int(indices[crest[0]])
+    return (best, at) if locate else best
 
 
 class MirrorForm:
@@ -7004,6 +7105,24 @@ def _form_at(k, s, a, b, w, da, db, i):
     t = (s[i] - s[a]) / w
     t2, t3 = t*t, t*t*t
     return k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+
+
+@njit(cache=True)
+def _added_dominates(k, s, a, b, w, da, db, lobes, margin):
+    """Prove the added curvature at the lobes and start spans more than the cubic."""
+    low = high = 0.
+    for i in lobes:
+        added = k[i] - _form_at(k, s, a, b, w, da, db, i)
+        low, high = min(low, added), max(high, added)
+    change = high - low
+    if change <= abs(k[b] - k[a]):
+        return False
+    # For the same rounded t in [0, 1], the exact Hermite cubic lies
+    # between its four Bernstein controls. Allow one guard per end
+    # for rounding those controls and evaluating the expanded basis.
+    p, q = k[a] + w * da / 3, k[b] - w * db / 3
+    lower, upper = min(k[a], p, q, k[b]), max(k[a], p, q, k[b])
+    return upper - lower + margin < change
 
 
 @njit(cache=True)
@@ -7246,10 +7365,16 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     # Reject before overwriting swing: a shorter window
                     # may still need the previous trend at its endpoint.
                     if b - a >= _FORM_MIN_SPAN and np.isfinite(turn[-1]):
-                        if blocks is None:
-                            blocks = _curvature_blocks(k)
-                        if _form_dominates(k, s, blocks, a, b, w, da, db, (left, mid, right)):
-                            continue
+                        # A lower bound on the added range can also settle
+                        # the comparison. Still measure the actual swing,
+                        # offset and winner in the original order.
+                        lobes = (left, mid, right)
+                        checked_form = _added_dominates(k, s, a, b, w, da, db, lobes, 2 * guard * scale)
+                        if not checked_form:
+                            if blocks is None:
+                                blocks = _curvature_blocks(k)
+                            if _form_dominates(k, s, blocks, a, b, w, da, db, lobes):
+                                continue
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv
                         swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
@@ -7261,11 +7386,11 @@ def _bump(k, s, eps, lap=0, best=0.0):
                     # If it just won, compare curvature before expanding
                     # the integral. A loss still leaves the padded Horner
                     # range available to shorter windows.
-                    checked_form = form_first
                     if (2 * (min(-low, high) + margin) - abs(net) <= best
-                            or (checked_form and _bump_is_form(k, s, a, b, w, da, db))):
+                            or (form_first and not checked_form and _bump_is_form(k, s, a, b, w, da, db))):
                         span, cubic, lower, higher = w, c3, low - margin, high + margin
                         continue
+                    checked_form = checked_form or form_first
                     form_first = False
                 # A possible winner needs the original rounding, even on ties.
                 # Evaluate the turn left by the cubic at independent
@@ -8236,12 +8361,27 @@ class MeshForm:
         X = np.asarray(points, float).reshape(-1, 3)
         return self._offset(X, *self._nearest(X))
 
-    def _offset(self, X, C, t):
+    def _offset_normals(self, t):
+        """Orient each facet's plane using the sum of its corner normals."""
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         fn = np.cross(p1 - p0, p2 - p0)
         n = self.N[self.F[t]].sum(1)
         fn *= np.sign(np.einsum("ij,ij->i", fn, n))[:, None]
         fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+        return fn
+
+    def _offset(self, X, C, t):
+        # Build a lookup only when it at least halves the normal count.
+        # Unselected facets must stay out of the plane calculation.
+        if len(t) >= 2 * len(self.F):
+            used = np.zeros(len(self.F), bool)
+            used[t] = True
+            ids = np.flatnonzero(used)
+            planes = np.empty((len(self.F), 3))
+            planes[ids] = self._offset_normals(ids)
+            fn = planes[t]
+        else:
+            fn = self._offset_normals(t)
         return np.einsum("ij,ij->i", X - C, fn)
 
     @cached_property
@@ -8381,6 +8521,24 @@ def _edge_failures(live, th):
     return bad
 
 
+def _reference_wiggle(f):
+    """Rank visible ripples by turn, then count violations by excess.
+
+    The largest half-wave can be on a different section from the most
+    extrema. A curvature-rate maximum need not be on either section.
+    """
+    ripple = f["ripple"]
+    if ripple["deg"] >= KINK_DEG:
+        return (1, ripple["deg"]), {
+            "face": f["face"], "point": ripple["point"], "closed": ripple["closed"],
+            "value": ripple["deg"], "limit": KINK_DEG, "unit": "deg",
+            "axis": ripple["axis"], "amplitudeUm": ripple["um"], "wavelengthMm": ripple["mm"]}
+    limit = max(f["extremaLimit"], f["referenceExtrema"])
+    return (0, f["extrema"] - limit, f["extrema"]), {
+        "face": f["face"], "point": f["turn"] or f["point"], "closed": f["closed"],
+        "value": f["extrema"], "limit": limit, "unit": "extrema"}
+
+
 def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=None, scale_g0=True, detail=False,
           faces=True, limit=8, refine_grid=None, form=None, reference=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
@@ -8401,10 +8559,14 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     the faces were made to follow (`MeshForm`), against which the wiggle
     count is judged (`face_metrics`); `reference`: the surface the faces
     are judged against extremum for extremum, plus visible ripple
-    (`face_metrics`)."""
+    (`face_metrics`). Visible reference ripples come first in the wiggle
+    failures, largest angle first, with amplitude in microns and wavelength
+    in mm. The reported point is the crest on the inspected face."""
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
     from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
+    # Only an explicitly supplied inspection outlives this check.
+    inspection = shape if isinstance(shape, _Inspection) else None
     # STEP may wrap separate panels or sewn shells in a compound.
     # Keep mixed and oversized assemblies on the per-face path.
     if faces and isinstance(shape, TopoDS_Shape):
@@ -8414,7 +8576,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     if isinstance(shape, _Inspection):
         # Keep the raw topology for oriented pcurves. Each grade still
         # measures its own edge samples, span probes and face grids.
-        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators)
+        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators,
+                                   inspection=inspection)
         info["faces"] = shape.panels
         shape = shape.shape
     elif faces and (panel := _single_panel(shape)) is not None:
@@ -8501,7 +8664,12 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
         worst[m] = reading(max(live, key=severity), m)
         for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
             failures.append(dict(reading(x, m), metric=m))
-    if fm:
+    if fm and reference is not None:
+        ranked = sorted(map(_reference_wiggle, wig or fm), key=lambda item: item[0], reverse=True)
+        worst["wiggle"] = ranked[0][1]
+        if wig:
+            failures.extend(dict(reading, metric="wiggle") for _, reading in ranked[:limit])
+    elif fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
         def bumped(f):                 # fails by its bump alone
@@ -8605,6 +8773,9 @@ def failure_sheet(shape, rep, path, limit=12, stripes=16):
         # locates the jump and the angular kink can be below its limit.
         if f["unit"] == "stripes":
             why = f"stripe jump {f['stripeJump']:.3g} > 1 pitch"
+        elif "amplitudeUm" in f:
+            where += f"  ·  {f['axis'].upper()} ripple {f['value']:.3g}° (limit {f['limit']:.3g}°)"
+            why = f"{f['amplitudeUm']:.3g} µm amplitude, {f['wavelengthMm']:.3g} mm wavelength"
         else:
             why = f"{f['metric']} {f['value']:.3g} {f['unit']} > {f['limit']:.3g}"
         items.append({"centre": f["point"], "radius": max(part_size(feature) / 2, 0.01 * rep["size"])})

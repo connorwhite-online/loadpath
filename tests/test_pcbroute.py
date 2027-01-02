@@ -54,7 +54,43 @@ def test_rules_to_classes_and_missing_stackup_refused():
     raise AssertionError("an RF class on a board with no stackup must be refused")
 
 
-TESTS = [test_microstrip_matches_fr4_rule_of_thumb, test_wider_trace_is_lower_impedance_and_solver_inverts,
+def test_every_net_kicad_finds_open_is_counted_ground_too():
+    by, missing = pr.read_report("""** Drc report for a.kicad_pcb **
+
+** Found 3 DRC violations **
+[clearance]: Clearance violation (netclass 'Default' clearance 0.1500 mm; actual 0.1000 mm)
+    Rule: netclass 'Default'; Severity: error
+    @(1.0000 mm, 2.0000 mm): Track [SDA] on F.Cu, length 0.5000 mm
+    @(1.0000 mm, 2.2000 mm): Pad 2 [GND] of R1 on F.Cu
+[clearance]: Clearance violation (netclass 'Default' clearance 0.1500 mm; actual 0.0000 mm)
+    Rule: netclass 'Default'; Severity: error
+    @(1.0000 mm, 2.0000 mm): Polygon on F.Cu
+    @(1.0000 mm, 2.2000 mm): Pad 2 [GND] of R1 on F.Cu
+[track_width]: Track width (netclass 'Default' min width 0.1500 mm; actual 0.1000 mm)
+    Rule: netclass 'Default'; Severity: error
+    @(1.0000 mm, 2.0000 mm): Track [SDA] on F.Cu, length 0.5000 mm
+
+** Found 3 unconnected pads **
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
+    @(1.0000 mm, 2.0000 mm): Pad 2 [GND] of SW1 on F.Cu
+    @(4.0000 mm, 2.0000 mm): Zone [GND] on In1.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
+    @(1.0000 mm, 2.0000 mm): Via [GND] on F.Cu - B.Cu
+    @(4.0000 mm, 2.0000 mm): Pad 1 [GND] of C4 on F.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
+    @(1.0000 mm, 2.0000 mm): Pad 31 [Net-(U4-U0RXD/PROG/GPIO44)] of U4 on F.Cu
+    @(4.0000 mm, 2.0000 mm): Track [Net-(U4-U0RXD/PROG/GPIO44)] on F.Cu, length 0.5000 mm
+
+** Found 0 Footprint errors **
+""")
+    assert by == {"clearance": 2, "track_width": 1}
+    assert [pr._net_of(q[0]) for q in missing] == ["GND", "GND", "Net-(U4-U0RXD/PROG/GPIO44)"]
+
+
+TESTS = [test_every_net_kicad_finds_open_is_counted_ground_too, test_microstrip_matches_fr4_rule_of_thumb, test_wider_trace_is_lower_impedance_and_solver_inverts,
          test_ipc2221_chart_point_and_inverse, test_diff_pair_coupling_lowers_zdiff_below_twice_z0,
          test_rules_to_classes_and_missing_stackup_refused]
 

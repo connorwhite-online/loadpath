@@ -1349,6 +1349,28 @@ def test_zebra_scan_numpy_sweep_reuses_compact_indices_without_shifting():
             np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
 
 
+def test_zebra_scan_short_sweeps_wrap_the_guard_table_without_copying_bins():
+    from unittest.mock import patch
+
+    bins = np.arange(Q._STRIPE_BINS, dtype=np.uint16)
+    source = np.linspace(-9., 9., 8193)
+    indexed = Q._scan_patterns([(slice(0, source.size), source)])
+    (_, _, ids), = indexed[0]
+    scratch = Q._scan_scratch(indexed, 1 << 20)
+    for phase in (0., -1/Q._PHASE_SCALE, .5/Q._PHASE_SCALE, -.31, np.nextafter(2*np.pi, 0.)):
+        table = Q._stripe_window(phase)
+        assert np.shares_memory(table, Q._stripe_table())
+        np.testing.assert_array_equal(table, Q._stripe_table()[bins + Q._stripe_shift(phase)])
+        with patch.object(Q, "_scan_lookup", wraps=Q._scan_lookup) as lookup:
+            (_, gray), = Q._scan_frame_samples(indexed, phase, None, None)
+            assert lookup.call_args.args[1] is ids
+        expected = Q._scan_direct(source + phase)
+        np.testing.assert_array_equal(gray, expected)
+        if scratch is not None:
+            (_, compiled), = Q._scan_frame_samples(indexed, phase, scratch, None)
+            np.testing.assert_array_equal(compiled, expected)
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.
@@ -1563,6 +1585,31 @@ def test_zebra_scan_sums_contiguous_columns_and_returns_row_major_pixels():
         expected = (samples.sum(axis=0) + area//2) // area
         np.testing.assert_array_equal(image, expected.T[::-1])
         assert image.dtype == np.uint8 and image.flags.c_contiguous
+
+
+def test_zebra_scan_tiled_writes_keep_column_order_and_rounding_at_aligned_heights():
+    # Cover 1, 2 and 4 KiB column strides, including byte samples and
+    # uint32 sums. Each strip ends in a partial tile, the last is one column.
+    for h, area, width in ((1024, 1, 67), (512, 4, 65), (1024, 4, 35),
+                           (2048, 4, 17), (1024, 17**2, 17)):
+        w = 2*width + 1
+        x, y = np.ogrid[:w, :h]
+        base = (228 + (3*x + y) % 11).astype(np.uint8)
+
+        def strips(step):
+            for start in range(0, w, step):
+                cols = slice(start, min(start+step, w))
+                low = base[cols].ravel()
+                high = low + 1
+                for i in range(area):
+                    yield cols, high if i < area//2 else low
+
+        # Exactly half a level rounds up, just under half rounds down.
+        expected = base.T[::-1] + (area % 2 == 0)
+        for step in (width, w):
+            image = Q._scan_accumulate(strips(step), (h, w), area)
+            assert image.dtype == np.uint8 and image.flags.c_contiguous
+            np.testing.assert_array_equal(image, expected)
 
 
 def test_zebra_scan_wide_sums_and_invalid_sampling():
@@ -2380,6 +2427,23 @@ def test_zebra_sweep_reuses_only_constant_gray_intervals():
         np.testing.assert_array_equal(gray, Q._stripe_gray(distant, 2*np.pi*i/3))
 
 
+def test_zebra_rgb_sweep_aligned_tables_match_direct_across_index_widths():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Both index widths cross zero and wrap inside a short final block.
+    bins = np.arange(Q._STRIPE_BINS + 7, dtype=float)
+    near = (bins - .5) / Q._PHASE_SCALE
+    wide = near - (2**16 * 2*np.pi)
+    for kernels in (Q._sweep_kernels(), (None, None)):
+        with patch.object(Q, "_sweep_kernels", return_value=kernels), \
+                patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", Q._STRIPE_BINS * 8):
+            for pattern in (near, wide):
+                shade = Q._stripe_lookup(pattern)
+                for phase in (1/Q._PHASE_SCALE, -.27, np.nextafter(2*np.pi, 0.)):
+                    np.testing.assert_array_equal(shade(phase), Q._stripe_gray(pattern, phase))
+
+
 def test_zebra_sweep_can_recheck_every_sample_in_a_lookup_block():
     from unittest.mock import patch
     from loadpath import surfacing
@@ -2510,6 +2574,37 @@ def test_zebra_sweep_spans_follow_each_sensor_row_and_restart_each_frame():
             image = render(np.full(mask.sum(), 255, np.uint8))
             kernel.assert_not_called()
             np.testing.assert_array_equal(image[..., 0], mask[::k, ::k] * 255)
+
+
+def test_zebra_sweep_spans_use_one_missing_count_and_preserve_rgb_rounding():
+    from unittest.mock import patch
+
+    if Q._sweep_kernels()[1] is None:
+        return
+    # A single 2x2 span needs one end, two row starts, two counts, a
+    # uint16 missing count and three color bytes. With the change mask
+    # it fits by one byte. Three uint16 biases would fill the budget.
+    width = 3*np.dtype(np.intp).itemsize + 8
+    with patch.object(Q, "_stripe_subrow_kernel", wraps=Q._stripe_subrow_kernel) as spans:
+        render = Q._stripe_renderer(np.ones((2, 2*width), bool), (0, 0, 0), 2, sweep=True)
+        spans.assert_called_once_with()
+        assert np.all(render(np.full(4*width, 255, np.uint8)) == 255)
+
+    # Alternate background, partial and opaque spans within one row.
+    # At k=16 an empty pixel has 256 missing samples.
+    for k in (2, 3, 16):
+        area = k*k
+        visible = np.repeat([0, 1, area, 0, area-1, area//2, 0], 67)
+        mask = (np.arange(area) < visible[:, None]).reshape(-1, k, k)
+        mask = mask.transpose(1, 0, 2).reshape(k, -1)
+        for color in ((-2., 73.5, 300.), (127., 127., 127.)):
+            full = np.empty((*mask.shape, 3), np.uint8)
+            full[:] = np.clip(color, 0, 255)
+            render = Q._stripe_renderer(mask, color, k, sweep=True)
+            for values in (np.arange(mask.sum(), dtype=np.uint8), np.full(mask.sum(), 255, np.uint8)):
+                full[mask] = values[:, None]
+                sums = full.reshape(k, -1, k, 3).sum(axis=(0, 2), dtype=np.int64)
+                np.testing.assert_array_equal(render(values)[0], (sums + area//2) // area)
 
 
 def test_zebra_sweep_packs_odd_and_even_grids_at_every_rounding_boundary():
@@ -3105,6 +3200,40 @@ def test_zebra_view_shades_a_new_density_in_blocks_without_compiling_or_rounding
         np.testing.assert_array_equal(actual, Q._stripe_gray(density * full, phase))
 
 
+def test_zebra_still_reuses_only_a_warm_scan_kernel_and_keeps_rgb_rounding():
+    from functools import lru_cache
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    block = Q._STRIPE_BINS // 2
+    count, phase = -17.5, -.31
+    cuts = np.arcsin(np.arctanh((np.arange(41., 240.) - 140)/100)/6)
+    edges = (np.r_[cuts, np.pi-cuts] - Q._stripe_phase(phase)) / count
+    # One block entirely on transitions, one mixed block and a direct tail.
+    angles = np.r_[np.resize(edges, block), np.linspace(-np.pi, np.pi, block+7)]
+    angles.flags.writeable = False
+    expected = Q._stripe_gray(count*angles, phase)
+    factory = lru_cache(maxsize=1)(Q._scan_shading_kernel.__wrapped__)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 2*block*angles.itemsize), \
+            patch.object(Q, "_scan_shading_kernel", factory):
+        np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+        assert not factory.cache_info().currsize
+        kernel = factory()
+        if kernel is None:
+            return
+        # A cached dispatcher without compiled signatures is still cold.
+        np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+        assert not kernel.signatures
+        Q._scan_gray(angles.copy(), kernel)
+        signatures = list(kernel.signatures)
+        with patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as bins:
+            np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+            assert all(c.args[0].size == 7 for c in bins.call_args_list)
+        assert kernel.signatures == signatures
+        np.testing.assert_array_equal(Q._stripe_still(angles, 2.**40, phase),
+                                      Q._stripe_gray(2.**40*angles, phase))
+
+
 def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
     from unittest.mock import patch
 
@@ -3140,6 +3269,46 @@ def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
         assert index.call_count == 3
         for phase in (0., .5):
             check(2.**45, phase, -angles, cam.up)
+
+
+def test_zebra_view_releases_idle_angles_and_indices_before_replacing_them():
+    from unittest.mock import patch
+    from weakref import ref
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, x*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    list(view.sweep(2, 17.5))
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+    lookup, project = Q._stripe_lookup, Q._stripe_angles
+
+    def reindex(angles, **kw):
+        assert angles is old_angles() and old_shader() is None
+        return lookup(angles, **kw)
+
+    with patch.object(Q, "_stripe_lookup", reindex):
+        pending = view.sweep(2, 42.)
+        next(pending)
+    expected = view.image(42., phase=np.pi)
+    held = ref(view._index[2])
+    # A paused iterator owns its shader through the light change.
+    view.image(23., axis=cam.up)
+    assert held() is not None and old_angles() is not None
+    np.testing.assert_array_equal(next(pending), expected)
+    assert list(pending) == []
+    assert held() is None and old_angles() is None
+
+    view.image(23., axis=cam.up, phase=.1)
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+
+    def relight(rays, axes):
+        assert old_angles() is None and old_shader() is None
+        return project(rays, axes)
+
+    with patch.object(Q, "_stripe_angles", relight):
+        view.image(23., axis=cam.right)
 
 
 def test_zebra_view_scales_angles_in_blocks_when_indexing_a_new_light():

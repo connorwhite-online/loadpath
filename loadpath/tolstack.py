@@ -130,13 +130,13 @@ def _from_process(k, size):
         return (0.0, *_standard("ISO 2768-m", size))
     if kind == "cast":
         return 0.0, HOLES["cast"]["tol"] + HOLES["cast"]["tolPerMm"] * size, "cast, about ISO 8062 CT9 (fits.HOLES)"
-    from .dfm_reference import material_entry
+    from .dfm_reference import face_accuracy
 
-    entry = material_entry(material, kind) if material else None
-    if not entry or not entry.get("accuracy"):
+    acc, why = face_accuracy(material, kind, size)
+    if acc is None:
         raise ValueError(f"no sourced accuracy for a length in {material or 'an unnamed material'} by {kind} "
                          "(dfm_reference.MATERIALS): name the material, or give tol and its source")
-    return 0.0, float(entry["accuracy"]), f"typical accuracy, {entry['name']} by {kind} (dfm_reference.MATERIALS)"
+    return 0.0, acc, f"typical accuracy, {why}"
 
 
 # --- the assembly ----------------------------------------------------------

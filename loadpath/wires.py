@@ -164,7 +164,7 @@ def _wire(spec: dict):
     ds = d / np.sqrt(ns)
     dc = d if ns == 1 else 1.15 * d                               # the stranded bundle's own diameter
     wall = float(spec.get("wall", 0.25 + 0.25 * dc if ins != "silicone" else 0.3 + 0.35 * dc))
-    od = float(spec.get("od", dc + 2 * wall))
+    od = max(float(spec.get("od", dc + 2 * wall)), dc)
     k = float(spec.get("strandCoupling", 1.0))
     # strands slip on each other in any bend a product asks of a wire: each
     # bends about its own axis (the lower bound; a bonded bundle is far stiffer)
@@ -179,8 +179,8 @@ def cable(spec) -> Cable:
     'ffc-10x0.5', 'fpc-6x0.11', 'usb2', 'coax-1.13') or a dict:
 
     {type: 'wire', awg | conductorArea, insulation, strands?, od?}
-    {type: 'bundle', wires: n, awg, insulation}: n wires side by side in a
-        loose sleeve or lacing (they slip on each other)
+    {type: 'bundle', wires: n, awg, insulation, od?}: n wires side by side in
+        a loose sleeve or lacing (they slip on each other); od: across them all
     {type: 'cable', wires: n, awg, insulation, jacket, jacketWall, od?}
     {type: 'coax', od, core (mm), dielectric: 'fep', jacket: 'fep'}
     {type: 'ffc', conductors, pitch, thickness?}: flat flexible cable
@@ -202,8 +202,15 @@ def cable(spec) -> Cable:
     fibre = 0.0
     ohm = tmax = None
     if kind in ("wire", "bundle", "cable"):
-        od1, EI, GJ, gpm, ohm, ds, tmax = _wire(s)
         n = int(s.get("wires", 1)) if kind != "wire" else 1
+        one, wide = s, s.get("od")
+        if kind != "wire" and wide is not None:              # the width of them all: each wire's is what its gauge and insulation make it, or what fits
+            pack = 1.0 if n == 1 else 1.15 * np.sqrt(n)
+            fits = (float(wide) - (2 * float(s.get("jacketWall", 0.5)) if kind == "cable" else 0.0)) / pack
+            one = {k: v for k, v in s.items() if k != "od"}
+            if _wire(one)[0] > fits:
+                one["od"] = fits
+        od1, EI, GJ, gpm, ohm, ds, tmax = _wire(one)
         fibre = 0.5 * ds
         if kind == "wire":
             od = od1
@@ -1038,11 +1045,12 @@ def channel_mesh(wires_or_points, radius: float | None = None, clearance: float 
     width along the rod's d1), not a tube of its half width, which kept
     clear a channel as tall as the cable is wide (an 8 mm FFC 0.3 mm thick
     got an 8 mm round bore). For the interior's keep-out, and for a shroud
-    to hide."""
+    to hide. Still closed once written to an STL and read back (`shapes.sound`):
+    the steps of a swept lead touch, and a reader joins what touches."""
     import manifold3d as m3d
-    import trimesh
 
     from .rods import quat_matrix
+    from .shapes import sound
     lines = []
     for w in wires_or_points if isinstance(wires_or_points, (list, tuple)) else [wires_or_points]:
         if isinstance(w, Laid):
@@ -1075,11 +1083,7 @@ def channel_mesh(wires_or_points, radius: float | None = None, clearance: float 
             u = a * d1[e] / max(np.linalg.norm(d1[e]), 1e-12)
             parts.append(m3d.Manifold.batch_hull([ball.translate(tuple(p + sg * u))
                                                   for p in (pts[e], pts[e + 1]) for sg in (1.0, -1.0)]))
-    man = m3d.Manifold.batch_boolean(parts, m3d.OpType.Add)
-    m = man.to_mesh()
-    # as the boolean left it: merging vertices by position (trimesh's default) can weld two sheets
-    # that only touch, where consecutive tubes share a ball, and open a closed solid
-    return trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
+    return sound(m3d.Manifold.batch_boolean(parts, m3d.OpType.Add))
 
 
 def _simplify_index(pts, tol):

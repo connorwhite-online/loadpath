@@ -152,7 +152,7 @@ Two fixes got the delivered part from 9 to 10 of 14.
   half a 0.37 mm cell, so the 1.0 mm skin came out 0.65-1.18 mm thick in
   bands. An `Offset` of a mesh now gets exact closest-point distances in a
   narrow band around the surface (`MeshShape.exact_band`, cached under
-  `~/.cache/loadpath/sdf`, `LOADPATH_SDF_CACHE` to move it), and the skin
+  `~/.cache/loadpath/sdf`, `LOADPATH_SDF_CACHE` to move it, `LOADPATH_SDF_CACHE_MB` for another limit than 10000 MB), and the skin
   is 1.00 mm everywhere. The rippled skin had been stiff in places and soft
   in others; on the exact skin the bare exterior reads 10 of 14, not 9.
 - **Ceilings the skin already misses.** A ceiling the bare skin alone
@@ -664,12 +664,18 @@ the designer drew (`preserve`, the skin) depends on what it is:
 | bore (the default) | out | cut | cut |
 | a part's way in (`insertFrom`) | out | cut | kept: a way in through the exterior is one of `skin.openings` |
 | clearance (`"bore": false`) | out | kept | kept |
+| an opening of the skin, and the room behind it (no keep-out to list: it comes with `skin.openings`) | out | kept | open there |
 
 `"cutsPreserve": true` or `false` overrides the middle column. A clear
 zone drawn over a part's rails, or a stem's gap round a plunger's skirt,
 no longer takes them with it, and a plug's path no longer cuts the
 exterior where the designer drew a port (the touch microphone lost all
 three that way).
+
+An opening with a `depth` keeps grown material out as deep as it is drawn.
+Past that it keeps clear the way to the part seen through it (a light, a
+button), or, where nothing stands behind it, the room its air needs to get
+round a wall there: the hole's area over its edge.
 
 ## Assembly paths
 

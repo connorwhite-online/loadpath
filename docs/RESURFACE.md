@@ -1246,6 +1246,73 @@ STEP exports and routine checks, the batch took 1.150 → 1.114 s
 median wall time over 24 warm pairs. The full batch result was
 inconclusive (−1.2%, interval −14.0% to +5.6%).
 
+### Reusing binding rays while refining inside cells
+
+The first subcell correction can tighten the original ray limits and
+append quarter and eighth points. A second subdivision appends just
+the affected sixteenths. The original samples stay in order, so carry
+their binding indices and signs forward. As for a changed jerk weight,
+rebuild the rows at the new scale, check the multipliers and scan every
+constraint. A ray can leave or change sides. Retry from the free net
+if the prediction fails. Discard the contacts when introducing a turn
+penalty or switching to a displacement correction.
+
+Against `4ceeb178` on the joined polish command, the rear glass needed
+27 → 6 full scans of the 11,697 constraints through eighths and 26 → 6
+of the 11,729 through sixteenths. All four projections ended on the
+same signed contacts as fresh QR at every pivot. Forcing both retries
+recovered the baseline solutions exactly. On 600 synthetic problems
+with tightened limits and appended rows the 1,800 projections agreed
+with bounded least squares within 5 × 10⁻¹⁴ normalized height units.
+
+Training errors changed by less than 5 × 10⁻¹⁵ mm. All five STEP data
+sections and nine PNGs matched byte for byte. Positions and normals
+matched on 768² cell centres and 200,000 independent rays per window
+(PCG64 seed 24701 in benchmark order). The rear glass retained A+ through
+389 stations and passed 270,336 cross-seam curvature walks.
+
+Replaying the complete rear glass polish from the graded blend took
+36.59 → 29.35 ms median CPU time over 100 alternating warm pairs on
+one logical CPU with one BLAS thread. The median paired reduction was
+16.8% (95% interval 12.8–21.8%, resampling adjacent pairs together).
+In 24 warm pairs the rear fit took 60.29 → 53.33 ms and the five-window
+batch with one decode, STEP exports and routine checks took 1.075 →
+1.087 s. The paired wall-time changes were inconclusive for both the
+fit (−9.8%, interval −16.9% to +6.0%) and the batch (−5.7%, interval
+−11.6% to +4.5%).
+
+### Reusing the Cholesky factor for the polish modes
+
+Each weighted projection needs both the free heights and the inverse
+of the upper Cholesky factor R. Solve for the heights first, then let
+LAPACK invert R in place. This avoids a dense identity and its separate
+solution. The projection multiplies by the full array, so the lower
+triangle must stay zero. A failed or nonfinite inverse takes the
+existing fallback. The 512-pole cap is unchanged.
+
+Compared with `8552432f` on the joined polish command, all 11 free
+solutions matched exactly. The largest mode difference was 4.44 × 10⁻¹⁶.
+For inverse X, the largest absolute entry of RX − I rose from
+1.55 × 10⁻¹⁴ to 2.48 × 10⁻¹⁴. For XR − I it fell from 2.14 × 10⁻¹⁴ to
+2.91 × 10⁻¹⁵. All 13 projections kept the same signed contacts in order.
+
+Eleven roof and five rear glass STEP point heights changed by 10⁻¹¹ mm.
+The other three STEP data sections and all nine images matched exactly.
+On 768² cell centres and 200,000 fresh rays per window (PCG64 seed
+24601 in benchmark order), the largest position change was below
+1.02 × 10⁻¹¹ mm. Roof, rear glass and windshield kept A+ through 389
+stations and each passed 270,336 extra cross-seam curvature walks.
+
+On one logical CPU with one BLAS thread, replaying the 11 systems from
+the recorded weights, normal matrices, right-hand sides and sparse jerk
+matrices took 9.22 → 7.10 ms median CPU time over 200 alternating warm
+pairs. The median paired reduction was 27.8% (95% interval 23.7–34.2%,
+resampling adjacent pairs of opposite order). Peak traced allocations
+during replay fell from 1.80 to 1.20 MB, excluding the inputs.
+Including one decode, five fits, STEP exports and routine checks,
+median wall time was 1.518 → 1.537 s over 24 warm pairs. The batch
+result was inconclusive (+1.0%, interval −8.4% to +16.0%).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the
@@ -1814,17 +1881,19 @@ five exports and routine checks took 1.247 → 1.272 s over 20 pairs
 
 For one unchanged STEP shell, keep the topology, part size and face
 evaluators through both grades and the deviation map. Release them after
-that panel. Each grade still recomputes the curvature combs, edge samples
-and knot-span probes. Refining only the face grid could miss a join that
-passes at 12 edge samples and fails at 36. On the joined windshield the
-two passes still used 282 and 295 edge sites including span probes.
+that panel. For each join, keep both sides’ knot crossings, their common
+refinement and probes for speed and weight extrema. Each grade still
+counts regular sites per span, adds probes to sparse intervals and
+measures the edge samples and face combs anew. Refining only the face
+grid could miss a join that passes at 12 edge samples and fails at 36.
 
-Compare the joined polish command above with `d53b1dd4`. Per four-face
-window, topology walks fell from three to one, size calculations from two
-to one and face evaluator constructions from 20 to four. Across the five
-windows, 24 alternating warm pairs on one logical CPU with one BLAS thread
-gave median times of 155 → 113 ms for both grades and map setup on reopened
-shells. STEP export and checks together took 213 → 169 ms. The full batch
+In the earlier comparison with `d53b1dd4`, the joined windshield used
+282 and 295 edge sites. Per four-face window, topology walks fell from
+three to one, size calculations from two to one and face evaluator
+constructions from 20 to four. Across the five windows, 24 alternating
+warm pairs on one logical CPU with one BLAS thread gave median times
+of 155 → 113 ms for both grades and map setup on reopened shells.
+STEP export and checks together took 213 → 169 ms. The full batch
 with one GLB decode took 833 → 783 ms (6.0% less, 95% bootstrap interval
 2.0–9.9% less, resampling adjacent pairs of opposite order).
 
@@ -1832,6 +1901,59 @@ All five STEP data sections and all four benchmark zebras matched byte
 for byte. Positions and normals matched exactly on 640 × 640 independent
 cell centres per window. All four joins per window still graded A+ at
 72 samples per edge. The wiper control still failed the distance gate.
+
+Compared with `1e1d6a6e` on the joined polish command, the two grades
+prepared each oriented side once, cutting 80 preparations to 40 across
+five windows. The windshield used 373 then 394 edge sites including
+span probes. All probe parameters and detailed grades matched at
+12, 36, 72, 13 and 12 stations in sequence. The retained arrays used
+128–448 bytes per window. Joins that would exceed 2 MiB of arrays per
+inspection are recomputed. Only an explicit `_Inspection` retains them.
+
+Across five reopened shells on one logical CPU and one BLAS thread,
+median time to construct both grids of edge parameters fell from
+11.77 to 7.65 ms (200 alternating warm pairs). Both grades together
+including inspection setup took 147.3 → 143.4 ms (80 pairs, paired
+change −1.7%, 95% bootstrap interval −7.6% to +4.3%). The full batch
+with one GLB decode took 1.074 → 1.097 s (24 pairs, +1.1%, interval
+−7.6% to +4.5%). Only parameter setup showed a clear saving.
+
+All STEP data sections and nine images matched byte for byte. Positions
+and normals matched exactly on a shifted 768² grid and 200,000 fresh
+rays per window (PCG64 seed 24801 in benchmark order).
+
+### Evaluating STEP grids for validation and zebra views
+
+Group each axis once per grid. A face whose rows and columns are
+consecutive can write directly to its rectangle, even on a reversed
+axis. Compute each normal there in XYZ order. Interleaved hits still
+need indexed placement. A zero or nonfinite length sends the entire
+rectangle through NumPy to preserve its diagnostics.
+
+Compare the joined polish command with `434fefd5`. On the four reopened
+zebra views, all 2,483,150 positions and normals matched byte for byte
+in the 128 strips used by `bench/porsche_panels.py`. So did the five
+STEP data sections, nine images and 35,040 withheld errors. The clean
+windows kept A+ across all 16 joins and the wiper control failed distance.
+The dense comparison used 768² cell centres per window. Another 200,000
+fresh rays per window used PCG64 seed 24901 in benchmark order.
+
+On one logical CPU and one BLAS thread, warm median times for the STEP
+grids alone exclude source rays, stripe shading and file output. The
+intervals resample adjacent pairs of opposite order together.
+
+| Work | Pairs | Before → after | Median paired change (95% interval) | Peak traced allocation |
+|---|---:|---:|---:|---:|
+| Four zebra views | 32 | 476 → 172 ms | −64.5% (−66.9% to −58.2%) | 3.24 → 2.30 MB |
+| Windshield, 768² points and normals | 48 | 90.3 → 35.9 ms | −58.0% (−61.3% to −55.6%) | 62.55 → 39.35 MB |
+| Staggered deviation, five windows | 120 | 11.42 → 9.07 ms | −16.5% (−21.6% to −11.1%) | 1.19 → 1.19 MB |
+
+Compilation costs time on first use. In a separate empty-cache run
+the first windshield grid took 286 ms and the second 34 ms, against
+82 ms for the warmed original. In 24 warm pairs the five fits with
+one GLB decode, export and checks took 1.125 → 1.088 s, excluding
+rendering. The batch change was inconclusive (−4.0%, interval −11.4%
+to +2.3%).
 
 ## From a concept silhouette
 

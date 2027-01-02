@@ -91,13 +91,13 @@ under the same `format`.
 | `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; play that printing closes to under that warns (`closes`, mm); less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
 | `clearance`, made parts | for every two: least gap and shared volume of the solids (`shared`, mm^3), and the ways one lies on the other, which is a seat and not a rub; for every two or three that stop one another along an axis, the room in all, what screws and snaps leave included | no shared volume over a meshing error (0.03 mm thick); the room at least what the parts' accuracies and printing take, with the share that is too tight; a stack a screw or a snap draws shut warns and never fails |
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
-| `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
+| `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould goes into with the wall's edge and the socket's place on its board at their limits; a warning where it goes in only as drawn. What stands farther out beside the opening, within the overmould's 12.35 x 6.5 mm, stops it too |
 | `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |
-| `openings` | shape: the outline of each hole in the delivered parts, cut every 0.2 mm through the wall, against the one drawn: material standing in it, or wall missing beside it (`featureshape.py`) | a tenth of the process's accuracy zone (0.06 mm for SLS), at least 0.05 mm |
+| `openings` | shape: the outline of each hole in the delivered parts, cut every 0.2 mm through the wall, against the one drawn: material standing in it, or wall missing beside it (`featureshape.py`); what lies behind a part that fills the hole (a display in its window) is not read | a tenth of the process's accuracy zone (0.06 mm for SLS), at least 0.05 mm |
 | `openings` | square opening: a rectangle in front of a part that ends round (USB-C); a warning where the exterior draws it so | the same |
 | `assembly` | taken apart one body at a time, so one working order for the whole product: straight pulls, the given way in (walked with its turns), up to three slides and a pull, a tilt and a slide, or turning while sliding; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened. The play left across the whole way has to take the part at its largest and the made faces at their worst | below what a seat may be drawn with fails, below the worst sizes warns, no way found is `unmeasured` unless the part is shown to be shut in |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
-| `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead. Also whether they close and each snap engages: [FIT.md](FIT.md) |
+| `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead. How much of the seam one part covers behind the other's wall, and in how many pieces, has no limit (makers' cover 12 to 100%); a lip the design drew may leave no stub, shorter than twice its height ([lipruns.py](../loadpath/lipruns.py)). Also whether they close and each snap engages: [FIT.md](FIT.md) |
 | `walls` | the thinnest wall the process can form, and flat walls at their drawn thickness; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
 | `lumps` | printed: the share of a part that hollows could take out and leave 2 mm all round. Moulded: the largest ball that fits, against the wall | printed 1%; moulded 1.25 of the wall |
 | `smooth` | the inner face of each outer wall: the share that neither runs straight nor follows the outside, bent gently (radius 10 to 50 mm) | 15% |
@@ -106,8 +106,11 @@ under the same `format`.
 | `press` | a push on each unbacked stretch of outer wall, as a clamped plate, against the gap behind it and the part's own play | nothing behind is squeezed at 10 N, or at `press` |
 | `slots` | powder-bed parts: air between two ribs of one part, narrower than the thinner of them and deeper than it is wide, with nothing in it, unless the same gap is wider than the ribs above its blended foot; listed and not judged for other processes | none |
 | `teeth` | sharp edges that turn to and fro five times or more in a row by over 0.25 mm: steps of a grid | none |
+| `sags` | a rib's free edge that bends one way for 4 mm or more while it leaves the outside: it hangs or curls | none |
+| `ribs` | each flat rib, web and inner wall: its top, ends and foot against a smooth line, its sides against a flat; each round boss or hole that stands clear against a circle (corners are not read) | 0.05 mm, over it warns |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
-| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); all leads at their own lengths: a place for the whole of each, clear of the others, the last part home on them as they spring up, and what they pull on each joint ([leadset.py](../loadpath/leadset.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `vents` | each opening named a vent, an air hole or a louvre, with no component of its own in it: what of it is open with the parts in place, what stands in it, and whether the air behind it is the air the heat is made in. Each component with `watts` or a `maxTemp`: how hot it gets with all the product's heat on, what the vents take out, and what it would be sealed ([interiorvents.py](../loadpath/interiorvents.py)) | 2% of a vent open; a component's own `maxTemp`, else `info` |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
@@ -117,7 +120,7 @@ under the same `format`.
 is held, nothing is loose inside, the halves locate each other, it goes
 together and stays shut. The report's `mustPass` lists what fails of these, and
 the summary starts with it: `NOT A WORKING PRODUCT: battery not held; ...`,
-however many other readings pass.
+however many other readings pass. One of these that could not be read opens it with `NOT SHOWN TO WORK: not checked: assembly` instead.
 
 `floor` is the play a seat needs so the part goes in when both come out at
 their tolerances: the root sum square of the process's accuracy and the
@@ -141,6 +144,7 @@ in `loadpath.interior.SOURCES` and in each report.
 | most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
 | moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
 | lumpy inner face | 15% | a choice: six makers' walls read 0 to 6%, an exact tray with filleted ribs up to 8%, our lumpy ones 18 to 45%. What the flats of a mesh can add to a bend is taken off first. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
+| a rib off its line | 0.05 mm | a choice, a fifth of what a printed face can be out; seven ribbed halves of ours read up to 0.077 (#223) |
 | idle shelf | 3 thicknesses | the ribs' own limit (HLH Rapid) |
 | a pouch cell's growth | 10% of its thickness | Jauch, Guide to the Design of Lithium Polymer Batteries, 02-2019 |
 | battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |
@@ -243,13 +247,13 @@ found faults in this check too: a hooked cover, a snap, caps eased by hand, a
 board drawn 0.01 mm into its ledge, a port behind the wall, and a 0.5 mm
 glowing skin printed flat on the bed were each failed wrongly, and each was
 fixed by reading more of the geometry, with a test. The deep USB sockets stay
-fails: a plug with the largest allowed overmould stops at the wall.
+fails: a plug with the largest allowed overmould stops at the wall (`plug: "enters"` in a brief lets it in, ENCLOSURE.md).
 
 ## Not read yet
 
 How far a seat's shelf gives under the part on it (the
-strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, two leads in
-each other's way (`wires.py` lays an enclosure's own), draft on milled and cast metal parts, and how slender a
+strength check loads it), strain in a snap's own hook, turning and sliding at once, leads bent to
+shape before they go in, draft on milled and cast metal parts, and how slender a
 milled wall may stand.
 The skin is never cut: the exterior is the designer's, and a part through
 it fails the check instead.

@@ -182,3 +182,122 @@ def test_a_ports_round_ends_are_cylinders_and_its_flats_planes(tmp_path, size, k
     mesh = trimesh_from_manifold(part)
     _attach_plan(mesh, study, exact_manifold(study.preserve[2].shape))
     assert _export(mesh, study, tmp_path)["faces"] == kinds               # the plate's, the two bosses' and the two pins' among them
+
+def test_flats_cut_by_an_imported_body_are_planes_and_a_step_under_the_sewing_is_no_step():
+    """A bracket cut round a motor's mesh: its flats are read from that mesh (a tessellated round is none), and one drawn
+    0.01 mm off the plate's own face joins it (the motor mount's smooth STEP was left open along such a step)."""
+    import types
+
+    import trimesh
+
+    from loadpath import brep
+    from loadpath.shapes import MeshShape
+
+    body = trimesh.creation.box(bounds=[[0, -20, 2.01], [20, 20, 12]])
+    rod = trimesh.creation.cylinder(radius=5, height=8, sections=64)
+    study = types.SimpleNamespace(preserve=[], keep_out=[types.SimpleNamespace(shape=MeshShape(body)), types.SimpleNamespace(shape=MeshShape(rod))])
+    flats = brep.drawn_planes(study)
+    assert len(flats) == 6 + 2
+    # a plate with its top at z = 2, and 0.01 mm higher under the body
+    m = m3d.Manifold.cube([40, 30, 2]).translate([-20, -15, 0]) + m3d.Manifold.cube([20, 30, 1]).translate([0, -15, 1.01])
+    part = trimesh_from_manifold(m)
+    own = [brep.Surf("plane", p=np.array([0, 0, z]), n=np.array([0, 0, 1.0]), box=None, disk=None) for z in (2.0, 0.0)]
+    out, surfs, flat = brep.one_flat(part, [*own, *flats])
+    top = out.vertices[out.vertices[:, 2] > 1.5]
+    assert (top[:, 2] == 2.0).all() and len(flat) == 1
+    # flats as close that don't meet are left where they were drawn
+    a = m3d.Manifold.cube([5, 5, 2]) + m3d.Manifold.cube([5, 5, 2.01]).translate([10, 0, 0])
+    far = trimesh_from_manifold(a)
+    assert brep.one_flat(far, [*own, *flats])[0] is far
+
+
+def test_a_needle_of_the_patch_layout_is_not_cut_at_its_own_corner():
+    """The long side of a needle, cut beside its third corner, put two corners of the layout on one point (the arm link's
+    smooth STEP was no solid there): the side goes to the other diagonal, or the needle to the region across the seam."""
+    from loadpath import brep
+
+    CV = np.array([[0, 0, 0], [10, 0, 0], [5, .2, 0], [5, -6, 0], [5, 6, 0]], float)
+    F = np.array([[0, 1, 2], [1, 0, 3], [2, 1, 4], [0, 2, 4]])
+    cut = {(0, 1): (np.array([5, 0, 0.]), 10.0, 0, 1)}
+    G, lab, gone = brep.needles(CV, F, np.zeros(4, int), cut, 0)
+    area = np.cross(CV[G[:, 1]] - CV[G[:, 0]], CV[G[:, 2]] - CV[G[:, 0]])[:, 2] / 2
+    assert gone == {(0, 1)} and sorted(map(tuple, np.sort(G[:2], axis=1))) == [(0, 2, 3), (1, 2, 3)]
+    assert (area > 5).all() and area.sum() == pytest.approx(60)
+    # a seam through the corner itself: nothing left of the needle's own region
+    G, lab, gone = brep.needles(CV, F, np.array([6, 5, 6, 6]), {(0, 1): (CV[2], 10.0, 0, 1)}, 5)
+    assert lab.tolist() == [5, 5, 6, 6] and (G == F).all() and gone == {(0, 1)}
+    # a fair triangle is cut as before
+    assert brep.needles(CV, F, np.zeros(4, int), {(2, 4): (np.array([5, 3, 0.]), 6.0, 2, 3)}, 0)[2] == set()
+
+
+def test_a_short_side_is_cut_with_the_long_ones_beside_it():
+    """Cut across its short side alone, a triangle halves its sharpest angle every round; the patches on the needles left
+    turned 40 degrees off the arm link's surface."""
+    from loadpath import brep
+
+    CV = np.array([[0, 0, 0], [1, 0, 0], [0.5, 4, 0], [5, 4, 0]], float)
+    F = np.array([[0, 1, 2], [2, 1, 3]])
+    faces = lambda e: [t for t in range(2) if set(e) <= set(F[t])]
+    assert brep.longest(CV, F[1]) == (1, 3)
+    # (0, 1)'s triangle is longest along (1, 2) or (0, 2), and the one across (1, 2) along (1, 3)
+    CV[2, 0] = 0.0
+    assert brep.cut_long([(0, 1)], CV, F, faces, lambda t, e: True) == {(0, 1), (1, 2), (1, 3)}
+    assert brep.cut_long([(0, 1)], CV, F, faces, lambda t, e: False) == {(0, 1)}
+
+
+def test_a_needle_or_a_folded_triangle_of_the_layout_goes_to_the_other_diagonal():
+    from loadpath import brep
+
+    flat = trimesh_from_manifold(m3d.Manifold.cube([20, 20, 2], True))
+    F = np.array([[0, 2, 1], [0, 1, 3], [0, 4, 2], [2, 4, 1], [1, 4, 3], [3, 4, 0]])
+    lab = np.array([0, 0, 1, 1, 1, 1])
+    for c, d in (([0, -2, 1], [0, 2, 1]),            # two needles on a long side
+                 ([0, -6, 1], [0, -2, 1])):         # the second turned over: its corner is past the side
+        CV = np.array([[-8, 0, 1], [8, 0, 1], c, d, [0, 0, -1]], float)
+        G = brep.round_out(flat, CV, F, lab, 0)
+        n = np.cross(CV[G[:2, 1]] - CV[G[:2, 0]], CV[G[:2, 2]] - CV[G[:2, 0]])[:, 2]
+        assert all({2, 3} <= set(t) for t in G[:2].tolist()) and (n > 0).all() and (G[2:] == F[2:]).all()
+
+
+def test_the_report_says_how_far_patches_lean_and_where():
+    from loadpath import brep
+
+    flat = trimesh_from_manifold(m3d.Manifold.cube([20, 20, 2], True))
+    u = np.linspace(-2, 2, 6)
+    C = np.stack([*np.meshgrid(u, u, indexing="ij"), np.ones((6, 6))], axis=2)
+    tipped = C + [5, 0, 0]
+    tipped[..., 2] += np.tan(np.radians(20)) * (tipped[..., 0] - 5)
+    got = brep.tilt(flat, np.stack([C, C[::-1]]))     # the poles' order does not matter
+    assert got["max"] == got["over10mm2"] == 0 and got["mm2"] == pytest.approx(32)
+    got = brep.tilt(flat, np.stack([C, C[::-1], tipped]))
+    assert got["max"] == pytest.approx(20, abs=0.1) and got["at"] == [5, 0, 1]
+    assert got["over10mm2"] == pytest.approx(16 / np.cos(np.radians(20)), rel=0.01)
+
+
+def test_a_patch_over_a_tight_round_is_cut_until_it_keeps_its_neighbours_normals():
+    """A rib on a pad, every edge a 0.8 mm round: patches laid across the rounds lay within 0.07 mm of the surface and
+    still turned 30 degrees and more off their neighbours at a side, which reads as a scratch."""
+    from loadpath import brep
+
+    def box(p, b, r=0.8):
+        q = [abs(x) - y + r for x, y in zip(p, b)]
+        return sum(max(x, 0) ** 2 for x in q) ** 0.5 + min(max(q), 0) - r
+
+    def body(x, y, z):
+        a, c = box((x, y, z), (9, 6, 1.5)), box((x, y, z), (1.5, 6, 3))
+        h = min(max(0.5 + 0.5 * (a - c), 0), 1)
+        return -(a * (1 - h) + c * h - h * (1 - h))
+
+    mesh = trimesh_from_manifold(m3d.Manifold.level_set(body, [-10, -7, -4, 10, 7, 4], 0.4))
+    solid, rep = brep.smooth_brep(mesh, None, patches=60)
+    assert step._volume(solid) == pytest.approx(mesh.volume, rel=2e-3)
+    assert rep["offNormal"][2] < 2 * brep.KINK, rep
+    # read as a reflection would: no further off the mesh's normals than its own facets are off the round they were cut
+    # from, half the turn from one to the next (a 0.4 mm mesh on a 0.8 mm round: over 10 degrees)
+    facet = np.degrees(np.percentile(mesh.face_adjacency_angles, 99)) / 2
+    assert rep["tilt"]["p99"] < facet and rep["tilt"]["mm2"] == pytest.approx(mesh.area, rel=0.02), (facet, rep["tilt"])
+    # what it says of its distance is read off the patches themselves, all of them
+    assert len(step._on_patches(solid, 2000)) >= 2000 and np.abs(mesh.nearest.on_surface(step._on_patches(solid, 300))[1]).max() < 0.1
+    # a part that asks for more patches than facets would do (a lattice) is written as facets
+    notes = []
+    assert step._smooth_shape(mesh, None, 60, notes, most=20) is None and "more than the 20 facets" in notes[0]["warning"]

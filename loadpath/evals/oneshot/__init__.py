@@ -58,6 +58,17 @@ def _camera(lo, hi, view):
     return (mid + dist * d, mid, u), d, px
 
 
+def _plug(end, T):
+    """A cable's end, {at, direction}, turned with the part it is on."""
+    way = end.get("direction")
+    if "at" in end:
+        end["at"] = (T[:3, :3] @ end["at"]).round(4).tolist()
+    if isinstance(way, str):
+        end["direction"] = _turned(way)
+    elif way is not None:
+        end["direction"] = (T[:3, :3] @ way).round(6).tolist()
+
+
 def _mouth(cutter, face, box):
     """Four corners of an opening on the outside, and how round it is (`marks.round`)."""
     ax, side = "xyz".index(face[1]), face[0] == "+"
@@ -146,7 +157,7 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
     from ...shapes import manifold_from_trimesh
     solid = {c["id"]: manifold_from_trimesh(load(os.path.join(src, c["shape"]))) for c in b["components"] if isinstance(c.get("shape"), str)}
     heavy = {c["id"]: c.get("mass", 0.0) for c in b["components"]}
-    far = []
+    far, given = [], [c for c in b["components"] if c.get("place") == "given" and isinstance(c.get("shape"), str)]
     for c in b["components"]:
         # a gap the maker drew closer than the brief's own or loadpath's is told, not
         # guessed, to the lighter of the two: the pendant's motor stands in its board's notch with 0.04 mm
@@ -158,7 +169,11 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
         c.pop("external", None)
         if c.pop("place", None) == "given" and "alignTo" not in c:
             to = _shows(load(os.path.join(src, c["shape"])).bounds, mouths, outside)
-            if to:
+            first = to and not any(q is not c and (r := _shows(load(os.path.join(src, q["shape"])).bounds, {to["opening"]: mouths[to["opening"]]}, outside))
+                                   and r["recess"] < to["recess"] for q in given)
+            if to and not first:                                         # behind another: the pendant's board over its light looks through that hole,
+                c.setdefault("through", []).append(to["opening"])        # and its own face has no place in it
+            elif to:
                 c["alignTo"] = to
             elif c.get("held") == "glue":
                 far.append(c)
@@ -173,18 +188,21 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
         for k in ("against", "insertFrom"):
             if isinstance(c.get(k), str):
                 c[k] = name_of(c[k])
+        for end in c.get("ports", []) if quarter else []:
+            _plug(end, T)
         to = c.get("alignTo")
         if to:
             to["face"] = name_of(to["face"])
-    shows = [c["id"] for c in b["components"] if c.get("alignTo") and c.get("held") == "glue" and not c.get("installedOn")]
-    if len(shows) == 1:                                                  # glued parts that meet something outside with the one that shows
-        for c in far:                                                    # (the pendant's charger magnets round its contacts): their
-            c["installedOn"] = shows[0]                                  # pattern is the charger's, so it is told, not placed
+    shows = [c for c in b["components"] if c.get("alignTo") and c.get("held") == "glue" and not c.get("installedOn")]
+    if shows and far:                                                    # glued parts that meet something outside with the one that shows
+        whole = lambda cs: np.mean([solid[c["id"]].bounding_box() for c in cs], 0).reshape(2, 3).mean(0)
+        to_ = min(shows, key=lambda c: np.linalg.norm(whole([c]) - whole(far)))      # (the pendant's charger magnets round its contacts, not its light)
+        for c in far:                                                    # their pattern is the charger's, so it is told, not placed
+            c["installedOn"] = to_["id"]
             c.pop("place", None)
-        to_wall = min((_inset(load(os.path.join(src, f"{c['id']}.stl")), load(os.path.join(src, "exterior.stl"))) for c in far), default=9.0) - b["skin"]
-        for c in b["components"]:                                        # and so is the gap they leave to the wall, where it is the closer one
-            if c["id"] == shows[0] and far and 0.01 <= to_wall < c.get("margin", 0.18):
-                c["margin"] = np.floor(to_wall * 100) / 100
+        to_wall = min(_inset(load(os.path.join(src, f"{c['id']}.stl")), load(os.path.join(src, "exterior.stl"))) for c in far) - b["skin"]
+        if 0.01 <= to_wall < to_.get("margin", 0.18):                    # and so is the gap they leave to the wall, where it is the closer one
+            to_["margin"] = np.floor(to_wall * 100) / 100
     drop = b["loads"].get("drop")
     if drop:
         drop["faces"] = [name_of(f) for f in drop["faces"]]

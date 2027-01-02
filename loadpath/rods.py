@@ -37,10 +37,15 @@ should have buckled) is pushed off along its softest mode and solved again.
 path, a joint turned through its range) in steps, halving a step that does
 not converge.
 
+`RodSet` solves several rods as one: they push on each other, and each on
+itself where it comes round again, edge against edge with one penalty energy
+for both sides, so what one gives the other feels and no rod is laid "first".
+
 Checked in tests/test_rods.py against closed forms: the cantilever's
 elastica (Bisshopp and Drucker), a circle bent by end moments, a twisted
 bar, Euler's buckling load and the writhing of a twisted rod (Greenhill),
-a ribbon's two bending stiffnesses, and a rod laid on a plane.
+a ribbon's two bending stiffnesses, a rod laid on a plane, and two crossed
+clamped beams, which part in the inverse ratio of their stiffnesses.
 
 Units: mm, N, MPa (so stiffnesses in N mm^2, weight in N/mm).
 """
@@ -48,7 +53,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["Rod", "GridField", "SdfField", "MovingField", "frame_quat", "quat_matrix", "parallel_frames",
+__all__ = ["Rod", "RodSet", "GridField", "SdfField", "MovingField", "Blend", "frame_quat", "quat_matrix", "parallel_frames",
            "qmul", "qconj", "qexp"]
 
 _E3 = np.array([0.0, 0.0, 1.0])
@@ -543,6 +548,23 @@ class MovingField:
         return self.field.reach(q) if hasattr(self.field, "reach") else self.field.eval(q)[0]
 
 
+class Blend:
+    """Obstacles as one, the nearer of them read smoothly where two are equally near: up to a quarter of `width` mm nearer there. Taken
+    apart, a rod pushed into the groove between two (a lid coming home beside a wall) rests on the crease, where no step is downhill and
+    the forces never balance to the solver."""
+
+    def __init__(self, fields, width: float = 0.1):
+        self.fields, self.width = list(fields), float(width)
+
+    def eval(self, p):
+        d, g = self.fields[0].eval(p)
+        for f in self.fields[1:]:
+            e, k = f.eval(p)
+            a = np.clip(0.5 + 0.5 * (d - e) / self.width, 0.0, 1.0)            # the share of the new one
+            d, g = d + a * (e - d) - self.width * a * (1.0 - a), g + a[:, None] * (k - g)
+        return d, g
+
+
 # --- the rod --------------------------------------------------------------------
 
 class Rod:
@@ -716,8 +738,38 @@ class Rod:
         E, carried = _nb_assemble(x, q, self.l, self.B, self._S(), self.K0, self.offsets, pen, nrm, kc, mode, g, ab,
                                   self.u)
         self._carried = carried
+        if mode >= 2 and self.obstacles and (pen > 0).any():
+            self._corners(Y, pen, kc, ab)
         E += self._extras(x, g if mode >= 1 else None, ab if mode >= 2 else None)
         return E, (g if mode >= 1 else None), (ab if mode >= 2 else None)
+
+    def _nearest(self, Y):
+        """(distance, gradient) of the nearest obstacle at each point."""
+        d, g = self.obstacles[0].eval(Y)
+        for ob in self.obstacles[1:]:
+            dd, gg = ob.eval(Y)
+            d, g = np.minimum(d, dd), np.where((dd < d)[:, None], gg, g)
+        return d, g
+
+    def _corners(self, Y, pen, kc, ab, eps: float = 0.05):
+        """How the wall's normal turns under each point that touches, into the
+        Hessian (only what stiffens it). In an inner corner, where two walls
+        meet or two obstacles do, the normal swings from one to the other over
+        a fraction of a millimetre: without this every step overshot to the
+        other wall, and a loop pushed into the corner of a box never settled."""
+        k = len(self.offsets)
+        on = np.flatnonzero(pen.ravel() > 0)
+        H = np.stack([(self._nearest(Y[on] + e)[1] - self._nearest(Y[on] - e)[1]) / (2 * eps) for e in eps * np.eye(3)], axis=2)
+        w, V = np.linalg.eigh(-0.5 * (H + np.swapaxes(H, 1, 2)))
+        f = kc * self.l[on // k] / k * pen.ravel()[on]
+        H = 0.25 * f[:, None, None] * np.einsum("nij,nj,nkj->nik", V, np.maximum(w, 0.0), V)
+        for a in range(3):
+            for b in range(3):
+                for i in (0, 6):
+                    for j in (0, 6):
+                        r, c = 6 * (on // k) + i + a, 6 * (on // k) + j + b
+                        up = c >= r
+                        np.add.at(ab, (self.u + r[up] - c[up], c[up]), H[up, a, b])
 
     def energy(self, x=None, q=None):
         x = self.x if x is None else x
@@ -856,6 +908,9 @@ class Rod:
             ab = np.bincount(self._flats, He[self._ups], minlength=(self.u + 1) * N)
             ab += np.bincount(self._flatb, Hb[self._upb], minlength=(self.u + 1) * N)
             ab = ab.reshape(self.u + 1, N)
+            if self._pen is not None and (self._pen[0] > 0).any():
+                self._corners((0.5 * (x[:-1] + x[1:])[:, None] + np.einsum("nij,kj->nki", R, self.offsets)).reshape(-1, 3),
+                              self._pen[0], kc, ab)
         for node, pt, k in self.springs:
             dd = x[node] - pt
             E += 0.5 * k * float(dd @ dd)
@@ -893,16 +948,16 @@ class Rod:
 
     # --- solve ------------------------------------------------------------------
     def solve(self, tol: float = 1e-7, max_iter: int = 300, stable: bool = True, max_move: float | None = None,
-              verbose: bool = False) -> dict:
+              verbose: bool = False, stall: int = 0) -> dict:
         """Newton to a stable equilibrium from the current state (kept in
         self.x, self.q). Returns {converged, iterations, energy, residual,
         stable}. The residual is the largest unbalanced force or moment,
-        relative to the rod's own scale (EI / L^2)."""
-        from scipy.linalg import LinAlgError, solveh_banded
+        relative to the rod's own scale (EI / L^2). stall: steps without the
+        energy falling by 1e-7 of it after which it gives up (0: none)."""
+        from scipy.linalg import LinAlgError
         M = self._mask()
         fixed = self.fixed
-        L = float(self.l.sum())
-        fscale0 = float(self.B[:2].max()) / L ** 2 + 1e-30
+        L, fscale0 = self._scale()
         lscale = float(np.mean(self.l))
         max_move = max_move or max(2.0 * lscale, 0.02 * L)
         # among obstacles: no step longer than a wall is thick, and none
@@ -911,10 +966,10 @@ class Rod:
         reff = self.radius + self.clearance
         deep = max(0.75 * reff, 0.15)
         if self.obstacles:
-            max_move = min(max_move, max(1.0, 1.5 * self.radius))
+            max_move = min(max_move, max(1.0, 1.5 * self.radius), self._stride())
         mu = 0.0
         it = 0
-        kicks = 0
+        kicks = still = 0
         res = np.inf
         E = None
         ok = False
@@ -968,7 +1023,7 @@ class Rod:
                 try:
                     a2 = ab.copy()
                     a2[self.u] += mu * diag
-                    step = solveh_banded(a2, -g, lower=False, check_finite=False)
+                    step = self._newton(a2, -g)
                     if g @ step < 0:
                         break
                 except LinAlgError:
@@ -998,12 +1053,29 @@ class Rod:
                     break
                 continue
             self.x, self.q = xn, qn
-            mu = mu / 4.0 if a == 1.0 else mu
+            # little of the step was any good: the next is asked to be shorter, not only tried shorter
+            mu = mu / 4.0 if a == 1.0 else max(4.0 * mu, 1e-6) if a < 0.1 else mu
+            if stall:                                       # no lower for so long: it is not going to rest
+                still = 0 if E - En > 1e-7 * abs(E) else still + 1
+                if still > stall:
+                    break
             if mu < 1e-9:
                 mu = 0.0
             if verbose:
                 print(f"  it {it}: E {En:.6g} res {res:.3g} mu {mu:.2g} a {a:.3g}")
         return self._status(ok, it, E, res, ok and not unstable and kicks < 4)
+
+    def _scale(self):
+        """(length, force) a residual and a mode are measured against."""
+        L = float(self.l.sum())
+        return L, float(self.B[:2].max()) / L ** 2 + 1e-30
+
+    def _stride(self):
+        return np.inf
+
+    def _newton(self, ab, b):
+        from scipy.linalg import solveh_banded
+        return solveh_banded(ab, b, lower=False, check_finite=False)
 
     def _deepest(self):
         p = getattr(self, "_pen", None)
@@ -1128,3 +1200,193 @@ class Rod:
 
     def length(self):
         return float(np.linalg.norm(np.diff(self.x, axis=0), axis=1).sum())
+
+
+# --- several rods at once ---------------------------------------------------------
+
+def _closest(a0, a1, b0, b1):
+    """(s, t) of the nearest points of segments a0-a1 and b0-b1, rows (Ericson, Real-Time Collision Detection, 5.1.9)."""
+    u, v, w = a1 - a0, b1 - b0, a0 - b0
+    a, e, f = (np.einsum("ni,ni->n", *q) for q in ((u, u), (v, v), (v, w)))
+    b, c = np.einsum("ni,ni->n", u, v), np.einsum("ni,ni->n", u, w)
+    den = a * e - b * b
+    s = np.where(den > 1e-9 * a * e, np.clip((b * f - c * e) / np.maximum(den, 1e-30), 0, 1), 0.5)
+    t = (b * s + f) / np.maximum(e, 1e-30)
+    s = np.where(t < 0, np.clip(-c / np.maximum(a, 1e-30), 0, 1), np.where(t > 1, np.clip((b - c) / np.maximum(a, 1e-30), 0, 1), s))
+    return s, np.clip((b * s + f) / np.maximum(e, 1e-30), 0, 1)
+
+
+class RodSet(Rod):
+    """Rods that touch one another and themselves, solved as one.
+
+    rods: their own arrays become parts of this one's, so what is set on a
+    rod (an end moved, a length) is set here, and `release` hands them back.
+    fat: the share of their thickness they push each other with (0: they pass
+    through; walked up to 1, rods started across each other part without either
+    going first). A rod touches itself only `apart` mm further along, and never
+    in its exempt edges (what is inside a connector)."""
+
+    def __init__(self, rods, fat: float = 1.0):
+        self.rods, self.fat = list(rods), float(fat)
+        r = self.rods
+        self.n = sum(k.n for k in r)
+        self.N = sum(k.N for k in r)
+        self.u, self.fast = r[0].u, True
+        c = lambda v: np.concatenate([[0], np.cumsum(v)]).astype(int)            # noqa: E731
+        self._nx, self._nq, self._nn = c([k.n + 1 for k in r]), c([k.n for k in r]), c([k.N for k in r])
+        self._xs, self._qs = np.vstack([k.x for k in r]), np.vstack([k.q for k in r])
+        self._ls, self._fx = np.concatenate([k.l for k in r]), np.concatenate([k.fixed for k in r])
+        for k, a, b, d in zip(r, self._nx, self._nq, self._nn):
+            k.x, k.q, k.l, k.fixed = self._xs[a:a + k.n + 1], self._qs[b:b + k.n], self._ls[b:b + k.n], self._fx[d:d + k.N]
+        self._xi_ = np.concatenate([(d + 6 * np.arange(k.n + 1))[:, None] + np.arange(3) for k, d in zip(r, self._nn)])
+        self._ti_ = np.concatenate([(d + 6 * np.arange(k.n))[:, None] + 3 + np.arange(3) for k, d in zip(r, self._nn)])
+        self.B = np.max([k.B for k in r], axis=0)
+        self.radius, self.clearance = min(k.radius for k in r), 0.0
+        # every line of contact: (rod, edge of the set, first node, offset); a flat has five side by side
+        L = [(i, self._nq[i] + e, self._nx[i] + e, *o, len(k.offsets)) for i, k in enumerate(r) for e in range(k.n)
+             for o in k.offsets if k.exempt is None or not k.exempt[e]]
+        L = np.array(L, float).reshape(-1, 7)
+        self._line = L[:, :3].astype(int)
+        self._off, self._share = L[:, 3:6], 1.0 / np.maximum(L[:, 6], 1)
+        self._rad = np.array([k.radius for k in r])[self._line[:, 0]] if len(L) else np.zeros(0)
+        self._kc = np.array([k._contact_k() for k in r])
+        self.touching = None
+        self._pen = None
+
+    def release(self):
+        for k in self.rods:
+            k.x, k.q, k.l, k.fixed = k.x.copy(), k.q.copy(), k.l.copy(), k.fixed.copy()
+        return self.rods
+
+    # the arrays stay where they are, so the rods' own stay parts of them
+    x = property(lambda self: self._xs, lambda self, v: self._xs.__setitem__(slice(None), v))
+    q = property(lambda self: self._qs, lambda self, v: self._qs.__setitem__(slice(None), v))
+    l = property(lambda self: self._ls, lambda self, v: self._ls.__setitem__(slice(None), v))            # noqa: E741
+    fixed = property(lambda self: self._fx, lambda self, v: self._fx.__setitem__(slice(None), v))
+    obstacles = property(lambda self: [1], lambda self, v: None)                # there is always something to run into
+    _xi = property(lambda self: self._xi_)
+    _ti = property(lambda self: self._ti_)
+
+    def _scale(self):
+        q = [k._scale() for k in self.rods]
+        return max(v[0] for v in q), min(v[1] for v in q)
+
+    def _stride(self):
+        return max(0.5, 0.75 * self.radius)                                  # none so far that two rods swap sides
+
+    def _deepest(self):
+        return max([k._deepest() for k in self.rods if k.obstacles] + [0.0 if self._pen is None or not len(self._pen) else
+                                                                       float(self._pen.max())])
+
+    def _near(self, x, q):
+        """Pairs of lines close enough to touch within a few steps."""
+        from scipy.spatial import cKDTree
+        L = self._line
+        if not len(L):
+            return np.zeros((0, 2), int)
+        mid = 0.5 * (x[L[:, 2]] + x[L[:, 2] + 1]) + np.einsum("nij,nj->ni", quat_matrix(q[L[:, 1]]), self._off)
+        P = cKDTree(mid).query_pairs(2 * float(self._rad.max()) + 1.5 * float(self._ls.max()) + 2 * self._stride(), output_type="ndarray")
+        if not len(P):
+            return P.reshape(0, 2)
+        P.sort(axis=1)
+        a, b = L[P[:, 0]], L[P[:, 1]]
+        s = np.concatenate([[0], np.cumsum(self._ls)])
+        apart = np.maximum(3.0 * self._ls.max(), 2 * np.pi * self._rad[P[:, 0]])
+        return P[(a[:, 0] != b[:, 0]) | (np.abs(s[a[:, 1]] - s[b[:, 1]]) > apart)]
+
+    def _pairs(self, x, q, P, more=False):
+        """Energy of the pairs P, and with `more` what they push."""
+        if not len(P):
+            self._pen = np.zeros(0)
+            return (0.0, None) if more else 0.0
+        a, b = P[:, 0], P[:, 1]
+        i, j = self._line[a], self._line[b]
+        Ra, Rb = quat_matrix(q[i[:, 1]]), quat_matrix(q[j[:, 1]])
+        ca, cb = np.einsum("nij,nj->ni", Ra, self._off[a]), np.einsum("nij,nj->ni", Rb, self._off[b])
+        a0, a1, b0, b1 = x[i[:, 2]] + ca, x[i[:, 2] + 1] + ca, x[j[:, 2]] + cb, x[j[:, 2] + 1] + cb
+        s, t = _closest(a0, a1, b0, b1)
+        d = (a0 + s[:, None] * (a1 - a0)) - (b0 + t[:, None] * (b1 - b0))
+        r = np.linalg.norm(d, axis=1)
+        pen = np.maximum(self.fat * (self._rad[a] + self._rad[b]) - r, 0.0)
+        self._pen = pen
+        w = np.maximum(self._kc[i[:, 0]], self._kc[j[:, 0]]) * 0.5 * (self._ls[i[:, 1]] + self._ls[j[:, 1]]) * \
+            np.minimum(self._share[a], self._share[b])
+        E = 0.5 * float(np.sum(w * pen ** 2))
+        if not more:
+            return E
+        on = np.flatnonzero(pen > 0)
+        if not len(on):
+            return E, None
+        s, t, w, pen, i, j = s[on], t[on], w[on], pen[on], i[on], j[on]
+        n = d[on] / np.maximum(r[on], 1e-9)[:, None]
+        flat = r[on] < 1e-6                                              # right on each other: across both
+        if flat.any():
+            c = np.cross((a1 - a0)[on], (b1 - b0)[on])
+            c[np.linalg.norm(c, axis=1) < 1e-9] = [0.0, 0.0, 1.0]
+            n[flat] = (c / np.linalg.norm(c, axis=1, keepdims=True))[flat]
+        U = np.zeros((self.N, len(on)))
+        m = np.arange(len(on))
+        for sign, lines, R, off, f in ((1.0, i, Ra[on], self._off[a[on]], s), (-1.0, j, Rb[on], self._off[b[on]], t)):
+            node = self._xi_[lines[:, 2]]
+            for k in range(3):
+                U[node[:, k], m] += sign * (1 - f) * n[:, k]
+                U[node[:, k] + 6, m] += sign * f * n[:, k]
+            turn = np.cross(off, np.einsum("nji,nj->ni", R, n))
+            for k in range(3):
+                U[self._ti_[lines[:, 1]][:, k], m] += sign * turn[:, k]
+        self.touching = {"rods": np.c_[i[:, 0], j[:, 0]], "edges": np.c_[i[:, 1], j[:, 1]], "force": w * pen, "pen": pen,
+                         "at": x[i[:, 2]] * (1 - s)[:, None] + x[i[:, 2] + 1] * s[:, None], "way": n}
+        return E, (U, w, pen)
+
+    def _split(self, x, q):
+        return [(k, x[a:a + k.n + 1], q[b:b + k.n]) for k, a, b in zip(self.rods, self._nx, self._nq)]
+
+    def energy(self, x=None, q=None):
+        x, q = self._xs if x is None else x, self._qs if q is None else q
+        P = self._list if getattr(self, "_list", None) is not None else self._near(x, q)
+        return sum(k.energy(a, b) for k, a, b in self._split(x, q)) + self._pairs(x, q, P)
+
+    def assemble(self, hessian: bool = True):
+        got = [k.assemble(hessian) for k in self.rods]
+        self._carried = max(k._carried for k in self.rods)
+        self.touching = None
+        self._list = self._near(self._xs, self._qs)
+        E, more = self._pairs(self._xs, self._qs, self._list, True)
+        g = np.concatenate([q[1] for q in got])
+        self._low = None
+        if more is not None:
+            U, w, pen = more
+            g = g - U @ (w * pen)
+            U = U * ~self._fx[:, None]
+            self._low = (U, w)
+            self._carried = max(self._carried, float((w * pen).max()))
+        return E + sum(q[0] for q in got), g, np.hstack([q[2] for q in got]) if hessian else None
+
+    def _newton(self, ab, b):
+        from scipy.linalg import cho_solve_banded, cholesky_banded
+        c = cholesky_banded(ab, lower=False, check_finite=False)
+        y = cho_solve_banded((c, False), b, check_finite=False)
+        if self._low is None:
+            return y
+        U, w = self._low
+        Y = cho_solve_banded((c, False), U, check_finite=False)
+        return y - Y @ np.linalg.solve(np.diag(1.0 / w) + U.T @ Y, U.T @ y)
+
+    def _soft_mode(self, ab):
+        from scipy.linalg import eig_banded, eigh
+        w, V = eig_banded(ab, lower=False, select="i", select_range=(0, min(11, self.N - 1)), check_finite=False)
+        if self._low is None or w[0] > 0:
+            return float(w[0]), V[:, 0].copy()
+        # among the softest modes of the rods apart, the softest of them together
+        U, k = self._low
+        A = V.T @ U
+        e, W = eigh(np.diag(w) + (A * k) @ A.T)
+        return float(e[0]), V @ W[:, 0]
+
+    def part(self, f=None, steps: int = 4, **kw) -> dict:
+        """Walk `fat` from 0 to 1: rods laid through each other move apart. Returns drive's answer."""
+        def grow(s):
+            self.fat = s
+            self._list = None
+        self.fat = 0.0
+        return self.drive(f or grow, steps=steps, **kw)

@@ -125,7 +125,7 @@ def test_split_given_cut_with_snaps():
         hook = shape_from_spec(g["hook"])
         lo, hi = hook.bounds()
         # a foot the hook's own width slopes into the wall over its root
-        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["hull"], g["id"]
+        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["subtract", "hull"], g["id"]   # the round corner at its root, the foot
         assert lo[0] > -30 + 1.5 - 1.0 - 1e-6 and hi[0] < 30 - 1.5 + 1.0 + 1e-6
     # a study still carrying its split block is refused by run
     try:
@@ -204,6 +204,18 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     at = [[17.95, 0, 0.8], [17.5, 0, 0.8], [17.5, 10, 0.8], [-17.5, 0, 0.8]]
     assert whole.contains(at).tolist() == [True] * 4
     assert cleared.contains(at).tolist() == [False, False, True, True]
+
+
+def test_a_part_takes_only_the_lip_it_passes():
+    """A Raspberry Pi hangs in its cover: a panel under it goes down past the lip as the halves close, its board over the lip never does."""
+    import trimesh
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    lip = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    part = trimesh.util.concatenate([trimesh.creation.box(bounds=b) for b in ([[-18, -12, 4], [18, 12, 6]], [[5, -5, -8], [17.7, 5, 4]])])
+    got = shells._off_parts(lip, [(MeshShape(part), True)], [0, 0, 1], 1.2, (0.0, 1.5))
+    assert got.contains([[17.5, 0, 0.8], [17.95, 0, 0.8], [-17.5, 0, 0.8], [0, 12.5, 0.8]]).tolist() == [False, False, True, True]
 
 
 def test_a_lip_ends_before_a_corner_shaves_it():
@@ -339,6 +351,18 @@ def test_a_strap_over_a_window_has_straight_edges():
     post = [hook.slice(5.0 + z).area() for z in (0.2, 0.5 * B["under"])]
     assert abs(post[0] / post[1] - 1.0) < 0.01 and abs(post[1] / (2.0 * B["height"] * B["width"]) - 1.0) < 0.15, post
     assert all(m.is_watertight for m in got.values())
+    # its round corners have every facet they are drawn with, the first half a turn off the straight (thinned after they were cut, they
+    # lost the corner where the round begins: 7.5 degrees in a desk hub's STEP)
+    m = got["hook"]
+    N, A = m.face_normals, m.area_faces
+    on = (np.abs(N @ f.u) < 1e-3) & (A > 1e-3) & (N[:, 2] < -0.01) & (N[:, 2] > -0.9995)
+    turn = np.degrees(np.arcsin(-N[on, 2]))
+    # and the tooth's face has its bends where they are drawn, none cut off (two strips of 0.15 mm on each of that hub's four)
+    M, Z = got["ledge"].area_faces, got["ledge"].face_normals[:, 2]
+    lean = (np.abs(got["ledge"].face_normals @ f.w) < 0.3) & (Z < -0.05) & (Z > -0.95)
+    slope = -B["catch"] / np.hypot(B["catch"], B["toothHeight"] - 0.4)
+    assert M[lean & (np.abs(Z - slope) < 0.08)].sum() > 0.98 * M[lean].sum() > 0.1
+    assert turn.min() == pytest.approx(3.75, abs=0.2) and turn.max() == pytest.approx(86.25, abs=0.2), sorted(set(turn.round(1)))
 
 
 def test_a_strap_under_a_slot_whose_bead_comes_off_is_as_thick_as_sized(tmp_path):
@@ -462,6 +486,18 @@ def test_a_searched_cut_holds_in_a_drop_where_one_does():
         json.dump(brief, fh)
     rep = run_enclosure(os.path.join(out, "brief.json"), os.path.join(out, "o"))["report"]
     assert rep["split"]["seam"]["ok"] and rep["split"]["cut"]["ok"], rep["split"]["seam"]
+    # and it is level: 15 degrees over, a cut ran out through this tray's floor and "won" by its 149 mm of seam over the level one's 200 (#295)
+    assert rep["split"]["cut"]["kind"] == "plane" and abs(rep["split"]["cut"]["seam"] - 200.0) < 1.0, rep["split"]["cut"]
+
+
+def test_a_tilted_cut_wins_only_where_no_level_one_does_as_well():
+    from loadpath.shells import _no_better_tilted, _rank
+    row = lambda kind, score, held=True: {"kind": kind, "score": score, "captureOk": held}
+    got = lambda *rows: (_no_better_tilted(rows), min(rows, key=_rank)["kind"])[1]
+    assert got(row("tilted", 149.0), row("plane", 200.0)) == "plane"
+    assert got(row("tilted", 149.0), row("plane", 120.0, held=False)) == "tilted"              # it alone holds the plug's force
+    assert got(row("tilted", 149.0)) == "tilted"                                               # no level cut goes together
+    assert got(row("tilted", 149.0), row("crease", 147.0), row("plane", 200.0)) == "crease"    # a line that hides still wins by its score
 
 
 def test_a_bars_post_is_sized_across_the_layers():
@@ -827,6 +863,9 @@ def test_a_stop_in_a_part_s_way_in_gives_its_force_to_the_board_mount():
          "goal": {"safetyFactor": 1.5, "clearances": [{"region": "mount-board", "maxTravel": 0.1, "cases": ["usb-plug"]}]}}
     gone = _cut_away(h, pads, cases, 0.8, ".")
     assert list(gone) == ["capture-usb-in"] and "board" in gone["capture-usb-in"]
+    # an opening's room is the search's to keep clear, and cuts no stop that is drawn in it (#283)
+    hole = {"shape": box([11, -5, -1], [14, 5, 1]), "inward": "+z", "depth": 6.0}
+    assert list(_cut_away({**h, "skin": {"thickness": 1.2, "openings": [hole]}}, pads, cases, 0.8, ".")) == ["capture-usb-in"]
     lcs = [{"name": "usb-plug", "loads": [{"region": "mount-board", "force": [0, 0, -20.0]},
                                           {"region": "skin", "shape": box([-5, -5, 0], [5, 5, 2]), "force": [0, 0, 20.0]}]}]
     comps = [{"id": "board"}, {"id": "usb", "installedOn": "board"}]
@@ -944,3 +983,55 @@ def test_a_rib_across_the_lip_at_a_slant_leaves_no_wedge(tmp_path):
         assert tips[0].area() < 0.2 and tips[1].area() > 0.5, [q.area() for q in tips]
         assert (raw - c).area() < 3.0
     assert got.bounding_box()[0] == pytest.approx(-20, abs=0.01) and (got ^ rib).volume() < 1e-3
+
+
+def test_no_room_is_kept_for_a_lip_that_is_gone(tmp_path):
+    """Between a pendant's two motor ribs the lip went, and 0.4 mm of the room for it stayed and notched both."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    (tmp_path / "cad").mkdir()
+    lip = m3d.Manifold.cube([40, 1, 4]).translate([-20, 0, -2])
+    for f, q in (("lip", lip), ("lip-room", m3d.Manifold.cube([41, 1.6, 4.3]).translate([-20.5, -0.3, -2.3]))):
+        trimesh_from_manifold(q).export(tmp_path / "cad" / f"{f}.stl")
+    ribs = [m3d.Manifold.cube([1.2, 6, 9], True).translate([x, 0, 0]) for x in (-0.8, 0.8)]
+    shells._break_lip(str(tmp_path), lambda m, more: ribs, "ribs", (np.array([0, 0, 1.0]), 1.0, (0.0, 2.0)))
+    for f in ("lip", "lip-room"):
+        got = manifold_from_trimesh(trimesh.load(tmp_path / "cad" / f"{f}.stl"))
+        assert len(got.decompose()) == 2 and got.slice(1.0).area() > 30, f
+
+
+@pytest.mark.parametrize("at", [0.72, 0.7199999, 1 / 3, 2.1234567])
+def test_a_lip_trimmed_beside_a_rib_stays_on_its_root(at):
+    """What stands past the cut and the root below it are trimmed apart and put back together in one plane. Rounded differently they
+    touched there and were two: a desk hub's base lost the two stretches of lip between its ribs, 10% of it."""
+    import manifold3d as m3d
+
+    from loadpath.shells import _no_slivers
+    # one solid: a lip 1.2 thick on a root 1.9 deep, along x
+    sec = m3d.CrossSection([[(0, at - 1.5), (1.9, at - 1.5), (1.9, at), (1.2, at), (1.2, at + 1.66), (0, at + 1.66)]])
+    whole = sec.extrude(60.0).transform(np.array([[0, 0, 1.0, 0], [1.0, 0, 0, 0], [0, 1.0, 0, 0]]))
+    ribs = [m3d.Manifold.cube((2, 5, 6)).translate((x, -1, at - 3)) for x in (20.3, 30.3)]
+    m = whole - ribs[0] - ribs[1]
+    got = _no_slivers(m, whole, np.array([0, 0, 1.0]), 1.2, (at, at + 1.66))
+    big = [q for q in got.decompose() if q.volume() > 0.01]
+    assert len(whole.decompose()) == 1 and len(big) == 3, [q.volume() for q in big]
+    assert m.volume() - 2.5 < got.volume() <= m.volume() + 1e-3
+
+
+def test_a_groove_just_under_the_cut_leaves_no_film_in_the_cover():
+    """A watch's front had a flap 2.7 mm wide and 0.3 thick along each end: the top of the wall round the strap's channel in its back."""
+    import manifold3d as m3d
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    groove = m3d.Manifold.cylinder(60, 4, circular_segments=96).rotate([0, 90, 0]).translate([-30, 7, 6])
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 20, 20]).translate([-20, -10, 0]) - groove))
+    high, low = (shells._Cut.plane([0, 0, 1], z) for z in (11.0, 13.0))
+    film = manifold_from_trimesh(shells._seam_film(ext, high, 1.2, 1.2, "cover"))      # the wall round it is up to z 11.2
+    lo, hi = film.bounding_box()[:3], film.bounding_box()[3:]
+    assert lo[0] < -18 and hi[0] > 18 and lo[1] == pytest.approx(5.4, abs=0.3) and hi[1] == pytest.approx(8.4, abs=0.4)
+    assert lo[2] < 11.0 and 11.2 < hi[2] < 11.5
+    assert shells._seam_film(ext, high, 1.2, 1.2, "base") is None and shells._seam_film(ext, low, 1.2, 1.2, "cover") is None

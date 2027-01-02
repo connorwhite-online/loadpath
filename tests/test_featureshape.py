@@ -155,6 +155,23 @@ def test_the_interior_report_names_the_shape_and_the_square_port():
     assert said["square", "square"] == {"usb: shape": "pass", "usbc in usb: square opening": "fail"}
 
 
+def test_a_ledge_behind_the_part_that_fills_an_opening_is_not_in_it():
+    """A watch's board sits on ledges under its display, in the window both came in by: 3.4 mm of the window was called shut."""
+    from loadpath.interior import _Reading
+    from loadpath.interiorstandard import shape_rows
+    window, glass = box((-8, -8, -1), (8, 8, 1.2)), box((-7.9, -7.9, 0), (7.9, 7.9, 0.6))
+
+    def verdict(z, *parts):
+        case = CASE - window - box((-8, -8, 1), (8, 8, 2)) + box((-8, -2, z), (-4, 2, z + 0.4))
+        r = _Reading({"exterior": tm(OUT), "parts": [{"id": "case", "shape": tm(case), "process": "sls", "material": "pa12"}],
+                      "components": [{"id": f"c{i}", "shape": tm(q)} for i, q in enumerate(parts)],
+                      "openings": [{"id": "window", "inward": "+z", "depth": 1.5, "shape": tm(window)}]}, None)
+        return shape_rows(r)[0]["verdict"]
+    small = box((-4, -7.9, 0), (4, 7.9, 0.6))
+    assert verdict(0.9, glass) == "pass" and verdict(0.9, small) == "fail"
+    assert verdict(0.1, glass) == "fail"
+
+
 def test_a_port_drawn_by_shapes_is_kept_as_one_drawn_by_a_mesh_is():
     """An exterior given as a subtract of shapes: a box round its port used to be cut through the skin as the box."""
     from loadpath.sharp import exact_manifold
@@ -199,3 +216,122 @@ def test_verify_says_when_a_bore_came_out_as_a_hexagon():
     rep, said, _r = bracket(6, out)
     assert all(g["ok"] for g in rep["regions"]) and not rep["ok"]                     # under 2 % of the boss: its volume passes
     assert rep["features"][0]["worst"] == pytest.approx(out, abs=0.005) and "'screw' did not keep its shape" in said[0]
+
+
+# ---- an opening is no room to grow in (#283)
+def _case(openings, **more):
+    """A 24 x 16 x 12 mm case open to the search, 1.5 mm skin."""
+    return {"name": "case", "material": "pa12", "process": "sls", "goal": {"safetyFactor": 1.5},
+            "designSpace": {"type": "box", "min": [-12, -8, 0], "max": [12, 8, 12]},
+            "skin": {"thickness": 1.5, "openings": openings},
+            "supports": [{"shape": {"type": "box", "min": [-13, -9, -1], "max": [13, 9, 0.3]}}],
+            "loadCases": [{"name": "press", "loads": [{"region": "skin", "force": [0, 0, -30]}]}],
+            "structure": "search", "resolution": {"pitch": 1.0}, **more}
+
+
+_PORT = {"type": "box", "min": [-5, -9, 4], "max": [5, -7, 8]}             # through the side, 0.5 mm short of the skin's inside
+
+
+def _cells(d):
+    from loadpath.domain import build_domain
+    from loadpath.spec import study_from_dict
+    st = study_from_dict(d)
+    dom = build_domain(st, 1.0)
+    at = dom.origin + (dom.mesh.elem_ijk + 0.5) * dom.pitch
+    return st, dom, at
+
+
+def test_the_search_may_not_grow_in_an_opening_as_deep_as_it_is_drawn():
+    st, dom, at = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}]))
+    across = (np.abs(at[:, 0]) < 5) & (np.abs(at[:, 2] - 6) < 2)
+    assert not (across & (at[:, 1] < -5)).any() and (across & (at[:, 1] > -3)).any()
+    room, behind = (k for k in st.keep_out if k.opening)
+    assert room.id == "skin-opening-0" and room.opening == "cut" and not room.bore and not room.cuts
+    # nothing in it and no part behind it: its air gets round a wall across the whole of it from area / perimeter on
+    assert behind.opening == "air" and np.ptp(behind.shape.bounds(), axis=0) == pytest.approx([10, 40 / 28, 4])
+    lo = _case([{"shape": _PORT, "inward": "+y", "depth": 2.0}], designSpace={"type": "box", "min": [-5.5, -8, 3], "max": [5.5, 8, 9]})
+    from loadpath.spec import study_from_dict
+    assert [k.opening for k in study_from_dict(lo).keep_out] == ["cut"]                # most of its side: that side is open
+
+
+def test_the_room_behind_an_opening_runs_on_to_the_part_seen_through_it():
+    opening = [{"shape": _PORT, "inward": "+y", "depth": 2.0}]
+
+    def behind(lo, hi, **more):
+        part = {"id": "part", "body": True, "bore": False, "shape": {"type": "box", "min": lo, "max": hi}, **more}
+        return [(k.opening, np.round(np.ptp(k.shape.bounds(), axis=0)[1], 2)) for k in _cells(_case(opening, keepOut=[part]))[0].keep_out
+                if k.opening not in ("", "cut")]
+    assert behind([-4, 1, 3], [4, 4, 9]) == [("part", 6.0)]                                # a lamp 6 mm behind a window
+    assert behind([-4, 1, 7], [4, 4, 9]) == [("air", 1.43)]                                # in sight, mostly not
+    assert behind([-4, -7, 3], [4, 4, 9]) == []                                            # a socket in its port
+    assert behind([-4, 1, 3], [4, 4, 9], insertFrom="-y") == []                            # a card that goes in by it
+    shell = {"type": "subtract", "shapes": [{"type": "box", "min": [-4.5, -7, 4.2], "max": [4.5, 0, 7.8]},
+                                            {"type": "box", "min": [-4, -7.5, 4.7], "max": [4, -1, 7.3]}]}
+    assert behind([-4, 1, 3], [4, 4, 9], shape=shell) == []                                # a receptacle, hollow where its plug goes in
+
+
+def test_what_the_study_draws_in_an_opening_stays_and_a_load_on_its_rim_has_material():
+    lip = {"id": "lip", "shape": {"type": "box", "min": [-5, -8, 4], "max": [5, -5, 5]}}
+    rim = {"type": "box", "min": [-7, -8.5, 2], "max": [7, -6, 10]}
+    st, dom, at = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}], preserve=[lip], loadCases=[
+        {"name": "plug", "loads": [{"shape": rim, "force": [0, 20, 0]}]}]))
+    inside = (np.abs(at[:, 0]) < 5) & (at[:, 1] < -5) & (np.abs(at[:, 2] - 6) < 2)
+    assert inside.any() and (at[inside, 2] < 5).all()                                      # the lip, and nothing on it
+    f = dom.loads[0].reshape(-1, 3)
+    assert f[:, 1].sum() == pytest.approx(20.0)
+    assert (np.abs(dom.mesh.node_xyz[np.abs(f[:, 1]) > 0][:, 0]) <= 7.5).all()
+
+
+def test_what_only_comes_off_the_skin_keeps_no_wall_from_standing_behind_it():
+    bead = {"type": "box", "min": [-5, -8, 4], "max": [5, 0, 8]}
+    _st, _dom, at = _cells(_case([{"shape": bead, "rim": True}]))
+    across = (np.abs(at[:, 0]) < 5) & (np.abs(at[:, 2] - 6) < 2)
+    assert not (across & (at[:, 1] < -7)).any() and (across & (at[:, 1] > -6)).sum() > 200
+
+
+def test_a_half_has_the_room_of_the_openings_on_its_side():
+    whole = {"type": "box", "min": [-12, -8, 0], "max": [12, 8, 12]}
+    roof = {"type": "box", "min": [-3, -3, 11], "max": [3, 3, 13]}
+    d = _case([{"shape": _PORT, "inward": "+y", "depth": 2.0}, {"shape": roof, "inward": "-z", "depth": 1.0}],
+              designSpace={"type": "box", "min": [-12, -8, 0], "max": [12, 8, 6]})
+    d["skin"]["of"] = whole
+    st, _dom, at = _cells(d)
+    assert [k.id for k in st.keep_out if k.opening == "cut"] == ["skin-opening-0"]
+    assert not ((np.abs(at[:, 0]) < 5) & (at[:, 1] < -5) & (at[:, 2] > 4)).any()
+
+
+def test_what_stands_close_behind_an_opening_is_read():
+    """Its outline is exact with a wall right across it half a millimetre behind."""
+    hole, way = box((-5, -2, 0), (5, 2, 2)), (0, 0, 1)
+    wall, rib = box((-9, -9, 2.5), (9, 9, 4)), box((-0.6, -9, 2.5), (0.6, 9, 4))
+    r = fs.behind(wall, hole, way)
+    assert not r["ok"] and r["shut"] == pytest.approx(1.0) and r["off"] == pytest.approx(0.5, abs=0.05)
+    assert r["short"] == pytest.approx(40 / 28 - 0.5, abs=0.06)
+    assert fs.behind(rib, hole, way)["ok"] and not fs.behind(rib.translate((0, 0, -0.5)), hole, way)["ok"]    # 1.2 mm wide: 0.46 off
+    assert fs.behind(wall.translate((0, 0, 1)), hole, way)["ok"]
+    st = _cells(_case([{"shape": {"type": "box", "min": [-5, -9, 4], "max": [5, -7, 8]}, "inward": "+y", "depth": 2.0}]))[0]
+    from loadpath.sharp import exact_manifold as exact
+    skin = exact(st.preserve[0].shape)
+    good, bad = (next(r for r in fs.of_study(st, p, skin) if r["id"] == "opening-0") for p in (skin, skin + box((-9, -4.5, 2), (9, -3, 10))))
+    assert good["ok"] and bad["ok"] is False and bad["kind"] == "behind" and "behind it over 100%" in fs.said(bad)
+    from loadpath.drawncheck import drawn_failures
+    assert drawn_failures({"drawn": {"features": [good, bad]}})[0].startswith("'opening-0' is covered from behind: open as drawn, but")
+
+
+def test_a_bead_taken_off_round_a_port_is_no_hole_of_its_own():
+    """Its cutter reaches past the skin into the cavity, where a wall may stand, and a rib may stand in the bead's own place."""
+    from loadpath.verify import keep_out_intrusion
+    from loadpath.sharp import exact_manifold as exact
+    bead = {"type": "box", "min": [-7, -8, 8], "max": [7, -3, 9.5]}
+    st = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}, {"shape": bead, "rim": True}]))[0]
+    skin = exact(st.preserve[0].shape)
+    part = skin + box((-9, -5.5, 8.5), (9, -4, 10))                                    # grown, a millimetre behind the skin
+    rows = fs.of_study(st, part, skin)
+    assert [(r["id"], r["ok"]) for r in rows] == [("opening-0", True)]
+    room = exact(next(k.shape for k in st.keep_out if k.id == "skin-opening-1"))
+    assert (part ^ room).volume() == pytest.approx(0, abs=1e-6) and room.volume() == pytest.approx(14 * 1.5 * 1.5, rel=1e-3)
+    # what the ribs leave in a bead's place, and a film along a port's edge, are no intrusion; a wall across the port fails its outline
+    rib, film = box((-6, -8, 8), (-5, -3, 9.5)) - skin, box((-5, -8, 4), (5, -6.5, 4.01))
+    assert keep_out_intrusion(st, rib + film) == 0 and fs.of_study(st, skin + rib + film, skin)[0]["ok"]
+    across = box((-5, -7, 4), (5, -6.5, 8))
+    assert keep_out_intrusion(st, across) == 0 and fs.of_study(st, skin + across, skin)[0]["ok"] is False

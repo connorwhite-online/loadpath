@@ -44,16 +44,6 @@ Rendered 2026-11-03 from `6c97b57` by `python docs/gallery.py`.
 
 ![bell-crank stress](images/stress/bell-crank-views.png)
 
-## robot-turret
-
-140.4 g · 91% under envelope · SF 2.85 · pass
-
-<sub>deflection 0.729 mm · p5Member 5.49 mm · creaseLength 36.8 mm · volumeFraction 2% · 4248 s</sub>
-
-![robot-turret](images/cases/robot-turret-views.png)
-
-![robot-turret stress](images/stress/robot-turret-views.png)
-
 ## robot-upper-arm
 
 207.7 g · 88% under envelope · SF 7.33 · pass

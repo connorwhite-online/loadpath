@@ -17,8 +17,8 @@
    "quantity": "failureLoad",
    "unit": "N",
    "measured": 2946,
-   "predicted": 1375.0,
-   "ratio": 0.467,
+   "predicted": 1807.0,
+   "ratio": 0.613,
    "unsafe": false,
    "insideScatter": false
   },
@@ -151,8 +151,8 @@
    "limitedBy": "layer bond",
    "at": [
     45.5,
-    -0.32,
-    23.23
+    0.33,
+    1.77
    ],
    "pitch": 0.65
   },

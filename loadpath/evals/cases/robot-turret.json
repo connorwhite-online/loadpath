@@ -395,7 +395,8 @@
     ],
     "r": 3.0
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-dowel-1",
@@ -413,7 +414,8 @@
     ],
     "r": 3.0
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-dowel-2",
@@ -431,7 +433,8 @@
     ],
     "r": 3.0
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-dowel-3",
@@ -449,7 +452,8 @@
     ],
     "r": 3.0
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-relief-0",
@@ -468,7 +472,8 @@
     "r0": 4.2,
     "r1": 1.7
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-relief-1",
@@ -487,7 +492,8 @@
     "r0": 4.2,
     "r1": 1.7
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-relief-2",
@@ -506,7 +512,8 @@
     "r0": 4.2,
     "r1": 1.7
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   },
   {
    "id": "j1-relief-3",
@@ -525,7 +532,8 @@
     "r0": 4.2,
     "r1": 1.7
    },
-   "bore": false
+   "bore": false,
+   "cutsPreserve": true
   }
  ],
  "supports": [

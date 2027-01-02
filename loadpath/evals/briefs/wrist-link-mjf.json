@@ -123,7 +123,8 @@
       }
      ]
     },
-    "bore": false
+    "bore": false,
+    "cutsPreserve": true
    },
    {
     "id": "screws-b",

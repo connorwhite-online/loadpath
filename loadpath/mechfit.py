@@ -301,7 +301,7 @@ def _limits(p: dict, d: float, shaft: bool):
 
 def _accuracy(p: dict) -> float:
     """+- mm a face of the part may be out."""
-    from .dfm_reference import material_entry
+    from .dfm_reference import face_accuracy
     if p.get("accuracy") is not None:
         return float(p["accuracy"])
     if p.get("tolerance") is not None:
@@ -309,9 +309,9 @@ def _accuracy(p: dict) -> float:
     if str(p.get("kind") or "").lower() in ("bearing", "screw"):
         return 0.05
     k, m = _process(p), p.get("material")
-    e = material_entry(m.get("name") if isinstance(m, dict) else m, k) if m and k else None
-    if e and e.get("accuracy") and float(e["accuracy"]) <= 1.0:
-        return float(e["accuracy"])
+    a = face_accuracy(m.get("name") if isinstance(m, dict) else m, k)[0] if m and k else None
+    if a is not None:
+        return a
     return {"milled": 0.05}.get(k, 0.3)                         # ISO 2768-f; the printed plastics' figure (dfm_reference)
 
 

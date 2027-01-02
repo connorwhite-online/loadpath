@@ -268,6 +268,7 @@ def _cmp(v, op, ref):
 
 
 def score_case(raw: dict, result, seconds: float, study=None, tier: str = "full") -> dict:
+    from ..study import strength_check
     from .pareto import score as pareto
 
     expect = raw.get("expect", {})
@@ -305,7 +306,8 @@ def score_case(raw: dict, result, seconds: float, study=None, tier: str = "full"
                    "p5Thickness": flat.get("p5Thickness"), "p1Thickness": flat.get("p1Thickness"),
                    "deflection": max(c["deflection"] for c in flat["cases"]),
                    "iterations": o.optimizer["iterations"], "optimizerSeconds": o.optimizer["seconds"],
-                   **({"bucklingFactor": flat["bucklingFactor"]} if flat.get("bucklingFactor") is not None else {})}
+                   **({"bucklingFactor": flat["bucklingFactor"]} if flat.get("bucklingFactor") is not None else {}),
+                   **({"strengthCheck": strength_check(flat)} if flat.get("safetyFactor") is not None else {})}
     ok = out.get("error") is None
     for name, (key, measure, op) in CHECKS.items():
         if key not in expect or (tier == "coarse" and (name in COARSE_SKIP or key in COARSE_SKIP)):

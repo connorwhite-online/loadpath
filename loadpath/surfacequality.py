@@ -26,6 +26,11 @@ catch a phantom ridge or a lump before anyone looks:
   `zebra_sweep` for moving stripes and `ZebraView` to change light axes
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
+  Checked light and density changes with both idle and paused sweeps.
+  Compared supersampled RGB spans with wide integer sums on mixed
+  coverage and on the six reopened panels.
+  Compared one-off RGB shading with and without a warm scan kernel
+  against direct shading at byte transitions and on those six panels.
   Compared fixed-camera patch rejection with full tessellation on
   rational patches and six closed STEP fixtures from Carrera scans.
   Checked shared grid indices against independent tessellation on those
@@ -54,8 +59,9 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
-  Compared phase-aligned tables with shifted indices over a full turn
-  and on compact and regular sweeps of the six reopened windows.
+  Compared phase-aligned tables with shifted indices over a full turn,
+  including wide guards, compiled and NumPy lookups, and compact and
+  regular sweeps of the six reopened windows.
   Checked packed sweep phases against direct shading around every
   byte boundary and on the six reopened Carrera windows. Checked
   indexing by groups of eight against direct offsets on those panels,
@@ -70,7 +76,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked scan-order subpixel sums against row-major images on the
   six panels, including cropped scans and moving lights. Checked strip
   sums in cached stills, rotations and sweeps against full-frame sums
-  on the same windows, including short final strips.
+  on the same windows, including short final strips. Checked tiled
+  writes against those scans at power-of-two heights and against
+  direct byte averages for narrow and wide sums.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
   Checked the compact corner bases and restricted direct sampling
@@ -1766,22 +1774,18 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
     # On the Carrera scans a fresh table paid off by 64k indexed
     # samples, counting all strips and subpixel offsets together.
     if samples >= _STRIPE_BINS:
-        # NumPy would allocate a shifted index for every sample. Move
-        # the table instead. The compiled loop already adds the shift
-        # during lookup without allocating another array.
-        shift, table = _stripe_frame_table(float(phase), align=scratch is None)
+        _, table = _stripe_frame_table(float(phase), align=True)
     else:
-        shift = _stripe_shift(float(phase))
-        table = _stripe_table() if samples else None
+        table = _stripe_window(float(phase)) if samples else None
     for cols, source, bins in patterns:
         if bins is None:
             gray = _scan_shades(source, stripes, phase)
         elif scratch is None:
-            gray = _scan_lookup(source, bins + shift if shift else bins, phase, stripes, table=table)
+            gray = _scan_lookup(source, bins, phase, stripes, table=table)
         else:
             lookup, values, indices, unpack = scratch
             gray = values[:bins.size]
-            count = lookup(bins, shift, table, gray, indices)
+            count = lookup(bins, table, gray, indices)
             gray = _scan_transitions(source, gray, indices[:count], phase, stripes, unpack)
         yield cols, gray
         del gray
@@ -1831,9 +1835,25 @@ def _scan_sum_shape(shape, area, width):
     return shape
 
 
+def _scan_write(image, columns):
+    # A row reads one value from each column. At a 4 KiB stride all
+    # those values compete for the same L1 cache set. With 64 sets
+    # and eight ways on the Carrera test CPU, 8 columns fit at 4 KiB,
+    # 16 at 2 KiB, 32 at 1 KiB. Below 512 bytes of common alignment
+    # the extra slices cost more than they saved. Only views are split.
+    stride = columns.strides[1]
+    if stride % 512 == 0:
+        block = 8 * (4096 // gcd(4096, stride))
+        if block < columns.shape[1]:
+            for start in range(0, columns.shape[1], block):
+                image[:, start:start+block] = columns[:, start:start+block]
+            return
+    image[:] = columns
+
+
 def _scan_resolve(image, cols, sums, area):
     sums //= area
-    image[:, cols] = sums
+    _scan_write(image[:, cols], sums)
     sums.fill(area // 2)
 
 
@@ -1873,7 +1893,9 @@ def _scan_finish(image, area):
         return image
     image //= area
     # Restore row-major order once, as we narrow the finished sums.
-    return image.astype(np.uint8, order="C")
+    result = np.empty(image.shape, np.uint8)
+    _scan_write(result, image)
+    return result
 
 
 def _scan_bounds(width, height, crop):
@@ -2411,7 +2433,7 @@ def _scan_values(angles, stripes, phase):
 def _scan_samples(image, cols, gray):
     samples = gray.reshape(-1, len(image)).T
     if image.dtype == np.uint8:
-        image[::-1, cols] = samples
+        _scan_write(image[::-1, cols], samples)
     else:
         # Each subgrid contributes the byte a single scan would emit.
         image[::-1, cols] += samples
@@ -2503,9 +2525,12 @@ class ZebraView:
         last = self._last
         if last is not None and last[0] == key:
             return last[1]
+        # Both entries can hold the old angles. Drop them before
+        # projecting the next light. Live sweeps own their shaders.
+        del last
+        self._last = self._index = None
         angles = _stripe_angles(self._rays, light)
         self._last = (key, angles)
-        self._index = None
         return angles
 
     def _shader(self, light, stripes, *, repeat):
@@ -2522,6 +2547,9 @@ class ZebraView:
             if last[2] is not None:
                 return last[2]
             repeat = True
+        # Keep the angles but release idle bins before indexing a new density.
+        del last
+        self._index = None
         shade = _stripe_lookup(angles, stripes=stripes) if repeat else None
         self._index = (angles, key, shade)
         if not repeat:
@@ -3221,27 +3249,37 @@ def _stripe_still(angles, stripes, phase):
     if angles.size < _STRIPE_BINS or not isinstance(stripes, Real):
         return _stripe_gray(stripes * angles, phase)
 
-    # Reuse one guard table across blocks. _scan_bins only indexes
-    # patterns within the signed 32-bit range of this table.
-    shift, table = _stripe_frame_table(phase)
+    # The scan kernel can round and look up a new density in one pass
+    # if already compiled. Align the guards with the original pattern
+    # so only the exact RGB calculation below needs to add the phase.
+    kernel = _compiled_kernel(_scan_shading_kernel)
+    _, table = _stripe_frame_table(phase, align=True)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (2 * angles.itemsize))
     gray = np.empty(len(angles), np.uint8)
+    indices = None
     for start in range(0, len(angles), step):
         part = slice(start, start + step)
         pattern = stripes * angles[part]
-        bins = _scan_bins(pattern)
-        if bins is None:
-            gray[part] = _stripe_gray(pattern, phase)
-            continue
-        bins += shift
         values = gray[part]
-        table.take(bins, mode="clip", out=values)
-        if not values.any():
-            # The whole block falls on transitions. Skip the index array.
+        if kernel is not None and _scan_indexable(pattern):
+            if indices is None:
+                indices = np.empty(len(pattern), np.intp)
+            count = kernel(pattern, table, values, indices)
+            uncertain = indices[:count]
+        else:
+            bins = _scan_bins(pattern)
+            if bins is None:
+                values[:] = _stripe_gray(pattern, phase)
+                continue
+            table.take(bins, mode="wrap", out=values)
+            if not values.any():
+                # The whole block falls on transitions. Skip the index array.
+                values[:] = _stripe_gray(pattern, phase)
+                continue
+            uncertain = np.flatnonzero(values == 0)
+        if uncertain.size == values.size:
             values[:] = _stripe_gray(pattern, phase)
-            continue
-        uncertain = np.flatnonzero(values == 0)
-        if uncertain.size:
+        elif uncertain.size:
             values[uncertain] = _stripe_gray(pattern[uncertain], phase)
     return gray
 
@@ -3265,13 +3303,25 @@ def _stripe_intervals():
 def _stripe_table(*, centered=False):
     if centered:
         return _stripe_frame_table(0.)[1]
+    return _stripe_window(0.)
+
+
+@lru_cache(maxsize=1)
+def _stripe_guard_turns():
     levels, starts, _ = _stripe_intervals()
     table = levels.copy()
     # Guard both sides of each change, including the wrap. Allow half
     # a bin per rounded phase plus one for floating-point error.
     for offset in (-2, -1, 0, 1):
         table[(starts + offset) % _STRIPE_BINS] = 0
-    return table
+    return np.tile(table, 2)
+
+
+def _stripe_window(phase):
+    # The fixed wide guard works at any shift. Two adjacent turns let
+    # even a short scan wrap with a slice instead of shifting each bin.
+    start = int(_stripe_shift(phase))
+    return _stripe_guard_turns()[start:start + _STRIPE_BINS]
 
 
 def _stripe_guard_bins(crossings, residual, max_residual=None):
@@ -3313,12 +3363,12 @@ def _sweep_kernels():
     from .raster import njit
 
     @njit(cache=True)
-    def lookup(bins, shift, table, gray, uncertain):
-        # Gather and find transitions in one pass. The phase index
-        # wraps at one turn, just like uint16 array addition in NumPy.
+    def lookup(bins, table, gray, uncertain):
+        # Both tables already start at this frame's phase. The entire
+        # uint16 range indexes one turn without per-sample wrapping.
         count = 0
         for j in range(len(bins)):
-            value = table[np.uint16(bins[j] + shift)]
+            value = table[bins[j]]
             gray[j] = value
             if value == 0:
                 uncertain[count] = j
@@ -3410,17 +3460,17 @@ def _stripe_lookup(source, *, stripes=None):
         bins[part] = scaled.astype(kind)
         del scaled
     # Larger unwrapped phases still need the full two-bin guard.
-    wide = _stripe_table() if kind == np.int64 else None
+    wide = kind == np.int64
     lookup, _ = _sweep_kernels()
     # A view already owns the angles. Avoid keeping another float per ray
     # or sharing mutable index scratch between concurrent requests.
     scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and stripes is None else None
 
     def shade(phase):
-        if wide is None:
-            shift, table = _stripe_frame_table(phase)
+        if wide:
+            table = _stripe_window(phase)
         else:
-            shift, table = _stripe_shift(phase), wide
+            _, table = _stripe_frame_table(phase, align=True)
         gray = np.empty(len(bins), np.uint8)
         indices = scratch
         if lookup is not None and indices is None:
@@ -3429,10 +3479,10 @@ def _stripe_lookup(source, *, stripes=None):
             part = slice(start, start + step)
             values = gray[part]
             if lookup is None:
-                values[:] = table[bins[part] + shift]
+                values[:] = table[bins[part]]
                 uncertain = np.flatnonzero(values == 0)
             else:
-                count = lookup(bins[part], shift, table, values, indices)
+                count = lookup(bins[part], table, values, indices)
                 uncertain = indices[:count]
             if uncertain.size:
                 exact = source[part][uncertain]
@@ -3541,7 +3591,7 @@ def _stripe_subrow_kernel():
     from .raster import njit
 
     @njit(cache=True)
-    def resolve(gray, ends, counts, starts, base, w, rgb):
+    def resolve(gray, ends, counts, starts, missing, color, w, rgb):
         # Each sensor row has its own cursor into the packed samples.
         # Keep these local so simultaneous sweeps can share the view.
         pos = starts.copy()
@@ -3549,10 +3599,22 @@ def _stripe_subrow_kernel():
         k = counts.shape[1]
         area = k*k
         scale = ((1 << 32) + area - 1) // area  # exact as in _sweep_kernels
+        r, g, b = color
+        half = area // 2
         lo = 0
         for t, hi in enumerate(ends):
             row = (lo // w)*k
             width = hi - lo
+            pixels = rgb[3*lo:3*hi]
+            lo = hi
+            uncovered = missing[t]
+            if uncovered == area:
+                # No sample cursor moves across a background span.
+                for i in range(width):
+                    pixels[3*i] = r
+                    pixels[3*i+1] = g
+                    pixels[3*i+2] = b
+                continue
             sums[:width] = 0
             for j in range(k):
                 size = counts[t, j]
@@ -3562,7 +3624,10 @@ def _stripe_subrow_kernel():
                 pos[row+j] += width * size
                 # Constant strides let the compiler sum adjacent pixels
                 # together on the common 2x2, 3x3 and 4x4 grids.
-                if size == 2:
+                if size == 1:
+                    for i in range(width):
+                        sums[i] += values[i]
+                elif size == 2:
                     for i in range(width):
                         sums[i] += values[2*i] + values[2*i+1]
                 elif size == 3:
@@ -3577,13 +3642,20 @@ def _stripe_subrow_kernel():
                         for a in range(size):
                             total += values[size*i+a]
                         sums[i] += total
-            r, g, b = base[t]
-            pixels = rgb[3*lo:3*hi]
-            for i in range(width):
-                pixels[3*i] = ((sums[i] + r) * scale) >> 32
-                pixels[3*i+1] = ((sums[i] + g) * scale) >> 32
-                pixels[3*i+2] = ((sums[i] + b) * scale) >> 32
-            lo = hi
+            if uncovered == 0 or r == g == b:
+                # All channels share a single rounded gray level.
+                bias = uncovered*r + half
+                for i in range(width):
+                    v = ((sums[i] + bias) * scale) >> 32
+                    pixels[3*i] = v
+                    pixels[3*i+1] = v
+                    pixels[3*i+2] = v
+            else:
+                red, green, blue = uncovered*r + half, uncovered*g + half, uncovered*b + half
+                for i in range(width):
+                    pixels[3*i] = ((sums[i] + red) * scale) >> 32
+                    pixels[3*i+1] = ((sums[i] + green) * scale) >> 32
+                    pixels[3*i+2] = ((sums[i] + blue) * scale) >> 32
 
     return resolve
 
@@ -3600,9 +3672,10 @@ def _stripe_subrow_spans(runs, color, k):
     changes[:, -1] = True  # a span cannot cross an output row
     # Short spans cost more to decode. Require the change bitmap and
     # span table together to fit in the space used by the dense counts.
+    color = color.astype(np.uint8)
     index_bytes = np.dtype(np.intp).itemsize
-    per_span = index_bytes + k + 3*np.dtype(np.uint16).itemsize
-    table_bytes = np.count_nonzero(changes)*per_span + h*k*index_bytes
+    per_span = index_bytes + k + np.dtype(np.uint16).itemsize
+    table_bytes = np.count_nonzero(changes)*per_span + h*k*index_bytes + color.nbytes
     if changes.nbytes + table_bytes >= runs.nbytes:
         return None
 
@@ -3610,8 +3683,8 @@ def _stripe_subrow_spans(runs, color, k):
     y, x = np.divmod(ends, w)
     counts = runs.reshape(h, k, w)[y, :, x]
     ends += 1
-    covered = counts.sum(axis=1, dtype=np.uint16)
-    base = (k*k - covered[:, None]) * color.astype(np.uint8) + k*k//2
+    # A 16x16 background pixel has 256 missing samples.
+    missing = k*k - counts.sum(axis=1, dtype=np.uint16)
     totals = runs.sum(axis=1, dtype=np.intp)
     starts = totals.cumsum() - totals
     size = int(totals.sum())
@@ -3621,7 +3694,7 @@ def _stripe_subrow_spans(runs, color, k):
         if gray.shape != (size,):
             raise ValueError("expected one stripe value per visible sample")
         image = np.empty((h, w, 3), np.uint8)
-        resolve(gray, ends, counts, starts, base, w, image.ravel())
+        resolve(gray, ends, counts, starts, missing, color, w, image.ravel())
         return image
 
     return render

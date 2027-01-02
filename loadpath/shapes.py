@@ -507,6 +507,23 @@ class Streams(Shape):
 _TREES = weakref.WeakKeyDictionary()     # MeshShape -> its libigl trees, beside it so a shape still pickles
 
 
+def _oldest_out(root, cap):
+    """Files in `root` deleted, longest unread first, until what is left is
+    within `cap` bytes. (Two days of enclosures left 48 GB of distance grids
+    and filled the disk, which ended a design, 2027-01-02.)"""
+    with os.scandir(root) as it:
+        files = [(f.stat(), f.path) for f in it if f.is_file()]
+    over = sum(s.st_size for s, _ in files) - cap
+    for s, path in sorted(files, key=lambda q: q[0].st_mtime):
+        if over <= 0:
+            break
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass                                            # another run got there first
+        over -= s.st_size
+
+
 class MeshShape(Shape):
     """An arbitrary closed mesh (STL/3MF/OBJ path, or a trimesh in code): the
     way an agent hands over geometry it already modeled — a motor body as a
@@ -598,8 +615,10 @@ class MeshShape(Shape):
         root = os.environ.get("LOADPATH_SDF_CACHE", os.path.join(os.path.expanduser("~"), ".cache", "loadpath", "sdf"))
         path = os.path.join(root, key + ".npy")
         try:
-            return np.load(path)
-        except (OSError, ValueError):
+            out = np.load(path)
+            os.utime(path)                                  # read again is kept longest
+            return out
+        except (OSError, ValueError, EOFError):             # none, or one a full disk cut short
             pass
         band = np.abs(dist) <= width + pitch
         idx = np.argwhere(band)
@@ -612,7 +631,15 @@ class MeshShape(Shape):
         out[band] = exact
         try:
             os.makedirs(root, exist_ok=True)
-            np.save(path, out)
+            part = f"{path}.{os.getpid()}-{threading.get_ident()}.part"
+            try:
+                with open(part, "wb") as fh:
+                    np.save(fh, out)
+                os.replace(part, path)                      # whole or not at all, for a run that reads beside this one
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
+            _oldest_out(root, float(os.environ.get("LOADPATH_SDF_CACHE_MB", "10000")) * 1e6)
         except OSError:
             pass
         return out
@@ -1980,6 +2007,73 @@ def trimesh_from_manifold(man):
     return trimesh.Trimesh(verts, faces, process=False)
 
 
+def sound(k):
+    """A manifold as a mesh still closed after a round trip through STL. Its slivers under 0.005 mm are collapsed, and
+    where two sheets touch the copies are moved 0.002 mm apart: the file's welding would join them and tear
+    the mesh open (`loadpath enclosure` then wraps the whole mesh again, for minutes)."""
+    import trimesh
+    r = k.simplify(0.005).to_mesh()
+    V, F, rng = np.array(r.vert_properties[:, :3], np.float32), r.tri_verts, np.random.default_rng(0)
+    for _ in range(20):
+        # one place as the reader has it: to 1e-8 mm (trimesh's merge), so a corner at 0 and one at 1e-9 are twins
+        _, first, inv = np.unique(np.round(V.astype(float), 8), axis=0, return_index=True, return_inverse=True)
+        twin = first[inv.ravel()] != np.arange(len(V))
+        if not twin.any():
+            break
+        V[twin] += rng.uniform(-0.002, 0.002, (twin.sum(), 3)).astype(np.float32)
+    t = trimesh.load(trimesh.util.wrap_as_stream(trimesh.Trimesh(V, F, process=False).export(file_type="stl")), file_type="stl")
+    if not t.is_watertight:
+        raise ValueError("a mesh does not survive a round trip through STL")
+    specks = t.split(only_watertight=False)                     # a flat speck of no volume counts as a body, and wraps too
+    return trimesh.util.concatenate([q for q in specks if abs(q.volume) > 1e-3]) if len(specks) > 1 else t
+
+
+def unfolded(mesh, reach: float = 0.05):
+    """A closed `mesh` whose surface passes through itself, made one that does not; any other comes back as it is.
+
+    A maker's STEP solid can fold (one part on the TinyWATCH board has 98 crossing faces at any tessellation
+    tolerance). A boolean has no rule for what such a body encloses there, so a drawn part cut by it came out with open
+    edges and thousands of crossing faces at every fraction (#189). Each fold is closed by the hull of its own crossing
+    faces, grown by the least that leaves no face crossing another: doubled from reach / 16 up to `reach`, mm (a part's
+    mesh stands that far off its true surface anyway: buildcheck.INTRUDE). One that stays folded comes back as it was,
+    for the soundness check to name."""
+    import manifold3d as m3d
+    import trimesh
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    from .crease import crossing_faces
+
+    def folds(v, f):
+        return np.unique(crossing_faces(v, f, np.arange(len(f))))
+
+    def stored(m):
+        return np.asarray(m.vertices, np.float32).astype(float), np.asarray(m.faces)
+
+    v, f = stored(mesh)
+    x = folds(v, f)
+    if not len(x):
+        return mesh
+    c = v[f[x]].mean(1)
+    r = np.linalg.norm(v[f[x]] - c[:, None], axis=2).max(1)
+    ij = cKDTree(c).query_pairs(2 * r.max(), output_type="ndarray")
+    ij = ij[np.linalg.norm(c[ij[:, 0]] - c[ij[:, 1]], axis=1) <= r[ij[:, 0]] + r[ij[:, 1]]]
+    lab = connected_components(sparse.coo_matrix((np.ones(len(ij)), ij.T), shape=(len(x),) * 2), directed=False)[1]
+    spots = [v[np.unique(f[x[lab == k]])] for k in range(lab.max() + 1)]
+    sides = np.vstack([np.eye(3), -np.eye(3)])
+    for grow in reach / 2.0 ** np.arange(4, -1, -1):
+        hulls = [m3d.Manifold.hull_points((q[:, None] + grow * sides).reshape(-1, 3)) for q in spots]
+        try:
+            out = trimesh_from_manifold(m3d.Manifold.batch_boolean([manifold_from_trimesh(mesh)] + hulls, m3d.OpType.Add))
+        except ValueError:
+            return mesh
+        w = trimesh.Trimesh(*stl_weld(out.vertices, out.faces), process=False)
+        if w.is_watertight and not len(folds(*stored(w))):
+            return w
+    return mesh
+
+
 def main_piece(man):
     """The largest piece of a manifold as a trimesh, and the volume (mm^3) of all it leaves behind. A pocket shut inside is a
     piece of negative volume, so the largest comes back solid there. `decompose` copies every vertex for each piece: a room
@@ -2021,6 +2115,15 @@ def closed_in_file(mesh):
         m = _parted(m)
         if m is not None and sound(m):
             return m
+    # where a solid touches itself along a line, corners drawn back from one meet the next: on, a little at a time
+    for by in (0.01, 0.02):
+        m = mesh
+        for _ in range(3):
+            m = _parted(m, by)
+            if m is None:
+                break
+            if sound(m):
+                return m
     return None
 
 

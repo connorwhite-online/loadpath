@@ -2275,6 +2275,78 @@
    ]
   },
   {
+   "id": "watchy-v2-kicad",
+   "name": "Watchy v2.0 e-paper watch, KiCad 5 board file",
+   "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/v2.0/Watchy.kicad_pcb",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "KiCad board",
+   "publicOk": true,
+   "sha256": "c736d832f5d24bb6d0b86f5debd46454b5fd895167e068f0ea72f648028dac66",
+   "bytes": 388204,
+   "pinned": "2027-01-02",
+   "realSizeMm": [
+    33.8,
+    45.96,
+    1.6
+   ],
+   "note": "evals/routing.py; tag v2.0",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "watchy-v3-kicad",
+   "name": "Watchy v3 e-paper watch, 4-layer KiCad 7 board file",
+   "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/5f147972aa2148d4971f3c41fc3ce39ff8c48131/Watchy.kicad_pcb",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "KiCad board",
+   "publicOk": true,
+   "sha256": "d7f8eb56613968aa061cd612a8679a034430fd9a1fcb08f83690b92c167db217",
+   "bytes": 642355,
+   "pinned": "2027-01-02",
+   "realSizeMm": [
+    33.8,
+    46.0,
+    1.0
+   ],
+   "note": "evals/routing.py",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "watchy-v3-project",
+   "name": "Watchy v3 e-paper watch, its KiCad project: the rules the board is checked under",
+   "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/5f147972aa2148d4971f3c41fc3ce39ff8c48131/Watchy.kicad_pro",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "KiCad project",
+   "publicOk": true,
+   "sha256": "fde508c4b521db58712bde8e91120fb30bfeef0eefab5fe502737074bcc671aa",
+   "bytes": 15586,
+   "pinned": "2027-01-02",
+   "note": "evals/routing.py",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ],
+   "realSizeMm": [
+    33.8,
+    46.0,
+    1.0
+   ]
+  },
+  {
    "id": "watchy-board",
    "name": "Watchy v1.0 e-paper watch, populated board with its display and motor",
    "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/v1.0/3D/Watchy.step",
@@ -2293,6 +2365,32 @@
    "note": "evals/boards.py; tag v1.0",
    "industry": "electronics",
    "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "rtk-postcard-housing-step",
+   "name": "SparkFun RTK Postcard with Portability Shield in its housing",
+   "url": "https://raw.githubusercontent.com/sparkfun/SparkFun_RTK_Postcard/main/docs/assets/3d_model/enclosure/enclosure.step",
+   "licence": "CC-BY-SA-4.0",
+   "units": "mm",
+   "kind": "GNSS receiver's housing and its two boards",
+   "publicOk": true,
+   "sha256": "cffc3d3d8b172913e0681ae0f7d47d20501b0deddd34f80e620528bffd7a8dd2",
+   "bytes": 28120657,
+   "pinned": "2027-01-01",
+   "realSizeMm": [
+    50.8,
+    52.5,
+    22.5
+   ],
+   "note": "evals/interiors/plugs.py; the repository's LICENSE.md puts its hardware under CC-BY-SA-4.0",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
    "physics": [
     "enclosure",
     "fit"

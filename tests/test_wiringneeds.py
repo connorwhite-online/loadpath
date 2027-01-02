@@ -17,7 +17,7 @@ def c(i, on=None, kind=None, **more):
 
 
 # Each product as loadpath/evals had it on 2026-12-31, with no wires, and the connections its maker makes, (part, board). The list was
-# written first. Sources: each module of loadpath/evals/interiors; the last six are generic (evals/products.py).
+# written first. Sources: each module of loadpath/evals/interiors; the last seven are generic (evals/products.py).
 BY_HAND = {
     "tinywatch": ([c("board"), c("usbc", "board"), c("battery", kind="pouch-cell"), c("button-right"), c("button-left"), c("button-low"),
                    c("display", external=True)], ["battery", "display"]),
@@ -32,7 +32,8 @@ BY_HAND = {
     "speaker": ([c("driver", watts=0.5), c("cell"), c("amp", watts=1.0), c("usbc", "amp"), c("cover", external=True)], ["driver", "cell"]),
     "tool-grip": ([c("motor"), c("cell"), c("trigger"), c("board")], ["motor", "cell", "trigger"]),
     "smart-button": ([c("back", role="seat", external=True), c("switch", "back", role="switch"), c("board", "back"), c("cell")], ["switch", "cell"]),
-    "desk-hub": ([c("board", watts=0.4), c("connector", "board"), c("foot", external=True)], []),
+    "desk-hub": ([c("board", watts=0.4), c("connector", "board")], []),
+    "hub-door": ([c("board", watts=0.4), c("connector", "board"), c("foot", external=True)], []),
 }
 
 
@@ -59,9 +60,9 @@ def test_the_connections_each_product_lacks_against_the_hand_written_list():
 SHELL = box((60, 40, 20), (0, 0, 0)) - box((56, 36, 18), (2, 2, 2))
 BOARD = {"id": "board", "shape": tm(box((30, 20, 1.6), (5, 10, 5)))}
 CELL = {"id": "cell", "shape": tm(box((15, 20, 5), (41, 10, 5)))}                   # 6 mm beside the board
-LEAD = {"id": "lead", "from": {"component": "cell", "at": [41, 20, 7.5], "direction": "-x", "joint": "solder"},
-        "to": {"component": "board", "at": [30, 20, 9], "direction": "+z", "joint": "solder"},
-        "cable": {"type": "wire", "awg": 28, "insulation": "silicone"}, "length": 30, "sources": {"length": "assumed"}}
+LEAD = {"id": "lead", "from": {"component": "cell", "at": [41, 20, 7.5], "direction": "-x", "joint": "solder", "pad": 1.5},
+        "to": {"component": "board", "at": [30, 20, 9], "direction": "+z", "joint": "solder", "pad": 1.5},
+        "cable": {"type": "wire", "awg": 28, "insulation": "silicone"}, "length": 34, "sources": {"length": "assumed"}}
 
 
 def read(comps, **more):
@@ -126,17 +127,23 @@ def test_a_joint_is_one_word_and_is_looked_for_in_the_shapes():
 def test_nothing_to_wire_passes_with_one_row():
     m = read([BOARD])
     assert m["verdict"] == "pass" and len(m["rows"]) == 1
+    assert m["rows"][0]["noLead"] == "no lead is needed: board takes current, and nothing else does"
+    assert not any(q.get("noLead") for q in read([BOARD, CELL])["rows"])
     m = read([BOARD, {**CELL, "id": "thing"}])
+    assert not any(q.get("noLead") for q in m["rows"])
     assert m["verdict"] == "unmeasured" and "kind" in said(m, "thing: connected")["why"]
     assert read([BOARD, {**CELL, "id": "thing", "joint": "none"}])["verdict"] == "pass"
 
 
-def test_a_lead_thinner_than_the_grid_is_not_failed_for_what_the_grid_cannot_see():
-    wall = box((2, 36, 18), (36, 2, 2)) - box((2, 20, 0.45), (36, 10, 7.3))
-    flat = {**LEAD, "cable": {"type": "fpc", "width": 6, "thickness": 0.1}, "from": {**LEAD["from"], "at": [41, 20, 7.5]}}
+@pytest.mark.parametrize("slot, verdict", [(0.45, "fail"), (0.85, "pass")])
+def test_a_lead_thinner_than_the_grid_is_not_failed_for_what_the_grid_cannot_see(slot, verdict):
+    """Each side of the slot may stand 0.3 mm nearer: 0.45 is shut at the worst sizes and 0.85 has 0.25 left, both under two cells of the
+    grid. passage.py shows which; until 2027-01-01 the first was `unmeasured`."""
+    wall = box((2, 36, 18), (36, 2, 2)) - box((2, 20, slot), (36, 10, 7.3))
+    flat = {**LEAD, "cable": {"type": "fpc", "width": 6, "thickness": 0.1}, "from": {**LEAD["from"], "at": [41, 20, 7.3 + slot / 2]}}
     r = _Reading({"exterior": tm(box((60, 40, 20), (0, 0, 0))), "components": [BOARD, CELL], "wires": [flat],
                   "parts": [{"id": "shell", "shape": tm(SHELL + wall), "process": "sls", "material": "pa12"}]}, None)
-    assert said(std.wiring(r), "lead")["verdict"] == "unmeasured"
+    assert said(std.wiring(r), "lead")["verdict"] == verdict
 
 
 def test_what_a_boards_own_designator_names_is_soldered_and_a_chain_is_one_net():

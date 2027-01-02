@@ -108,21 +108,15 @@ def tolerance_of(c: dict, size) -> tuple[list, str, str | None]:
     return out, f"{t['what']} ({t['from']})", note
 
 
-def wall_accuracy(material=None, process=None, given=None) -> tuple[float | None, str]:
-    """(+- mm a printed face may be out, where from); None where no figure
-    was published, or for a soft card, whose wall gives round the part."""
-    from .dfm_reference import material_entry
+def wall_accuracy(material=None, process=None, given=None, size=None) -> tuple[float | None, str]:
+    """(+- mm a printed face may be out, where from); None where no figure was published
+    (dfm_reference.face_accuracy). `size`: the part's longest side in mm, where it is known."""
+    from .dfm_reference import face_accuracy
 
     if given is not None:
         return float(given), f"+-{float(given):g} mm, given"
     kind = str(process.get("type", "") if isinstance(process, dict) else process or "").lower()
-    mat = material.get("name") if isinstance(material, dict) else material
-    e = material_entry(mat, kind) if mat and kind else None
-    if not e or not e.get("accuracy"):
-        return None, f"no published accuracy for {mat or 'an unnamed material'} by {kind or 'an unnamed process'}"
-    if float(e["accuracy"]) > 1.0:
-        return None, f"{mat} is soft and gives round a part (its own figure is +-{e['accuracy']:g} mm)"
-    return float(e["accuracy"]), f"{mat} by {kind}, +-{e['accuracy']:g} mm (dfm_reference.MATERIALS)"
+    return face_accuracy(material.get("name") if isinstance(material, dict) else material, kind or None, size)
 
 
 def _chain(links, need=0.0):
@@ -281,7 +275,7 @@ def too_tight(components: list, placed: dict, material=None, process=None) -> li
 
 def _wall(r, bid):
     b = next(b for b in r.parts if b.id == bid)
-    return wall_accuracy(b.d.get("material"), b.d.get("process"), b.d.get("accuracy"))
+    return wall_accuracy(b.d.get("material"), b.d.get("process"), b.d.get("accuracy"), float(np.ptp(b.mesh.bounds, axis=0).max()))
 
 
 def _closes(r, bid, size, gap=None, hole=None) -> float:
@@ -594,6 +588,14 @@ def _joint_play(r, holder, other, at, ax, side) -> tuple[float | None, str]:
     if c is not None and (best[0] is None or c < best[0]):
         best = (c, "play of a screw in its clearance hole")
     return best
+
+
+def grip_room(r, k, b) -> float:
+    """mm a side a plug's overmould needs in the hole round port `b`, which faces along axis k: portshape.grip_gap, on the finished parts."""
+    near = (_round_port(r, k, b.mesh.bounds) or [p.id for p in r.parts])[0]
+    t = b.d.get("tolerance")
+    return 0.5 * _closes(r, near, float(np.ptp(b.mesh.bounds, axis=0).max()), hole=k) + (_wall(r, near)[0] or 0.0) + \
+        (float(t) if t is not None else TOLERANCES["board"]["across"])
 
 
 def port_rows(r, travel, i, op, k, room) -> list:

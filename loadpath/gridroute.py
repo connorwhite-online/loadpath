@@ -41,7 +41,7 @@ HARD = -1
 class Net:
     id: int
     name: str
-    pins: list            # [(cx, cy, layer_index_or_-1 for all, (x0, y0, x1, y1))]
+    pins: list            # [(cx, cy, layer_index_or_-1 for all, (x0, y0, x1, y1)[, its copper, a shapely polygon])]
     width: float
     clearance: float
     via_dia: float
@@ -265,10 +265,14 @@ def _line_free(owner, ripable, l, x0, y0, x1, y1, nid, offs, soft, ioffs):
     n = max(abs(x1 - x0), abs(y1 - y0))
     if n == 0:
         return True
-    for k in range(n + 1):
+    for k in range(n + 1):                                  # a slanted run passes between two cells: both have to be free
         x = x0 + (x1 - x0) * k // n
         y = y0 + (y1 - y0) * k // n
         if _free(owner, ripable, l, x, y, nid, offs, soft, ioffs) == 0:
+            return False
+        xx = x0 - (-(x1 - x0) * k // n)
+        yy = y0 - (-(y1 - y0) * k // n)
+        if (xx != x or yy != y) and _free(owner, ripable, l, xx, yy, nid, offs, soft, ioffs) == 0:
             return False
     return True
 
@@ -289,6 +293,7 @@ class Router:
         self.routes = {i: [] for i in self.nets}       # net -> [("seg", l, (x,y), (x,y), w) | ("via", (x,y), dia, drill)]
         self.conn = {i: [] for i in self.nets}          # net -> [flat cell index arrays of connected copper]
         self.failed = {}
+        self.open_pins = {}                             # net left open -> how many of its pins have no way
         self._off = {}
         self._neck = {}
         self.hist = np.zeros((grid.L, grid.H, grid.W), np.float32)
@@ -317,10 +322,12 @@ class Router:
         return t, v
 
     def _inner(self, net: Net):
-        return self._offs(min(net.width / 2, 0.05) + 0.5 * self.g.pitch)
+        """What of a track has to lie in the net's own copper to be free there: its half width, or its narrowest pad's if that is less."""
+        pad = min((min(q[3][2] - q[3][0], q[3][3] - q[3][1]) for q in net.pins if len(q) > 4 and q[4] is not None), default=0.1)
+        return self._offs(min(net.width, pad) / 2 + 0.5 * self.g.pitch)
 
     def _pad_cells(self, net: Net, pin):
-        cx, cy, layer, (x0, y0, x1, y1) = pin
+        cx, cy, layer, (x0, y0, x1, y1) = pin[:4]
         g = self.g
         ix0, ix1 = g.cx(x0) - 0, g.cx(x1)
         iy0, iy1 = g.cy(y0), g.cy(y1)
@@ -329,8 +336,14 @@ class Router:
         layers = range(g.L) if layer < 0 else [layer]
         out = []
         HW = g.H * g.W
+        ys, xs = np.mgrid[iy0:iy1 + 1, ix0:ix1 + 1]
+        if len(pin) > 4 and pin[4] is not None:             # a track that ends in the corner of a round pad's box touches nothing
+            import shapely
+            on = shapely.contains_xy(pin[4].buffer(-min(0.02, 0.1 * min(x1 - x0, y1 - y0))), g.x0 + xs * g.pitch, g.y0 + ys * g.pitch)
+            if not on.any():
+                on[min(max(g.cy(cy), iy0), iy1) - iy0, min(max(g.cx(cx), ix0), ix1) - ix0] = True
+            ys, xs = ys[on], xs[on]
         for l in layers:
-            ys, xs = np.mgrid[iy0:iy1 + 1, ix0:ix1 + 1]
             out.append((l * HW + ys * g.W + xs).ravel())
         return np.concatenate(out)
 
@@ -420,7 +433,7 @@ class Router:
         for (l, p, which) in ((runs[0][0], runs[0][1][0], "first"), (runs[-1][0], runs[-1][1][-1], "last")):
             x, y = g.xy(p[1], p[2])
             for pin in net.pins:
-                px, py, pl, (bx0, by0, bx1, by1) = pin
+                px, py, pl, (bx0, by0, bx1, by1) = pin[:4]
                 if (pl < 0 or pl == l) and bx0 - g.pitch <= x <= bx1 + g.pitch and by0 - g.pitch <= y <= by1 + g.pitch:
                     nx, ny = min(max(x, bx0 + 0.02), bx1 - 0.02), min(max(y, by0 + 0.02), by1 - 0.02)
                     if math.hypot(nx - x, ny - y) > 1e-6:
@@ -484,14 +497,14 @@ class Router:
         self.conn[nid] = []
         self._neck.pop(nid, None)
 
-    def _init_net(self, net: Net):
-        """Start a net's tree from its first pin (the one nearest the others' centroid)."""
+    def _init_net(self, net: Net, left=None):
+        """Start a net's tree from its first pin (the one nearest the others' centroid), or from the first of `left`."""
         cs = np.array([[p[0], p[1]] for p in net.pins])
         c = cs.mean(0)
         order = np.argsort(np.hypot(cs[:, 0] - c[0], cs[:, 1] - c[1]))
-        first = net.pins[int(order[0])]
-        self.conn[net.id] = [self._pad_cells(net, first)]
-        return {int(order[0])}
+        k = next(int(i) for i in order if left is None or int(i) in left)
+        self.conn[net.id] = [self._pad_cells(net, net.pins[k])]
+        return {k}
 
     def route_net(self, net: Net, soft=False, negotiate=False):
         if net.prefer >= 0:
@@ -504,25 +517,59 @@ class Router:
                 self.hist -= pen[:, None, None]
         return self._route_net(net, soft, negotiate)
 
-    def _route_net(self, net: Net, soft=False, negotiate=False):
-        """Connect every pin of `net`; returns (all connected, set of nets crossed)."""
-        self.conn[net.id] = []
-        done = self._init_net(net)
-        crossed = set()
-        while len(done) < len(net.pins):
-            tree_pts = [(p[0], p[1]) for i, p in enumerate(net.pins) if i in done]
-            best, bd = None, 1e18
-            for i, p in enumerate(net.pins):
-                if i in done:
-                    continue
-                d = min(abs(p[0] - q[0]) + abs(p[1] - q[1]) for q in tree_pts)
-                if d < bd:
-                    best, bd = i, d
+    def to_plane(self, net: Net, pin, vias, under=None) -> bool:
+        """Join one pad to a plane (`under`: the cells it is under, all without it): by the cheapest track to a place with room for a via, or
+        to one of `vias` ((x, y, ...), already on it). The copper stays: later nets go round it."""
+        from scipy import ndimage
+        g = self.g
+        _, voffs = self._net_offs(net)
+        room = np.ones((g.H, g.W), bool) if under is None else under.copy()
+        r = math.sqrt(float((voffs.astype(float) ** 2).sum(1).max())) + 1e-6
+        for l in range(g.L):
+            room &= ndimage.distance_transform_edt((g.owner[l] == 0) | (g.owner[l] == net.id)) > r
+        other = 1 if pin[2] != 1 and g.L > 1 else 0         # a via ends on another layer: the target is its far end
+        HW = g.H * g.W
+        tgt = [other * HW + np.flatnonzero(room)]
+        for q in vias:
+            tgt.append(np.array([l * HW + g.cy(q[1]) * g.W + g.cx(q[0]) for l in range(g.L)]))
+        self.conn[net.id] = tgt
+        path = self._connect(net, self._pad_cells(net, pin), False)
+        if path is None:
+            return False
+        net.pins.append(pin)
+        runs = self._pull_tight(net, path, False)
+        self._commit(net, runs, False)
+        g.ripable[g.owner == net.id] = 0
+        return True
+
+    def _route_net(self, net: Net, soft=False, negotiate=False, partial=False):
+        """Connect every pin of `net`; returns (all connected, set of nets crossed). `partial`: what one tree cannot reach is joined in
+        trees of its own, and `open_pins` has how many connections are then missing."""
+        left, crossed, trees = set(range(len(net.pins))), set(), 0
+        while left and (partial or not trees):
+            got, hit = self._tree(net, left, soft, negotiate, partial)
+            left -= got
+            crossed |= hit
+            trees += 1
+        if partial and trees > 1:
+            self.open_pins[net.id] = trees - 1
+        return trees == 1 and not left, crossed
+
+    def _tree(self, net: Net, want: set, soft, negotiate, on):
+        """Grow one tree over the pins `want`, the nearest first; returns (the pins it has, the nets it crossed). `on`: a pin with no way
+        to it is passed over; otherwise it ends there."""
+        done = self._init_net(net, want)
+        todo, crossed = want - done, set()
+        near = lambda i: min(abs(net.pins[i][0] - net.pins[j][0]) + abs(net.pins[i][1] - net.pins[j][1]) for j in done)      # noqa: E731
+        while todo:
+            best = min(sorted(todo), key=near)
+            todo.discard(best)
             pin = net.pins[best]
-            src = self._pad_cells(net, pin)
-            path = self._connect(net, src, soft)
+            path = self._connect(net, self._pad_cells(net, pin), soft)
             if path is None:
-                return False, crossed
+                if on:
+                    continue
+                break
             runs = self._pull_tight(net, path, soft)
             hit = self._crossed(net, runs) if soft else set()
             if hit:
@@ -537,9 +584,7 @@ class Router:
             self._commit(net, runs, soft)
             self.conn[net.id].append(self._pad_cells(net, pin))
             done.add(best)
-            if hit:
-                pass
-        return True, crossed
+        return done, crossed
 
     def negotiate(self, order: list[Net], complete: set, rounds=8, budget_s=3000):
         """Negotiated congestion (PathFinder): every net is ripped and routed again each round, allowed to overlap
@@ -664,10 +709,52 @@ class Router:
             _, complete, self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = best
             self.log(f"kept the best round: {len(complete)} nets")
         self.failed = {n.id: n.name for n in order if n.id not in complete}
-        for nid in self.failed:
+        self._push(budget_s - (time.time() - t0))
+        self._rest()
+        return self.failed
+
+    def _snap(self):
+        import copy
+        return (self.g.owner.copy(), self.g.ripable.copy(), copy.deepcopy(self.routes), copy.deepcopy(self.conn), copy.deepcopy(self._neck))
+
+    def _push(self, budget_s, moves=12):
+        """Close the nets left open by pushing others aside, and those others again: a net pushed out goes back in the queue, and the cells
+        fought for cost more each time. Ends when none is open, or after `moves` pushes a net without fewer left open; the best board
+        seen is kept, so this never leaves more open than it found."""
+        t0, best, since = time.time(), None, 0
+        queue = list(self.failed)
+        was = len(queue)
+        for nid in queue:
+            self.rip(nid)
+        best = (len(queue), list(queue), self._snap())
+        while queue and since < moves * was and time.time() - t0 < budget_s:
+            nid = queue.pop(0)
+            since += 1
+            self.soft_cost = 20.0
+            self.rip(nid)
+            ok, crossed = self.route_net(self.nets[nid], soft=True)
+            if not ok:
+                self.rip(nid)
+                queue.append(nid)
+            for h in sorted(crossed):
+                if h not in queue and not self.route_net(self.nets[h], soft=False)[0]:
+                    self.rip(h)
+                    queue.append(h)
+            if len(queue) < best[0]:
+                best, since = (len(queue), list(queue), self._snap()), 0
+        self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = best[2]
+        self.failed = {i: self.nets[i].name for i in best[1]}
+        if was:
+            self.log(f"pushing nets aside: {was} open to {best[0]} ({time.time() - t0:.0f} s)")
+
+    def _rest(self):
+        """What can be joined of each net left open: one pin with no way does not leave the other thirty apart."""
+        self.open_pins = {}
+        for nid in list(self.failed):
             if self.conn[nid]:
                 self.rip(nid)
-        return self.failed
+            if self._route_net(self.nets[nid], partial=True)[0]:
+                del self.failed[nid]
 
 
 def neck_down(router: "Router"):

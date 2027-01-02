@@ -658,7 +658,7 @@ def _fit(study, mesh) -> dict:
     """mm^3 of the part in a keep-out, outside the design space, and of the preserved geometry it lacks: what
     verify_part's geometry checks read, without the stress analysis (a second or two)."""
     from .shapes import manifold_from_trimesh
-    from .verify import _preserve_missing, _union, drawn_kept
+    from .verify import _preserve_missing, _union, drawn_kept, edge_break
 
     part = manifold_from_trimesh(mesh)
     pres = drawn_kept(study)
@@ -667,7 +667,7 @@ def _fit(study, mesh) -> dict:
     designed = part - pres if pres is not None else part
     return {"in a keep-out": float((designed ^ keep).volume()) if keep is not None else 0.0,
             "outside the design space": float((part - design).volume()),
-            "of the preserved geometry missing": _preserve_missing(pres, part, mesh) if pres is not None else 0.0}
+            "of the preserved geometry missing": _preserve_missing(pres, part, mesh, broken=edge_break(study)) if pres is not None else 0.0}
 
 
 def misfit(old: dict, new: dict, mesh_path: str, old_base: str, base_dir: str) -> str | None:

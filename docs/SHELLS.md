@@ -103,7 +103,10 @@ lift directions and their two best flat levels, `loadpath/parting.py`
 proposes:
 
 - **tilted planes** through those levels, leaning 8 and 15 degrees about
-  each axis across the lift;
+  each axis across the lift. One is looked at only where fewer than four
+  level cuts work or none of them holds in a drop, and taken where it holds
+  better than they do: a shorter seam is no reason, since a tilted plane gets one by
+  running out through a flat tray's floor (#295);
 - **stepped lines**: the flat level climbing over, or dipping under, each
   component it would cut through and each `avoid` region it would cross,
   so the part sits whole in one half;
@@ -132,6 +135,8 @@ A cut given by hand gets the full 12 mm.
 | handheld (soft box, no creases) | z = 7.75, 288 mm of seam seen, 6 snaps, 51 s | same cut: the 40 non-flat ones (tilted, stepped over the board) score worse, 59 s |
 | handheld with a reveal (upper body 0.8 mm in, the line level at 11 mm along the front, sweeping up to 15 over the back) | z = 7.9: 289 mm of seam seen, below the reveal, so the product shows two lines; 6 snaps; 51 s | the reveal itself (picked from 43 non-flat cuts): 283 of 289 mm of seam hidden in it, score 147 against 349; 1 of 6 snaps fits (below); 265 s |
 | sensor puck (`loadpath enclosure`, 84 x 56 x 24 mm pebble, USB-C port, battery door) | z = 2.57, 6 snaps, 137 s | same cut: 37 non-flat cuts tried, none better, 172 s |
+
+![a flat tray cut at 15 degrees, as it was, and level](images/interiors/tray-cut-2jan.png)
 
 On the reveal the hooks are the limit: where the seam runs in a step, the
 inner wall steps by the reveal's depth across the seam, and a hook's root
@@ -166,12 +171,19 @@ Every joint sits inside the skin.
   the halves up across the seam and hides the light gap. Its width is the
   thinnest wall the process makes (`minMember`), or more where the lighter
   half leaning on it in a drop on its edge would bend it past the goal.
-  Its height is that width past the joints' play. `split.json` gives the
-  load, the length that carries it and the safety factor. It is meshed on
+  Its height is that width past the joints' play. It is meshed on
   a 0.15 mm grid into `cad/lip.stl`, and the cover keeps `cad/lip-room.stl`
   clear. There is none where a part, or its way in, would leave it thinner
-  than the process prints. The lip breaks wherever a snap, a screw post or a rib from the
-  cover sits. A lip that does not come out closed stops the split by name.
+  than the process prints. It breaks where a snap, a screw post, an opening
+  or a rib from the cover sits, and then it is put in order
+  (`lipruns.py`): each piece ends square across the wall, none turns in
+  along the side of an opening, and a piece
+  shorter than twice its height is left out, because its root carries a
+  push at one place worse than a long lip's does. `split.json` gives the
+  `pieces`, their `runs` in mm, where they end (`ends`, which the `edges` check
+  reads), the share of the seam they `cover`, and the safety factor in a drop on any edge, read on the pieces that are left;
+  `open` lists the ways a push meets no lip at all. A lip that does not
+  come out closed stops the split by name.
 - **Snaps.** A cantilever beam carries a barb with a lead-in and a square
   return, which springs under a ledge on the other half's inner wall. The
   beam is sized so its strain while the barb passes the ledge,

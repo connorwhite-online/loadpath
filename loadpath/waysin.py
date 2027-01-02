@@ -458,8 +458,22 @@ def _carried(r: _Reading, keep):
 
 def assembly(r: _Reading, travel) -> dict:
     """Taken apart one body at a time until only the largest printed part is
-    left. What is taped or glued to a part comes away with it, then off it."""
-    keep = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
+    left. What is taped or glued to a part comes away with it, then off it.
+    Where something stays, the next largest is kept instead, and the reading with the least left stands: a watch's board
+    lies between its front's ledges and the display, so the front comes off the heavier back with the board in it."""
+    best = None
+    for b in sorted(r.parts, key=lambda b: -abs(float(b.mesh.volume))):
+        m, left = _apart(r, b.id)
+        stuck = sum(q["verdict"] == "fail" for q in m["rows"]), left
+        if best is None or stuck < best[0]:
+            best = stuck, m
+        if not left:
+            break
+    return best[1]
+
+
+def _apart(r: _Reading, keep: str) -> tuple[dict, int]:
+    """`assembly` down to the printed part `keep`, and how many bodies nothing took off it."""
     left, full, load, said = _carried(r, keep)
     bare = {v: k for k, v in full.items()}
     steps, closed, proven = [], {}, {}
@@ -554,7 +568,7 @@ def assembly(r: _Reading, travel) -> dict:
     rows += fastened.rows(r, steps, keep, closed, _row, _way_out)
     m = _measure("assembly", "It goes together, comes apart, and stays shut", rows, ("geometry", "fit"))
     m["order"] = [s["take"] for s in reversed(steps)]
-    return m
+    return m, len(left)
 
 
 def _sure(room) -> bool:
@@ -684,6 +698,8 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
         way = snap_way(r, x)
         if way is not None:
             return way if way and ok(way) else None
+    if x in r.groups and any(r.comps[i].d.get("clips") for i in r.members(x) if i in r.comps):
+        return _clip_way(r, x, others, ok)
     from .dfm_reference import limits
     from .snapfit import allowable_strain
     printed = {b.id: b for b in r.parts}
@@ -692,7 +708,13 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
         return None
     # the part itself gives, or if its process has no snap to it, what it snaps to: a resin frame in a milled cup
     give = []                                       # (strain / thinnest wall, extents) of each part that can
-    for b in mine + [printed[o] for o in others if o in printed]:
+    near = [printed[o] for o in others if o in printed]
+    if not any(_held(b) == "snap" for b in mine):                  # the hooks are the other's: that one bends, whichever is being taken off
+        mine, near = [b for b in near if _held(b) == "snap"], mine
+    both = mine + near
+    # the hook between them says what it gives whichever of the two is being taken off
+    said = [b for b in both if isinstance(h := b.d.get("held"), dict) and (h.get("gives") or h.get("length") and h.get("thickness"))]
+    for b in said[:1] or both:
         pr, mat = b.d.get("process"), b.d.get("material")
         pr = pr.get("type") if isinstance(pr, dict) else pr
         mat = mat.get("name") if isinstance(mat, dict) else mat
@@ -713,6 +735,30 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
     far = max(0.67 * e * L["xyz".index(way[1])] ** 2 for e, L in give)
     out = [{"past": round(deep[way], 2), "toward": way, "gives": far}]
     return out if deep[way] <= far and ok(out) else None
+
+
+def _clip_way(r, x, others, ok):
+    """The straight pull of a component past the clips its design planned (mounts.py), when nothing else of `others` stands
+    over it that way: every blocked cell lies at a clip, within its width along the edge and its bend across it. What the
+    clip that bends least gives is what there is to pass the deepest of them."""
+    clips = [c for i in r.members(x) if i in r.comps for c in r.comps[i].d.get("clips") or []]
+    for k in (2, 0, 1):
+        c = r.cols(x, k).inner()
+        for side in (-1, 1):
+            cells = np.unique(np.concatenate([c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))] for o in others]))
+            uv, free, gives = np.stack(c.uv(cells), axis=1), np.ones(len(cells), bool), []
+            for q in clips:
+                d, n = uv - np.take(q["at"], [(k + 1) % 3, (k + 2) % 3]), np.take(q["faces"], [(k + 1) % 3, (k + 2) % 3])
+                here = (np.abs(d @ n) <= q["gives"] + r.h) & (np.abs(d @ [-n[1], n[0]]) <= q["width"] / 2 + 2 * r.h)
+                free &= ~here
+                gives += [q["gives"]] if here.any() else []
+            if not gives or free.any():
+                continue
+            way = ("+" if side > 0 else "-") + "xyz"[k]
+            out = [{"past": round(_undercuts(r, x, others)[way], 2), "toward": way, "gives": min(gives)}]
+            if out[0]["past"] <= min(gives) and ok(out):
+                return out
+    return None
 
 
 def _undercuts(r, x, others) -> dict:

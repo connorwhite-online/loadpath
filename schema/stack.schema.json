@@ -765,6 +765,11 @@
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
                   },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -870,6 +875,11 @@
                   "plug": {
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
                   },
                   "at": {
                     "type": "array",

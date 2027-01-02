@@ -518,7 +518,7 @@ def _making_summary(m: dict) -> dict:
 
 # flags that only choose what a run writes, honoured when given with --resume
 _RESUME_OUTPUTS = ("step", "step_surface", "no_render", "no_bundle")
-_OUTPUT_DEFAULTS = {"step_surface": "facets"}
+_OUTPUT_DEFAULTS = {"step_surface": "smooth"}
 
 
 def _remesh(args):
@@ -890,12 +890,13 @@ def main(argv=None):
     r.add_argument("--no-bundle", action="store_true",
                    help="skip the results bundle (out/bundle: part.glb, analysis.vtu, surface.vtp, tradeoff.csv "
                         "and manifest.json: the simulation's fields and meaning, for other viewers)")
-    r.add_argument("--step-surface", choices=["facets", "smooth", "subd"], default="facets",
-                   help="with --step: the organic body as facets, smooth Bezier patches, or a fitted "
-                        "subdivision surface in few B-spline faces (subd; the surface extra)")
+    r.add_argument("--step-surface", choices=["facets", "smooth", "subd"], default="smooth",
+                   help="with --step: the organic body as smooth Bezier patches (default; facets where they do not "
+                        "come out a valid solid), facets, or a fitted subdivision surface in few B-spline faces "
+                        "(subd; the surface extra)")
     r.add_argument("--step", action="store_true",
                    help="also write the best outcome as STEP: keep-outs, preserved shapes and the design space "
-                        "exact (planes, cylinders), the organic body faceted (needs loadpath[step])")
+                        "exact (planes, cylinders), the organic body as --step-surface says (needs loadpath[step])")
     r.add_argument("--3mf-coordinates", dest="mm_coordinates", choices=["bed", "study"], default="bed",
                    help="multiMaterial studies: the 3MF placed for printing (bed: build direction +z, on the bed "
                         "at 128,128; default) or in the study's coordinates (study), as the STLs are")
@@ -1362,6 +1363,13 @@ def main(argv=None):
                                                                    "model folder variables are read too)")
     kc.add_argument("--power", action="append", default=[], metavar="REF=W", help="a part's heat, e.g. U3=0.6")
     kc.add_argument("--height", action="append", default=[], metavar="REF=MM", help="a part's height off its face")
+    ba = sub.add_parser("board-advice", help="what a move of a connector, a tall part, a cable's socket or a screw hole would gain the "
+                                             "case, each tried by placing the board again; suggestions only, the board file is never "
+                                             "written (docs/KICAD.md)")
+    ba.add_argument("brief", help="the enclosure brief with the board in it (`loadpath schema enclosure`)")
+    ba.add_argument("--board", help="the board's component id, where there are several")
+    ba.add_argument("--fixed", default="", metavar="J1,U3", help="parts that may not move (one locked in KiCad never does)")
+    ba.add_argument("--out", default="loadpath-board-advice")
     it = sub.add_parser("interior", help="grade the inside of a finished product: every part held six ways, room for "
                                          "tolerances, ports lined up, assembly, walls; a section picture through each")
     it.add_argument("product", help="a product file (docs/INTERIOR.md) or the folder `loadpath enclosure --run` wrote")
@@ -1841,6 +1849,15 @@ def main(argv=None):
         return _tolstack(args)
     if args.cmd == "kicad":
         return _kicad(args)
+    if args.cmd == "board-advice":
+        from .boardadvice import refs, run
+        try:
+            out = run(args.brief, args.out, board=args.board, fixed=refs(args.fixed), on_progress=_progress)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
+        print(out["say"])
+        return 0
     if args.cmd == "interior":
         return _interior(args)
     if args.cmd == "enclosure":
@@ -2056,7 +2073,7 @@ def main(argv=None):
         return _run_multimaterial(args, study)
     if not args.no_render and not _can_render():
         args.no_render = True
-    from .study import run_study
+    from .study import DrawnFault, run_study
 
     # a run can take half an hour: say which process it is, so a caller polling
     # from elsewhere can tell it apart from other runs and see it finish
@@ -2128,6 +2145,9 @@ def main(argv=None):
     except BaseException as exc:
         _status("failed", error=f"{type(exc).__name__}: {exc}",
                 partial=os.environ.get("LOADPATH_PARTIAL_DIR"))
+        if isinstance(exc, DrawnFault):
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 1
         raise
     os.makedirs(args.out, exist_ok=True)
     summary = result.to_dict()
@@ -2188,7 +2208,7 @@ def main(argv=None):
         bi = result.best if result.best is not None else len(result.outcomes) - 1
         try:
             st = export_step(result.outcomes[bi].mesh, os.path.join(args.out, stems[bi] + ".step"), name=stems[bi],
-                             surface=getattr(args, "step_surface", "facets"), study=study)
+                             surface=getattr(args, "step_surface", "smooth"), study=study)
             st.pop("shape", None)
             summary["outcomes"][bi]["step"] = st
         except Exception as exc:  # noqa: BLE001 - the STL is the deliverable; say why STEP is missing

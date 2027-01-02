@@ -40,6 +40,38 @@ def test_a_round_mouth_and_the_quarter_turn():
         assert np.allclose(bench.TURN[:3, :3] @ v, e[bench._turned(k)])
 
 
+def test_a_plug_turns_with_the_part_it_is_on():
+    """The room sensor's air sensor kept its socket 18 mm outside itself after the quarter turn, and no cable could be laid."""
+    a, b = {"at": [-12.8, 31.0, 34.0], "direction": "-x"}, {"at": [1.0, 2.0, 3.0], "direction": [0.0, 1.0, 0.0]}
+    for end in (a, b):
+        bench._plug(end, bench.TURN)
+    assert a == {"at": [-31.0, -12.8, 34.0], "direction": "-y"}
+    assert b == {"at": [-2.0, 1.0, 3.0], "direction": [-1.0, 0.0, 0.0]}
+
+
+def test_glued_parts_go_with_what_they_stand_round_and_a_hole_with_what_fills_it(tmp_path):
+    """The pendant as its brief has it since its light is glued in: the magnets round the contacts came loose, and the board over the light was centred
+    on the light's hole, so the board found no place."""
+    import json
+
+    import trimesh
+    at = lambda size, x, y, z: trimesh.creation.box(size).apply_translation([x, y, z])
+    parts = {"contact": at((8, 8, 1), 0, 0, 11.4), "magnet": at((2, 2, 2), 7, 0, 9), "light": at((3, 3, 1.5), 0, 0, 0.8), "board": at((20, 20, 1), 0, 0, 2.2)}
+    holes = {"pad": at((9, 9, 2), 0, 0, 11.5), "eye": at((3.2, 3.2, 3), 0, 0, 0.5)}
+    glued = lambda k: {"id": k, "shape": k + ".stl", "mass": 0.001, "place": "given", "held": "glue"}
+    brief = {"name": "p", "exterior": "exterior.stl", "skin": 0.8, "loads": {"use": {"place": "worn"}}, "material": "pa12", "process": "mjf",
+             "openings": [{"id": "pad", "shape": "pad.stl", "inward": "-z"}, {"id": "eye", "shape": "eye.stl", "inward": "+z"}],
+             "components": [glued("contact"), glued("magnet"), {"id": "board", "shape": "board.stl", "mass": 0.001, "place": "given"}, glued("light")]}
+    product = {"name": "p-drawn", "exterior": "../exterior.stl", "parts": [{"id": "body", "shape": "body.stl"}], "components": []}
+    body = at((30, 30, 12), 0, 0, 6)
+    path = bench.write("p", str(tmp_path), lambda: (brief, {"exterior": body, **parts, **holes}, {"body": body}, product))
+    with open(path) as fh:
+        got = {c["id"]: c for c in json.load(fh)["components"]}
+    assert got["magnet"]["installedOn"] == "contact" and "place" not in got["magnet"]
+    assert got["light"]["alignTo"]["opening"] == "eye" and got["contact"]["alignTo"]["opening"] == "pad"
+    assert got["board"]["through"] == ["eye"] and "alignTo" not in got["board"]
+
+
 def test_a_port_the_picture_does_not_show_counts_against_the_result(tmp_path):
     """Nothing is delivered: every row but the outside is missing, and the unseen port is named."""
     import json

@@ -70,6 +70,17 @@ def row(rep, mid, subject):
     return next(r for r in m(rep, mid)["rows"] if r["subject"].endswith(subject))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def no_push():
+    """How hard a snap pushes, going in and once home, is tests/test_closingforce.py's: solved here, the tray's took 50 s in every test."""
+    from loadpath import closing
+    from loadpath.interior import _row
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(closing, "_push_rows", lambda *a: [])
+        mp.setattr(closing, "_left_bent", lambda r, x, *a: _row(f"{x.id}: left bent", None, "info", "not asked in this file"))
+        yield
+
+
 @pytest.fixture(scope="module")
 def good():
     return grade(tray())
@@ -224,11 +235,45 @@ def test_a_round_part_may_spin_about_its_own_axis():
     assert turns["+z"] == "round" and turns["+x"] != "round"
 
 
+def test_a_part_that_stands_out_of_its_opening_is_read_where_the_wall_closes_round_it():
+    """A watch's buttons, its display and a pendant's charging contact had nothing ahead of them, so their openings were left
+    unmeasured and the fit undecided."""
+    from loadpath.interior import _openings, _Reading
+    p = tray()
+    read = lambda: {"measures": [_openings(_Reading(p, None, 0.2))]}
+    cap = lambda y: box((4, 10.2, 4.2), (-2, 14.9 + y, 7.0))
+    p["components"][1]["shape"] = tm(cap(0.0))
+    onboard = read()                                # on its board: the board's play moves it
+    assert row(onboard, "openings", "centring")["verdict"] == "pass"
+    assert row(onboard, "openings", "room round the port")["margins"]["-y"] == pytest.approx(0.4, abs=1e-3)
+    p["components"][1] = {"id": "button", "shape": tm(cap(0.0)), "mass": 0.0002, "alignTo": {"opening": "usb"}}
+    alone = row(read(), "openings", "stands out of it")          # by itself: the hole is its seat
+    assert alone["verdict"] == "pass" and alone["value"] == pytest.approx(2.0, abs=0.01)
+    from loadpath.fitreport import block
+    told = lambda *v: block([{"rows": [{**alone, "part": "button"}, *({"subject": f"button along {a}", "part": "button", "fit": "seats", "case": "worst",
+                                                                      "verdict": q, "why": ""} for a, q in zip("yz", v))]}],
+                            [], {"button": ["button"]}, {"button": p["components"][1]})["parts"]["button"]["linesUp"]
+    assert [told(*v) for v in (("pass", "pass"), ("pass", "warn"), ("fail", "pass"), ("pass",))] == ["pass", "marginal", "fail", "undecided"]
+    p["components"][1]["shape"] = tm(cap(1.5))                       # 1.1 mm into the wall
+    assert any(q["verdict"] == "fail" for q in m(read(), "openings")["rows"])
+
+
 def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
     p = tray()
     p["components"][1]["connector"] = "usb-c"            # its face 2 mm inside, an 11 x 5 mm opening
     r = row(grade(p), "openings", "plug reach")
     assert r["verdict"] == "fail" and r["value"] == pytest.approx(2.0, abs=0.01)
+
+
+@pytest.mark.parametrize("more, verdict", [(0.8, "pass"), (0.2, "warn"), (-0.3, "fail")])
+def test_a_deep_port_takes_its_plug_where_the_overmould_has_room(more, verdict):
+    """`more` mm a side round the largest overmould, in a hole in front of a port 2 mm inside."""
+    p = tray()
+    p["components"][1]["connector"] = "usb-c"
+    wall = p["parts"][0]["shape"]
+    hole = box((3.0, 12.35 + 2 * more, 6.5 + 2 * more), (-1, 20 - 6.175 - more, 9.1 - 3.25 - more))
+    p["parts"][0]["shape"] = tm(m3d.Manifold(m3d.Mesh(np.asarray(wall.vertices, np.float32), np.asarray(wall.faces, np.uint32))) - hole)
+    assert row(grade(p), "openings", "plug reach")["verdict"] == verdict
 
 
 def hooked(tongue=2.0, held="screw", thick=1.2):
@@ -270,7 +315,13 @@ def ridged(by, depth):
 @pytest.fixture
 def as_said(monkeypatch):
     """The way out past a snap that closing.py could not read: by the beam the part could be, or what `held` says."""
-    monkeypatch.setattr("loadpath.closing.closing_rows", lambda r: [])
+    from loadpath import closing
+
+    def unread(r):
+        """No snap found; the solids are left on `r` as the real one leaves them, for madeclearance."""
+        r._solids, r._catches = {b.id: closing._solid(b.mesh) for b in r.parts}, {}
+        return []
+    monkeypatch.setattr(closing, "closing_rows", unread)
 
 
 def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not(as_said):
@@ -401,6 +452,21 @@ def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
     assert (way is not None) == clear and (not clear or way[0]["turn"] == 15.0)
 
 
+@pytest.mark.parametrize("gives, ledge, past", [(1.5, False, True), (0.3, False, False), (1.5, True, False)])
+def test_a_component_comes_out_past_the_clips_planned_for_it(gives, ledge, past):
+    # a 30 x 20 x 2 board in a tray, a 5 mm wide barb 0.8 mm over its edge: out when the clip gives that and nothing else is over it
+    from loadpath.interior import _Reading
+    from loadpath.waysin import _snap_way
+    solid = box((34, 24, 2), (-2, -12, -2.1)) + box((1.6, 5, 5), (-2, -2.5, -2)) + box((2.4, 5, 1), (-1.6, -2.5, 2.3))
+    if ledge:
+        solid += box((1.6, 5, 5), (30.4, -2.5, -2)) + box((2.4, 5, 1), (29.2, -2.5, 2.3))
+    p = {"parts": [{"id": "tray", "shape": tm(solid), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "board", "mass": 0.003, "shape": tm(box((30, 20, 2), (0, -10, 0))),
+                         "clips": [{"in": "base", "at": [0.0, 0.0, 2.3], "faces": [-1.0, 0.0, 0.0], "width": 5.0, "gives": gives}]}]}
+    way = _snap_way(_Reading(p, None), "board", ["tray"])
+    assert (way is not None) == past and (not past or (way[0]["toward"] == "+z" and 0.5 < way[0]["past"] < 1.3))
+
+
 @pytest.mark.parametrize("kind, free, verdict", [("coin-cell", 0.7, "warn"), ("coin-cell", 0.4, "fail"), ("coin-cell", 2.0, "fail"),
                                                  ("pouch-cell", 0.7, "fail"), ("coin-cell", None, "fail")])
 def test_a_planned_foam_pad_stops_a_hard_cell_and_is_a_warning(kind, free, verdict):
@@ -438,3 +504,33 @@ def test_a_part_heavier_than_the_board_it_is_joined_to_hangs_on_the_joint(mass, 
     rows = _hung(_Reading(p, None))
     assert [q["subject"] for q in rows] == (["cell"] if said else [])
     assert not said or rows[0]["verdict"] == "warn" and "only the joint" in rows[0]["why"]
+
+
+@pytest.mark.parametrize("from_z, proud, verdict", [(12.1, 1.0, "fail"), (12.1, 0.2, "warn"), (12.6, 3.0, "pass"), (30.0, 0.0, "pass")])
+def test_what_stands_proud_beside_a_port_stops_the_overmould(from_z, proud, verdict):
+    """A ledge `proud` mm out from the wall, over a port 0.15 mm inside it: the largest overmould reaches up to z = 9.1 + 3.25, past the hole's
+    edge at 11.6, and was read against that edge alone."""
+    from loadpath.interior import _openings, _Reading
+    p = tray()
+    port, wall = p["components"][1], p["parts"][0]["shape"]
+    port |= {"connector": "usb-c", "shape": tm(box((2, 9, 3), (0.15, 15.5, 7.6)))}
+    if proud:
+        wall = m3d.Manifold(m3d.Mesh(np.asarray(wall.vertices, np.float32), np.asarray(wall.faces, np.uint32)))
+        p["parts"][0]["shape"] = tm(wall + box((proud + 0.01, 40, 4), (-proud, 0, from_z)))
+    r = row({"measures": [_openings(_Reading(p, None, 0.2))]}, "openings", "plug reach")
+    assert r["verdict"] == verdict and r["value"] == pytest.approx(0.15 + (proud if from_z < 12.35 else 0), abs=0.01)
+    assert ("under the overmould" in r["why"]) is (verdict in ("fail", "warn"))
+
+
+def test_a_boards_second_port_is_read_at_the_opening_it_stands_behind():
+    """A parts list lines a board up by one port; the others come as parts on it with the load of their plug and no `alignTo`."""
+    from loadpath.interior import _stand_in
+    at = lambda x, y: {"type": "box", "min": [x, y, 0], "max": [x + 9, y + 7, 3]}
+    hole = lambda y: {"type": "box", "min": [-6, y, -1.5], "max": [6, y + 4, 4.5]}
+    comps = [{"id": "board", "shape": at(0, 0)}, {"id": "board-usb", "shape": at(-4.5, -18)}, {"id": "inside", "shape": at(-4.5, -18)}]
+    ops = [{"id": "front", "shape": hole(-21), "inward": "+y"}, {"id": "back", "shape": hole(17), "inward": "-y"}, {"id": "bead", "shape": hole(-21)}]
+    _stand_in(comps, ops, {"board-usb": "usb-c"}, None)
+    assert [c.get("alignTo") for c in comps] == [None, {"opening": "front"}, None]
+    far = [{"id": "board-usb", "shape": at(20, -18)}]
+    _stand_in(far, ops, {"board-usb": "usb-c"}, None)
+    assert "alignTo" not in far[0]

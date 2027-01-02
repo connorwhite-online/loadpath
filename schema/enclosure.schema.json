@@ -256,6 +256,12 @@
               "depth": {
                 "type": "number",
                 "exclusiveMinimum": 0
+              },
+              "plug": {
+                "enum": [
+                  "enters"
+                ],
+                "description": "a socket too deep for its plug's overmould to stop outside: the port the exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave `minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"
               }
             },
             "required": [
@@ -654,7 +660,8 @@
                   "magnet",
                   "cable-tie",
                   "installed-on",
-                  "cable"
+                  "cable",
+                  "foam"
                 ]
               },
               {
@@ -665,6 +672,16 @@
                   },
                   "note": {
                     "type": "string"
+                  },
+                  "thickness": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "foam: mm of its strip, free (default 1.57)"
+                  },
+                  "cfd": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "foam: MPa that squeeze it by a quarter (default 0.076, a soft microcellular urethane)"
                   }
                 },
                 "required": [
@@ -1071,6 +1088,11 @@
                 "plug": {
                   "type": "string",
                   "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                },
+                "pad": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
                 },
                 "relief": {
                   "type": "number",
@@ -2565,6 +2587,11 @@
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
                   },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2661,6 +2688,11 @@
                   "plug": {
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
                   },
                   "at": {
                     "type": "array",
@@ -2768,6 +2800,11 @@
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
                   },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2864,6 +2901,11 @@
                   "plug": {
                     "type": "string",
                     "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
+                  "pad": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"
                   },
                   "at": {
                     "type": "array",

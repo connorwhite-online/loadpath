@@ -5,6 +5,8 @@ nobody ran them. So a run does. `read` puts the readings the repo has into one b
 limit of its own:
 
 - joints: the grown body where it meets each kept region (`transitions`), on the mesh;
+- seats: the plate behind each face a body sits on (`seatread`): its edge, and dimples in its back, on the mesh;
+  and the rim of each drawn mounting plate the body carries, where part of it sticks out bare;
 - openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
 - ragged: the generated surface away from anything drawn, where it folds or pinches (`unevenness`, read by reconstruct as it
   makes the part; a mesh from elsewhere has its own edges, and nothing says which are meant);
@@ -74,6 +76,14 @@ def _joints(study, mesh):
             at = plates.pop(0)["at"] if what == "bare plate" and plates else r["at"]
             out.append({"check": "joints", "what": what, "where": r["region"], "at": _point(at), "why": text})
     return out, bool(rows)
+
+
+def _seats(study, mesh):
+    from .seatread import rims, seats
+
+    got = seats(study, mesh) + rims(study, mesh)
+    return [{"check": "seats", "what": what, "where": r.get("region", "seat"), "at": _point(r["at"]), "why": text}
+            for r in got for what, _, text in (w.partition(": ") for w in r["why"])], bool(got)
 
 
 def _rims(part, openings=(), pockets=(), skin=1.6):
@@ -153,13 +163,13 @@ def read(study, mesh, step=None, part=None, drawn=None) -> dict:
         drawn = [*(r.shape for r in (*study.preserve, *study.keep_out)), *study.design_space]
     whole = mesh.copy()
     whole.merge_vertices()
-    todo, rows = [("joints", lambda: _joints(study, mesh)), ("facets", lambda: _facets(whole, drawn)), ("flats", lambda: _flats(whole)),
-                  ("ragged", lambda: _ragged(mesh))], []
+    todo, rows = [("joints", lambda: _joints(study, mesh)), ("seats", lambda: _seats(study, mesh)),
+                  ("facets", lambda: _facets(whole, drawn)), ("flats", lambda: _flats(whole)), ("ragged", lambda: _ragged(mesh))], []
     if step is not None:
         todo.append(("step", lambda: _step(step)))
     for name, what in todo:
         got, why = _tried(what)
-        if name != "ragged" or why or got[1]:            # (a mesh nobody says was generated is under `notRead`)
+        if name not in ("ragged", "seats") or why or got[1]:    # (a mesh nobody says was generated is under `notRead`; most parts carry no body)
             rows.append((name, *((got[0], None, got[1]) if got else (None, why, True))))
     return _block(rows, t0, part)
 
@@ -268,7 +278,8 @@ def facets(step) -> str:
     if not step.get("ok"):
         return f"not written, {step.get('why')}"
     n, a = step["faces"], step["area"]
-    return (f"{n.get('plane', 0)} planes and {n.get('cylinder', 0)} cylinders, and {n.get('facet', 0)} facets on "
+    return (f"{n.get('plane', 0)} planes, {n.get('cylinder', 0)} cylinders and {n.get('sphere', 0) + n.get('free', 0)} other curved faces, "
+            f"and {n.get('facet', 0)} facets on "
             f"{100 * a.get('facet', 0.0) / sum(a.values()):.0f}% of its surface, which have no grade")
 
 

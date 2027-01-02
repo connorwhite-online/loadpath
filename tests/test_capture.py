@@ -147,6 +147,44 @@ def test_a_face_past_the_board_is_none():
     assert abs(_touching(beside, sock, 0.1).bounds[1][0] - 2.0) < 0.2
 
 
+def test_a_flat_face_under_a_round_socket_meets_it():
+    """A watch's socket bore on the back, 0.04 mm off it. The face's mesh has corners alone, out where the socket is round, so it read 0.11 mm
+    off, past the 0.1 the legs may move, and was left out."""
+    import trimesh
+
+    from loadpath.shapes import Cylinder
+    from loadpath.shells import _stands_off, _touching
+
+    sock = Cylinder([0, 0, 0], [0, 7, 0], 2.0)
+    under = trimesh.creation.box(bounds=[[-1.0, 1, -4], [1.0, 6, -2.04]])
+    assert abs(_stands_off(under, sock) - 0.04) < 0.01 and _touching(under, sock, 0.1) is not None
+    assert _touching(under, sock, 0.1, [0, 0, -1.0]) is not None
+    under.apply_translation([0, 0, -0.1])
+    assert _touching(under, sock, 0.1) is None and _touching(under, sock, 0.1, [0, 0, -1.0]) is None
+    # one that only meets the round of its corner does not stop it sideways: the watch's front had such a face, 0.35 mm off its flank
+    beside = trimesh.creation.box(bounds=[[0.9, 1, -4], [1.5, 6, -1.75]])
+    assert _touching(beside, sock, 0.1) is not None and _touching(beside, sock, 0.1, [1.0, 0, 0]) is None
+
+
+def test_the_play_of_a_sockets_room_is_read_off_it():
+    """The enclosure's keep-outs carry no `gap`: read from there it was 0, and no face could come nearer a socket than its room."""
+    from loadpath.shapes import Box
+    from loadpath.shells import _play_drawn
+    sock = Box([-4, 0, 0], [4, 7, 3])
+    assert abs(_play_drawn(Box([-4.35, -0.35, -0.35], [4.35, 7.35, 3.35]), sock) - 0.35) < 1e-9
+    assert _play_drawn(sock, sock) == 0.0
+
+
+def test_a_socket_goes_in_with_its_board():
+    """A watch's board goes into the front from the display's side; its socket, swept from the other, took the faces beside it."""
+    from loadpath.shells import _ways_in
+    comps = [{"id": "board"}, {"id": "usbc", "installedOn": "board"}, {"id": "cell"}]
+    paths = {"board": {"insertFrom": "+z"}, "cell": {"insertFrom": "-z"}}
+    where = {"board": "cover", "usbc": "cover", "cell": "base"}
+    assert _ways_in(paths, comps, where) == {"board": "+z", "usbc": "+z", "cell": "-z"}
+    assert _ways_in(paths, comps, {**where, "usbc": "base"})["usbc"] is None                 # parted from it, it goes in by itself
+
+
 def test_split_chooses_a_cut_that_captures():
     from loadpath.shells import apply_split
     out = tempfile.mkdtemp()

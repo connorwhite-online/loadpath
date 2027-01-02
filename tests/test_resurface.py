@@ -3127,6 +3127,45 @@ def test_panel_joins_track_the_requested_axes_on_readback():
                 panel_step(sheet, path, view="+y", seams=seams, **args)
 
 
+def test_panel_grid_assigns_repeated_seams_to_the_lower_cell():
+    from loadpath import classa, panel, surfacing as sf
+
+    # Deliberately different planes make the owner of each seam observable.
+    chart = object.__new__(panel._PanelMap)
+    chart.lines = [np.array([0., 1., 2.])] * 2
+    chart.faces = {}
+    for i, j in np.ndindex(2, 2):
+        slope = 2*i + j
+        patch = sf.Surface([[[x, y, slope*x] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+        bounds = np.array([[0., 0.], [1., 1.]])
+        chart.faces[i, j] = classa._BSplineFace.from_surface(patch), bounds, bounds + [i, j]
+
+    x = np.array([0., 1., 1., 1.5, 2.])
+    y = np.array([2., 1., 1., 0.])
+    for a in (x, x[[0, 4, 1, 3, 2]], x[1:3]):
+        points, normals = chart.evaluate_grid(a, y)
+        slope = 2*(a[:, None] > 1.) + (y > 1.)
+        np.testing.assert_array_equal(points[..., 2], slope * (a[:, None] - (a[:, None] > 1.)))
+        np.testing.assert_array_equal(normals[..., 0], -slope / np.sqrt(1. + slope**2))
+
+
+def test_panel_grid_keeps_numpy_diagnostics_at_a_collapsed_end():
+    from loadpath import classa, panel, surfacing as sf
+
+    # At x=1 the second tangent vanishes after regular rows were written.
+    chart = object.__new__(panel._PanelMap)
+    bounds = np.array([[0., 0.], [1., 1.]])
+    chart.lines = bounds.T
+    patch = sf.Surface([[[x, (1-x)*y, 0.] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    chart.faces = {(0, 0): (classa._BSplineFace.from_surface(patch), bounds, bounds)}
+    with np.errstate(invalid="ignore"):
+        _, normals = chart.evaluate_grid(*chart.lines)
+    np.testing.assert_array_equal(normals[0], [[0., 0., 1.]] * 2)
+    assert np.isnan(normals[1]).all()
+    with np.errstate(invalid="raise"), np.testing.assert_raises(FloatingPointError):
+        chart.evaluate_grid(*chart.lines)
+
+
 def test_panel_inspection_reuses_faces_but_resamples_each_grade():
     from unittest.mock import patch
     from loadpath import classa, panel, surfacing as sf
@@ -3136,11 +3175,14 @@ def test_panel_inspection_reuses_faces_but_resamples_each_grade():
     shell = panel._split(face, lines)
     with patch.object(classa, "_face_eval", wraps=classa._face_eval) as evaluate, \
             patch.object(classa, "part_size", wraps=classa.part_size) as size, \
+            patch.object(classa, "_span_bounds", wraps=classa._span_bounds) as bounds, \
+            patch.object(classa, "_side_probes", wraps=classa._side_probes) as sides, \
             patch.object(classa, "_edge_samples", wraps=classa._edge_samples) as samples:
         inspection = classa._Inspection(shell)
         grade = panel._grade(inspection, lines)
         mapped = panel._PanelMap(inspection, frame, lines)
     assert evaluate.call_count == 4 and size.call_count == 1
+    assert bounds.call_count == sides.call_count == 8  # two sides of four joins
     assert [call.args[1] for call in samples.call_args_list] == [12, 36]
 
     fresh = classa.check(shell, crease_deg=180., samples=36, grid=36)
@@ -4082,6 +4124,7 @@ def test_panel_polish_refits_a_subcell_peak_after_an_unblocked_step():
 
 
 def test_panel_polish_keeps_the_first_correction_if_a_finer_peak_cannot_be_fixed():
+    from unittest.mock import patch
     from OCP.BRep import BRep_Tool
     from loadpath import panelfit, surfacing as sf
 
@@ -4107,7 +4150,26 @@ def test_panel_polish_keeps_the_first_correction_if_a_finer_peak_cannot_be_fixed
     kept, _ = improve(sample=scan, refine=True, select=select)
     first, refined = attempts
     np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(kept)).poles, first.poles)
-    accepted, _ = improve(sample=scan, refine=True)
+
+    # The tighter original limits rescale the rows. At the next
+    # subdivision the binding ray in the dent moves to a finer cell.
+    project = sf._project_heights
+    calls = []
+
+    def trace(*args, seed):
+        if calls:
+            assert seed and seed == calls[-1][1]
+        result = project(*args, seed=seed)
+        if calls:
+            cold, _ = project(*args)
+            np.testing.assert_allclose(result[0], cold, rtol=1e-12, atol=1e-12)
+        calls.append((len(args[1]), seed.copy()))
+        return result
+
+    with patch.object(sf, "_project_heights", trace):
+        accepted, _ = improve(sample=scan, refine=True)
+    assert calls[0][0] < calls[1][0] < calls[2][0]
+    assert any(i >= calls[1][0] for i, _ in calls[2][1])
     np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(accepted)).poles, refined.poles)
 
     def peak(s, t):
@@ -4256,7 +4318,24 @@ def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk()
     args = s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
     with patch.object(highlight, "_bracket_penalty", return_value=None):
         assert panelfit._polish_blend(*args) is None
-    repaired, fit = panelfit._polish_blend(*args)
+    with patch("scipy.linalg.lapack.dtrtri", return_value=(None, 1)):
+        assert panelfit._polish_blend(*args) is None
+    with patch.object(panelfit, "_project_with_contacts", wraps=panelfit._project_with_contacts) as project:
+        repaired, fit = panelfit._polish_blend(*args)
+
+    # Check the first metric before adding the turn penalty. The free
+    # solve needs the original factor and the projection its upper inverse.
+    free, _, _, _, modes, _ = project.call_args_list[0].args
+    A = axis.B
+    c, z = h/tol, scan/tol
+    error = (A @ c @ A.T - z).ravel()
+    weight = (error @ error) / (c.ravel() @ (E @ c.ravel()))
+    normal = np.kron(A.T @ A, A.T @ A) + weight * E.toarray()
+    R = np.linalg.cholesky(normal).T
+    np.testing.assert_allclose(free, np.linalg.solve(normal, (A.T @ z @ A).ravel()), rtol=1e-11, atol=1e-11)
+    np.testing.assert_allclose(modes, np.linalg.solve(R, np.eye(h.size)), rtol=1e-11, atol=1e-11)
+    assert not np.tril(modes, -1).any()
+
     assert fit["turnRepair"] and "turnRepair" not in stats
     assert all(fit[k] < stats[k] for k in ("rms", "p99", "max"))
     assert highlight._regular_span_combs(classa._face_eval(repaired), axes, reverse=True)

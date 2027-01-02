@@ -251,7 +251,8 @@ def settle(iso, step, most=np.inf, within=()):
     if P is None:
         return {"width": round(width, 3), "folded": back}
     X = P[:: max(1, len(P) // 20000)]
+    X = X[inside(X + step * field(X, 1)[1])]      # (none where the part is the drawn shapes throughout: nothing was grown)
     new = trimesh.Trimesh(P, F, process=False)
     iso.vertices, iso.faces = new.vertices, new.faces
     return {"width": round(width, 3), "moved": round(moved, 4), **({"left": back} if back else {}),
-            "curvature": read(field, X[inside(X + step * field(X, 1)[1])], 0.1 * width)}
+            "curvature": read(field, X, 0.1 * width) if len(X) else None}

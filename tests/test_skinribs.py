@@ -1,9 +1,11 @@
 # ci-group: analysis
 """An even wall with sized ribs (skinribs.py) on a small shell with a mount standing off its floor."""
+import json
 import os
 
 import numpy as np
 import pytest
+import trimesh
 
 pytest.importorskip("numba")
 from loadpath import skinribs
@@ -80,6 +82,21 @@ def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
     assert np.ptp(r[r < 39.5]) < 0.05
 
 
+def test_no_needle_tilts_out_of_the_outside(tmp_path):
+    """A long side joined to a short edge at its far corner by one triangle: 0.05 mm high on a puck, 48 long, it stood 40 degrees to the
+    face it lies in and was seen as a dotted line in every picture."""
+    V = np.array([[-30, -18, 0], [30, -18, 0], [30, 18, 0], [-30, 18, 0], [-30, -18, 14], [30, -18, 14], [30, 18, 14], [-30, 18, 14], [29.8, -17.95, 14.0]])
+    F = [[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 8], [0, 8, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 8, 7], [8, 6, 7], [8, 5, 6]]
+    trimesh.Trimesh(V, F, process=False).export(tmp_path / "body.stl")
+    it = Interior(study_from_dict(_tray(designSpace={"type": "mesh", "path": "body.stl"}), base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    m = solid(it, Ribs(1.2, 1.2, []), pitch=0.5)[0]
+    c, n = m.triangles_center, m.face_normals
+    long = m.edges_unique_length[m.faces_unique_edges].max(1) > 20
+    side = long & (c[:, 1] < -17.9) & (c[:, 2] < 13.9) & (m.area_faces > 1e-3)
+    assert side.any() and np.degrees(np.arccos(np.clip(-n[side, 1], -1, 1))).max() < 5
+
+
 def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     """A pad in the air has to have webs; one that stands on the floor is tried without."""
     tray.crossed(tray.layout(pitch=9.0), None)
@@ -108,6 +125,22 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
     import manifold3d as mf
     share = lambda x, w: (m ^ mf.Manifold.cube((w, 8, 3)).translate((x, -4, 3.5))).volume() / (w * 24)   # noqa: E731
     assert share(-8.8, 0.6) > 0.95 and share(9.2, 2.0) < 0.05
+
+
+def test_a_slot_at_the_parting_face_is_filled_up_to_it():
+    """Of a slot 0.6 mm wide that opens at the parting face (#214) the first 0.6 mm stayed open, reached from beyond the face."""
+    from loadpath.shapes import manifold_from_trimesh
+    d = _tray(keepOut=[])
+    d["designSpace"] = {"type": "intersect", "shapes": [d["designSpace"], {"type": "box", "min": [-31, -19, -1], "max": [31, 19, 8]}]}
+    d["skin"]["openings"] = []
+    d["skin"]["of"] = {"type": "box", "min": [-30, -18, 0], "max": [30, 18, 14]}
+    d["preserve"] = [{"id": f"mount-{i}", "shape": {"type": "box", "min": [x, -5, 0.2], "max": [x + 1.2, 5, 8]}} for i, x in enumerate((-10, -8.2))]
+    d["loadCases"][0]["loads"][0]["region"] = "mount-0"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0), None))
+    m = manifold_from_trimesh(solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0])
+    import manifold3d as mf
+    assert (m ^ mf.Manifold.cube((0.6, 8, 0.6)).translate((-8.8, -4, 7.4))).volume() > 0.95 * 0.6 * 8 * 0.6
 
 
 def test_the_solid_is_what_the_model_weighed(tray):
@@ -229,6 +262,74 @@ def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
     assert covers(_tray(goal={"maxDeflection": 0.5}))
 
 
+def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_path, monkeypatch):
+    """A `cooling` block alone sent a product to the search, which filled a speaker to 263 g of PETG (#291). Its wall is ribbed
+    as any other's; its temperatures are then read on the finished mesh, and only one too hot goes to the search."""
+    import json
+
+    from loadpath import enclosure as E
+    from loadpath.sharp import exact_manifold
+    from loadpath.shapes import trimesh_from_manifold
+    warm = lambda limit: {"ambient": 25.0, "components": [{"region": "part", "watts": 0.3, "maxTemp": limit}]}
+    assert covers(_tray(cooling=warm(85.0))) is None and "feel" in covers(_tray(cooling=warm(85.0), feel=[{}]))
+    design = tmp_path / "design"
+    design.mkdir()
+
+    def route(limit):
+        raw, ran = _tray(cooling=warm(limit)), []
+        (tmp_path / "tray.study.json").write_text(json.dumps(raw))
+
+        def fresh(what, *args, **kw):
+            ran.append(what)
+            if what == "ribs":
+                st = study_from_dict(raw)
+                m = exact_manifold(st.preserve[0].shape)
+                for p in st.preserve[1:]:
+                    m = m + exact_manifold(p.shape)
+                trimesh_from_manifold(m).export(design / "tray.stl")
+                (design / "report.json").write_text("{}")
+            return E.heat_read(*args, pitches=[2.0]) if what == "heat" else {"ok": True}
+        monkeypatch.setattr(E, "_fresh", fresh)
+        why = E._ribs(str(tmp_path / "tray.study.json"), raw, str(tmp_path), str(design), "whole", False, None)
+        return why, ran, json.loads((design / "report.json").read_text())
+
+    why, ran, rep = route(1000.0)
+    t = rep["cooling"]["delivered"][-1]["components"][0]["temperature"]
+    assert why is None and ran == ["ribs", "heat"] and rep["passes"] and t > 30.0
+    why, _, rep = route(t - 5.0)
+    assert why.startswith("the ribbed wall runs too hot: part") and not rep["passes"]
+
+    def stopped(what, *args, **kw):
+        raise E._Killed("ribs process ended with code -9 and no result (out of memory?)")
+    monkeypatch.setattr(E, "_fresh", stopped)
+    raw = _tray(cooling=warm(85.0))
+    assert "out of memory" in E._ribs(str(tmp_path / "tray.study.json"), raw, str(tmp_path), str(design), "whole", False, None)
+    with pytest.raises(E._Killed):
+        E._ribs(str(tmp_path / "tray.study.json"), _tray(), str(tmp_path), str(design), "whole", False, None)
+
+
+def test_a_solid_too_big_for_the_machine_is_read_on_what_fits_or_not_at_all(monkeypatch):
+    """A 105 g speaker's check asked for 1.4 million elements and was stopped for memory (#291). The elements are as fine as
+    the machine takes, as long as they still fill the wall."""
+    import trimesh
+
+    from loadpath import crosscheck, skinribs
+    got = {}
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: got.update(size=size) or
+                        {"cases": [{"name": "push", "safetyFactor": 2.0, "deflection": 0.0}], "elements": 1})
+    plate = trimesh.creation.box((40.0, 40.0, 1.2))
+    study = study_from_dict(_tray())
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "6")
+    skinribs._confirm(study, plate, 0.9)
+    assert got["size"] == 0.9
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.15")
+    skinribs._confirm(study, plate, 0.9)
+    assert 0.9 < got["size"] < 1.3
+    monkeypatch.setattr(skinribs, "_meshed_share", lambda mesh, size: 0.9)
+    with pytest.raises(ValueError, match="memory"):
+        skinribs._confirm(study, plate, 0.9)
+
+
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):
     out, made, high = {}, [], 3.0
 
@@ -256,6 +357,40 @@ def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monke
     high = 0.0
     assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["mass"] == 10.0
     assert made == ["baseline"]
+
+
+def test_a_quick_look_goes_on_while_nothing_holds_yet(monkeypatch):
+    """A room sensor's cover was given up at 1.49 of 1.5 after a quick run's two rounds; what stops getting stronger is not gone on with."""
+    sized, once = skinribs.size, []
+    monkeypatch.setattr(skinribs, "size", lambda *a, **k: once[0] if once else once.append(sized(*a, **k)) or once[0])
+    monkeypatch.setattr(skinribs, "solid", lambda *_a, **_k: (trimesh.creation.box((60, 36, 2)), 0.0))
+    monkeypatch.setattr(skinribs, "hanging", lambda *_: [])
+    monkeypatch.setattr(skinribs.Interior, "landed", lambda self, _: None)
+    monkeypatch.setattr(skinribs, "reasons", lambda *_: [])
+
+    def go(reads):
+        left = iter(reads)
+
+        def confirm(study, mesh, size=None):
+            sf = next(left)
+            return {"safetyFactor": sf, "use": np.array([1.5 / sf]), "moved": 0.1, "cases": [{"name": "push", "safetyFactor": sf, "peakAt": [0, 0, 0]}]}
+        monkeypatch.setattr(skinribs, "_confirm", confirm)
+        r = skinribs.structure(study_from_dict(_tray(150.0)), "sized", rounds=2, cell=4.8, iterations=1)
+        return r["ok"], len(r["rounds"])
+
+    assert go([1.2, 1.45, 1.49, 1.6]) == (True, 4)
+    assert go([1.2, 1.45, 1.44]) == (False, 3)
+
+
+def test_the_strongest_that_does_not_hold_is_there_to_look_at(tmp_path):
+    for folder, stem, sf in (("design", "structure", 0.85), ("plain", "conventional", 1.09)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / f"{stem}.stl").write_text(stem)
+        (tmp_path / folder / f"{stem}.json").write_text(json.dumps({"study": "s", "safetyFactor": sf, "goal": 1.5, "mass": 9.0, "ok": False}))
+    part = skinribs.strongest(str(tmp_path / "design"), str(tmp_path / "plain"))
+    with open(part) as fh, open(tmp_path / "design" / "report.json") as rep:
+        assert fh.read() == "conventional" and json.load(rep)["passes"] is False
+    assert skinribs.strongest(str(tmp_path / "none"), str(tmp_path / "none")) is None
 
 
 def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():
@@ -389,6 +524,29 @@ def test_no_fin_is_left_between_what_is_drawn_and_a_pocket_beside_it():
     assert mesh.contains([[-5.0, 16.4, 9.0]])[0] and not mesh.contains(P).any()
 
 
+@pytest.mark.parametrize("x", [-5.0, -4.93, -4.86, -4.79])
+def test_what_is_drawn_in_a_room_meets_the_wall_in_a_clean_corner(tmp_path, x):
+    """A snap's ledge, with the hook's room all round it, takes no fillet. Read off the grid, the sharp corner came out as torn
+    facets down its sides, a different strip for each place the grid fell (a desk hub's cover, #223)."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    lo, hi = np.array([x, 15.5, 5.0]), np.array([x + 2.4, 17.1, 7.0])
+    ledge = m3d.Manifold.cube((hi - lo).tolist()).translate(lo.tolist())
+    trimesh_from_manifold(ledge).export(tmp_path / "ledge.stl")
+    trimesh_from_manifold(m3d.Manifold.cube((20, 4, 6)).translate((x - 9, 12.78, 3)) - ledge).export(tmp_path / "room.stl")
+    raw = _tray()
+    raw["preserve"].append({"id": "ledge", "shape": {"type": "mesh", "path": "ledge.stl"}})
+    raw["keepOut"].append({"id": "snap-room", "bore": False, "shape": {"type": "mesh", "path": "room.stl"}})
+    it = Interior(study_from_dict(raw, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    c, n = mesh.triangles_center, np.abs(mesh.face_normals)
+    near = (c > lo - 1).all(1) & (c < hi + [1, -0.32, 1]).all(1) & (mesh.area_faces > 1e-3)
+    assert near.any() and n[near].max(1).min() > 0.999                        # the ledge's faces and the wall's, and none across their corner
+    assert mesh.is_watertight and mesh.contains([(lo + hi) / 2, [x + 1.2, 16.9, 6]]).all()
+
+
 def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
     """The skin follows an opening's own walls too; where a part needs that room it is taken off. A ridge 0.2 mm high
     stood along its foot inside a pendant's cover: the grid the room was traced on stopped at the skin, short of the cut."""
@@ -469,6 +627,13 @@ def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
     it.prepare([])
     part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
     assert part.contains([[4.6, 0.0, 1.9], [-4.6, 0.0, 1.9], [0.0, 3.6, 1.9]]).all() and not part.contains([[0.0, 0.0, 1.5]]).any()
+    # and it ends there, flat, as the wall it stands on: it ran on by a wall's thickness with a rolled edge
+    rim = part.vertices[np.all((np.abs(part.vertices[:, :2]) < [6.5, 5.5]) & (np.abs(part.vertices[:, :2]) > [0, 0]), 1)]
+    assert rim[:, 2].max() == pytest.approx(2.0, abs=0.01)
+    assert not part.contains([[4.6, 0.0, 2.1], [0.0, 3.6, 2.1], [4.6, 3.6, 2.1]]).any()
+    assert it.under(np.array([[0.0, 9.0, 1.9]]))[0] == pytest.approx(1.9, abs=0.03)
+    with_part = dict(raw, keepOut=[{"id": "socket", "bore": False, "shape": {"type": "box", "min": [-3.6, -2.6, 0.5], "max": [3.6, 2.6, 8]}}])
+    assert Interior(study_from_dict(with_part, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4).lined       # a socket in its mouth is no reason
 
 
 def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():
@@ -576,6 +741,8 @@ def test_each_zone_says_what_sets_its_thickness(tray):
         rows = reasons(tray, m, r | {"ribs": Ribs(wall, 1.2, [], [])}, np.array(r["stress"]))
         walls = [q for q in rows if q["zone"].startswith("wall")]
         assert len(walls) >= 5 and any(q["setBy"] == by for q in walls) and all(by in q["setBy"] for q in walls)
+        assert all(len(at) == 3 and room > 0 and g == pytest.approx(moves / room, abs=0.01)
+                   for (at, moves, room), g in zip(r["gapAt"], r["gap"]))
         # the worst zone reads what the case reads
         assert max(q["used"] for q in rows) == pytest.approx(r["stress"][0], abs=2e-3)
 
@@ -734,3 +901,23 @@ def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
     before, after = trimesh.Trimesh(V, F), trimesh.Trimesh(V, G)
     assert _teeth(before) and not _teeth(after)
     assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)
+
+
+
+def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
+    """A slanted face 60 mm long stays drawn: turned without a limit, a room sensor's side lost a wedge 1.5 mm deep and 40 long."""
+    from loadpath.narrowband import straightened
+    V = np.array([[-30, -18, 0], [30, -18, 0], [30, 18, 0], [-30, 18, 0], [-30, -18, 14], [30, -18, 14], [30, 18, 14], [-30, 18, 14], [29.8, -17, 14.0]])
+    F = np.array([[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 8], [0, 8, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 8, 7], [8, 6, 7], [8, 5, 6]])
+    volume = lambda F: float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6)
+    assert volume(straightened(V, F)) > volume(F) + 100
+    assert volume(straightened(V, F, move=0.05)) == pytest.approx(volume(F), abs=1e-6)
+
+
+def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
+    """A Raspberry Pi case's half was refused as several bodies for flakes of 0.0003 mm^3 its cuts had left."""
+    import trimesh
+    from loadpath.skinribs import _undusted
+    block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
+    got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
+    assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)

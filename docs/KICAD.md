@@ -202,6 +202,102 @@ sensor's cable plugs in. In the case's frame the file's USB-C mouth is
 0.01 mm from the STEP's socket and its motion sensor 0.004 mm from the
 hole's axis. The board's body there is still the STEP's.
 
+## What the case would like of the board
+
+```
+python -m loadpath board-advice brief.json [--board ID] [--fixed J1,U3] --out out/
+```
+
+An enclosure takes its board as given. This says what a change of the
+board would gain it, as a short list with numbers and a picture, and what
+the case could change instead. **It only suggests: the board file is
+never written, not even a copy.** Each change is made to the board in
+memory and the board placed again with the same openings, clearances,
+ways in and cables `loadpath enclosure` uses, so a gain in the list was
+had, not estimated (`predicted` is the first reading, `measured` the
+layout's). One that does not deliver is left out.
+
+| what limits the case | the move | the gain given |
+|---|---|---|
+| a socket beside its opening, or on another edge | onto the opening's middle | the board fits; mm it was off |
+| a socket further behind its opening than asked | out over its edge by that much | mm of reach for the plug |
+| a part too tall for where it stands | the nearest place on either face with the room | the board fits; mm and cm³ the form would otherwise grow, tried too |
+| one part that alone sets the size of a form that fits | the same | mm and cm³ the form comes in, tried in the shorter form |
+| a cable's socket on the far side from its lead | a free edge nearer the lead's other end | mm of cable and its tightest bend |
+| a screw hole with no room for its sleeve or head | the nearest place that has it | the screw can be used |
+
+With each: what stands in the way on the board at the new place, as the
+file shows it (parts, screw holes, keep-outs, tracks and vias, pads to
+connect again). Left alone: a part that stands in an opening, heights
+shared by several parts, a gain under the process's own error on both
+walls, a shorter cable under the 12 mm a hand needs, and anything in
+`--fixed` or locked in KiCad. **A part whose size is only assumed is a
+question, not a suggestion** ("it does if it stands no more than ... mm").
+Moves are in the board's frame (x right, y up, seen from above).
+
+On two makers' boards (`python -m loadpath.evals.advice OUT`, 2027-01-01,
+issue #267; simulated, nothing printed):
+
+| | as it is | with a flaw, which came first |
+|---|---|---|
+| ESPHome room multisensor, in its maker's housing | fits, nothing suggested (1 layout, 67 s) | USB opening 5.0 mm to one side: the maker locked that socket in KiCad, so it stays and the opening is asked to move, 5.0 mm (4 layouts, 101 s) |
+| Silkscreen e-paper reader, in a box drawn to its maker's table | fits, nothing suggested, and one question: how large the card socket is (1 layout, 14 s) | USB opening 5.0 mm down: the socket 4.9 mm down, or the opening back (37 s). Back wall 1.5 mm too close over a 4.0 mm coil: that coil, 1.2 mm short (0.3 was to spare), to free board 10 mm off (32 s) |
+
+And one nobody planted: the reader's maker gives the USB-C opening in a
+table of enclosure dimensions, centred on y 103.975. Its board file and its
+STEP both have the socket on y 106.95. In a box drawn to the table the
+answer is "move J1 3.1 mm, or the opening 3.1 mm the other way".
+
+The flaws are in the case; no maker's board was changed. On the library's
+own board (`tests/test_boardadvice.py`): a socket 6.0 mm along its edge
+comes back 6.0; one on another edge is turned to its opening; one set 3 mm
+in comes out the 1.7 its plug lacks; an 8.5 mm header under a low roof
+goes to free board; a lead's socket goes to the cell's side (51 mm of way
+to 23); an 11 mm header that alone sets the roof goes to the other face and
+the form comes in 3.2 mm of the 3.3 read; a screw hole moves 0.5 mm clear of a part in its sleeve.
+
+What it cannot know is why a part is where it is: a regulator by its coil,
+an antenna's clear edge no keep-out draws, a sensor away from heat. Say so
+with `--fixed`. It moves one thing at a time, lays no track, and says a
+form can come in only where a straight length can be taken out of it.
+
+## Trace routing, by KiCad's own check
+
+![Watchy v3: the router before, now, and the maker's own](images/boards/watchy-routing.png)
+
+`pcbroute.route_grid` lays tracks on a placed board and `pcbroute.drc` has
+KiCad judge them, under the rules of the project file beside the board:
+`violations` by type, and `openNets`, how many connections each net lacks,
+the ground's too. KiCad 8 and later by `kicad-cli pcb drc`; KiCad 7 (what
+Ubuntu 24.04 has) by its Python, which writes the same check's report.
+
+`python3 -m loadpath.evals.routing OUT` (issue #268, 2027-01-02, KiCad
+7.0.11) takes the tracks off three versions of one watch board, Watchy
+(MIT), routes the copies, and holds them to the maker's own routing:
+
+| | connections | the maker's: open, too close | before: open, too close, too thin | now |
+|---|---|---|---|---|
+| Watchy v3, 4 layers, 3 with tracks | 192 | 0, 9 | 48, 31, 8 | 5, 9, 0 |
+| Watchy v1.0, 2 layers | 114 | 1, 18 | 47, 50, 16 | 20, 15, 0 |
+| Watchy v2.0, 2 layers | 125 | 1, 18 | 53, 42, 19 | 26, 15, 0 |
+
+"Too close" is KiCad's `clearance`; what the maker's board has is its own
+(an antenna drawn over its feed), so that count is the bar. Before, the
+router named 3 nets open on v3 where KiCad found 7, the ground among them.
+Now the two lists are the same there. On the two-layer boards KiCad still
+finds 4 and 5 gaps in the ground that the router does not name: its tracks
+cut the poured ground into pieces, and nothing stitches them yet. That was 2
+and 3 before, with fewer tracks laid.
+
+**No board comes out finished.** The maker closed every net and ours did not,
+so treat what it gives as a start to finish by hand. The maker's power tracks
+are wide and its chip's ground pad has ten vias; ours are as narrow as the
+narrowest piece the maker used on that net, with one via. One design in three
+versions; no pair, impedance or heat was read; nothing was built. It takes
+about 2 to 3 minutes a board where it took under one. Starting over with the nets that
+failed first (6 and 7 tries) and priced overlaps (`NEGOTIATE=8`) both left
+more open than the first try.
+
 ## Limits
 
 - The body of a part with a model is its model's solids, not the hull of

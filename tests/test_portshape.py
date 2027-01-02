@@ -13,7 +13,7 @@ import manifold3d as m3d  # noqa: E402
 import trimesh  # noqa: E402
 
 from loadpath.placement import _axis_vec  # noqa: E402
-from loadpath.portshape import corners, drawn, follow_parts, port_gap  # noqa: E402
+from loadpath.portshape import corners, drawn, follow_parts, grip_gap, let_plugs_in, port_gap  # noqa: E402
 from loadpath.shapes import Box, MeshShape, Slot, shape_from_spec, sweep, trimesh_from_manifold  # noqa: E402
 from loadpath.sharp import exact_manifold  # noqa: E402
 from loadpath.spec import skin_openings  # noqa: E402
@@ -116,9 +116,37 @@ def test_what_was_asked_is_said_when_it_is_too_small(tmp_path):
 
 def test_a_deep_socket_lets_its_plug_in(tmp_path):
     row, warn, o, _ = _case(tmp_path, recess=1.0)
-    assert "overmould" in row["follows"]["from"] and np.allclose(o["shape"]["size"], [12.65, 6.8], atol=0.01) and "was asked" in warn[0]
+    grip = grip_gap({}, (12.35, 6.5), "pa12", "sls", [0, 1, 0])[0]
+    assert grip == pytest.approx(0.3 + 0.2 + 0.075, abs=0.01)                     # the wall, the socket on its board, a printed hole's closing
+    assert "overmould" in row["follows"]["from"] and np.allclose(o["shape"]["size"], [12.35 + 2 * grip, 6.5 + 2 * grip], atol=0.01) and "was asked" in warn[0]
     row, warn, o, _ = _case(tmp_path, recess=0.4)
     assert o["shape"]["size"][0] < 11 and "0.4 mm in" in warn[0]
+
+
+def test_a_drawn_port_is_opened_for_its_plug_where_asked(tmp_path):
+    """A port with air slots beside and above it: the slots keep a bar of wall round the new hole, and nothing else changes."""
+    cut = _slot((9.6, 3.6), -21, -18.8, 1.58)
+    for x in (-15, -8, 8, 15):
+        cut += Slot([x, -19.9, 1.58], "y", (3.6, 2.0), 2.2, long="z").to_manifold()
+    for x in (-3, 0, 3):
+        cut += Slot([x, -19.9, 7.0], "y", (4.0, 2.0), 2.2, long="z").to_manifold()
+    row, warn, o, ext = _case(tmp_path, cut=cut, recess=1.0)
+    assert row["shape"] == "drawn" and "enters" in warn[0]
+    comps = [{"id": "usbc", "alignTo": {"opening": "port", "face": "-y", "recess": 1.0}}]
+    ops = [{"id": "port", "shape": dict(PORT), "inward": "+y", "depth": SKIN + 0.2, "plug": "enters"},
+           {"id": "slots", "shape": {"type": "box", "min": [-20, -21, 4.5], "max": [20, -18.8, 9.5]}, "inward": "+y", "depth": SKIN + 0.2}]
+    new, rows = let_plugs_in(ops, comps, ext, SKIN, 1.2, str(tmp_path), material="pa12", process="sls")
+    size = shape_from_spec(ops[0]["shape"]).size
+    assert "plug" not in ops[0] and rows["port"]["closed"] == 2 and rows["port"]["cutBack"] == 3
+    assert new.mesh.is_watertight and np.allclose(size, [13.5, 7.65], atol=0.02)
+    was, now = (exact_manifold(e) for e in (ext, new))
+    # the slots' own opening gives up what was closed
+    assert (exact_manifold(shape_from_spec(ops[1]["shape"])) ^ (now - was)).volume() < 0.01                # of 25 mm^3
+    near = Slot([0, -19.9, 1.58], "y", [v + 2.4 for v in size], 2.0, long="x").to_manifold() - exact_manifold(shape_from_spec(ops[0]["shape"]))
+    assert (near - now).trim_by_plane((0, 1, 0), -20.0).volume() < 0.02                 # a bar of wall all round
+    far = ((was - now) + (now - was)) - Slot([0, -19.9, 1.58], "y", (22.0, 16.0), 4.0, long="x").to_manifold()
+    assert far.volume() < 0.02                                                          # the corners the mesh gave up
+    assert let_plugs_in([{"id": "port", "shape": dict(PORT), "inward": "+y", "depth": 1.4}], comps, ext, SKIN, 1.2, str(tmp_path)) == (None, {})
 
 
 def test_a_turned_board_turns_its_port(tmp_path):

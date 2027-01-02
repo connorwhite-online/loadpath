@@ -204,7 +204,10 @@ def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=Fal
 def _really_formed(sdf, pts, min_wall, pitch, sample=5) -> bool:
     """Does a ball of `min_wall` fit in the part itself over each of `pts`?
     Up to `sample` of them, spread through the piece, each climb the distance
-    field to the middle of their wall, no further than the ball reaches."""
+    field to the middle of their wall, no further than lets the ball come as near as the grid asks of it: a minimum wall and
+    a cell from the cell it forms or rounds off (the foot of a 1 mm rib's sloped end, 1.1 mm from the ball's middle, failed
+    the whole rib when it had only the ball's radius and a cell)."""
+    far = 0.5 * min_wall + min_wall + pitch
     # a cell the grid filled whose middle lies outside the part is no material: past a bar's free corner no ball comes near it
     own = np.asarray(sdf(pts), float) <= 0
     pts = pts[own] if own.any() else pts
@@ -214,7 +217,7 @@ def _really_formed(sdf, pts, min_wall, pitch, sample=5) -> bool:
     while step > 1e-3:
         to = at[:, None] + step * ways
         d = -np.asarray(sdf(to.reshape(-1, 3)), float).reshape(len(at), -1)
-        d[np.linalg.norm(to - pts[:, None], axis=2) > 0.5 * min_wall + pitch] = -np.inf
+        d[np.linalg.norm(to - pts[:, None], axis=2) > far] = -np.inf
         i = d.argmax(axis=1)
         up = d[np.arange(len(at)), i] > best + 1e-6
         at[up], best[up] = to[up, i[up]], d[up, i[up]]
@@ -388,8 +391,9 @@ def _panels(solid, pitch, origin, rot, t_warp, span_warn):
         proj = (pts - c) @ vt.T
         ext = np.ptp(proj, axis=0) + pitch
         span, width, depth = float(ext[0]), float(ext[1]), float(ext[2])
-        # a ridge sheet is a cell or two thick: area ~ ridge cells x pitch^2
-        area = float(len(pts) * pitch * pitch)
+        # how much of it is filled, seen square on: a case's ring of four walls 12 mm tall has the span and the depth of a
+        # plate and nothing in the middle
+        area = float(len(np.unique(np.floor(proj[:, :2] / pitch), axis=0)) * pitch * pitch)
         if width < 4 * t_warp or depth > max(2.0 * t_warp, 0.15 * width) or area < 0.3 * span * width:
             continue
         panels.append({"span": round(span, 1), "width": round(width, 1), "area": round(min(area, span * width), 0),

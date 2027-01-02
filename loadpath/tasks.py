@@ -244,6 +244,11 @@ def check_study(raw, base_dir: str | None = None) -> dict:
         from .machine_elements import standalone_warnings
         warnings += standalone_warnings(s)
     warnings += _preserve_cut(s)
+    try:
+        from .verify import filled_clearances, filled_warnings
+        warnings += filled_warnings(filled_clearances(s))
+    except (ValueError, RuntimeError, ImportError):
+        pass    # a shape with no exact solid: the run says so itself
     notes += _resting_supports(s)
     notes += _glued_faces(s, warnings)
     warnings += _glued_bores(s)
@@ -577,7 +582,7 @@ def _glued_faces(s, warnings_=None) -> list[str]:
             # plain bolt-hole keep-outs through that face count too (a plate
             # milled from +z held at four M5 holes and its glued bottom)
             for k in s.keep_out:
-                for c in _leaves(k.shape):
+                for c in _leaves(k.shape) if not k.opening else ():          # a round port is no bolt hole
                     if getattr(c, "kind", None) == "cylinder" and abs(float(c.axis[thin])) > 0.9 \
                             and min(c.p0[thin], c.p1[thin]) <= sh.hi[thin] and max(c.p0[thin], c.p1[thin]) >= sh.lo[thin]:
                         bolted = True
@@ -622,7 +627,7 @@ def _split_shafts(s) -> list[str]:
         ds = list(s.design_space)
         cyl = []
         for k in s.keep_out:
-            for c in _leaves(k.shape):
+            for c in _leaves(k.shape) if not k.opening else ():             # no shaft runs from port to port
                 if getattr(c, "kind", None) == "cylinder" and getattr(c, "r_inner", 0) <= 0:
                     cyl.append((k, c))
         seen = set()

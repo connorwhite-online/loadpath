@@ -1574,8 +1574,9 @@ meet was tried first and not kept: 1-3% of trimmed faces failed at grazing
 creases.
 
 Study parts carry their plan too (`loadpath run study.json --step`): the
-keep-outs, preserved shapes and design space are exact, the organic body
-faceted. Each OpenCascade boolean is checked against manifold3d's result
+keep-outs, preserved shapes and design space are exact, the organic body in
+smooth patches as below, or faceted (`--step-surface facets`, and wherever
+the patches do not make a valid solid). With facets, each OpenCascade boolean is checked against manifold3d's result
 for the same solids and retried (fuzz, tools apart or fused) until it is
 valid and its volume agrees, so a STEP file does not quietly differ from
 the STL. Measured (bench/sharp_edges.py, coarse eval tier):
@@ -1594,7 +1595,7 @@ still true cylinders and planes (loadpath/brep.py). It works on the
 finished mesh, after the booleans, so OpenCascade never has to cut a
 smooth surface: triangles on exact surfaces are labelled, the mesh is
 coarsened without moving a seam (`"patches"`, default 2000, counts the
-organic triangles to start from), pairs of triangles become one cubic
+organic triangles to start from), pairs of triangles become one degree-5
 patch through points of the surface, and each exact region becomes one face
 bounded by its seams (one whose seams will not make a valid face, such as
 a seam that doubles back, is patched instead and reported as
@@ -1603,10 +1604,10 @@ the mesh's volume falls back to facets, with a warning in `decimated`.
 Then the layout is refined where it misses: each patch is sampled on a
 9 x 9 grid and each edge curve at 12 points against the mesh, and the
 edges of patches more than 0.07 mm off are split (the one bending most
-for a bad patch, every edge that misses), up to 8 rounds, so tight bends
+for a bad patch, every edge that misses), and a patch that turns more than a
+degree off its neighbours at a side is split in four, up to 8 rounds, so tight bends
 get small patches and flat sweeps stay big (`refinedEdges`). Points are
-written to 5 decimals and shared points written once, which with cubic
-patches keeps the file well under the faceted one. The report's
+written to 5 decimals and shared points written once. The report's
 `decimated[0].deviation` is the distance (mm) from the patches to the
 mesh; the mesh's own flat facets sag off big bores by more than that
 (0.22 mm on the arm link), so the bores and planes, exact, are left out of
@@ -1616,6 +1617,28 @@ it. Measured (re-read from the file):
 | --- | --- | --- | --- | --- | --- |
 | The robot-arm turret | 3624 patches, 24 cylinders, 20 planes | 0.046 / 0.081 mm | -0.01% | 6.8 MB (14.4 MB) | 3.4 min |
 | arm link field graph (solid) | 2351 patches, 10 cylinders, 6 planes | 0.033 / 0.077 mm | -0.009% | 4.2 MB (12.7 MB) | 85 s |
+
+Study parts, 2027-01-02, with degree-5 patches (three exports at once on 4 cores):
+
+| part | STEP faces | deviation p99 / max | tilt p99 / worst | size | time |
+| --- | --- | --- | --- | --- | --- |
+| bell crank | 1413 patches, 12 exact | 0.010 / 0.053 mm | 2.3 / 6 deg | 4.1 MB (facets 11.7) | 43 s (facets 36 s) |
+| printed hook | 1427 patches, 12 exact | 0.014 / 0.044 mm | 2.1 / 11 deg | 4.1 MB | 38 s |
+| arm link | 2280 patches, 10 exact | 0.017 / 0.063 mm | 2.4 / 16 deg | 6.6 MB | 1.7 min |
+| motor mount | 3237 patches, 24 exact | 0.020 / 0.059 mm | 3.4 / 17 deg | 9.8 MB | 1.6 min |
+| engine bracket | 3017 patches, 36 exact | 0.012 / 0.043 mm | 1.8 / 17 deg | 9.2 MB | 1.9 min |
+
+A part that asks for more patches than the facet budget is faceted.
+
+Distance does not show a patch that leans off the surface; a reflection
+does. So the report's `tilt` gives the angle that 99% (`p99`) and 99.9%
+(`p999`) of the patches' area keeps within of the mesh's normals, the
+worst spot of at least 0.1 mm^2 (`max`, and its place `at`), and the area
+over 10 degrees off. The mesh's own facets account for 1 to 2 degrees.
+Expect visible marks in a reflection at the worst spots: on the arm link
+0.7 mm^2 of 16,400 is over 10 degrees off, on the motor mount 6.3 mm^2 of
+5,200, mostly along its sharp edges. Nothing here is checked for continuous
+curvature from patch to patch.
 
 Needs `embreex` (in the `step` extra) for fast ray casts: seconds
 instead of minutes on the turret. Lattices are refused as for facets.

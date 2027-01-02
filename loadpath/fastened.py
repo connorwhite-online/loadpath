@@ -57,7 +57,8 @@ What is asked, and where each limit comes from (SOURCES):
 
 **Glue and tape** need a face to stick to: the area of the part that lies
 within a layer's thickness of another body. **A press fit** needs
-interference across it at the sizes the process leaves. Anything else that can be
+interference across it at the sizes the process leaves. **A foam strip** needs a wall on
+all four sides that squeezes it at the worst sizes, and friction that carries the part (`_foamed`). Anything else that can be
 declared (a magnet, a clamp, a weld) is not something geometry can show, and
 is `unmeasured`; a snap's hook is read by its own check.
 
@@ -955,16 +956,20 @@ def _screwed(read, x, said) -> dict:
 # ------------------------------------------------------------------ the rest
 def _stuck(r, read, x, by) -> dict:
     """Area of `x` within a layer's thickness of what it could be stuck to."""
-    from .interior import _gaps, _overlap
+    from .interior import Columns, _gaps, _overlap
     said = read.body[x].d.get("held")
     layer = float(said.get("layer", LAYER)) if isinstance(said, dict) else LAYER
     acc, best = r.accuracy()[0], (0.0, 0.0, None, math.inf)
     mine = _group(r, x)
-    for o in r.solids(but=(mine,)):
+    # a component alone, not what travels with it: four magnets that touched nothing passed on the face of the contact they were said to be on
+    crew = [i for i in r.groups.get(mine, []) if i != x]
+    alone = lambda i, k: Columns.of(r.comps[i].mesh, k, r.frame) if i in r.comps else r.cols(i, k)
+    body = {k: alone(x, k).inner() for k in range(3)}
+    for o in [*r.solids(but=(mine,)), *crew]:
         near = sure = 0.0
         gap = math.inf
         for k in range(3):
-            c, q = r.cols(mine, k).inner(), r.cols(o, k)
+            c, q = body[k], alone(o, k) if o in crew else r.cols(o, k)
             deep = _overlap(c, q)[0]
             for side in (-1, 1):
                 g = _gaps(c, q, side)
@@ -1021,6 +1026,45 @@ def _pressed(r, read, x) -> dict:
             f"{', '.join(who)} as made, +-{band:.2f}" + ("" if v == "pass" else ": some pairs grip" if v == "warn" else ": nothing grips")}
 
 
+def _foamed(r, x) -> dict:
+    """A foam strip round `x`: on the two axes across the way it goes in, squeezed on both sides at the worst sizes, and friction enough on it to
+    carry the part in a knock (mounts.foam_strip, mounts._KNOCK_G)."""
+    from .interior import _gaps
+    from .mounts import _KNOCK_G, FRICTION, foam_strip
+    mine = _group(r, x)
+    tol = max(float(r.comps[i].d.get("tolerance", 0.2)) for i in r.members(mine) if i in r.comps) if mine in r.groups else r.accuracy()[0]
+    d = next(b for b in r.bodies() if b.id == x).d
+    strip = foam_strip(d.get("held"), r.accuracy()[0], tol)
+    T, sides = strip["thickness"], {}
+    for k in range(3):
+        c = r.cols(mine, k).inner()
+        for s in (-1, 1):
+            best = None
+            for o in r.solids(but=(mine,)):
+                g = _gaps(c, r.cols(o, k), s)
+                # what a strip lies on: a wall as far off as it was drawn for, not the lip of the hole the part stands in
+                g = g[np.isfinite(g) & (g < T) & (g > 0.25 * T)]
+                if len(g) * c.h ** 2 >= 2 * T * T and (best is None or len(g) > best[1]):
+                    best = float(np.median(g)), len(g), o
+            if best:
+                sides[k, s] = best
+    axes = [k for k in range(3) if (k, -1) in sides and (k, 1) in sides]
+    if len(axes) < 2:
+        return {"verdict": "fail", "why": f"no wall within the {T:g} mm of its foam strip on two sides each way, so nothing squeezes it"}
+    e = 0.5 * math.hypot(r.accuracy()[0], tol)
+    sq = [(T - (sides[k, -1][0] + sides[k, 1][0]) / 2) / T for k in axes]
+    least, most = min(sq) - e / T, max(sq) + e / T
+    area = sum(sides[k, s][1] * r.cols(mine, k).h ** 2 for k in axes for s in (-1, 1))
+    held = FRICTION * strip["cfd"] * max(least, 0.0) / 0.25 * 0.9 * area
+    mass = sum(float(r.comps[i].d.get("mass") or 0.0) for i in r.members(mine) if i in r.comps) if mine in r.groups else 0.0
+    need = mass * 9.81 * _KNOCK_G
+    who = ", ".join(sorted({str(q[2]) for q in sides.values()}))
+    txt = (f"a {T:g} mm foam strip against {who} is squeezed {100 * least:.0f} to {100 * most:.0f}% at the worst sizes over {area:.0f} mm^2, which holds "
+           f"{held:.1f} N by friction; {need:.1f} N throws it out in a knock of {_KNOCK_G:g} g")
+    v = "fail" if least <= 0 else "pass" if held >= need and most <= 0.6 else "warn"
+    return {"verdict": v, "holds": round(held, 2), "needs": round(need, 2), "why": txt}
+
+
 def _group(r, x):
     return next((g for g, ids in r.groups.items() if x in ids), x)
 
@@ -1039,6 +1083,8 @@ def fastenings(r) -> dict:
                 got = _stuck(r, read, b.id, by)
             elif by == "press-fit":
                 got = _pressed(r, read, b.id)
+            elif by == "foam":
+                got = _foamed(r, b.id)
             else:
                 got = {"verdict": "unmeasured", "why": f"held by {by}, as declared: nothing in the geometry shows it"}
             r._fast[b.id] = {"by": by, **got}

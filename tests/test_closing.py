@@ -9,9 +9,10 @@ from loadpath.evals.fits import box, cap, mesh, tray
 from loadpath.interior import _Reading, grade
 
 
-def hooked(undercut=0.6, thick=1.5, off=0.0, behind=8.0, hook=True, made=("sls", "pa12"), **held):
+def hooked(undercut=0.6, thick=1.5, off=0.0, behind=8.0, hook=True, root=0.9, made=("sls", "pa12"), **held):
     """A 30 x 20 x 12 block with an arm `thick` x 6 hanging from it to z = -15, its tooth under a ledge of a base round it. The arm
-    stands 0.4 off the ledge, so the tooth is `undercut` + 0.4 long; `off`: how far below the ledge it is; `behind`: free space at its back."""
+    stands 0.4 off the ledge, so the tooth is `undercut` + 0.4 long; `off`: how far below the ledge it is; `behind`: free space at its back;
+    `root`: the radius where it meets the block."""
     x = 10.0
     lid = box((30, 20, 12), (0, 0, 0)) + box((thick, 6, 15), (x - thick, 7, -15))
     if hook:
@@ -21,6 +22,10 @@ def hooked(undercut=0.6, thick=1.5, off=0.0, behind=8.0, hook=True, made=("sls",
         lid += box((thick, 6, 1.73 * nose + 0.01), (x - thick, 7, -15 - 1.73 * nose))
     base = box((40, 30, 24), (-5, -5, -24)) - box((behind + thick + 0.4, 12, 22), (x - thick - behind, 4, -21.9))
     base -= box((3, 12, 7.5 + off), (x + 0.4, 4, -21))                             # the window; its top edge is the ledge
+    if root:
+        import manifold3d as m3
+        lid += box((root, 6, root), (x, 7, -root)) - m3.Manifold.cylinder(8, root, root, 48, True).rotate((90, 0, 0)).translate((x + root, 10, -root))
+        base -= box((root, 8, root + 0.1), (x + 0.4, 6, -root - 0.1))
     lid += box((6, 6, 3), (21, 2, -3))                                             # a peg in a socket, so it cannot slide off
     base -= box((6.8, 6.8, 4), (20.6, 1.6, -4))
     c = {"id": "c", "shape": mesh(box((3, 3, 3), (30, 22, -2))), "mass": 0.001}
@@ -60,6 +65,13 @@ def test_a_good_hook_is_found_and_bends():
     q = read(hooked())
     assert q["lid: catch"]["value"] == pytest.approx(0.6, abs=0.02)
     assert {v["verdict"] for k, v in q.items() if k.startswith("lid: ")} == {"pass"}, q
+
+
+@pytest.mark.parametrize("root, says", [(0.9, "pass"), (0.4, "pass"), (0.0, "fail")])
+def test_a_hook_that_bends_about_a_square_corner_fails(root, says):
+    """A puck's cover hung its four hooks from square corners, where printed hooks break, and passed every check."""
+    q = read(hooked(root=root))["lid: hook roots"]
+    assert q["verdict"] == says and q["value"] == pytest.approx(root, abs=0.03), q
 
 
 @pytest.mark.parametrize("bad, row", [
@@ -111,3 +123,14 @@ def test_a_lid_that_catches_alike_two_ways_comes_off_the_one_it_meets_first():
     base += box((0.82, 2, 1), (1.38, 2.6, 0))
     off = _off(lid, base)
     assert off["way"] == "+z" and off["first"] <= 0.1, off
+
+
+def test_a_part_with_no_room_to_give_is_not_asked_its_strain(monkeypatch):
+    """A dev board case's base had nowhere to go behind one of four catches: it was held still in the whole solve, and the reading of
+    the finished case ended in KeyError: 'shell-base'."""
+    from loadpath import closing
+    monkeypatch.setattr(closing._Side, "room", lambda self, p, own, most: 0.0 if getattr(self, "id", "lid") == "base" else 9.0)
+    monkeypatch.setattr(closing._Side, "bent", lambda self, *a: None)                 # so the whole parts are asked
+    monkeypatch.setattr(closing, "_whole", lambda sides, *a: {s.id: (0.001, 0.0) for s, _ in sides})
+    q = read(hooked())["lid: bends"]
+    assert q["verdict"] == "pass" and q["value"] == pytest.approx(0.1)

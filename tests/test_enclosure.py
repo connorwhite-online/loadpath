@@ -208,7 +208,7 @@ def test_assembly_steps_read_in_order():
 
 
 def test_a_product_that_only_goes_together_with_a_tilt():
-    """The desk hub (evals/products.py): its board is longer than the door
+    """The hub with a door drawn by hand (evals/products.py): its board is longer than the door
     under it and its connector reaches out through a port, so no straight
     slides put it in. It is placed with a tilted way in that cuts nothing
     from the skin, and enclosure.json says how in numbered steps; with
@@ -216,7 +216,7 @@ def test_a_product_that_only_goes_together_with_a_tilt():
     from loadpath.evals.products import write
     from loadpath.motion import Turn, legs_from_spec
     d = tempfile.mkdtemp()
-    brief = json.load(open(write("desk-hub", d)))
+    brief = json.load(open(write("hub-door", d)))
     out = tempfile.mkdtemp()
     r = enclosure(brief, d, out)
     st, rep = r["study"], r["report"]
@@ -299,6 +299,7 @@ def test_loads_follow_from_where_a_product_is_used():
     assert not [x for x in lint(b, "enclosure") if x["level"] == "error"], lint(b, "enclosure")
     r = enclosure(b, _DIR, tempfile.mkdtemp())
     assert [c["name"] for c in r["study"]["loadCases"]] == ["rest", "lift"] and not r["report"]["lint"]
+    assert all(c["falls"]["shell"] > 0 for c in r["study"]["loadCases"])          # both weigh the shell, so both go up with it
     assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
     floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
     assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g
@@ -315,6 +316,22 @@ def test_a_plan_with_a_part_left_out_is_not_designed(tmp_path):
     assert not out["ok"] and not out["finished"] and "pi: 0.69 mm short" in out["summary"]
     assert set(out["parts"]) == {"base", "cover"} and json.load(open(tmp_path / "checks.json"))["ok"] is False
 
+
+def test_the_plans_grids_are_let_go_before_a_design_starts(monkeypatch, tmp_path):
+    """Kept, a Raspberry Pi computer's plan held 3.5 GB beside the 9.4 GB check of its cover, which was killed."""
+    from loadpath import enclosure as E
+    (tmp_path / "s.json").write_text('{"name": "s", "feel": [{}]}')
+    r = {"studyPath": str(tmp_path / "s.json"), "report": {}, "study": {}, "layout": [0], "mounting": {"items": [0]}}
+
+    class Started(Exception):
+        pass
+
+    def fresh(*_a, **_k):
+        raise Started
+    monkeypatch.setattr(E, "_fresh", fresh)
+    with pytest.raises(Started):
+        E.design_and_check(r, str(tmp_path))
+    assert set(r) == {"studyPath", "report", "study"}
 
 def test_enclosure_study():
     """The study: the exterior as skin, every placed part a keep-out with a
@@ -566,6 +583,19 @@ def test_plug_loads_go_through_the_boards_mount():
     assert [c.get("safetyFactor") for c in cc][-2:] == [1.0, 1.0], cc
 
 
+def test_only_a_button_is_left_to_its_opening_to_hold():
+    """A dev board whose two pin rows stand out through its lid counted as a button its hole stops: nothing was drawn to hold
+    it, and the cap on its shift under the plug named a mount that was not there. Nor does a hole hold what a plug pushes on."""
+    import trimesh
+
+    from loadpath.enclosure import _mounting_items
+    comps = [{"id": i, "mass": 0.001, "through": ["hole"]} for i in ("board", "button", "jack")] + [{"id": "lens", "mass": 0.001}]
+    byid = {c["id"]: c for c in comps}
+    lay = {"meshes": {i: trimesh.creation.box((5, 5, 2)) for i in byid}, "components": {i: {"centre": [0, 0, 0]} for i in byid}}
+    items, others = _mounting_items(list(byid), comps, byid, lambda i: i, lay, {}, {}, "petg", "fdm", {"jack"})
+    assert not others and {it["id"]: it["through"] for it in items} == {"board": False, "button": True, "jack": False, "lens": False}
+
+
 def test_keep_out_insert_from_a_vector_is_one_straight_way_out():
     # shells.apply_split writes a tilted parting line's way out as a vector;
     # it once read as a path of three legs with no lengths and failed lint
@@ -693,6 +723,8 @@ def test_design_steps_run_in_a_fresh_process_and_pass_back_results():
         with open(sp, "w") as fh:
             json.dump({"name": "s"}, fh)
         seen = []
+        with pytest.raises(RuntimeError, match="KeyError"):        # one that raised is not called out of memory
+            _fresh("no such job", sp)
         out = _fresh("check", sp, os.path.join(tmp, "design"), quick=True, on_progress=lambda e, _x: seen.append(e))
         assert out["ok"] is False and "no delivered part" in out["error"], out
         try:
@@ -703,7 +735,7 @@ def test_design_steps_run_in_a_fresh_process_and_pass_back_results():
             raise AssertionError("a study the design cannot read raises here too")
 
 
-def _body_study(cradle_top):
+def _body_study(cradle_top, board=None):
     """A board (body) resting on a drawn cradle whose top is at `cradle_top`
     (the board's underside is z = 0)."""
     from loadpath.spec import study_from_dict
@@ -712,7 +744,7 @@ def _body_study(cradle_top):
         "designSpace": {"type": "box", "min": [-20, -20, -10], "max": [20, 20, 10]},
         "preserve": [{"id": "cradle", "shape": {"type": "box", "min": [-12, -8, -3], "max": [12, 8, cradle_top]}}],
         "keepOut": [{"id": "board", "bore": False, "body": True, "insertFrom": "+z",
-                     "shape": {"type": "box", "min": [-10, -6, 0], "max": [10, 6, 1.6]}}],
+                     "shape": board or {"type": "box", "min": [-10, -6, 0], "max": [10, 6, 1.6]}}],
         "supports": [{"shape": {"type": "box", "min": [-20, -20, -10], "max": [20, 20, -9]}}],
         "loads": [{"shape": {"type": "box", "min": [-20, -20, 9], "max": [20, 20, 10]}, "force": [0, 0, -1]}]})
 
@@ -745,6 +777,42 @@ def test_a_part_s_body_cuts_what_is_drawn_and_is_checked_by_depth():
     rep = body_intrusion(st, part)
     assert rep["volume"] < 1.0 and not rep["ok"], rep
     assert abs(rep["bodies"][0]["depth"] - 0.6) < 0.03 and rep["bodies"][0]["id"] == "board", rep
+
+
+def _folded_box():
+    """The board of _body_study with two corners of its underside drawn past each other."""
+    import trimesh
+    m = trimesh.creation.box(bounds=[[-10, -6, 0], [10, 6, 1.6]])
+    for _ in range(4):
+        m = m.subdivide()
+    v, k = m.vertices.copy(), int(np.argmin(np.linalg.norm(m.vertices - [2.5, 0, 0], axis=1)))
+    beside = next(n for n in m.vertex_neighbors[k] if v[n][0] > v[k][0])
+    v[k] += [2.0, 0.2, 0.03]
+    v[beside] += [-1.0, 0.3, 0.04]
+    return trimesh.Trimesh(v, m.faces, process=False)
+
+
+def test_a_part_s_body_that_folds_through_itself_cuts_cleanly(tmp_path):
+    """A STEP solid can fold: one part on the TinyWATCH board has 98 crossing faces, and the watch's back half, cut by it,
+    was no sound solid at any fraction (#189). The fold is closed where the study is read, and nothing else moves."""
+    from loadpath.buildcheck import sound_check
+    from loadpath.reconstruct import drawn_fault
+    from loadpath.shapes import trimesh_from_manifold, unfolded
+    from loadpath.sharp import exact_manifold
+    m = _folded_box()
+    assert not sound_check(m)["ok"]
+    m.export(tmp_path / "board.stl")
+    st = _body_study(0.4, board={"type": "mesh", "path": str(tmp_path / "board.stl")})
+    board, cradle = st.keep_out[0].body, st.preserve[0]
+    assert cradle.uncut is not None and sound_check(board.mesh)["ok"]
+    assert abs(board.mesh.volume - m.volume) < 0.1 and np.abs(board.mesh.bounds - m.bounds).max() <= 0.05
+    r = sound_check(trimesh_from_manifold(exact_manifold(cradle.shape)))
+    assert r["ok"], r["detail"]
+    # a drawn shape is left as it is drawn: one that folds stops the run at its first part, by name
+    assert drawn_fault(st) is None
+    st.preserve[0].shape, st.preserve[0].uncut = type(board)(m), None
+    st.keep_out.clear()
+    assert drawn_fault(st).startswith("drawn 'cradle' at (")
 
 
 def test_the_enclosure_marks_every_component_a_body():
@@ -936,6 +1004,16 @@ def test_milling_approaches_each_cup_through_its_open_face(tmp_path):
         assert study.access.directions == [(1, sign)] and study.access.tool_radius == 1
 
 
+def test_milled_cups_have_a_cutter_where_the_brief_names_none():
+    """Without one a study reads the cutter's centreline: inside corners come out sharp and nothing says so."""
+    from loadpath.enclosure import _cup_milling
+    from loadpath.interiormill import PLAIN
+    from loadpath.manufacture import parse_milling
+    split = {"normal": "z"}
+    assert parse_milling(_cup_milling({"process": "milling", "split": split})).tool_radius == PLAIN / 2
+    assert parse_milling(_cup_milling({"process": {"type": "milling", "toolDiameter": 2}, "split": split})).tool_radius == 1
+
+
 def test_unsupported_process_fails_before_reading_cad(tmp_path):
     import pytest
 
@@ -984,6 +1062,24 @@ def test_what_a_load_leaves_over_is_carried_by_the_whole_skin(tmp_path):
     assert _held_by_hand(study, str(tmp_path)) == {}                                      # and now nothing is left over
 
 
+def test_a_load_whose_stop_was_cut_back_is_still_held(tmp_path):
+    """A watch's board stop lost its top to another part's room, and the load drawn for it met nothing by 0.35 mm: every case
+    with that load was skipped, and its back twisted about the one support (0.91 of 1.5)."""
+    import pytest
+
+    from loadpath.enclosure import _held_by_hand
+    box = {"type": "box", "min": [0, 0, 0], "max": [40, 20, 10]}
+    study = {"name": "b", "material": "pa12", "process": "mjf", "minMember": 1.0, "designSpace": box,
+             "skin": {"thickness": 1.0, "of": box}, "resolution": {"pitch": 1.0}, "goal": {"safetyFactor": 1.5},
+             "supports": [{"shape": {"type": "sphere", "center": [20, 10, 0], "r": 3}}],
+             "preserve": [{"id": "stop", "shape": {"type": "union", "shapes": [
+                 {"type": "box", "min": [30, 8, 0], "max": [32, 12, 6]}, {"type": "box", "min": [30, 2, 0], "max": [32, 3, 2]}]}}],
+             "loadCases": [{"name": "push", "loads": [{"region": "stop", "force": [0, 0, -2],
+                                                       "shape": {"type": "box", "min": [30, 4, 4], "max": [32, 7.7, 7]}}]}]}
+    assert _held_by_hand(study, str(tmp_path))["push"][0] == pytest.approx(2.0)
+    assert "supports" not in study and study["loadCases"][0]["loads"][-1]["region"] == "skin"
+
+
 def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
     """The copy of an earlier run stayed, so a design run again on a corrected outside was drawn on the old one."""
     src, out = tmp_path / "exterior.stl", tmp_path / "out"
@@ -993,3 +1089,32 @@ def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
         _localize(s := study(), str(out))
         assert (out / s["skin"]["exterior"]["path"]).read_text() == text
     assert len(list((out / "cad").iterdir())) == 2
+
+
+def test_a_hand_closing_a_case_presses_over_the_hook_on_wall_that_faces_it():
+    """Spread over the whole outside, 51 N bent a computer's open frame 3.7 mm into its board: fingers press where it resists,
+    on a face they do not slide off and that is there."""
+    from loadpath.shapes import Boolean, Box, Sphere
+    from loadpath.shells import _pressed_at
+    box = Box([0, 0, 0], [60, 40, 20])
+    shell = Boolean("subtract", [box, Box([1.5, 1.5, 1.5], [58.5, 38.5, 18.5])])
+    p = _pressed_at(box, shell, [0.5, 20, 8], [0, 0, 1.0])
+    assert p[2] == pytest.approx(20, abs=0.3) and p[0] < 2.5 and abs(p[1] - 20) < 2
+    # a window over the joint: the nearest wall beside it
+    q = _pressed_at(box, Boolean("subtract", [shell, Box([-1, 10, 15], [30, 30, 25])]), [0.5, 20, 8], [0, 0, 1.0])
+    assert q[2] == pytest.approx(20, abs=0.3) and (abs(q[1] - 20) > 9.4 and q[0] < 3)
+    # a ball's side slopes away: no lower than where a fingertip holds, 21.8 degrees off the push (friction 0.4)
+    ball = Sphere([0, 0, 0], 30)
+    r = _pressed_at(ball, ball, [29.5, 0, 0], [0, 0, 1.0])
+    assert np.degrees(np.arccos(r[2] / np.linalg.norm(r))) == pytest.approx(21.8, abs=2.5) and r[0] > 9
+
+
+def test_a_part_that_only_keeps_its_place_beside_another_gets_a_holder_of_its_own():
+    """A pendant's four magnets were placed with its charging contact, 1.5 mm off it: nothing was drawn to hold them."""
+    import trimesh
+    from loadpath.enclosure import _apart
+    block = lambda x: trimesh.creation.box((4, 4, 4)).apply_translation((x, 0, 0))
+    by = {"board": {}, "chip": {"installedOn": "board"}, "near": {"installedOn": "board"}, "far": {"installedOn": "board"},
+          "wired": {"installedOn": "board", "joint": {"by": "solder"}}}
+    at = {"board": 0, "chip": 4, "near": 5, "far": 5.5, "wired": 9}
+    assert _apart(by, {k: block(x) for k, x in at.items()}) == {"far": "board"}

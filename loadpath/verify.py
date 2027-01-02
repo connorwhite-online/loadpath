@@ -217,6 +217,46 @@ def _averaged() -> bool:
 from .reading import short_of  # noqa: E402
 
 
+def _read_points(mesh, node_xyz, enode, fill):
+    """Where each node's stress is read: at the node, or, for a node of a
+    cut cell that lies outside the part, at the nearest point of its surface.
+
+    A ball centred outside the surface holds only the outermost skin of the
+    part, whose stress is higher than what the ball holds at the surface
+    (where crosscheck reads it): up to a cell further out, so the answer
+    followed the grid. On a PLA robot-arm base mount (#133) the layer bond
+    read a safety factor of 1.75 and 1.90 at 0.53 and 0.39 mm cells, from
+    nodes 0.17 and 0.33 mm outside; the nodes inside read 2.13 at 0.39 mm,
+    the tetrahedra 2.14, 2.15 and 2.13 at 1.0, 0.7 and 0.55 mm.
+
+    The short ball only. reading.Wide, the long kernel printed PLA and ABS are
+    read over in plane, keeps the nodes: it over-averages a bar in bending on
+    some grids as it is (0.59 to 0.73 of the outer-fibre stress on four grids,
+    0.60 on tetrahedra, where its bound is 2/3), and moved to the surface it
+    read published PLA bars 14% over what broke them."""
+    if mesh is None or fill is None or os.environ.get("LOADPATH_READ_AT_NODES", "0") == "1":
+        return node_xyz
+    from .sharp import mesh_distance
+
+    cut = np.unique(enode[(np.asarray(fill) > 0) & (np.asarray(fill) < 1)])
+    if not len(cut):
+        return node_xyz
+    p = node_xyz[cut]
+    # the triangles the distance searches, split to some 100,000 over the part (the same for its every grid, so they
+    # are split once): at the default 0.5 mm a robot turret's skin is 3 million, 0.8 GB and 14 s
+    edge = max(0.5, 2.0 * float(np.sqrt(mesh.area / 6e4)))
+    d = mesh_distance(mesh, p, edge=edge, signed=True)
+    out = d > 0
+    cut, p, d = cut[out], p[out], d[out]
+    if not len(cut):
+        return node_xyz
+    e = 1e-4                    # mm: the distance's gradient, which points away from the nearest surface point
+    g = np.stack([mesh_distance(mesh, p + e * ax, edge=edge, signed=True) - d for ax in np.eye(3)], axis=1) / e
+    at = node_xyz.copy()
+    at[cut] = p - d[:, None] * g
+    return at
+
+
 class _MaterialAverage:
     """Nodal stress tensors averaged over the material within `radius` of
     each node, on a voxel or cut-cell grid: the stress that is read against
@@ -243,7 +283,7 @@ class _MaterialAverage:
     Built once per grid as one sparse operator; apply with ()."""
 
     def __init__(self, node_xyz, enode, fill, pitch: float, radius: float, reach: float | None = None, caps=None,
-                 across=None):
+                 across=None, mesh=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -285,15 +325,16 @@ class _MaterialAverage:
             w = wb
         from .stressops import ball_pairs
 
+        read_at = _read_points(mesh, node_xyz, enode, fill)
         # each node's samples within the radius (stressops: the pairs
         # cKDTree finds, on all cores)
-        got = ball_pairs(node_xyz, xs, radius)
+        got = ball_pairs(read_at, xs, radius)
         if got is not None:
             ptr, col = got
             itype = np.int32 if max(len(col), len(xs)) < 2 ** 31 else np.int64
             a = sp.csr_matrix((w[col], col.astype(itype), ptr.astype(itype)), shape=(n, len(xs)))
         else:
-            pairs = cKDTree(node_xyz).sparse_distance_matrix(cKDTree(xs), radius, output_type="coo_matrix")
+            pairs = cKDTree(read_at).sparse_distance_matrix(cKDTree(xs), radius, output_type="coo_matrix")
             a = sp.csr_matrix((w[pairs.col], (pairs.row, pairs.col)), shape=(n, len(xs)))
         tot = np.asarray(a.sum(axis=1)).ravel()
         # (a node whose ball holds no sample, at the tip of a sliver: its own value)
@@ -591,7 +632,7 @@ def _filled_clearances(study: Study, pts) -> list:
     keep-out holding most of `pts` with the preserved shapes there."""
     out = []
     for k in study.keep_out:
-        if getattr(k, "cuts", True):
+        if getattr(k, "cuts", True) or k.opening:
             continue
         ink = k.shape.sdf(pts) < 0
         if ink.mean() <= 0.5:
@@ -631,6 +672,19 @@ def _depth_in(inter, body_man, samples=20_000):
         _, d, _ = trimesh.proximity.closest_point(bt, pts)
     j = int(np.argmax(d))
     return float(d[j]), [round(float(v), 3) for v in pts[j]]
+
+
+def keep_out_intrusion(study, designed) -> float:
+    """mm3 of what the program designed (the part less what is drawn) that stands in the study's keep-outs.
+
+    An opening's own cut is not among them where its outline is read (featureshape): that reading holds the edge to the process's
+    accuracy, and by volume the 0.01 mm two roundings of one cut leave along the vents of a Near-DAP were 1.4 mm3 of the 1 mm3 a
+    delivery may have. Nor is the place of a bead taken off round an opening: a rib may cross there (skinribs), and the part it was
+    taken off for has a keep-out of its own. Ribs there counted 9.5 mm3 on the same cover. Nor the room behind a vent
+    (featureshape.behind)."""
+    skip = ("air", "cut") if len(study.design_space) == 1 else ("air",)
+    keep = _union([r.shape for r in study.keep_out if r.opening not in skip])
+    return float((designed ^ keep).volume()) if keep is not None else 0.0
 
 
 def body_intrusion(study, part, tol: float = BODY_TOL) -> dict:
@@ -691,6 +745,35 @@ def drawn_kept(study, regions=None):
         return None
     import manifold3d as m3d
     return m3d.Manifold.batch_boolean(out, m3d.OpType.Add) if len(out) > 1 else out[0]
+
+
+FILLED = 0.5    # share of a clearance: under half drawn over, it is a clearance something drawn reaches into
+
+
+def filled_clearances(study):
+    """[{keepOut, by, volume, share}]: clearance volumes (keep-outs that do not cut what is drawn) that drawn material
+    mostly fills. That is what a clearance means (rails stand in a board's clear zone), but a screw or insert hole written as
+    `"bore": false` inside a drawn boss stays solid, and nothing else in a report says the hole is not there (a robot arm's six
+    M3 inserts, 2026-12-31: 75 mm^3 each, found in a picture)."""
+    rows, kept = [], None
+    for k in study.keep_out:
+        if getattr(k, "cuts", True):
+            continue
+        if kept is None:
+            kept = [(r.id, drawn_kept(study, [r])) for r in study.preserve]
+        m = _union([k.shape])
+        over = {i: float((m ^ p).volume()) for i, p in kept if p is not None}
+        vol, got = float(m.volume()), sum(over.values())
+        if vol > 0 and got > FILLED * vol:
+            rows.append({"keepOut": k.id, "by": max(over, key=over.get), "volume": round(min(got, vol), 2),
+                         "share": round(min(got / vol, 1.0), 3)})
+    return rows
+
+
+def filled_warnings(rows) -> list[str]:
+    return [f"keepOut {r['keepOut']!r} stays solid: it is a clearance, which never cuts drawn material, and preserve "
+            f"{r['by']!r} fills {r['share']:.0%} of it ({r['volume']:g} mm^3). If it is a hole, give it "
+            "\"cutsPreserve\": true" for r in rows]
 
 
 def _union(shapes):
@@ -1025,7 +1108,7 @@ def _submodel_box(study, mesh, hm, u, center, half, pitch, mat, contact_xyz, ban
 
         # (read as the global grid reads it: over the material's own length)
         sg = _MaterialAverage(sm.node_xyz, sm.enode, cgrid.fill if cgrid is not None else None, pitch,
-                              stress_radius(study, pitch)[0])(sg)
+                              stress_radius(study, pitch)[0], mesh=mesh)(sg)
     vm = equivalent_stress(sg, ratio)
     if case is not None and fp.any():
         # over the global grid's reach: a finer staircase is no smoother
@@ -1074,14 +1157,21 @@ def _inside(mesh, pts, rng):
     return out
 
 
-def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
+def edge_break(study) -> float:
+    """mm the study has its sharp edges broken by (`mesh.edgeBreak`, edgebreak.py), 0 where it says nothing."""
+    return float(((getattr(study, "raw", None) or {}).get("mesh") or {}).get("edgeBreak") or 0.0)
+
+
+def _preserve_missing(pres_eff, part, mesh, samples: int = 400, broken: float = 0.0) -> float:
     """Volume of preserved geometry the part lacks (mm^3). The boolean finds
     candidate pieces; each is then confirmed by sampling points inside it and
     asking the mesh itself (by ray parity) whether they are solid. Where a
     keep-out shares a preserved surface (a bore the size of a boss's inner
     wall), manifold3d can report slivers of the preserved shape missing from
     a part that, point by point, has them: the grip upper arm's elbow socket
-    read 300 mm^3 short with every sampled point inside."""
+    read 300 mm^3 short with every sampled point inside. Edges the study asks
+    to have broken by `broken` mm lack their corners, which lie within that of
+    the surface: what lies deeper is missing."""
     from .shapes import trimesh_from_manifold
 
     rng = np.random.default_rng(0)
@@ -1101,7 +1191,7 @@ def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
             continue
         lo, hi = tb.bounds
         pts = np.empty((0, 3))
-        for n in (samples, 20 * samples):     # rejection sampling in the piece's box
+        for n in (samples, 20 * samples, *([400 * samples] if broken > 0 else [])):     # rejection sampling in the piece's box (a broken rim is thin)
             cand = lo + rng.random((n, 3)) * (hi - lo)
             pts = cand[_inside(tb, cand, rng)][:samples]
             if len(pts) >= 10:
@@ -1109,9 +1199,19 @@ def _preserve_missing(pres_eff, part, mesh, samples: int = 400) -> float:
         if len(pts) < 10:
             # too thin a sliver for sampling to land in: missing only if it
             # is thicker than a print resolves (thickness ~ 2 V / A)
-            total += v if 2.0 * v / max(float(tb.area), 1e-9) > 0.1 else 0.0
+            thick = 2.0 * v / max(float(tb.area), 1e-9) > 0.1
+            if thick and broken > 0:
+                import trimesh
+
+                thick = trimesh.proximity.closest_point(mesh, tb.vertices)[1].max() > broken
+            total += v if thick else 0.0
             continue
-        total += v * float((~_inside(mesh, pts, rng)).mean())
+        gone = ~_inside(mesh, pts, rng)
+        if broken > 0 and gone.any():
+            import trimesh
+
+            gone[gone] = trimesh.proximity.closest_point(mesh, pts[gone])[1] > broken
+        total += v * float(gone.mean())
     return total
 
 
@@ -2195,7 +2295,7 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
         from .crosscheck import stress_radius
 
         radius = stress_radius(study, g.pitch)[0]
-        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, radius)
+        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, radius, mesh=mesh)
     else:
         radius = None
 
@@ -2372,7 +2472,8 @@ def verify_part(study: Study, mesh, *args, **kwargs) -> dict:
     require_one_body(mesh, "the part verify_part analyses", allow=kwargs.pop("allow_bodies", 1))
     study.impact_scale = {}
     try:
-        return _verify_part(study, mesh, *args, **kwargs)
+        from .shells import as_landed
+        return _verify_part(as_landed(study, mesh), mesh, *args, **kwargs)
     finally:
         study.impact_scale = {}
 
@@ -2479,7 +2580,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         (about 5 s of the robot upper arm's 33 s check) into their own
         dict, merged where they always stood."""
         design = _union(study.design_space + [r.shape for r in study.preserve])
-        keep = _union([r.shape for r in study.keep_out])
+        # (the room behind a vent is the search's: a rib may cross there, featureshape.behind reads whether the air gets by)
+        keep = _union([r.shape for r in study.keep_out if r.opening != "air"])
         envelope = design - keep if keep is not None else design
         env_vol = float(envelope.volume())
         report["designSpaceMass"] = env_vol * mat.density / 1000.0
@@ -2490,10 +2592,14 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         # intrudes.
         pres_eff = drawn_kept(study)
         designed = part - pres_eff if pres_eff is not None else part
-        report["keepOutIntrusion"] = float((designed ^ keep).volume()) if keep is not None else 0.0
+        report["keepOutIntrusion"] = keep_out_intrusion(study, designed)
+        filled = filled_clearances(study)
+        if filled:
+            report["filledClearances"] = filled
+            report.setdefault("warnings", []).extend(filled_warnings(filled))
         report["bodyIntrusion"] = body_intrusion(study, part)
         if pres_eff is not None:
-            report["preserveMissing"] = _preserve_missing(pres_eff, part, mesh)
+            report["preserveMissing"] = _preserve_missing(pres_eff, part, mesh, broken=edge_break(study))
         else:
             report["preserveMissing"] = 0.0
         # what was drawn, by region, and the exterior a skin keeps (drawncheck.py):
@@ -2567,6 +2673,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
     pitch, cg, solid, origin, share = g.pitch, g.cg, g.solid, g.origin, g.share
     hm, bc, fill, band, edges, on_edge = g.hm, g.bc, g.fill, g.band, g.edges, g.on_edge
     support_nodes, fixed = bc.support_nodes, bc.fixed
+    if study.balanced:
+        from .balance import at_rest
+        for case, f in zip(study.load_cases, bc.raw_loads):
+            at_rest(case.name, f, hm.node_xyz)
     if cg is not None:
         report["cutCells"] = g.cut_count
     report["analysisPitch"] = pitch
@@ -2699,7 +2809,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         from .am import raster_across, raster_normal
         n_r = raster_normal(study.process) if study.process is not None else None
         return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius, reach, ring_caps(bc.inserts, hm.node_xyz),
-                                None if n_r is None else (n_r, raster_across(study.process)))
+                                None if n_r is None else (n_r, raster_across(study.process)), mesh=mesh)
 
     from .pools import pool
 

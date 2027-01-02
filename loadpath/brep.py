@@ -54,10 +54,14 @@ LEAN = 0.5           # least cosine between a patch's plane and the surface norm
 BULGE = 0.5 * np.tan(0.5 * np.arccos(LEAN))   # how far an arc whose ends lean that much rises over its chord
 REFINE = 0.07        # mm: a patch or edge missing the mesh by more is split
 REFINE_ROUNDS = 8
+ROWS = np.array([1.0, 1.5, 2.0, 2.5])   # mesh edges in from a crease where the normal beside it is read
+CALM = 0.3            # of what _across allows a patch: a layout edge may be turned to a place this flat
+KINK = 1.0            # degrees: a patch turned further off its neighbours' normals is split (what classa.py calls a visible kink)
 SIDE = 100            # times a side counts against a spoke in how the surface turns at its midpoint: it is already laid
 FLAT = 160.0         # degrees: widest corner of a patch
 MIN_SPLIT = 0.3      # mm: shortest edge that splits
 ISLAND = 1.0         # mm^2: label regions smaller than this, inside one other region, join it
+NEEDLE = 0.05        # mm: a triangle this low over its longest side
 TURN = 0.5           # least cosine between a coarsened face's normal and its old one
 
 
@@ -323,6 +327,67 @@ def drawn_cylinders(study):
     return out
 
 
+def drawn_planes(study):
+    """The flat faces of every mesh drawn in the study's kept and kept-out regions (an imported pad, the body of a motor a
+    bracket is cut round): each set of coplanar facets that the mesh turns away from at a crease on every side. A plan's
+    exact leaves know shapes only, so a face cut by such a mesh came out in as many patches as its triangles asked."""
+    from .shapes import Boolean, MeshShape, Union
+
+    out, todo = [], [r.shape for r in (*study.preserve, *study.keep_out)]
+    while todo:
+        q = todo.pop()
+        if isinstance(q, (Boolean, Union)):
+            todo += q.parts if isinstance(q, Boolean) else q.shapes
+        elif isinstance(q, MeshShape):
+            m = q.mesh
+            turn, pairs = np.degrees(m.face_adjacency_angles), m.face_adjacency
+            part = np.full(len(m.faces), -1)
+            for k, f in enumerate(m.facets):
+                part[f] = k
+            part[part < 0] = len(m.facets) + np.arange(int((part < 0).sum()))      # (a face of one triangle)
+            a, b = part[pairs].T
+            soft = np.unique(np.r_[a, b][np.tile((a != b) & (turn < CREASE), 2)])
+            first = np.unique(part, return_index=True)
+            for k, i in zip(*first):
+                if k in soft:
+                    continue
+                P = m.triangles[part == k].reshape(-1, 3)
+                out.append(Surf("plane", p=P[0].copy(), n=np.array(m.face_normals[i], float), box=(P.min(0), P.max(0)), disk=None))
+    return out
+
+
+def one_flat(mesh, surfs, gap=2 * SEW):
+    """Parallel flats that meet in a step no higher than the sewing can tell (`gap`) made one: (mesh, surfs, {key of the
+    plane: faces to label with it}). A motor body drawn 0.01 mm off the face of the pad beside it leaves such a step: its
+    two edges are one edge to the sewing, and the solid came out open there. The flat on the later surface moves by the
+    step onto the earlier one (a plan's own face comes before one read from a mesh); flats that don't meet stay put."""
+    planes = [(k, s) for k, s in enumerate(surfs) if s.kind == "plane"]
+    pairs = [(p, k) for j, (k, s) in enumerate(planes) for _, p in planes[:j]
+             if abs(p.n @ s.n) > 1 - 1e-9 and p.key() != s.key() and abs((s.p - p.p) @ p.n) <= gap]
+    if not pairs:
+        return mesh, surfs, {}
+    import trimesh
+
+    V, E, F = np.array(mesh.vertices, float), np.asarray(mesh.edges_unique), np.asarray(mesh.faces)
+    surfs, flat, moved = list(surfs), {}, {}
+    for p, k in pairs:
+        s = surfs[k]
+        if k in moved:
+            continue
+        on, base = (s.dist(V) < TOL) & s.inside(V), (p.dist(V) < TOL) & p.inside(V)
+        on &= ~base
+        if not ((on[E[:, 0]] & base[E[:, 1]]) | (on[E[:, 1]] & base[E[:, 0]])).any():
+            continue
+        V[on] -= ((V[on] - p.p) @ p.n)[:, None] * p.n
+        surfs[k] = Surf("plane", p=p.p, n=p.n * np.sign(p.n @ s.n), box=s.box, disk=s.disk)
+        moved[k] = True
+        # the step's own faces have no height left, so no normal to be known by
+        flat.setdefault(p.key(), []).append(np.flatnonzero((on | base)[F].all(axis=1) & on[F].any(axis=1)))
+    if not moved:
+        return mesh, surfs, {}
+    return trimesh.Trimesh(V, F, process=False), surfs, {q: np.unique(np.concatenate(f)) for q, f in flat.items()}
+
+
 def surfaces(plan):
     """The exact surfaces of a CSG plan's exact leaves, one per distinct
     plane, cylinder or sphere (pieces of one plane share it)."""
@@ -346,15 +411,19 @@ def label(mesh, surfs, tol=TOL):
     lab = np.zeros(len(F), np.int64)
     best = np.full(len(F), np.inf)
     keys = {}
+    T = V[F]
+    high = 2.0 * np.asarray(mesh.area_faces) / np.maximum(np.linalg.norm(T - np.roll(T, 1, axis=1), axis=2).max(axis=1), 1e-12)
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
         dv = s.dist(V)
-        ok = (dv < tol) & s.inside(V)
+        ok = (dv < max(tol, getattr(s, "within", None) or 0.0)) & s.inside(V)
         on = ok[F].all(axis=1)
         if not on.any():
             continue
         i = np.flatnonzero(on)
-        para = np.abs(np.einsum("ij,ij->i", fn[i], s.normal(C[i]))) > 0.995
+        para = np.abs(np.einsum("ij,ij->i", fn[i], s.normal(C[i]))) > getattr(s, "lean", 0.995)
+        if hasattr(s, "onto"):                               # (a needle with its corners on a round says nothing by its normal)
+            para |= high[i] < NEEDLE
         i = i[para]
         d = dv[F[i]].sum(axis=1)
         better = d < best[i]
@@ -469,6 +538,150 @@ def _vertex_sets(F, lab, n):
     return K, pairs, nl, h, one
 
 
+def needles(CV, F, lab, cuts, O):
+    """Coarse triangles whose long side runs past their own third corner, before the sides in `cuts` ({(a, b): (point,
+    length, the triangle either side)}) are cut: cut there, the new vertex fell on that corner and the patches either side
+    lay on each other (the arm link's smooth STEP was no solid). Returns (faces, labels, cuts not to make): the long side
+    goes to the other diagonal, or, on a seam of two organic regions, the triangle joins the region across it, since the
+    seam through its corner leaves it nothing of its own."""
+    F, lab, gone, used = F.copy(), lab.copy(), set(), set()
+    M = int(F.max()) + 1
+    have = {int(min(f[k], f[k - 1])) * M + int(max(f[k], f[k - 1])) for f in F for k in range(3)}
+    for e, (q, length, *ts) in cuts.items():
+        c, d = (next(int(x) for x in F[t] if x not in e) for t in ts) if not used & set(ts) else (-1, -1)
+        if c == d:
+            continue
+        off = np.linalg.norm(CV[[c, d]] - q, axis=1)
+        k = int(np.argmin(off))
+        if lab[ts[0]] != lab[ts[1]]:
+            if off[k] < 1e-9 and min(lab[ts[0]], lab[ts[1]]) >= O:
+                lab[ts[k]] = lab[ts[1 - k]]
+                gone.add(e)
+        elif off[k] < ASPECT * length:
+            gone.add(e)
+            if min(c, d) * M + max(c, d) in have:
+                continue
+            a, b = e
+            f = [int(x) for x in F[ts[0]]]
+            if f[(f.index(a) + 1) % 3] != b:
+                a, b = b, a
+            F[ts[0]], F[ts[1]] = [c, a, d], [c, d, b]
+            have.add(min(c, d) * M + max(c, d))
+            used |= set(ts)
+    return F, lab, gone
+
+
+def round_out(mesh, CV, F, lab, O, passes=6):
+    """The organic coarse triangles rounder: an edge between two of one region goes to the other diagonal where the worse
+    of the pair gets rounder and neither cuts further through the material (_across). Cutting sides leaves fans of
+    needles, and a patch on a needle runs its two directions nearly together: its normal there is anybody's guess, tens
+    of degrees off in a zebra."""
+    F = F.copy()
+
+    def grade(T):
+        n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+        # a triangle turned over, or on edge, is no better than none
+        q = np.einsum("ij,ij->i", n, _closest(mesh, T.mean(axis=1))[1])
+        q /= np.maximum(((T - np.roll(T, 1, axis=1)) ** 2).sum(axis=2).max(axis=1), 1e-300)
+        return q.reshape(-1, 2).min(axis=1)
+
+    for _ in range(passes):
+        E, key, f0, f1 = _edge_faces(F)
+        M = int(F.max()) + 1
+        ok = (lab[f0] == lab[f1]) & (lab[f0] >= O)
+        e, t, u = E[ok], f0[ok], f1[ok]
+        c, d = (F[x][(F[x] != e[:, :1]) & (F[x] != e[:, 1:])] for x in (t, u))
+        free = (c != d) & ~np.isin(np.minimum(c, d) * M + np.maximum(c, d), key)
+        e, t, u, c, d = e[free], t[free], u[free], c[free], d[free]
+        on = F[t, (np.argmax(F[t] == e[:, :1], axis=1) + 1) % 3] == e[:, 1]
+        a, b = np.where(on, e[:, 0], e[:, 1]), np.where(on, e[:, 1], e[:, 0])
+        new = np.stack([np.stack([c, a, d], axis=1), np.stack([c, d, b], axis=1)], axis=1)
+        was = np.stack([F[t], F[u]], axis=1)
+        gain = grade(CV[new].reshape(-1, 3, 3)) - grade(CV[was].reshape(-1, 3, 3))
+        k = np.flatnonzero(gain > 0.05)
+        if not len(k):
+            break
+        c0, c1 = (_across(mesh, CV[x[k]].reshape(-1, 3, 3)).reshape(-1, 2).max(axis=1) for x in (was, new))
+        k = k[(c1 < CALM) | (c1 <= c0)]
+        used, pairs, done = set(), set(), 0
+        for i in k[np.argsort(-gain[k])]:
+            p = (min(c[i], d[i]), max(c[i], d[i]))
+            if t[i] in used or u[i] in used or p in pairs:
+                continue
+            F[t[i]], F[u[i]] = new[i]
+            used |= {t[i], u[i]}
+            pairs.add(p)
+            done += 1
+        if not done:
+            break
+    return F
+
+
+def tilt(mesh, C):
+    """What a reflection shows of the patches C and their distance does not:
+    the angle 99% and 99.9% of their area keeps within of the mesh's normals,
+    the worst of it that is at least 0.1 mm^2 in one patch and where that
+    is, and the area over 10 degrees off. 1 to 2 degrees are the mesh's own
+    facets."""
+    a, w = lean(mesh, C)
+    o = np.argsort(a, axis=None)
+    c = np.cumsum(w.ravel()[o])
+    at = lambda q: round(float(a.ravel()[o[min(np.searchsorted(c, q * c[-1]), len(o) - 1)]]), 2)
+    k = np.argsort(-a, axis=1)                      # each patch's angle with 0.1 mm^2 of it further off
+    more = np.cumsum(np.take_along_axis(w, k, axis=1), axis=1) >= 0.1
+    worst = np.where(more.any(axis=1), np.take_along_axis(a, np.take_along_axis(k, more.argmax(axis=1)[:, None], axis=1), axis=1)[:, 0], 0.0)
+    i = int(worst.argmax())
+    return {"p99": at(0.99), "p999": at(0.999), "max": round(float(worst[i]), 1), "at": [round(float(x), 1) for x in C[i].mean(axis=(0, 1))],
+            "over10mm2": round(float(w[a > 10].sum()), 2), "mm2": round(float(w.sum()), 1)}
+
+
+def longest(CV, v):
+    """The longest side (a < b) of the triangle v."""
+    return max(((min(v[k], v[k - 1]), max(v[k], v[k - 1])) for k in range(3)),
+               key=lambda e: float(np.sum((CV[e[0]] - CV[e[1]]) ** 2)))
+
+
+def cut_long(split, CV, F, faces, may):
+    """The sides to cut, and with them the longest side of every triangle one
+    of them is a side of (Rivara's rule): cut only across another side, round
+    after round, a triangle's angles close up to needles, and a patch on a
+    needle, its two directions all but one, turns tens of degrees off the
+    surface between its sides. faces(side) -> its two triangles; may(t, side):
+    whether triangle t can have that side cut."""
+    split, todo = set(split), list(split)
+    while todo:
+        for t in faces(todo.pop()):
+            e = longest(CV, [int(v) for v in F[t]])
+            if e not in split and may(t, e):
+                split.add(e)
+                todo.append(e)
+    return split
+
+
+def lean(mesh, C, q=5):
+    """(angles, areas), (m, q * q) each: how far Bezier patches C (m, n, n, 3)
+    lean off the mesh at points spread over them, in degrees, and the area
+    each point stands for. The angle is to the nearest normal among the
+    faces round the closest point, so either side of a crease will do."""
+    from math import comb
+
+    d = C.shape[1] - 1
+    t = (np.arange(q) + 0.5) / q
+    bern = lambda d: np.array([[comb(d, j) * x ** j * (1 - x) ** (d - j) for j in range(d + 1)] for x in t])
+    B, G = bern(d), d * bern(d - 1)
+    X = np.einsum("ua,nabk,vb->nuvk", B, C, B).reshape(-1, 3)
+    n = np.cross(np.einsum("ua,nabk,vb->nuvk", G, np.diff(C, axis=1), B), np.einsum("ua,nabk,vb->nuvk", B, np.diff(C, axis=2), G)).reshape(-1, 3)
+    area = np.linalg.norm(n, axis=1)
+    n /= np.maximum(area, 1e-300)[:, None]
+    _, _, f = _closest(mesh, X, index=True)
+    # poles laid the other way round: sewing turns the face, so turn it here
+    way = (np.einsum("nj,nj->n", n, mesh.face_normals[f]) * area).reshape(len(C), -1).sum(axis=1)
+    n *= np.repeat(np.where(way < 0, -1.0, 1.0), q * q)[:, None]
+    near = mesh.vertex_faces[mesh.faces[f]].reshape(len(f), -1)
+    cos = np.where(near >= 0, np.einsum("nkj,nj->nk", mesh.face_normals[near], n), -1.0).max(axis=1)
+    return np.degrees(np.arccos(np.clip(cos, -1, 1))).reshape(len(C), -1), area.reshape(len(C), -1) / q ** 2
+
+
 def _edge_faces(F):
     """(edges a<b, face on each side): closed manifold, so each edge has two."""
     a = np.r_[F[:, 0], F[:, 1], F[:, 2]]
@@ -507,8 +720,10 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
         a_in_b = (nl[a] == 1) & np.isin(b * K + one[a], pairs)
         b_in_a = (nl[b] == 1) & np.isin(a * K + one[b], pairs)
         ok = a_in_b | b_in_a
-        # along a seam: both ends on the same two surfaces, the edge between them
-        both2 = (nl[a] == 2) & (nl[b] == 2) & (h[a] == h[b])
+        # along a seam: both ends on the same two surfaces, the edge between
+        # them, or one end where the seam ends: a stray seam vertex 0.1 mm
+        # short of a corner put a needle beside it
+        both2 = ((nl[a] == 2) & (nl[b] == 2) & (h[a] == h[b])) | ((np.minimum(nl[a], nl[b]) == 2) & (np.maximum(nl[a], nl[b]) > 2))
         if both2.any():
             _, key, f0, f1 = _edge_faces(Fc)
             kq = np.minimum(a, b).astype(np.int64) * (int(Fc.max()) + 1) + np.maximum(a, b)
@@ -528,7 +743,7 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
     def place(W, a, b):
         nl, one, K, pairs = st["nl"], st["one"], st["K"], st["pairs"]
         a_in_b = (nl[a] == 1) & np.isin(b * K + one[a], pairs)
-        return np.where(a_in_b[:, None], W[b], W[a])
+        return np.where((a_in_b | ((nl[a] == 2) & (nl[b] > 2)))[:, None], W[b], W[a])
 
     from scipy.spatial import cKDTree
 
@@ -558,6 +773,12 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
         if len(i):
             c = _across(mesh, Tnew[i])
             organic[i] = (c < 1.0) | (c <= _across(mesh, Told[i]))
+            # nor one reaching over the region beside it: on a strip narrower than its curved seam's chord rises, such
+            # patches fold over the flat face next to them, and splitting them made more
+            i = i[organic[i]]
+            c = _beside(mesh, lab, Tnew[i], lb[i])
+            k = np.flatnonzero(c)
+            organic[i[k]] = c[k] <= _beside(mesh, lab, Told[i[k]], lb[i[k]])
         bend = (l1 > LEAN) | (l1 >= l0)             # a bore's triangle: under ~60 degrees of arc
         return np.where(lb >= O, organic, np.where(curved[np.minimum(lb, len(curved) - 1)], bend, True))
 
@@ -565,14 +786,21 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
 
     org = trimesh.Trimesh(V, F[lab >= O], process=False) if (lab >= O).any() else None
     W, Fc, lb = V, F, np.asarray(lab)
+    passes = 6
     for _ in range(60):
         before = len(Fc)
-        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=6, min_gain=0.0, progress=progress,
+        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=passes, min_gain=0.0, progress=progress,
                                    place=place, turn=TURN, labels=lb, allow=allow, max_reject=40, quality=quality)
         lb = stats["labels"]
-        if (lb >= O).sum() <= patches or len(Fc) > 0.995 * before:
+        if (lb >= O).sum() <= patches or (len(Fc) > 0.995 * before and passes >= 40):
             break
+        if len(Fc) > 0.95 * before:
+            # the shortest edges go first, and here they are ones that may not: each has to fail a few times before
+            # the longer ones round it get their turn (a motor mount stuck at 7,000 triangles of 1 mm that way)
+            passes *= 2
         W = _relax(W, Fc, lb, org, surfs or {}, O)
+        Fc = round_out(mesh, W, Fc, lb, O)
+    Fc = round_out(mesh, W, Fc, lb, O)
     # which coarse vertices still sit on one of the mesh's vertices (seams, corners)
     d, vid = tree.query(W)
     vid[d > 1e-9] = -1
@@ -592,6 +820,16 @@ def _across(mesh, T):
     lean = np.einsum("kcj,kj->kc", m.reshape(-1, 4, 3), n).min(axis=1)
     long = np.linalg.norm(T - np.roll(T, -1, axis=1), axis=2).max(axis=1)
     return np.maximum((1.0 - lean) / (1.0 - LEAN), d / np.maximum(BULGE * long, 1e-300))
+
+
+def _beside(mesh, lab, T, lb):
+    """How many of four points inside each triangle have a face of some other
+    region than its own nearest to them."""
+    if not len(T):
+        return np.zeros(0, int)
+    P = np.einsum("pc,kcj->kpj", np.array([[1, 1, 1], [3, 1, 1], [1, 3, 1], [1, 1, 3]]) / np.array([3, 5, 5, 5])[:, None], T)
+    _, _, f = _closest(mesh, P.reshape(-1, 3), index=True)
+    return (np.asarray(lab)[f].reshape(-1, 4) != np.asarray(lb)[:, None]).sum(axis=1)
 
 
 def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
@@ -678,11 +916,12 @@ def _fit(P, tol):
     return GeomAPI_PointsToBSpline(arr, 2, 5, GeomAbs_C2, tol).Curve()
 
 
-def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=()):
+def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=(), most=None):
     """The part as an OpenCascade solid: exact faces on the plan's planes,
-    cylinders and spheres and on the `drawn` shapes' cylinders, smooth
+    cylinders and spheres, on the `drawn` shapes' cylinders and on any Surf among them, smooth
     B-spline patches elsewhere. Returns
-    (solid, report). Raises if the construction fails."""
+    (solid, report). Raises if the construction fails, or if the layout still
+    holds more than `most` organic triangles once coarsened."""
     import time
 
     import trimesh
@@ -706,13 +945,16 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     t0 = time.time()
     surfs = surfaces(plan) if plan is not None else []
     for q in drawn:                                 # their walls: an end is only where a hole was drawn to
-        surfs += [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
+        surfs += [q] if isinstance(q, Surf) else [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
+    mesh, surfs, flat = one_flat(mesh, surfs)
     lab = label(mesh, surfs)
     keys = {}
     geo = {}
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
         geo.setdefault(lk, s)
+    for k, f in flat.items():
+        lab[f] = keys[k]
     curved = np.zeros(int(lab.max()) + 1, bool)
     for lk, sf in geo.items():
         if lk < len(curved):
@@ -720,6 +962,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     O = (max(geo) if geo else 0) + 1
     lab = islands(mesh, peninsulas(mesh, creases(mesh, lab, O), O))
     CV, vid, F, flab = coarsen(mesh, lab, patches, curved, geo, O)
+    if most is not None and int((flab >= O).sum()) > most:
+        raise RuntimeError(f"{int((flab >= O).sum())} patches to lay, more than the {most} facets that would do")
     # a coarse patch can end up an island inside another face (a sliver of the
     # body on a flat face): it joins that face
     flab = islands(trimesh.Trimesh(CV, F, process=False), flab, ISLAND, geo)
@@ -745,7 +989,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     rays = RayMeshIntersector(org_mesh)
     G1 = N - 1 == gpatch.D                          # patches held to one normal along every shared side
-    cn = gpatch.corner_normals(V, np.asarray(mesh.faces, np.int64), lab) if G1 else None
+    cn = gpatch.surface_normals(V, np.asarray(mesh.faces, np.int64), lab) if G1 else None
 
     def normal_at(P):
         """The surface's normals at points on it, smooth across facets and
@@ -815,7 +1059,9 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 P = evenly(P, n)
         return P
 
+    kinks = [0]                                      # patches over KINK at the last refining round
     turned = [np.zeros(0)]                          # degrees each patch keeps off the shared normals
+    laid = [None]                                   # the patches' poles
 
     def casteljau(C):
         """Poles of the two halves (t <= 1/2, t >= 1/2) of a Bezier curve."""
@@ -827,6 +1073,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             R.append(W[-1])
         return np.array(L), np.array(R[::-1])
 
+    grain = float(np.median(mesh.edges_unique_length))
+
     def net(poly, fl_edge, poles, along):
         """Curves and normals of the organic net (gpatch): `poles` and, on
         edges inside one smooth region, `along` filled in; both sides of an
@@ -837,6 +1085,21 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         c = CV[F[t]].mean(axis=1)
         # one-sided: read a little way into the triangle, on its own surface
         nn = normal_at(CV[v] + 0.02 * (c - CV[v]))
+        # at a crease the mesh's first row of triangles is slivers, and their
+        # normals swing tens of degrees from one to the next (the arm link's
+        # boss: a ladder of ripples along it). Read past that row, and carried
+        # back to the crease at the rate it turns there.
+        rim = np.zeros(len(CV), bool)
+        rim[CE[flab[cf0] != flab[cf1]].ravel()] = True
+        r = np.flatnonzero(rim[v])
+        if len(r):
+            into = c[r] - CV[v[r]]
+            far = np.linalg.norm(into, axis=1)
+            x = np.minimum(grain * ROWS / np.maximum(far, 1e-9)[:, None], 0.5 * ROWS / ROWS[-1])
+            S = np.stack([normal_at(CV[v[r]] + f[:, None] * into) for f in x.T], axis=1)
+            w = x - x.mean(axis=1, keepdims=True)
+            rate = np.einsum("mk,mkj->mj", w, S) / (w ** 2).sum(axis=1)[:, None]
+            nn[r] = gpatch.unit(S.mean(axis=1) - rate * x.mean(axis=1)[:, None])
         key = v.astype(np.int64) * (int(flab.max()) + 1) + flab[t]
         uk, inv = np.unique(key, return_inverse=True)
         s = np.stack([np.bincount(inv, nn[:, j]) for j in range(3)], axis=1)
@@ -883,19 +1146,38 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             two = [(i, k) for i in np.flatnonzero(seam) for k in (0, 1) if (es[i][0], la[es[i]][k]) in reg]
             node = np.array([[reg[(q, la[es[i]][k])] for q in es[i]] for i, k in [(i, 0) for i in ins] + two])
             Ca = np.concatenate([C[ins], C[[i for i, _ in two]]])
-            W = gpatch.corner_shape(node, rn, Ca, np.concatenate([S, np.full((len(two), n, 3), np.nan)]))
+            W = gpatch.corner_shape(node, rn, Ca, np.concatenate([S, np.full((len(two), n, 3), np.nan)]), points=P[ins])
             C[ins], end = gpatch.settle(C[ins], node[:len(ins)], rn, W)
             for i, x in zip(ins, gpatch.along(C[ins], S, end)):
                 along[es[i]] = x
         poles.update(zip(es, C))
 
-    def spoke_net(lines, odd, poles, along):
+    def sheet(o, lines, poles, along):
+        """The one smooth surface an odd triangle's three patches are laid on
+        (None where its sides are not on one): each is small enough to take
+        after the facets instead, and rippled."""
+        none = np.full((2 * gpatch.K - 1, 3), np.nan)
+        P = np.stack([gpatch.bern(np.linspace(0, 1, 13)) @ poles[e] for e in o[3]])
+        sh = gpatch.Sheet(P, np.stack([along.get(e, none) for e in o[3]]), lines.reshape(-1, 3), cfn_of(o[1]), 0.5 * REFINE)
+        return sh if sh.ok else None
+
+    def cfn_of(f):
+        return gpatch.unit(np.cross(CV[f[1]] - CV[f[0]], CV[f[2]] - CV[f[0]]))
+
+    def spoke_net(lines, odd, poles, along, sheets):
         """The three curves from the middle of an odd triangle to its
         sides' midpoints, centre to side, and the normals along them."""
         n = 2 * gpatch.K - 1
         P = evenly(lines, n)
-        n0 = np.repeat(normal_at(P[::3, 0]), 3, axis=0)
-        n1 = normal_at(P[:, -1] + 0.02 * (P[:, 0] - P[:, -1]))
+        def normals(Q):
+            S = normal_at(Q.reshape(-1, 3)).reshape(Q.shape)
+            for q, sh in enumerate(sheets):
+                if sh:
+                    S[3 * q:3 * q + 3] = sh.normal(Q[3 * q:3 * q + 3].reshape(-1, 3)).reshape(3, -1, 3)
+            return S
+
+        n0 = np.repeat(normals(P[:, :1])[::3, 0], 3, axis=0)
+        n1 = normals(P[:, -1:] + 0.02 * (P[:, :1] - P[:, -1:]))[:, 0]
         mid = gpatch.slope([0.5])[0]
         for i, e in enumerate(e for o in odd for e in o[3]):
             if e in along:
@@ -910,7 +1192,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         node = np.stack([np.arange(m) // 3, m // 3 + np.arange(m)], axis=1)
         nn = np.concatenate([n0[::3], n1])
         Q = np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, n)), C)
-        S = normal_at(Q.reshape(-1, 3)).reshape(len(P), n, 3)
+        S = normals(Q)
         S[:, 0], S[:, -1] = n0, n1
         halves, hn, hnode = [], [], []
         for i, e in enumerate(e for o in odd for e in o[3]):
@@ -921,7 +1203,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 hn.append(along[e][x] if e in along else np.full((gpatch.K, 3), np.nan))
         both = lambda a, b: np.concatenate([a, b])
         W = gpatch.corner_shape(both(node, hnode), nn, both(C, halves), both(S[:, ::2], hn),
-                                np.r_[np.ones(m), np.full(len(halves), SIDE)])
+                                np.r_[np.ones(m), np.full(len(halves), SIDE)], points=P)
         C, end = gpatch.settle(C, node, nn, W)
         return C, gpatch.along(C, S, end)
 
@@ -1195,7 +1477,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             lines = np.stack([Gc[q] * (1 - t) + M * t for q, o in enumerate(odd) for M in o[3].values()])
             lines = drape(lines, np.repeat(cfn[[o[0] for o in odd]], 3, axis=0))
             if G1:
-                spokes, spoke_n = spoke_net(lines, odd, poles, along)
+                sheets = [sheet(o, lines[3 * q:3 * q + 3], poles, along) for q, o in enumerate(odd)]
+                for q, sh in enumerate(sheets):
+                    if sh:
+                        lines[3 * q:3 * q + 3, :-1] = sh.onto(lines[3 * q:3 * q + 3, :-1].reshape(-1, 3)).reshape(3, -1, 3)
+                spokes, spoke_n = spoke_net(lines, odd, poles, along, sheets)
         for q, (i, f, H, Mid, _) in enumerate(odd):
             n = cfn[i]
             spoke = {e: spokes[3 * q + r] if G1 else Bi @ resample(lines[3 * q + r], N) for r, e in enumerate(Mid)}
@@ -1219,10 +1505,15 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             reach = np.repeat(0.5 * size, (M - 2) ** 2)
             X[:, 1:-1, 1:-1] = pull(inner, nrm, reach).reshape(len(todo), M - 2, M - 2, 3)
             if G1:
+                for q, sh in enumerate(sheets if odd else []):
+                    if sh:
+                        k = slice(len(pair) + 3 * q, len(pair) + 3 * q + 3)
+                        X[k, 1:-1, 1:-1] = sh.onto(X[k, 1:-1, 1:-1].reshape(-1, 3)).reshape(3, M - 2, M - 2, 3)
                 off = np.full((gpatch.K, 3), np.nan)
                 Cs, ang = gpatch.fill(np.array([sd for sd, _ in todo]),
                                       np.array([[off if h is None else h for h in hs] for hs in held]), X, 0.5 * REFINE)
                 turned[0] = ang.max(axis=1)
+                laid[0] = Cs
             else:
                 Cs = [poles_of(*sd, x) for (sd, _), x in zip(todo, X)]
             if refine:
@@ -1243,7 +1534,14 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             shells.append(TopoDS.Shell(ex.Current()))
             ex.Next()
         if not shells or sew.NbFreeEdges():
-            raise RuntimeError(f"patches did not close ({len(shells)} shells, {sew.NbFreeEdges()} free edges)")
+            from OCP.BRepAdaptor import BRepAdaptor_Curve
+
+            at = []
+            for k in range(1, min(sew.NbFreeEdges(), 3) + 1):
+                c = BRepAdaptor_Curve(sew.FreeEdge(k))
+                q = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()))
+                at.append([round(x, 2) for x in (q.X(), q.Y(), q.Z())])
+            raise RuntimeError(f"patches did not close ({len(shells)} shells, {sew.NbFreeEdges()} free edges{f', at {at}' if at else ''})")
         # more than one shell: sealed voids inside (a sandwich's skin round
         # its lattice), the biggest is the outside
         size = [abs(_volume(BRepBuilderAPI_MakeSolid(sh).Solid())) for sh in shells]
@@ -1326,8 +1624,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     def deviant(Cs, owner, edges, poly, leave=None, cfn=None):
         """Coarse edges to split: those whose curve misses the mesh by more
-        than REFINE, and the longest edge of each triangle under a patch that
-        does. Edges shorter than MIN_SPLIT stay."""
+        than REFINE, the longest edge of each triangle under a patch that
+        does, and all three under one that turns off its normals by KINK. Edges shorter than MIN_SPLIT stay."""
         from OCP.BRep import BRep_Tool
 
         S = np.einsum("ua,nabk,vb->nuvk", B9, np.stack(Cs), B9).reshape(len(Cs), -1, 3)
@@ -1342,13 +1640,18 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         out = {k[-1] for k, d in zip(keys, de) if d > REFINE}
         worst[0] = float(dp.max()) if len(dp) else 0.0
         # and every edge whose draped path is off the surface (a coarse
-        # triangle bridging a groove: its chord found no surface to fall on)
-        pe = [e for e, P in poly.items() if P is not None]
+        # triangle bridging a groove: its chord found no surface to fall on).
+        # Not one inside an exact face: that face is made from its outline, and
+        # an edge drawn across a hole in it was halved without end.
+        inner = set(ckey[(flab[cf0] == flab[cf1]) & (flab[cf0] < O)].tolist())
+        pe = [e for e, P in poly.items() if P is not None and e[0] * (int(F.max()) + 1) + e[1] not in inner]
         if pe:
             dl = mesh_distance(mesh, np.concatenate([poly[e] for e in pe]), cap=2.0)
             cut = np.cumsum([len(poly[e]) for e in pe])[:-1]
             out |= {e for e, d in zip(pe, np.split(dl, cut)) if d.max() > REFINE}
-        over = dp > REFINE
+        kink = turned[0] > KINK if len(turned[0]) == len(dp) else np.zeros(len(dp), bool)
+        kinks[0] = int(kink.sum())
+        over = (dp > REFINE) | kink
         if leave:
             # a crease running straight on through a triangle's corner leaves
             # the patch there no direction of its own: cut through the corner
@@ -1359,12 +1662,14 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                     x, y = gpatch.unit(leave[a, b]), gpatch.unit(leave[a, c])
                     if x @ y < np.cos(np.radians(FLAT)) or np.cross(x, y) @ cfn[t] < 0:
                         out.add((min(b, c), max(b, c)))
-        for C_owner, d in zip(owner, over):
+        for C_owner, d, turns in zip(owner, over, kink):
             if d:
                 for t in C_owner:
                     f = [int(x) for x in F[t]]
                     es = [(min(f[k], f[(k + 1) % 3]), max(f[k], f[(k + 1) % 3])) for k in range(3)]
-                    out.add(max(es, key=bend))
+                    # halving one side again and again leaves needles, and a
+                    # patch on a needle keeps to no normal
+                    out |= set(es) if turns else {max(es, key=bend)}
         return {e for e in out if np.linalg.norm(CV[e[0]] - CV[e[1]]) > MIN_SPLIT and e in poly and poly[e] is not None}
 
     from scipy.spatial import cKDTree as _KDT
@@ -1375,8 +1680,10 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         """The coarse mesh with those edges cut at their middle on the
         surface (a seam's at its mesh vertex), triangles split to match."""
         nonlocal CV, vid, F, flab
-        mid = {}
+        mid, cuts = {}, {}
         kq = {int(k): (int(a), int(b)) for k, a, b in zip(ckey, cf0, cf1)}
+        split = cut_long(split, CV, F, lambda e: kq[e[0] * (int(F.max()) + 1) + e[1]],
+                         lambda t, e: flab[t] >= O and poly.get(e) is not None)
         for e in split:
             P = poly[e]
             d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
@@ -1391,6 +1698,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 w = 0.5 * d[-1]
                 j = min(max(int(np.searchsorted(d, w)), 1), len(P) - 1)
                 q = P[j - 1] + (P[j] - P[j - 1]) * (w - d[j - 1]) / max(d[j] - d[j - 1], 1e-300)
+            cuts[e] = (q, d[-1], g0, g1)
+        F, flab, gone = needles(CV, F, flab, cuts, O)
+        for e, (q, *_) in cuts.items():
+            if e in gone:
+                continue
             dd, vi = vtree.query(q)
             mid[e] = (q, int(vi) if dd < 1e-9 else -1)
         idx = {}
@@ -1418,12 +1730,15 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 m = m[r:] + m[:r]
                 if cnt == 1:
                     tri = [[v[0], m[0], v[2]], [m[0], v[1], v[2]]]
+                elif longest(CV, v) == (min(v[0], v[1]), max(v[0], v[1])):
+                    tri = [[m[0], v[1], m[1]], [v[0], m[0], v[2]], [m[0], m[1], v[2]]]
                 else:                          # m[0] on v0-v1, m[1] on v1-v2, v2-v0 whole
                     tri = [[m[0], v[1], m[1]], [v[0], m[0], m[1]], [v[0], m[1], v[2]]]
             nF += tri
             nL += [int(lf)] * len(tri)
         CV, vid = np.array(CVl, float), np.array(vidl)
         F, flab = np.array(nF, np.int64), np.array(nL, np.int64)
+        F = round_out(mesh, CV, F, flab, O)
 
     def snap():
         """A vertex inside the organic body that is off the mesh (one of an
@@ -1500,7 +1815,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     # refine while it helps: a split can also fold the layout somewhere
     # (a big triangle wrapped round a thin wall's edge), so the best layout
-    # so far, by its worst patch, is kept and refining stops once two
+    # so far, by its worst patch, is kept and refining stops once three
     # rounds in a row are no better
     refined, best, worse = 0, None, 0
     for r in range(REFINE_ROUNDS + 1):
@@ -1516,11 +1831,12 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             best = None                          # nothing left to split: this one
             break
         split, poly_ = got
-        if best is None or worst[0] < best[0]:
-            best, worse = (worst[0], CV, vid, F, flab, refined), 0
+        score = (max(worst[0], REFINE), kinks[0], worst[0])
+        if best is None or score < best[0]:
+            best, worse = (score, CV, vid, F, flab, refined), 0
         else:
             worse += 1
-        if r == REFINE_ROUNDS or worse >= 2:
+        if r == REFINE_ROUNDS or worse >= 3:
             break
         split_edges(split, poly_)
         refined += len(split)
@@ -1549,6 +1865,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     solid = _forward(solid)
     t3 = time.time()
     rep = {"patches": nq, "degree": N - 1, **({"offNormal": [round(float(np.percentile(turned[0], q)), 3) for q in (50, 95, 100)]} if len(turned[0]) else {}), "exactFaces": n_region, "refinedEdges": refined, "exactDemoted": demoted, "exactFallbacks": n_fallback, "reasons": why[:5],
+           **({"tilt": tilt(mesh, laid[0])} if laid[0] is not None else {}),
            "triangles": int((flab >= O).sum()), "exactTriangles": int((flab < O).sum()),
            "exactSurfaces": len({int(x) for x in np.unique(lab) if x < O}),
            "smoothRegions": len({int(x) for x in np.unique(lab) if x >= O}),
@@ -1621,7 +1938,9 @@ def _forward(solid, tries=20):
 
 def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     """Organic triangles matched in pairs across an edge inside one region,
-    best-shaped quads first: [(i, j)]. A pair must be convex, with corner
+    as many as will go, best-shaped quads first: [(i, j)]: one left over is
+    cut in three, and its patches, a sixth of a pair's, take after the
+    facets and ripple. A pair must be convex, with corner
     angles under `angle_max` degrees and the two normals within ~60 degrees.
     `leave`: the direction each edge's curve leaves its first vertex in, for
     those that are curves (else the chord's)."""
@@ -1648,19 +1967,85 @@ def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     good = ((np.einsum("ij,ij->i", n[f0], n[f1]) > cos_min) & (ang.max(axis=1) < angle_max)
             & ((turn > 0).all(axis=1) | (turn < 0).all(axis=1)))
     score = np.abs(ang - 90.0).max(axis=1)
-    used = np.zeros(len(F), bool)
-    out = []
-    for k in np.flatnonzero(good)[np.argsort(score[good], kind="stable")]:
-        i, j = int(f0[k]), int(f1[k])
-        if not used[i] and not used[j]:
-            used[i] = used[j] = True
-            out.append((i, j))
-    return out
+    k = np.flatnonzero(good)[np.argsort(score[good], kind="stable")]
+    return _matched(list(zip(f0[k].tolist(), f1[k].tolist())))
+
+
+def _matched(E):
+    """As many of the pairs E [(i, j)], best first, as can be had with
+    nothing in two of them. Taking the best that is left over and over strands
+    a quarter of a layout's triangles between pairs; each of those then looks for
+    a chain of pairs to shift along (Edmonds' blossom search, nearest first,
+    so the rest stay as they were)."""
+    to, mate = {}, {}
+    for i, j in E:
+        to.setdefault(i, []).append(j)
+        to.setdefault(j, []).append(i)
+        if i not in mate and j not in mate:
+            mate[i], mate[j] = j, i
+    dead = set()                                    # a search that failed: no later one gets through it either
+    for root in [i for i in to if i not in mate]:
+        if root in mate:
+            continue
+        up, base, outer, queue = {}, {}, {root}, [root]
+        at = lambda v: base.get(v, v)
+
+        def meet(a, b):
+            seen = set()
+            while True:
+                a = at(a)
+                seen.add(a)
+                if a == root:
+                    break
+                a = up[mate[a]]
+            while at(b) not in seen:
+                b = up[mate[at(b)]]
+            return at(b)
+
+        def round_to(v, top, child, loop):
+            while at(v) != top:
+                loop |= {at(v), at(mate[v])}
+                up[v] = child
+                child = mate[v]
+                v = up[child]
+
+        end = None
+        for v in queue:                             # (grows as it goes)
+            for w in to[v]:
+                if w in dead or at(v) == at(w) or mate.get(v) == w:
+                    continue
+                if w == root or (w in mate and mate[w] in up):
+                    top, loop = meet(v, w), set()
+                    round_to(v, top, w, loop)
+                    round_to(w, top, v, loop)
+                    for x in {*up, *outer, *(mate[y] for y in up if y in mate)}:
+                        if at(x) in loop:
+                            base[x] = top
+                            if x not in outer:
+                                outer.add(x)
+                                queue.append(x)
+                elif w not in up:
+                    up[w] = v
+                    if w not in mate:
+                        end = w
+                        break
+                    outer.add(mate[w])
+                    queue.append(mate[w])
+            if end is not None:
+                break
+        if end is None:
+            dead |= outer | set(up)
+        while end is not None:
+            v = up[end]
+            mate[end], mate[v], end = v, end, mate.get(v)
+    return [(i, j) for i, j in E if mate.get(i) == j]
 
 
 def _uv(s, P, ref=None):
     """(u, v) of points on exact surface `s` in OpenCascade's parameters for
     s.geom(): planes and cylinders (angle unwrapped around `ref`)."""
+    if hasattr(s, "uv"):
+        return s.uv(P)
     if s.kind == "plane":
         X, Y = _frame(s.n)
         d = P - s.p

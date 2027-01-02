@@ -15,7 +15,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loadpath.rods import Rod, SdfField, GridField, frame_quat, parallel_frames, qexp, qmul, quat_matrix
+from loadpath.rods import Blend, Rod, RodSet, SdfField, GridField, frame_quat, parallel_frames, qexp, qmul, quat_matrix
 
 
 def straight(L=100.0, n=60, axis=(1, 0, 0), d1=(0, 0, 1), **kw):
@@ -198,6 +198,44 @@ def test_rod_lies_on_a_plane():
         F1, _ = rod.end_load(-1)
         # (the held end nodes' own half edges of weight go straight into the clamps)
         assert abs(F0[2] + F1[2] + c["force"].sum() - wt * (L - L / n)) < 1e-3 * wt * L, (F0, F1, c["force"].sum())
+
+
+def test_two_rods_part_as_their_stiffnesses_say():
+    """Two clamped beams laid across each other 0.03 mm too near (further, they would also stretch): pushed apart at their middles, each gives
+    way as 1 / (192 EI / L^3) and both carry the same force; which was named first does not matter."""
+    L, EI, near = 40.0, (30.0, 90.0), 0.03
+
+    def pair(swap):
+        out = []
+        for k, (way, z) in enumerate((([1, 0, 0], 0.0), ([0, 1, 0], 2 * 0.5 - near))):
+            way = np.array(way, float)
+            x = (np.linspace(-L / 2, L / 2, 41))[:, None] * way + [0, 0, z]
+            rod = Rod(x, bend=EI[k], twist=EI[k] / 1.3, radius=0.5)
+            rod.clamp(0)
+            rod.clamp(-1)
+            out.append(rod)
+        S = RodSet(out[::-1] if swap else out)
+        got = S.part(steps=2, tol=1e-7)
+        assert got["converged"], got
+        f = float(S.touching["force"].sum())
+        a, b = S.release()[::-1] if swap else S.release()
+        return -a.x[20, 2], b.x[20, 2] - (1.0 - near), f
+    a, b, f = pair(False)
+    k = [192 * e / (L - L / 40) ** 3 for e in EI]          # a clamp holds the whole of its edge: half of one at either end
+    assert abs(a + b - near) < 0.02 * near, (a, b)
+    assert abs(a / b - k[1] / k[0]) < 0.02 * k[1] / k[0], (a, b)
+    assert abs(f - near / (1 / k[0] + 1 / k[1])) < 0.02 * f, f
+    assert np.allclose(pair(True), (a, b, f), rtol=1e-4)
+
+
+def test_two_obstacles_as_one_push_as_steeply_as_they_rise():
+    a, b = SdfField(lambda p: p[:, 2]), SdfField(lambda p: p[:, 0])                # a floor and a wall
+    f = Blend([a, b])
+    P = np.array([[1.0, 0, 0.5], [0.5, 0, 0.5], [0.52, 0, 0.5], [0.5, 0, 2.0]])
+    d, g = f.eval(P)
+    assert np.allclose(d[[0, 3]], 0.5) and abs(d[1] - 0.475) < 1e-9, d              # a quarter of its width nearer on the crease
+    num = np.stack([(f.eval(P + e)[0] - f.eval(P - e)[0]) / 2e-5 for e in 1e-5 * np.eye(3)], 1)
+    assert np.allclose(g, num, atol=1e-4), (g, num)
 
 
 def test_compiled_kernels_match_the_reference():

@@ -12,6 +12,8 @@ Checked indexed triangle projection and lattice order against full-scene
 first hits and the batched NumPy projection on the joined Carrera windows.
 Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
+Checked rectangular grid writes against indexed evaluation on repeated
+and shuffled seam hits and the full Carrera zebra grids.
 Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
 Checked skipping discarded GLB normals against the ordinary scene loader
@@ -476,14 +478,20 @@ class _PanelMap:
 
     def evaluate_grid(self, x, y, *, normals=True):
         """Return points and optional unit normals on the row-major product of x and y."""
-        from .classa import _BSplineFace
+        from .classa import _BSplineFace, _grid_unit_normals, _jit_errors_ok
 
         axes = np.asarray(x), np.asarray(y)
-        cells = [np.searchsorted(a[1:-1], p) for a, p in zip(self.lines, axes)]
+        # Group each axis once. The default left insertion gives a point
+        # on a join to the preceding face, including repeated hits.
+        groups = []
+        for a, p in zip(self.lines, axes):
+            cells = np.searchsorted(a[1:-1], p)
+            groups.append([np.flatnonzero(cells == k) for k in range(len(a) - 1)])
         points = np.empty((len(x), len(y), 3))
         normals = np.empty_like(points) if normals else None
-        for cell, (ev, bounds, limits) in self.faces.items():
-            i, j = [np.flatnonzero(ids == k) for ids, k in zip(cells, cell)]
+        fast = normals is not None and hasattr(_grid_unit_normals, "py_func") and _jit_errors_ok()
+        for (r, c), (ev, bounds, limits) in self.faces.items():
+            i, j = groups[0][r], groups[1][c]
             if not len(i) or not len(j):
                 continue
             u, v = [lo + (a[idx] - start) * (hi - lo) / (end - start)
@@ -491,14 +499,18 @@ class _PanelMap:
             order = int(normals is not None)
             D = (ev.grid_derivs(u, v, order=order) if isinstance(ev, _BSplineFace)
                  else ev.derivs(_grid(u, v), order=order))
-            region = np.ix_(i, j)
+            # Only basic slices give a writable view. Interleaved hits
+            # still need a scatter in their original row and column order.
+            block = i[-1] - i[0] + 1 == len(i) and j[-1] - j[0] + 1 == len(j)
+            region = (slice(i[0], i[-1]+1), slice(j[0], j[-1]+1)) if block else np.ix_(i, j)
             shape = len(i), len(j), 3
             points[region] = D[0, 0].reshape(shape)
             if normals is not None:
-                normals[region] = np.cross(D[1, 0], D[0, 1]).reshape(shape)
-        if normals is None:
-            return points, None
-        return points, normals / np.linalg.norm(normals, axis=2, keepdims=True)
+                if not (fast and block and _grid_unit_normals(D[1, 0], D[0, 1], normals[region])):
+                    n = np.cross(D[1, 0], D[0, 1]).reshape(shape)
+                    normals[region] = n / np.linalg.norm(n, axis=2, keepdims=True)
+            del D
+        return points, normals
 
     def evaluate(self, xy, *, normals=True):
         """Points and normals in the source frame from positions in the view plane."""

@@ -204,4 +204,39 @@ was as good as any other. It now goes where its maker put it (7fdd59b0), and one
 **The dev board case again, in full (6eefc8a3): a good inside, not finished.** An even 1.2 mm tray with four snaps and eight small stops, 5.3 cm3 of
 plastic where the maker's has 8.1, outside as the maker's, safety 1.83 and 1.69 of 1.5, 59 of 61. Left: the straps are 0.8 mm where a filament
 part needs 1.0, the USB-C hole is a rectangle as the maker's is, and the lid can slide 0.45 mm one way along the box and 0.80 the other
-before its lip stops it (the maker's: 0.3 to 0.4 both ways), which would show as a step at the seam. The other four have not been run again yet.
+before its lip stops it (the maker's: 0.3 to 0.4 both ways), which would show as a step at the seam. The day after, its lid stops 0.44 mm each way.
+
+**The pendant again, in full (cd7c61da): 97 of 99, 1.48 g, safety over 8.** Both halves are plain 0.8 mm shells with short stops, and the
+light sits in the case. Left: the motor can swing until its far edge is 2.9 mm off, and the cell stands against the charging contact
+as the brief draws them, with none of the 0.36 mm two printed parts want (the maker's stack has 0.1). By eye, the ribs behind the motor were
+notched by a hair of room kept for a lip that was not there (bd99775e). The score also called the corners of a stepped stop a saw edge,
+which they are not; the puck's real ones still fail.
+
+**The watch's back gave up again** and went to the slow optimizer: its lip, cut by the parts beside it, was left as two blades 0.4 mm thick, and
+a drop landed on one (cd7c61da). Run again in full it reads
+73 of 85, back 4.70 g and front 2.23 g, both halves holding, and still no working product: the ledges under its board were shaped round the
+solder joints with no play, so the board could not be put in (012e207b). Its front also kept a flap 0.3 mm thick, the top of a wall the seam
+cut just over a groove (3174ed4e). The score called its window shut by those ledges, which stand behind the display (bb82bdf9). By eye the
+back is a clean ribbed tray; each button in the front still stands on a heap of overlapping posts (#166).
+
+**The watch a second time, 78 of 88** (2c800167): back 4.86 g at 4.76, front 2.16 g at 2.50, the posts gone and the board with its play. Two
+fails were the score's own: it kept the back still and asked the front to rise past the board, though the back comes off and the board
+after it (e65da69b), and it read the front's ledges as stubs of the back's lip (1ffc1bab). Left: two ledges 2.7 mm apart with closed
+pockets between them, a lumpy front wall (17.5% of it, limit 15), the lower buttons' play, which the exterior sets, and the USB socket
+1.9 mm inside its opening, which the maker's has too.
+
+**The room sensor, both halves in full** (structure thread's run, 2027-01-02): front 12.2 g, back 9.8 g, 22 g where the maker's are 8.8 and
+26.5. By eye the cleanest inside so far: a thin even wall, plain ribs that stop where nothing needs them, four small crosses under the
+board's corners and two webs behind it, every slot open and every hole like the maker's. Two of its fails were the score's own: the blunt
+crease inside its chamfer read as a lumpy wall (18%, now 11.7%), and one clamp nobody could measure read as "does not go together"
+(0cdb5b2a). Its full score on the corrected reading is 80 of 82: its USB socket sits 1.3 mm inside its
+hole, and pulled toward -z at its worst size it is short.
+
+**The Raspberry Pi computer, in full for the first time** (2027-01-02, MJF nylon): base 10.6 g and cover 48.1 g, 58 cm3 of plastic where the
+maker's three parts have 80, both holding (safety 9.5 and 12.8; the thinnest walls the process makes already carry it). By eye: clean posts and
+crosses under the board, every port hole like the maker's, and a row of six posts closer together than they need be. The score is 69 of 74.
+Of what it failed for, three were loadpath's to fix and are fixed on main, not yet run again: 11 mm of the seam's lip was drawn 0.4 mm thick,
+because a panel the cover carries went past it as the halves closed and only the base's parts were asked about; the base, a ring, was read as
+a 132 mm plate that warps; and the Pi was read as shut in behind the two clips that hold it. The brief had square-backed hooks, so it never
+opened again: now they slope. Left: the base's wall is 0.15 mm thinner in a band beside the side board, which reads as lumpy (23% of its face,
+the maker's ring 1%).

@@ -59,7 +59,7 @@ draw. For comparisons with real, conventionally designed parts, see the
 | arm-link-cast | 67.8 g | 125.3 g | 20.1 (3) | 0.478 mm (0.5) | deflection, no undercuts |
 | arm-link-sandwich | 42.7 g | | 6.65 (3) | 0.432 mm (0.5) | fixed design (field graph) |
 | bell-crank | 23.4 g | 150.7 g | 3.22 (3) | 0.073 mm (0.1) | stress |
-| robot-turret | 140.4 g | 1651 g | 2.85 (2) | 0.729 mm | interfaces (see below) |
+| robot-turret | withheld | | | | its delivered strength was under the goal; being rechecked |
 | robot-upper-arm | 207.7 g | 1692 g | 7.33 (2) | 0.519 mm (0.54) | deflection |
 | robot-wrist-yoke | 17.3 g | 248.3 g | 3.88 (2) | 0.229 mm | search step* |
 | robot-wrist-link-mjf | 40.2 g | 773.5 g | 5.83 (2) | 0.490 mm | search step* (layered, tet-checked) |

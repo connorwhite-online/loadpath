@@ -74,7 +74,8 @@ the parts a joint carries, `ask` for the questions the file can answer, and `pro
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
 | `seams`, closing ([closing.py](../loadpath/closing.py)) | parts turned or tilted as they close, so a square-edged hook too stiff to bend aside is undecided; a snap that catches over 5 mm wide or 5 mm away; the push on a hook that turns as it bends, or strained far on a card with no strain at yield (it reads high); a hook held bent by what touches it away from its tooth; friction measured on a printed face; whether a soft part squeezes in. A soft part drawn into another, and a hook it cannot tell, are `unmeasured` |
-| `wiring` | two leads in each other's way, where a lead's spare length goes, the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided |
+| `wiring`, plugs and ways ([plugroom.py](../loadpath/plugroom.py)) | the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided unless it is seen to lie there |
+| `wiring`, leads at their own lengths ([leadset.py](../loadpath/leadset.py)) | a lead with no `length`; one bent to shape before it goes in; spare length of a flat cable anywhere but along its shortest way; the order a hand tucks them in, sleeves and ties; a last part that turns or slides home in two moves; the pull of a lead laid another way than it was found lying; what a JST plug or a crimp outside AWG 22 to 32 holds (no source) |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
 | `mechfit` (shafts, bearings, screws and joints with no enclosure round them) | threads as threads (a screw is a cylinder); ways in that turn or tilt; two joints moving at once; whether anything stops a turn; a catch narrower than its 0.1 mm grid; a printed press, until a test hole says what the printer does |
 | all | fingers, creep, warping |
@@ -94,7 +95,7 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 46 faults into four good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+`python -m loadpath.evals.fits` puts 50 faults into four good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
 snapped one (PETG by FDM), a board wired to a cell, and a printed bracket in the screwed box, every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241),
 the closing of [#242](https://github.com/connorwhite-online/loadpath/issues/242) and the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/issues/244) in (before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
@@ -104,9 +105,9 @@ the closing of [#242](https://github.com/connorwhite-online/loadpath/issues/242)
 | `seats` | 13 | 11 | 2 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
-| `room` | 8 | 8 | 0 | 0 | 0 |
+| `room` | 12 | 12 | 0 | 0 | 0 |
 | `closes` | 13 | 13 | 0 | 0 | 0 |
-| all | 46 | 42 | 3 | 1 | 0 |
+| all | 50 | 46 | 3 | 1 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. Its first count was 11 of 17 caught, 6 passed.
 
@@ -172,13 +173,36 @@ Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, 
 none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to
 the side of its four posts, to centre it in the socket holes, and an M2.5 has 0.13 mm to give in the Pi's holes. Both cannot be true of one built case.
 
-`room` asked of leads those makers fit (sizes assumed): the multisensor's air-sensor plug and its lead and TinyWATCH's cell lead pass; Omi's cell and
-motor leads and TinyWATCH's display flat are undecided, too close for the 0.2 mm grid. None fails. A U.FL, flat-cable or Qwiic socket has not been tried on a maker's product.
+Leads at their own lengths ([leadset.py](../loadpath/leadset.py), 2027-01-01, simulated): four of the `room` faults, two leads through a notch for one, a lead
+clipped under the lid's tongue, one 2 mm shorter than its ends are apart, and a stiff one on a 2 mm pad. On three makers' products and loadpath's own band pod, none fails. The
+multisensor's 40 mm sensor cable and the band pod's motor leads have a place; Omi's three leads (0.1 to 0.2 mm too thick at the worst sizes), TinyWATCH's cell lead and flat
+and the band pod's cell leads are undecided. It adds 4 to 24 s of one core a product.
+
+`room` asked of leads those makers fit (sizes assumed): all pass on Omi (3), TinyWATCH (2) and the multisensor (1). TinyWATCH's display flat was undecided
+until 2027-01-01: its `exterior` draws the window as a pocket, so the flat behind the display began outside. A lead with less than a 0.2 mm cell to spare is now
+settled on the surfaces themselves (`passage.py`), and a fail says how wide a lead could be.
+
+Sockets on products people can buy (`python -m loadpath.evals.interiors.plugs --faults`, 2027-01-01, calculated, nobody has tried a plug):
+
+| family | product | read | what it means |
+|---|---|---|---|
+| Qwiic (JST SH, 4 ways) | Ubo Pod, the socket inside | passes; only tweezers fit beside the plug | the maker's own use |
+| | Ubo Pod, the socket outside | fails at the worst sizes | the hole is 7.0 mm wide, as is the plug with its flange (SHR-04V-S-B): drawn to the line, nothing left for tolerance |
+| | RTK Postcard, both | fail as drawn | the windows are the socket's own outline, 6.0 mm wide: a 7.0 mm flange does not pass, and the plug without one (5.0 x 2.8) touches all round |
+| 0.5 mm flat cable | Ubo Pod, the card reader's socket (Hirose FH19C) | goes in, bends away at 3 mm; the lever is undecided | no finger reaches it with the side board on the Pi, a small one does with it off; the maker gives no length for the cable |
+| | TinyWATCH, the display's flat | passes | its lead only: how it is plugged is not read |
+| U.FL | RTK Postcard, its optional aerial | fits, goes on, and its cable (4.5 mm bend) has one of four ways out; the tool is undecided | the housing's roof stops the 5 mm tool, so it goes on before the board goes in |
+
+One fault put in by hand for each (a rib before the Qwiic plug, a part over the flat's lever, a wall 1.2 mm from its mouth, a roof on the U.FL) is caught. A rib of the case over the lever
+is undecided, since the board can come off the stack. No product
+sold with a U.FL plugged in was found with open CAD of both housing and board, so U.FL stands on an option its maker describes. The lever's 2.8 mm is the FH12's.
 
 Closing on products people build. The snaps of the multisensor, Near-DAP, Omi and loadpath's own two split shells are all found, 2 to 5 catches 0.36 to
 0.83 mm deep, and none fails. Two parts fail along one way across and stand, at the +-0.3 mm we have to assume for desktop FDM: the Pi 3 case's
 plate has 0.48 mm of room in its hood, and 17% of pairs jam (3% on a printer that holds +-0.15); TinyWATCH's back has 0.20 mm between the case's walls,
 about what a printed gap closes by, so half need easing on either printer. Ubo's light ring has no catch at all; its maker does not say how it is held, so it is no longer declared a snap.
+
+**Round hook roots** (`loadpath/snaproot.py`, tests/test_snaproot.py, 2027-01-02). A puck's cover hung its four hooks from square corners, where printed hooks break, and passed: the strain `bends` reads is smoothed over the arm's thickness. Now the largest disc that rolls through the corner is read off the solid, and the row `hook roots` fails a hook whose strain times its notch factor (Peterson's stepped bar, 0.9072 (r/t)^-1/3) is past the allowance. `split.snaps.rootRadius` (default 0.6 of the thickness, no more than the undercut) draws it, and the hook is made longer for what is left. Read on makers' parts: a dev board case's lid has square roots and fails; a room sensor and a watch have none to read. No hook was broken to check it.
 
 **The push to close, and a hook left bent** ([#256](https://github.com/connorwhite-online/loadpath/issues/256), tests/test_closingforce.py, 2027-01-01). Nothing read either before. The push is the
 makers' W = P (mu + tan a) / (1 - mu tan a) up the slope the two solids have, with Bayer's friction table and the arm's spring off its own mesh; it is held to EN 1005-3: 44 N for one arm at home,

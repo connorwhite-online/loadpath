@@ -32,6 +32,8 @@ past its undercut grown by both parts' accuracies (root sum square) within what
 snapfit.py allows, which for a plastic is 60% of what it yields at (OF_YIELD);
 it fails when the undercut as drawn takes it past yield, and warns between.
 
+- hook roots: a hook breaks at the corner it bends about, which the strain above smooths over. Its radius is read off the
+  solid, and the notch it leaves counts on top (snaproot.py), by the limits of `bends`.
 - push: the hook rides up the slope the two solids have on the way in, and the
   arm that pushes has to beat its spring and the friction (`push`, `RUBS`).
   It passes where one arm at home does it with the most friction the material may
@@ -615,7 +617,9 @@ def _snap(r, x, solids, comps) -> list[dict]:
                          fix=f"move the hook or its undercut {g:.2f} mm", case="worst", **more))
     if all(q["verdict"] != "fail" for q in rows):                   # a hook that reaches nothing has nothing to pass
         rows.append(_bends(r, x, cs, solids, comps, acc, more))
-        if rows[-1]["verdict"] in ("pass", "warn"):                 # one that cannot be passed has no push to ask about
+        bends = rows[-1]["verdict"]
+        rows += _roots(x, cs, more)
+        if bends in ("pass", "warn"):                               # one that cannot be passed has no push to ask about
             rows += _push_rows(r, x, cs, solids, acc, more) + [_left_bent(r, x, cs, solids, acc, more)]
     return rows, cs
 
@@ -700,11 +704,17 @@ def _bends(r, x, cs, solids, comps, acc, more) -> dict:
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"])) * c["most"] / c["undercut"]
         q, both = max(free, key=lambda z: z["use"]), ", both parts giving"
-        for z in (z for e in cs for z in e["tried"] if z["strain"] is None):       # the worst of the whole solve, for a hook not asked alone
+        # the worst of the whole solve, for a hook not asked alone. A part with no room behind this catch was held still in that solve
+        # and has no strain in it, though it may be the one that bends at another (a dev board case's base)
+        for z in (z for e in cs for z in e["tried"] if z["strain"] is None and z["side"].id in got):
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"]))
     drawn = q["use"] * c["undercut"] / c["most"]
     v = "pass" if q["use"] <= 1 else "warn" if drawn <= 1 / OF_YIELD else "fail" if got is not None else "unmeasured"
+    dumb = next((e for e in left if not any(z["strain"] is not None and z["room"] >= e["undercut"] - SAG for z in e["tried"])), None)
+    if got is not None and v in ("pass", "warn") and dumb is not None:
+        return _row(name, None, "unmeasured", f"{said(q, c, q['strain'], both)}; the catch at {dumb['at'].round(1).tolist()} was not read: "
+                    "only a part held still here could bend there", at=dumb["at"].round(2).tolist(), case=case, **more)
     return _row(name, 100 * max(q["strain"]), v, said(q, c, q["strain"], both), unit="%", limit={"max": round(100 * q["allow"][0], 2)},
                 at=at, fix="a longer or thinner hook, or less undercut", case=case, gives=c["most"] / q["use"], needs=c["most"], **more)
 
@@ -828,6 +838,34 @@ def _spring(r, c, solids) -> float | None:
     got = [S.bent(q["thick"], c["undercut"], z + max(0.5 * c["length"] - 4.0, 0.0)) for z in (8.0, 16.0)]
     got = [z[2] * (_stiff(S.d) or math.nan) for z in got if z is not None]
     return min(got) if got else None
+
+
+def _roots(x, cs, more) -> list[dict]:
+    """Is the corner each hook bends about round enough for what it is strained (snaproot.py)? The strain `_bends` read is
+    smoothed over the arm's thickness, and a square corner does not show in it. Nothing where no hook has such a corner."""
+    from .interior import _row
+    from .snaproot import needed, radius, rise
+    seen = []
+    for c in cs:
+        q = c.get("by") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
+        if not q or not q["strain"]:
+            continue
+        S, t = q["side"], q["thick"]
+        v = _way(c["way"])[1] * (1.0 if S.id == x.id else -1.0)
+        got = radius(S.solid, S.c["at"], S.m, v, t, c["tall"])
+        if got is not None:
+            rad, t = got
+            k = rise(rad / t)
+            seen.append((k * q["use"], k * q["use"] * c["undercut"] / c["most"], rad, t, k, q, c))
+    if not seen:
+        return []
+    worst, drawn, rad, t, k, q, c = max(seen, key=lambda z: z[0])
+    want = needed(q["use"])
+    return [_row(f"{x.id}: hook roots", rad, "pass" if worst <= 1 else "warn" if drawn <= 1 / OF_YIELD else "fail",
+                 f"{q['side'].id}'s hook meets its wall with a {rad:.2f} mm radius on the side that stretches, {rad / t:.2f} of its {t:.1f} mm: "
+                 + (f"the strain there is {k:.1f} times the hook's own" if rad > 0.02 * t else "a square corner, where printed hooks break")
+                 + f" ({len(seen)} read)", unit="mm", limit={"min": round(t * want, 2)} if want is not None else None,
+                 at=c["at"].round(2).tolist(), fix="round the corner to 0.6 of the hook's thickness", case="worst", **more)]
 
 
 def _push_rows(r, x, cs, solids, acc, more) -> list[dict]:

@@ -333,6 +333,7 @@ class Outcome:
             **({"calibration": r["calibration"]} if "calibration" in r else {}),
             **({"notConfirmed": True} if r.get("notConfirmed") else {}),
             **({"tetCheck": r["tetCheck"]} if "tetCheck" in r else {}),
+            **({"strengthCheck": strength_check(r)} if r.get("safetyFactor") is not None else {}),
             "cases": r.get("cases"),
             "minMember": r.get("minMember"),
             # the grid the outcome was verified on: `loadpath orient` reads
@@ -499,6 +500,28 @@ def _round_hotspots(study: Study, domain, field, mesh, rinfo, report, verify):
     return mesh, rinfo, report
 
 
+def strength_check(r: dict) -> dict:
+    """Which check the safety factor in an outcome's report `r` comes from: {method: "tet" or "voxel", safetyFactor,
+    size (mm: the finest tetrahedra or the voxels it was read on)}, `settled` and `read` (its reading before anything
+    was taken off) where the tets were read on several meshes, and `tets`, the tetrahedral reading the voxel one was
+    taken over, if it was. Kept with every result and saved baseline: the turret baselines passed on voxels over a tet
+    1.58 for 2, and their rows could not show it."""
+    def tets(c):
+        conv = c.get("convergence") or {}
+        size = min([q["elementSize"] for q in conv.get("readings") or []], default=c.get("elementSize"))
+        return {"safetyFactor": c["safetyFactor"], "size": size,
+                **({"settled": conv["settled"], "read": conv.get("read", c["safetyFactor"])} if "settled" in conv else {})}
+
+    c = r.get("confirm") or {}
+    if c.get("method") == "tet":
+        return {"method": "tet", **tets(c)}
+    # the lower of the design grid's reading and the finer confirm's is the one reported (_search._confirm)
+    fine = c.get("safetyFactor") is not None and c["safetyFactor"] <= r["safetyFactor"]
+    return {"method": "voxel", "safetyFactor": r["safetyFactor"],
+            "size": c.get("analysisPitch") if fine else r.get("analysisPitch"),
+            **({"tets": tets(r["tetCheck"])} if r.get("tetCheck") else {})}
+
+
 def _settled(study: Study, o, cc: dict, band: float) -> dict:
     """`cc` (the tet cross-check of outcome `o`) read again on finer elements until it settles (crosscheck.settle);
     a reading that did not is said so on the outcome."""
@@ -512,6 +535,19 @@ def _settled(study: Study, o, cc: dict, band: float) -> dict:
             f"the safety factor has not settled with element size ({reads}; stopped by {conv['stopped']}): it is "
             f"counted as {cc['safetyFactor']:.2f}, lower by what it may still move")
     return cc
+
+
+def _measured_weak(study: Study, o) -> bool:
+    """Whether the tets measured `o` under the goal's safety factor, on their finest mesh and before anything is taken
+    off for not having settled.
+
+    Such a part is not handed to the voxel grid. The robot turret's coarse case went out at 145.6 g on a voxel 2.11
+    (2.07 mm cells) for a goal of 2 with the tets at 1.59: on finer grids the voxels read that part 1.58 (1.88 mm) and
+    1.57 (1.26 mm), the tets 1.54 and 1.58. The printed hook is the other kind: tets 2.55 for 2.5 on the finest mesh, counted
+    as 2.39 because unsettled, where the voxels settle at 2.72 (0.58 mm)."""
+    c = o.report["confirm"]
+    read = (c.get("convergence") or {}).get("read", c["safetyFactor"])
+    return read < study.goal.safety_factor
 
 
 def _margin(study: Study, report: dict) -> float | None:
@@ -600,6 +636,12 @@ def _nearest_region(study: Study, at) -> str | None:
     return f"{best[1]!r}" + (f" ({best[0]:.1f} mm away)" if best[0] >= 0.5 else "")
 
 
+def _remedies(study: Study, report: dict, case: dict, short: float) -> list[str]:
+    from .remedy import remedies
+
+    return remedies(study, report, case, short)
+
+
 def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[str, bool]:
     """What the whole design space reads as one solid block, in words, and
     whether the goal is out of reach inside it.
@@ -667,7 +709,8 @@ def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[
                       # 1 / area where it is pulled or sheared, so the two bracket what it needs
                       f"For the section there to carry it as it stands it needs {(need / sf) ** 0.5:.2g}x "
                       f"the depth along the load if it bends, {need / sf:.2g}x the area if it is "
-                      "pulled or sheared")
+                      "pulled or sheared. What would carry it instead: "
+                    + "; or ".join(_remedies(study, report, w, need / sf)))
                    if hard else ", inside what two readings of one part differ by"))
     if not parts:
         m = report.get("margin")
@@ -709,6 +752,10 @@ def _square_edge_note(study: Study, at, pitch: float | None) -> str | None:
             "the shape of the rest. If what goes in the keep-out allows, round that edge with the largest "
             "radius it does (the box stopped a radius short of the corner, a cylinder of that radius along the "
             "edge and the boxes that fill in beside it, as one union); otherwise ")
+
+
+class DrawnFault(ValueError):
+    """The run stopped at its first part: what the study draws is no sound solid (reconstruct.drawn_fault)."""
 
 
 def _whole(report: dict) -> bool:
@@ -1511,16 +1558,20 @@ def pitch_starts(study: Study) -> int:
     return 3 if cell_cap(study) <= PITCH_STARTS_MAX_CELLS else 1
 
 
-def _run_pitches(study: Study, starts: int, on_progress, should_stop) -> StudyResult:
+def _run_pitches(study: Study, starts: int, on_progress, should_stop, first: StudyResult | None = None) -> StudyResult:
     """The search on `starts` grids, PITCH_STEP coarser each; the result of
     the grid whose lightest part passes (or of the first grid when none
-    does), with every grid's pick in result.starts."""
+    does), with every grid's pick in result.starts. `first`: the first
+    grid's result, where it has been searched already."""
     import dataclasses
 
     p0 = float(study.pitch) if study.pitch else build_domain(study, cut_walls=True).pitch
     studies = [dataclasses.replace(study, pitch=p0 * (1.0 + PITCH_STEP * k)) for k in range(starts)]
     t0 = time.time()
-    results = _parallel(studies, on_progress, should_stop)
+    results = _parallel(studies if first is None else studies[1:], on_progress, should_stop)
+    if first is not None:
+        results = [first, *results]
+        t0 -= first.seconds
     rows = []
     for st, r in zip(studies, results):
         o = r.outcomes[r.best] if r.best is not None else None
@@ -1595,8 +1646,8 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
         if study.goal.method == "auto":
             # the search (with its restarts and pitch starts), then perhaps
             # the constrained method once
-            r = _run_auto(study, on_progress, should_stop,
-                          search=lambda st: _run_restarts(st, on_progress, should_stop))
+            r = (_run_auto_staged if _one_grid_first(study) else _run_auto)(
+                study, on_progress, should_stop, search=lambda st: _run_restarts(st, on_progress, should_stop))
         else:
             r = _run_restarts(study, on_progress, should_stop)
         return _castability(_build_sim(_print_tolerance(_slice(_process_checks(r, on_progress), on_progress), on_progress), on_progress), on_progress)
@@ -2213,6 +2264,62 @@ def _run_auto(study: Study, on_progress=None, should_stop=None, search=None) -> 
     finally:
         if spec is not None:
             spec.cancel()
+
+
+# What another grid's search can take off the first one's part: on 15 of 16 cases 20% or less, on 12 of them nothing
+# (the lightest of pitches 1, 1.01 and 1.02 against the first, bench/results/pitch_starts.json)
+GRID_GAIN = 0.2
+
+
+def _one_grid_first(study: Study) -> bool:
+    """Whether the search's other grids wait for the constrained method (_run_auto_staged): only where the study left
+    the grids to loadpath and that method can apply. A joint that holds the body (mate.joint_holds) keeps the
+    search's part always, so its grids start together."""
+    return (study.raw.get("resolution") or {}).get("pitchStarts", "auto") == "auto" and study.goal.restarts <= 1 \
+        and pitch_starts(study) > 1 and _constrained_applies(study) and not joint_holds(study)
+
+
+def _run_auto_staged(study: Study, on_progress=None, should_stop=None, search=None) -> StudyResult:
+    """goal.method auto on several grids: the search on the first, the constrained method against its part, and the
+    search on the other grids only when they could still matter.
+
+    The constrained method takes nothing from the searches; their part is only what it is weighed against. So where
+    its part is lighter than the first grid's by more than another grid has been seen to gain (GRID_GAIN), the other
+    grids are not run. Otherwise they are, and the lightest part of all is kept: what the three grids first would have
+    given. The shelf bracket (39.6 g from one grid, 19.7 constrained): 86 minutes on three grids, 37 this way, the
+    same part. An explicit resolution.pitchStarts runs every grid at once."""
+    import dataclasses
+
+    raw = dict(study.raw, resolution=dict(study.raw.get("resolution") or {}, pitchStarts=1))
+    r = _run_auto(dataclasses.replace(study, raw=raw), on_progress, should_stop, search)
+    r.study = study
+    choice = r.choice or {}
+    n = pitch_starts(study)
+    bounds = [o.report for o in r.outcomes if o.report.get("bound")]
+    won = choice.get("method") == "constrained"
+    if won and choice["constrainedMass"] <= (1.0 - GRID_GAIN) * (choice.get("searchMass") or 0.0):
+        r.choice = dict(choice, gridsSkipped=n - 1)
+        return r
+    if any(b["bound"].get("outOfReach") for b in bounds) or any(o.optimizer.get("asDrawn") for o in r.outcomes) \
+            or (should_stop is not None and should_stop()):
+        return r
+    st = dataclasses.replace(study, goal=dataclasses.replace(study.goal, method="search"))
+    block = next((b for b in bounds if b.get("margin") is not None), None)
+    if block is not None:
+        st = dataclasses.replace(st, raw=dict(st.raw, **{_BOUND_KEY: {
+            "margin": float(block["margin"]), "passes": float(block["margin"]) >= 1.0}}))
+    both = _run_pitches(st, n, on_progress, should_stop, first=r)
+    both.study = study
+    if both is r:
+        return r
+    if "constrainedMass" in choice:     # tried against a heavier part than this one, and no lighter than it
+        mass = _weigh(both.outcomes[both.best].report) if both.best is not None else choice.get("searchMass")
+        both.choice = dict(choice, method="search", searchMass=mass)
+        if won:
+            both.choice["reason"] = f"another grid's search part, {mass:.1f} g, against constrained {choice['constrainedMass']:.1f} g"
+        return both
+    # another grid's part: whether the constrained method is for it is asked again
+    return _run_auto(study, on_progress, should_stop, search=lambda _st: both)
 
 
 def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> StudyResult:
@@ -3604,6 +3711,14 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         started = True
         emit({"stage": "outcome", **o.summary()})
         _save_partial(o, domain.pitch)
+        if not outcomes and (o.report.get("sound") or {}).get("ok") is False:
+            # the first part is no sound solid: where what the study draws is not one either, the strength is not at fault
+            # and more material is not the answer (a watch's back half was searched on up to a full block, #189)
+            from .reconstruct import drawn_fault
+
+            if fault := drawn_fault(study):
+                raise DrawnFault(f"stopped at the first part, which is no sound solid: what the study draws is not one "
+                                 f"before anything is grown. Meeting there: {fault}")
         prefetch_tets(o)
         return o
 
@@ -3720,13 +3835,51 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         "elementSize": cc["elementSize"], "contactBand": band, "nodes": cc["nodes"], "elements": cc["elements"],
                         **{k: cc[k] for k in ("stressReading", "convergence") if k in cc},
                         "seconds": cc["seconds"],
-                        "cases": [{k: c[k] for k in ("name", "peakStress", "peakAt", "deflection", "maxDisplacement",
+                        "cases": [{k: c[k] for k in ("name", "safetyFactor", "peakStress", "peakAt", "deflection", "maxDisplacement",
                                                      "clearances") if k in c}
                                   for c in cc["cases"]]}
         o.passes = bool(mt >= 1.0) and _whole(r)
         emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mt, "method": "tet"})
         _save_partial(o, domain.pitch)
         return mt
+
+    def block_on_tets() -> bool:
+        """Whether the whole design space as one solid block is out of reach of the goal on the tet mesh too
+        (bound_note); then it joins the outcomes, for what it reads, and the run ends without a part.
+
+        Asked when the tets measured two parts too weak that the voxels passed. The voxel reading of the block cannot
+        settle it: a generated mount on two bolts that take 26 N m between them (corpus-tri-mount-5) bends beside the
+        bolt at 16 to 17 MPa however full it is, in cells of 3.6 mm round a 9 mm hole the voxels passed it, and the
+        search went to 70% full in 44 minutes and delivered 147 g at 2.4 for 3. The solid 239 g settles at 2.5."""
+        q = solid["o"]
+        try:
+            if q is None:
+                ones = np.ones(domain.n_elem)
+                q = attempt(1.0, None, 1.0, replay=(ones, ones))
+                q.report["start"] = "bound: the whole design space, solid"
+            if q.report.get("bodies", 1) > 1 or q.report["margin"] * min(p.tet_k for p in outcomes
+                                                                         if getattr(p, "tet_k", None)) >= 1.0:
+                # with room to spare even if the tets read it as far under the voxels as the worst part so far (the
+                # robot turret's block, 14.9 for 2): a tet solve of 2.9 million unknowns to say what is known
+                return False
+            emit({"stage": "bound", "what": "the whole design space, solid, on the tet mesh"})
+            if tet_confirm(q) is None:
+                return False
+        except Exception as exc:  # noqa: BLE001 - a bound that cannot be read is no bound; the search goes on
+            emit({"stage": "bound", "error": str(exc)})
+            return False
+        # its strength as the tets read it, its travel as the larger of the two (_travel_on_both)
+        tet = {c["name"]: c for c in q.report["confirm"]["cases"]}
+        cases = [{**c, **{k: tet[c["name"]][k] for k in ("safetyFactor", "peakStress", "peakAt")
+                          if k in tet.get(c["name"], {})}} for c in q.report["cases"]]
+        note, out = bound_note(study, {**q.report, "cases": cases}, domain.pitch)
+        emit({"stage": "bound", "outOfReach": out, **q.summary()})
+        if out:
+            q.report["bound"] = {"note": note, "outOfReach": True}
+            q.passes = False
+            run_notes.append(note)
+            outcomes.append(q)
+        return out
 
     def untet(o: Outcome):
         """Put `o` back on its voxel reading, keeping the tet one as a
@@ -4583,8 +4736,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         # voxel grid missed a peak in geometry the search cannot change (the robot arm's turret:
                         # SF 1.20 on the wall of a bolt's driver access, 1.3 mm from the bore that holds it, and
                         # three steps up to 0.24 left it at 230 g). One heavier part, read on tets too, tells them
-                        # apart: when that falls short as well, the pick is delivered on its voxel reading and the
-                        # tet one goes out as a warning. The heavier part is one the search already has, or a step.
+                        # apart: when that falls short as well, a part whose tet reading is at the target but had not
+                        # settled (counted lower for it) goes to the voxel reading, the tet one going out as a
+                        # warning. A part the tets measured under the target fails (_measured_weak). The heavier part is one the search already has, or a step.
                         up = [q for q in outcomes if q.passes and q is not o and q.volume_fraction > o.volume_fraction]
                         if up:
                             up = min(up, key=lambda q: q.volume_fraction)
@@ -4598,11 +4752,18 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                             confirms += 1
                             mu = tet_confirm(up)
                         if mu is None or mu < 1.0:
-                            for q in (o, up):
-                                if q and getattr(q, "tet_k", None) is not None:
-                                    untet(q)
-                            voxel_confirm = True
-                            break
+                            # the voxel grid may settle only what the tets left open
+                            read = [q for q in (o, up) if q and getattr(q, "tet_k", None) is not None]
+                            still = [q for q in read if not _measured_weak(study, q)]
+                            for q in still:
+                                untet(q)
+                            if still or mu is None:
+                                voxel_confirm = True
+                                break
+                            if block_on_tets():
+                                break
+                            # both measured too weak: the search goes on from the heavier, on tets
+                            o, mt = up, mu
                     k = o.tet_k
                     for q in outcomes:
                         calibrate(q, k)

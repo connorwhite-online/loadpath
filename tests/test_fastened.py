@@ -36,6 +36,25 @@ def read(p, x="lid"):
 SAID = {"size": "M2.5", "head": [10, 15, 22], "toward": "-z", "length": 8}
 
 
+def foamed(room):
+    """A 12 x 16 x 10 block of 36 g that stands in a hole of the floor, in a collar `room` mm off it all round, 3 mm tall."""
+    shell = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2))
+    shell += box((12 + 2 * room + 2, 16 + 2 * room + 2, 3), (13 - room, 6 - room, 2)) - box((12 + 2 * room, 16 + 2 * room, 3), (14 - room, 7 - room, 2))
+    shell -= box((12.4, 16.4, 4), (13.8, 6.8, -1))
+    return {"name": "foamed", "parts": [{"id": "base", "shape": mesh(shell), "process": "sls", "material": "pa12"}],
+            "components": [{"id": "sensor", "held": "foam", "mass": 0.036, "shape": mesh(box((12, 16, 10), (14, 7, -0.5)))}]}
+
+
+@pytest.mark.parametrize("room, verdict", [(0.96, "pass"), (1.5, "fail"), (0.5, "warn")])
+def test_a_foam_strip_holds_where_the_collar_squeezes_it(room, verdict):
+    """1.57 mm of foam in 0.96 mm of room: squeezed by 39%, give or take 11% at the worst sizes. In 1.5 mm it may hang loose, in 0.5 it is crushed."""
+    q = read(foamed(room), "sensor")
+    assert q["verdict"] == verdict, q
+    if verdict == "pass":
+        area, least = 2 * (12 + 16) * 3, (1.57 - 0.96 - 0.5 * math.hypot(0.3, 0.2)) / 1.57
+        assert q["holds"] == pytest.approx(0.2 * 0.076 * least / 0.25 * 0.9 * area, rel=0.05) and q["needs"] == pytest.approx(0.036 * 9.81 * 5, abs=0.01)
+
+
 @pytest.mark.parametrize("said", [None, [SAID], [{"size": "M2.5"}]])
 def test_a_screw_is_found_with_its_thread_and_seat(said):
     q = read(lid(screws=said))
@@ -113,6 +132,15 @@ def test_what_goes_in_later_is_not_in_the_drivers_way():
     assert driver_room(r, "lid", {"knob": 0, "lid": 1})["verdict"] == "pass"
     assert driver_room(r, "lid", {"lid": 0, "knob": 1})["by"] == "knob"
     assert driver_room(r, "lid", {"lid": 0, "knob": 1}, lambda b, there: b == "knob")["verdict"] == "pass"
+
+
+def test_glue_is_read_on_the_part_itself_not_on_what_it_travels_with():
+    """A pendant's magnets, said to be on its contact, passed on the 166 mm^2 of the contact's own face, each of them."""
+    coin = box((10, 10, 1), (22, 10, 18.9))                                  # 0.1 under the lid
+    got = lambda at: read(lid(on={"id": "coin", "shape": mesh(coin)}, comps=[
+        {"id": "magnet", "installedOn": "coin", "held": "glue", "shape": mesh(rod(3, 3, at))}]), "magnet")
+    assert got((27, 15, 8))["verdict"] == "fail"
+    assert 4 < got((27, 15, 15.8))["area"] < 7.1             # 0.1 under the coin it is on: its own 7.07 mm^2 end, less its rim's cells
 
 
 @pytest.mark.parametrize("gap, verdict", [(0.1, "pass"), (1.0, "warn"), (1.4, "fail")])

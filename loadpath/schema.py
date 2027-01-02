@@ -350,6 +350,11 @@ _KEEP_OUT = {
                                                  "reaching a screw). A path's legs are slides {toward, length} "
                                                  "and turns {turn, about, at}: a part that only goes in at a "
                                                  "tilt (motion.py)."},
+                   "springs": {"$ref": "#/$defs/shape",
+                               "description": "What is drawn to bend aside as the part goes in and come back over it (a "
+                                              "clip's tooth, a latch's catch, a lip): it stands in the way in on purpose, "
+                                              "so the way in (insertFrom) does not cut it. `loadpath enclosure` writes it "
+                                              "for the clips it draws."},
                    "finish": {"enum": ["auto", "as-built", "ream"],
                               "description": "auto (default): ream when the process cannot hold the fit as "
                                              "printed (the hole is drawn undersize for the reamer); as-built: "
@@ -496,6 +501,11 @@ _LOAD_CASE = {
                                                            "a rare crash or drop held to 1.25 beside service loads "
                                                            "at the goal's 2. The search counts the case's reading "
                                                            "times goal / this."},
+                   "falls": {"type": "object", "properties": {"parts": {"type": "number", "minimum": 0, "description": "kg"}, "shell": {**_POS, "description": "kg"},
+                                                              "other": {**_POS, "description": "kg of the other half, once it came out"}},
+                             "required": ["parts", "shell"], "additionalProperties": False,
+                             "description": "What lands (or is lifted) in this case, as its loads count it: the parts inside, and the shell at its bare "
+                                            "skin. A finished half is read with what it weighs itself (shells.landed_share)."},
                    "impact": {
                        "type": "object",
                        "description": "This case is a hit, not a force: its loads say where and which way (their "
@@ -1824,6 +1834,8 @@ _SPLIT_PROPS = {
                                 "(default): the first of them, in that order, that holds the seam in a drop"},
         "on": {"enum": ["auto", "cover", "base"], "description": "the half the hooks hang from"},
         "width": _POS, "thickness": _POS, "length": _POS, "undercut": _POS,
+        "rootRadius": {**_POS, "description": "mm round the corner at a hook's root, on the side that stretches (default 0.6 of its thickness, "
+                                              "no more than the undercut); its notch counts in the strain"},
         "leadAngle": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 90},
         "returnAngle": {"type": "number", "exclusiveMinimum": 0, "maximum": 90,
                         "description": "90 (default): holds until it breaks; lower: comes apart at `pull` N"},
@@ -2416,7 +2428,12 @@ STUDY_SCHEMA = {
                                 "description": "Gaussian smoothing of the refined field, in fine cells (default 0.9)."},
                      "taubin": {"type": "integer", "minimum": 0,
                                 "description": "Volume-keeping Taubin smoothing passes on the organic surface "
-                                               "before the exact booleans (default 25)."}}},
+                                               "before the exact booleans (default 25)."},
+                     "edgeBreak": {"type": "number", "minimum": 0, "maximum": 2,
+                                   "description": "Break every sharp outside edge (hole rims, bore mouths, where a seat's "
+                                                  "plane ends) with a smooth round this wide (mm) on each face, as deburring "
+                                                  "or tumbling does; 0.3 to 0.5 is usual. Last of all, on the mesh: the STEP "
+                                                  "keeps its edges sharp. Default 0, none."}}},
         "resolution": {"type": "object",
                        "properties": {"maxElements": {"type": "integer", "minimum": 1, "maximum": 4000000},
                                       "pitch": _POS,
@@ -2488,7 +2505,10 @@ STUDY_SCHEMA = {
                                                                             "its centre, kg mm^2 (default from size, "
                                                                             "else a point mass)"}},
                                   "x-requireOne": [["region"], ["shape"]], "required": ["mass"],
-                                  "additionalProperties": False}}},
+                                  "additionalProperties": False}},
+                              "balanced": {"type": "boolean", "description": "every case is written in balance (a drop with its "
+                                           "floor, a squeeze): the part's inertia takes only what a mesh leaves over, and a case "
+                                           "that lost a load is refused"}},
                               "additionalProperties": False}],
                           "description": "A part nothing holds (a drone frame, a dropped or thrown part): no "
                                          "supports; inertia balances each case's loads (inertia relief) and a 3-2-1 "
@@ -3773,7 +3793,10 @@ ENCLOSURE_SCHEMA = {
         "skin": {"anyOf": [_POS, {"type": "object"}], "description": "the skin kept of the exterior (default 1.0 "
                                                                      "mm; as a study's skin)"},
         "openings": {"type": "array", "items": {"anyOf": [_HANDOFF_SHAPE, {"type": "object", "properties": {
-            "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS},
+            "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS,
+            "plug": {"enum": ["enters"], "description": "a socket too deep for its plug's overmould to stop outside: the port the "
+                     "exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave "
+                     "`minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"}},
             "required": ["shape"], "additionalProperties": False}]},
             "description": "where the exterior opens into the interior (a port, a door): no skin across them, a "
                                           "component may reach into one (alignTo), and assembly paths come in through them. "
@@ -3838,8 +3861,11 @@ ENCLOSURE_SCHEMA = {
             "growth": {**_POS, "description": "mm a cell may swell through its thickness over its life, from its maker (default for a "
                                                "pouch-cell 10% of its thickness, reserved by placement)"},
             "held": {"anyOf": [{"enum": ["screw", "bolt", "rivet", "pin", "glue", "tape", "snap", "press-fit", "weld",
-                                         "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable"]},
-                               {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"}},
+                                         "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable", "foam"]},
+                               {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"},
+                                                                 "thickness": {**_POS, "description": "foam: mm of its strip, free (default 1.57)"},
+                                                                 "cfd": {**_POS, "description": "foam: MPa that squeeze it by a quarter (default 0.076, "
+                                                                                                "a soft microcellular urethane)"}},
                                 "required": ["by"], "additionalProperties": False}],
                      "description": "what holds it once the product is closed, if geometry alone does not "
                                     "(retention.py nudges every component 2 mm every way; a free one with "
@@ -4008,7 +4034,8 @@ _PORT_LIMITS = {
 _SIGNED = {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3]}
 _JOINT = {                                                    # how an end is joined (wiringneeds.py)
     "joint": {"enum": ["plug", "solder", "crimp", "spring", "hinge"], "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"},
-    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"}}
+    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"},
+    "pad": {**_POS, "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"}}
 _WIRE_PORT = {"type": "object", "properties": {
     "component": {"type": "string", "description": "the part the port is on"}, **_JOINT,
     "at": {**_VEC3, "description": "mm: where the cable leaves the connector"},

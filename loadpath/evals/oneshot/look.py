@@ -12,6 +12,13 @@ PARTS = [(.10, .35, .20), (.75, .72, .62), (.25, .25, .28), (.55, .55, .6), (.2,
 SIZE = (1100, 825)
 
 
+def _covers(normal) -> np.ndarray:
+    """The unit vector out of the base, from a cut's `normal`: an axis ('-z'), or a tilted cut's three numbers."""
+    if isinstance(normal, str):
+        return np.eye(3)["xyz".index(normal[-1])] * (-1 if normal[0] == "-" else 1)
+    return np.asarray(normal, float) / np.linalg.norm(normal)
+
+
 def look(brief_path, result, out):
     """Write the sheet `out`; returns its path, or None when no half was delivered."""
     import trimesh
@@ -33,7 +40,7 @@ def look(brief_path, result, out):
         return None
     with open(os.path.join(prod, "enclosure.json")) as fh:
         cut = json.load(fh)["split"]["cut"]
-    home, k, side = cut["componentsIn"], "xyz".index(cut["normal"][-1]), -1 if cut["normal"][0] == "-" else 1          # the cover's side
+    home, side = cut["componentsIn"], _covers(cut["normal"])
     files = {c["id"]: os.path.join(prod, "cad", c["id"] + ".stl") for c in brief["components"]}
     parts = [(c, load(f), PARTS[i % len(PARTS)]) for i, (c, f) in enumerate(files.items()) if os.path.exists(f)]
     moved = lambda m, v: m.copy().apply_translation(v)          # noqa: E731
@@ -46,16 +53,13 @@ def look(brief_path, result, out):
 
     def inside(h, full):
         """The half turned so that its open side faces up."""
-        v = np.zeros(3)
-        v[k] = side if h == "base" else -side
-        T = trimesh.geometry.align_vectors(v, [0, 0, 1])
+        T = trimesh.geometry.align_vectors(side if h == "base" else -side, [0, 0, 1])
         items = [(halves[h], SHELL[h])] + [(m, q) for c, m, q in parts if full and home.get(c, "base") == h]
         return shot([(m.copy().apply_transform(T), q) for m, q in items], view=(50, -60))
 
     # the picture's field of view is across its long side, the renderer's up its height
     fov = np.degrees(2 * np.arctan(np.tan(np.radians(cam["fov"] / 2)) * min(1.0, cam["height"] / cam["width"])))
-    step = np.zeros(3)
-    step[k] = side * 1.6 * max(m.extents[k] for m in halves.values())
+    step = side * 1.6 * max(np.ptp(m.vertices @ side) for m in halves.values())
     apart = [(moved(m, step * (0 if h == "base" else 1.35)), SHELL[h]) for h, m in halves.items()]
     apart += [(moved(m, step * (.55 if home.get(c, "base") == "base" else .8)), q) for c, m, q in parts]
     picture = Image.open(os.path.join(os.path.dirname(brief_path), brief["picture"])).convert("RGB")
@@ -94,8 +98,7 @@ def edges(result, out):
         openings = json.load(fh)["openings"]
     with open(os.path.join(result, "score.json")) as fh:
         read = {r["id"]: r for r in json.load(fh)["rows"].get("edges", {}).get("rims", [])}
-    n = split["cut"]["normal"]
-    up = np.eye(3)["xyz".index(n[-1])] * (-1 if n[0] == "-" else 1)                                    # out of the base
+    up = _covers(split["cut"]["normal"])                                                               # out of the base
     tiles, size = [], (700, 525)
 
     def near(items, at, toward, wide, name):

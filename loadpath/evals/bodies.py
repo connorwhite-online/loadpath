@@ -20,7 +20,9 @@ what to fix, whatever comes after it:
    and a fit it leaves undecided (docs/FIT.md) is not read
 6. strength: the safety factor the run read, or a switch's or grip's own targets, against the goal
 7. wiring: room for every plug, finger and lead (`interior`, wiring). A brief that lists no wire has not said how its parts are
-   connected, so it is unmeasured, also where a pair of leads was assumed for its cell and they fit
+   connected, so it is unmeasured, also where a pair of leads was assumed for its cell and they fit. The one exception is a product
+   that needs no lead: `wiringneeds` has read every part, asks about none, and finds all that take current joined already by solder or
+   their own contacts. It passes, and the table says so in words
 
 A second table gives docs/FIT.md's six answers: for each question, the worst any part got and how many got it.
 
@@ -79,9 +81,11 @@ def _gate(rows, unread=()):
 def _wiring(product, measure):
     """The wiring column (module docstring), from interior's own measure of it."""
     rows = measure.get("rows", [])
-    said = product.get("wires") or any(c.get("mates") for c in product["components"])
-    return _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in rows if q["verdict"] in ("pass", "warn", "fail")],
-                 ([] if said else ["no wires listed (`wires`, docs/WIRES.md)"]) + [f"{q['subject']}: {q['why']}" for q in rows if q["verdict"] == "unmeasured"])
+    none = next((q["noLead"] for q in rows if q.get("noLead")), None)               # wiringneeds.no_lead: every part read, and one set already
+    said = product.get("wires") or any(c.get("mates") for c in product["components"]) or none
+    g = _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in rows if q["verdict"] in ("pass", "warn", "fail")],
+              ([] if said else ["no wires listed (`wires`, docs/WIRES.md)"]) + [f"{q['subject']}: {q['why']}" for q in rows if q["verdict"] == "unmeasured"])
+    return {**g, "says": none} if none and g["verdict"] == "pass" else g
 
 
 def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
@@ -376,7 +380,11 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         if not found:
             unread.append(f"no STEP of the {h} was delivered" + (f": {halves[h]['step'].get('why')}" if halves.get(h, {}).get("step") else ""))
             continue
-        found, some = _step(found[0])
+        try:
+            found, some = _step(found[0])
+        except ValueError as exc:                            # (one face of 5,000 with no curvature to read ended the whole row)
+            unread.append(f"the {h}'s STEP cannot be graded: {exc}")
+            continue
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
             unread.append(f"the {h}'s STEP: {facets(halves[h]['step'])}" if halves.get(h, {}).get("step") else
@@ -511,6 +519,8 @@ def table(rows) -> str:
             if k == "strength" and r.get("safety"):
                 sf = [s["read"] for s in r["safety"].values() if s["read"] is not None]
                 word += f" (SF {min(sf):.2f})" if sf else ""
+            if k == "wiring" and x.get("says"):
+                word += " (no lead needed)"
             if k == "drawn" and r["detail"]["outlines"]:
                 word += f" ({max(o['worst'] for o in r['detail']['outlines']):.2f} mm)"
             cells.append(word)
@@ -518,6 +528,8 @@ def table(rows) -> str:
                      + f" | {_num(r.get('plasticGrams'), '.1f', off)} | {_num(r.get('overPlain'), '.2f', off)} | {_num(r.get('overMaker'), '.2f', off)} | "
                      f"{_num(r.get('emptyCm3'), '.1f', off)} | {_num(r.get('seconds'), '.0f', False)} | {_num(r.get('peakGB'), '.1f', False)} |")
     lines += _fits(rows)
+    lines += [""] * any(x.get("says") for r in rows for x in r["gates"].values())
+    lines += [f"{r['product']}: {k}: {x['says']}." for r in rows for k, x in r["gates"].items() if x.get("says")]
     for r in rows:
         if not r["finished"]:
             lines += ["", f"{r['product']}:" + (f" {r['first']}: {r['why']}" if not r["gates"] else "")]
