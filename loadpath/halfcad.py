@@ -17,21 +17,23 @@ STL's grid, has what is drawn where the STL has it, goes no deeper into a part's
   follows the wall round its corner (`Poly.walk`), and two that face each other go half the way each. What stands in a pocket has none.
   BRepFilletAPI makes none of these feet: legs of 0.6 mm by posts 1.2 mm wide, two runs closer than that.
 
-The desk hub of evals/products at 55cbfd3d, 2027-01-02 (`joins`: gaps G0, creases G1, curvature kinks; of the kinks 68 on the cover are
-drawn arcs that meet a flat, the designer's own rounds and their offset):
+The desk hub of evals/products, 2027-01-02, its halves drawn anew with the lips and straps of `lipruns.straight` (`joins`: gaps G0, creases
+G1, curvature kinks; of the kinks 68 on the cover are drawn arcs that meet a flat, the designer's own rounds and their offset):
 
-    half    joins of halfstep's file   joins here      faces            MB             farthest from the STL
-    cover   322 / 2,752 / 142          0 / 2 / 132     207              2.7 -> 0.25    0.13 mm   delivered
-    base    229 / 3,214 / 136 (kept)   4 / 53 / 162    395              3.5 -> 0.69    0.46 mm   not delivered: see below
+    half    joins of halfstep's file   joins here, 55cbfd3d -> now       faces    farthest from the STL
+    cover   322 / 2,752 / 142          0 / 2 / 132 -> 0 / 0 / 92         198      0.27 mm   delivered
+    base    229 / 3,214 / 136 (kept)   4 / 53 / 162 -> 8 / 9 / 120       343      0.47 mm   not delivered: see below
 
-What keeps the base out: where the press ribs beside the port meet its round lining, the valley `skinribs.solid` fills is filled here with
-another curve (0.40 mm off the half read on a 0.1 mm grid), a slot's fill ends square where that one rounds it (0.10 mm of a drawn top),
-and a step of 0.04 mm is left at the parting face there. At the corners of its lip it is the STL that is 0.45 mm off its own drawing, read on
-a third of its grid. On the base's own facets, before those valleys were filled, crosscheck reads a safety factor of 1.85, the STL's 1.86.
+What keeps the base out: it is 0.301 mm off the half read on half the STL's grid, where 0.3 is allowed, and 0.08 mm off the STL's on a drawn
+top beside a slot's fill. Ten of its seventeen gaps and creases are at the tops of the two press ribs by the port, which `mounts._stepped_back` looks for in
+steps of 0.1 mm and leaves 0.04 under the parting face, with a crumb 0.1 mm high over it. At the corners of its lip it is the STL that is
+0.37 mm off its own drawing. On the base's own facets, before its valleys were filled, crosscheck reads a safety factor of 1.85, the STL's 1.86.
+
+Round an outer corner of a mount a blend is one patch whose edge begins and ends with no curvature (`_corner`); round a drawn arc it is turned
+with that arc, and meets the straight runs beside it with the arc's own jump in curvature.
 
 Not built as skinribs.solid has it: a rib going on over the wall round a recess (it ends there, and the half is refused), the
-round in plan where two ribs cross (a sharp inside corner; 0.28 mm), a rib keeping clear of a part's room, draft. A blend that turns a mount's
-corner meets its straight runs in the same tangent plane but not with the same curvature.
+round in plan where two ribs cross (a sharp inside corner; 0.28 mm), a rib keeping clear of a part's room, draft.
 """
 from __future__ import annotations
 
@@ -1142,9 +1144,9 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
             if p is None or f.circle or g.circle or f.ends[0] is not None or g.ends[0] is not None or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999 \
                     or (f.a + f.b - 2 * p) @ g.m > 0 or not on_wall(p):
                 continue
-            got = min(room.walk(p, k * f.tw + (1 - k) * g.tw, 2 * r, lambda z, n: not at(z + 2e-3 * n), 24)[0] for k in (0.25, 0.5, 0.75))
-            if got < 2 * r - 1e-6:
-                f.legs[0], g.legs[0] = min(f.legs[0], 0.5 * got), min(g.legs[0], 0.5 * got)
+            got = min(room.walk(p, k * f.tw + (1 - k) * g.tw, 2 * r, lambda z, n: not at(z + 2e-3 * n), 24)[0] for k in np.linspace(0.1, 0.9, 9))
+            if got < 2 * r - 1e-6:                           # (a corner's patch stands 1.04 legs out at its middle: `_corner`)
+                f.legs[0], g.legs[0] = min(f.legs[0], 0.47 * got), min(g.legs[0], 0.47 * got)
     return out
 
 
@@ -1333,7 +1335,8 @@ def _joined(shape, add):
     """`shape` with `add` on it, or None where OpenCascade makes no sound solid of it."""
     from .step import shape_valid
     had, most = volume(shape), sum(map(volume, add)) + SPECK
-    for fuzzy in (WELD, 1e-7, 3e-6, 3e-5, 1e-4):             # (the looser, the earlier a blend's thin end is cut off: 0.35 degrees at 1e-4)
+    # (the looser, the earlier a blend's thin end is cut off: 0.35 degrees at 1e-4. Many at once come together at the first two or not)
+    for fuzzy in (WELD, 1e-7) if len(add) > 1 else (WELD, 1e-7, 3e-6, 3e-5, 1e-4):
         t = _bool("fuse", shape, add, fuzzy)
         if -1e-4 < volume(t) - had < most and len(_all(t, "solid")) == 1 and shape_valid(t):
             # (all of each is in it: where two blends cross in a corner one came out valid with the corner left hollow)

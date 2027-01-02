@@ -1766,11 +1766,11 @@ def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None, stra
         pieces, drawn = lipruns.straight(man.decompose(), cut)
         straight = drawn
         man = sum(pieces[1:], pieces[0])
-    if shape is not None:
-        man = shape(man)
-    # (flat faces need no 0.15 mm triangles, 500k -> ~6k faces. What is straight is drawn already: thinned after its window was cut, a
-    # strap lost the first point of each of its round corners, and its faces came out tilted by up to this much)
+    # (flat faces need no 0.15 mm triangles, 500k -> ~6k faces; then the exact cuts. Thinned after its window was cut, a strap lost the
+    # first point of each of its round corners, and its faces came out tilted by up to this much)
     man = man.simplify(0.05 * _SIMPLE if straight else _SIMPLE)
+    if shape is not None:
+        man = shape(man).simplify(0.05 * _SIMPLE)
     return None if man.is_empty() else trimesh_from_manifold(man)
 
 
@@ -2310,6 +2310,11 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     # two rows at the cut itself, as `_lip_mesh` has: traced between rows a cell apart a desk hub's strap sloped out over the wall, and
     # its slope stood 0.015 mm out of the parting face
     Sx = np.r_[np.arange(-(top + c) - 2 * step, -0.25 * step, step), 0.0, np.arange(NEXT, root + 3 * step, step)]
+    # (and one at each bend of the tooth's face, the nearest moved there: traced between two rows each bend was cut off, 0.15 mm wide)
+    for z in (-B["from"], -B["from"] - max(B["toothHeight"] - 0.4, 1e-6)):
+        k = int(np.argmin(np.abs(Sx - z)))
+        if Sx[k] < 0 and z < -0.25 * step:
+            Sx[k] = z
     uu, vv, ss = np.meshgrid(U, V, Sx, indexing="ij")
     q = cut.point(uu, vv, ss)
     d = ext.sdf(q.reshape(-1, 3)).reshape(uu.shape)

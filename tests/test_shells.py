@@ -357,6 +357,11 @@ def test_a_strap_over_a_window_has_straight_edges():
     N, A = m.face_normals, m.area_faces
     on = (np.abs(N @ f.u) < 1e-3) & (A > 1e-3) & (N[:, 2] < -0.01) & (N[:, 2] > -0.9995)
     turn = np.degrees(np.arcsin(-N[on, 2]))
+    # and the tooth's face has its bends where they are drawn, none cut off (two strips of 0.15 mm on each of that hub's four)
+    M, Z = got["ledge"].area_faces, got["ledge"].face_normals[:, 2]
+    lean = (np.abs(got["ledge"].face_normals @ f.w) < 0.3) & (Z < -0.05) & (Z > -0.95)
+    slope = -B["catch"] / np.hypot(B["catch"], B["toothHeight"] - 0.4)
+    assert M[lean & (np.abs(Z - slope) < 0.08)].sum() > 0.98 * M[lean].sum() > 0.1
     assert turn.min() == pytest.approx(3.75, abs=0.2) and turn.max() == pytest.approx(86.25, abs=0.2), sorted(set(turn.round(1)))
 
 
