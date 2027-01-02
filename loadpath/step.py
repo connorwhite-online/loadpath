@@ -2115,7 +2115,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
 
     from OCP.BRepCheck import BRepCheck_Analyzer
 
-    from .brep import drawn_cylinders
+    from .brep import drawn_cylinders, drawn_planes
     from .sharp import Exact, Op, Organic, _leaves
 
     t0 = time.time()
@@ -2135,7 +2135,8 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     if shape is not None:
         unify, surface = False, "fair"
     elif surface == "smooth":
-        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree, drawn)
+        flats = drawn_planes(study) if study is not None and mesh_volume is not None else []
+        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree, [*drawn, *flats])
     elif surface == "subd":
         shape = _subd_shape(plan, notes, tolerance)
     if shape is None:

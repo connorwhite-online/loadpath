@@ -182,3 +182,30 @@ def test_a_ports_round_ends_are_cylinders_and_its_flats_planes(tmp_path, size, k
     mesh = trimesh_from_manifold(part)
     _attach_plan(mesh, study, exact_manifold(study.preserve[2].shape))
     assert _export(mesh, study, tmp_path)["faces"] == kinds               # the plate's, the two bosses' and the two pins' among them
+
+def test_flats_cut_by_an_imported_body_are_planes_and_a_step_under_the_sewing_is_no_step():
+    """A bracket cut round a motor's mesh: its flats are read from that mesh (a tessellated round is none), and one drawn
+    0.01 mm off the plate's own face joins it (the motor mount's smooth STEP was left open along such a step)."""
+    import types
+
+    import trimesh
+
+    from loadpath import brep
+    from loadpath.shapes import MeshShape
+
+    body = trimesh.creation.box(bounds=[[0, -20, 2.01], [20, 20, 12]])
+    rod = trimesh.creation.cylinder(radius=5, height=8, sections=64)
+    study = types.SimpleNamespace(preserve=[], keep_out=[types.SimpleNamespace(shape=MeshShape(body)), types.SimpleNamespace(shape=MeshShape(rod))])
+    flats = brep.drawn_planes(study)
+    assert len(flats) == 6 + 2
+    # a plate with its top at z = 2, and 0.01 mm higher under the body
+    m = m3d.Manifold.cube([40, 30, 2]).translate([-20, -15, 0]) + m3d.Manifold.cube([20, 30, 1]).translate([0, -15, 1.01])
+    part = trimesh_from_manifold(m)
+    own = [brep.Surf("plane", p=np.array([0, 0, z]), n=np.array([0, 0, 1.0]), box=None, disk=None) for z in (2.0, 0.0)]
+    out, surfs, flat = brep.one_flat(part, [*own, *flats])
+    top = out.vertices[out.vertices[:, 2] > 1.5]
+    assert (top[:, 2] == 2.0).all() and len(flat) == 1
+    # flats as close that don't meet are left where they were drawn
+    a = m3d.Manifold.cube([5, 5, 2]) + m3d.Manifold.cube([5, 5, 2.01]).translate([10, 0, 0])
+    far = trimesh_from_manifold(a)
+    assert brep.one_flat(far, [*own, *flats])[0] is far

@@ -324,6 +324,67 @@ def drawn_cylinders(study):
     return out
 
 
+def drawn_planes(study):
+    """The flat faces of every mesh drawn in the study's kept and kept-out regions (an imported pad, the body of a motor a
+    bracket is cut round): each set of coplanar facets that the mesh turns away from at a crease on every side. A plan's
+    exact leaves know shapes only, so a face cut by such a mesh came out in as many patches as its triangles asked."""
+    from .shapes import Boolean, MeshShape, Union
+
+    out, todo = [], [r.shape for r in (*study.preserve, *study.keep_out)]
+    while todo:
+        q = todo.pop()
+        if isinstance(q, (Boolean, Union)):
+            todo += q.parts if isinstance(q, Boolean) else q.shapes
+        elif isinstance(q, MeshShape):
+            m = q.mesh
+            turn, pairs = np.degrees(m.face_adjacency_angles), m.face_adjacency
+            part = np.full(len(m.faces), -1)
+            for k, f in enumerate(m.facets):
+                part[f] = k
+            part[part < 0] = len(m.facets) + np.arange(int((part < 0).sum()))      # (a face of one triangle)
+            a, b = part[pairs].T
+            soft = np.unique(np.r_[a, b][np.tile((a != b) & (turn < CREASE), 2)])
+            first = np.unique(part, return_index=True)
+            for k, i in zip(*first):
+                if k in soft:
+                    continue
+                P = m.triangles[part == k].reshape(-1, 3)
+                out.append(Surf("plane", p=P[0].copy(), n=np.array(m.face_normals[i], float), box=(P.min(0), P.max(0)), disk=None))
+    return out
+
+
+def one_flat(mesh, surfs, gap=2 * SEW):
+    """Parallel flats that meet in a step no higher than the sewing can tell (`gap`) made one: (mesh, surfs, {key of the
+    plane: faces to label with it}). A motor body drawn 0.01 mm off the face of the pad beside it leaves such a step: its
+    two edges are one edge to the sewing, and the solid came out open there. The flat on the later surface moves by the
+    step onto the earlier one (a plan's own face comes before one read from a mesh); flats that don't meet stay put."""
+    planes = [(k, s) for k, s in enumerate(surfs) if s.kind == "plane"]
+    pairs = [(p, k) for j, (k, s) in enumerate(planes) for _, p in planes[:j]
+             if abs(p.n @ s.n) > 1 - 1e-9 and p.key() != s.key() and abs((s.p - p.p) @ p.n) <= gap]
+    if not pairs:
+        return mesh, surfs, {}
+    import trimesh
+
+    V, E, F = np.array(mesh.vertices, float), np.asarray(mesh.edges_unique), np.asarray(mesh.faces)
+    surfs, flat, moved = list(surfs), {}, {}
+    for p, k in pairs:
+        s = surfs[k]
+        if k in moved:
+            continue
+        on, base = (s.dist(V) < TOL) & s.inside(V), (p.dist(V) < TOL) & p.inside(V)
+        on &= ~base
+        if not ((on[E[:, 0]] & base[E[:, 1]]) | (on[E[:, 1]] & base[E[:, 0]])).any():
+            continue
+        V[on] -= ((V[on] - p.p) @ p.n)[:, None] * p.n
+        surfs[k] = Surf("plane", p=p.p, n=p.n * np.sign(p.n @ s.n), box=s.box, disk=s.disk)
+        moved[k] = True
+        # the step's own faces have no height left, so no normal to be known by
+        flat.setdefault(p.key(), []).append(np.flatnonzero((on | base)[F].all(axis=1) & on[F].any(axis=1)))
+    if not moved:
+        return mesh, surfs, {}
+    return trimesh.Trimesh(V, F, process=False), surfs, {q: np.unique(np.concatenate(f)) for q, f in flat.items()}
+
+
 def surfaces(plan):
     """The exact surfaces of a CSG plan's exact leaves, one per distinct
     plane, cylinder or sphere (pieces of one plane share it)."""
@@ -685,7 +746,7 @@ def _fit(P, tol):
 
 def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=()):
     """The part as an OpenCascade solid: exact faces on the plan's planes,
-    cylinders and spheres and on the `drawn` shapes' cylinders, smooth
+    cylinders and spheres, on the `drawn` shapes' cylinders and on any Surf among them, smooth
     B-spline patches elsewhere. Returns
     (solid, report). Raises if the construction fails."""
     import time
@@ -711,13 +772,16 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     t0 = time.time()
     surfs = surfaces(plan) if plan is not None else []
     for q in drawn:                                 # their walls: an end is only where a hole was drawn to
-        surfs += [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
+        surfs += [q] if isinstance(q, Surf) else [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
+    mesh, surfs, flat = one_flat(mesh, surfs)
     lab = label(mesh, surfs)
     keys = {}
     geo = {}
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
         geo.setdefault(lk, s)
+    for k, f in flat.items():
+        lab[f] = keys[k]
     curved = np.zeros(int(lab.max()) + 1, bool)
     for lk, sf in geo.items():
         if lk < len(curved):
@@ -1347,8 +1411,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         out = {k[-1] for k, d in zip(keys, de) if d > REFINE}
         worst[0] = float(dp.max()) if len(dp) else 0.0
         # and every edge whose draped path is off the surface (a coarse
-        # triangle bridging a groove: its chord found no surface to fall on)
-        pe = [e for e, P in poly.items() if P is not None]
+        # triangle bridging a groove: its chord found no surface to fall on).
+        # Not one inside an exact face: that face is made from its outline, and
+        # an edge drawn across a hole in it was halved without end.
+        inner = set(ckey[(flab[cf0] == flab[cf1]) & (flab[cf0] < O)].tolist())
+        pe = [e for e, P in poly.items() if P is not None and e[0] * (int(F.max()) + 1) + e[1] not in inner]
         if pe:
             dl = mesh_distance(mesh, np.concatenate([poly[e] for e in pe]), cap=2.0)
             cut = np.cumsum([len(poly[e]) for e in pe])[:-1]
