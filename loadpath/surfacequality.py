@@ -125,6 +125,8 @@ catch a phantom ridge or a lump before anyone looks:
   mesh and six STEP windows, including rotated samples and silhouettes.
   Checked indexed mesh visibility against expanded triangles on the
   Carrera, overlapping faces and meshes with unused vertices.
+  Checked compact sample owners against 64-bit IDs on the Carrera
+  mesh and six reopened STEP panels, including silhouette tiles.
   Compared zebra smoothing with the unique-edge graph on the Carrera
   and on duplicate, collapsed and non-manifold triangles.
   Checked blocked mesh reflection angles against full-frame reflection
@@ -962,9 +964,21 @@ def _zebra_faces(nu, nv, factor):
     return faces
 
 
+def _zebra_index_dtype(count):
+    # The last index is count - 1. Keep -1 for uncovered samples.
+    return np.int32 if count <= 1 + np.iinfo(np.int32).max else np.int64
+
+
+def _zebra_owners(shape, faces, face_map=None):
+    # A shared triangle table may cover many instances of each layout.
+    # The rasterizer writes global triangle IDs, even in sparse tiles.
+    count = len(faces) if face_map is None else face_map[0][-1]
+    return np.full(shape, -1, _zebra_index_dtype(count))
+
+
 def _zebra_indices(blocks, vertex_count):
     """Offset each local layout directly into the shared raster index array."""
-    dtype = np.int32 if vertex_count - 1 <= np.iinfo(np.int32).max else np.int64
+    dtype = _zebra_index_dtype(vertex_count)
     faces = np.empty((sum(len(block) for _, block in blocks), 3), dtype=dtype)
     start = 0
     for offset, block in blocks:
@@ -2925,11 +2939,14 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
     if edge is not None:
         # One k × k tile per selected output pixel, in mask order.
         y, x = edge
-        tiles = np.full((camera.height // k, camera.width // k), -1, np.int64)
-        tiles[y, x] = np.arange(len(y))
+        # Without JIT, tile*k - y can use the tile scalar's own dtype.
+        # Allow for both the packed and the original sensor rows.
+        dtype = _zebra_index_dtype(max(len(y)*k, camera.height))
+        tiles = np.full((camera.height // k, camera.width // k), -1, dtype)
+        tiles[y, x] = np.arange(len(y), dtype=dtype)
         shape = len(y)*k, k
     depth = np.full(shape, np.inf)
-    owner = np.full(shape, -1, np.int64)
+    owner = _zebra_owners(shape, F, face_map)
     # Each grid vertex participates in several triangles. Keep both the
     # full view and the sparse silhouette pass on the shared vertex array.
     _raster(S, camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles,
@@ -3046,7 +3063,7 @@ def _mesh_zebra_samples(mesh, camera, normals, *, k=1, offsets=None):
     del points
     height, width = camera.height*k, camera.width*k
     depth = np.full((height, width), np.inf)
-    owner = np.full((height, width), -1, np.int64)
+    owner = _zebra_owners((height, width), faces)
     if shared:
         _raster(screen, width, height, depth, owner, camera.perspective, offsets, faces=faces)
     else:

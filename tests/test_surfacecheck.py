@@ -101,6 +101,18 @@ def test_zebra_indices_widen_before_a_vertex_offset_overflows():
         np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
+def test_zebra_owners_allow_the_last_global_triangle_and_background():
+    # One stored layout can stand for many more triangles in draw order.
+    faces = np.array([[0, 1, 2]])
+    limit = int(np.iinfo(np.int32).max)
+    for last, dtype in [(0, np.int32), (limit, np.int32), (limit + 1, np.int64)]:
+        mapping = None if not last else (np.array([last, last + 1]), np.array([0, last]), np.array([0, 3]))
+        owner = Q._zebra_owners((1, 2), faces, mapping)
+        assert owner.dtype == dtype
+        owner[0, 1] = last
+        np.testing.assert_array_equal(owner, [[-1, last]])
+
+
 def test_zebra_reuses_sampling_grids_only_for_matching_native_knots():
     from unittest.mock import patch
 
@@ -152,6 +164,7 @@ def test_zebra_repeated_layout_keeps_global_triangle_owners_and_interpolation():
         ends = packed.kwargs["face_map"][0]
         assert len(packed.kwargs["faces"]) == ends[1] < ends[-1]
         owner = packed.args[4]
+        assert owner.dtype == packed_edge.args[4].dtype == packed_edge.args[7].dtype == np.int32
         assert set(np.searchsorted(ends, owner[owner >= 0], side="right")) == {0, 1, 2}
         for before, after in ((full, packed), (full_edge, packed_edge)):
             np.testing.assert_array_equal(before.args[3], after.args[3])

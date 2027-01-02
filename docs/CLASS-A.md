@@ -9634,6 +9634,22 @@ the output image and exclude visibility and shading. Complete renders
 at 640 × 360 (mesh) and 480 × 320 (windshield) changed by less than 1%
 in median time, with unchanged peak memory to 0.01 MB.
 
+Zebra renders store the visible triangle at each sample as a signed
+32-bit index when the largest global triangle ID fits. Background stays
+at −1. Repeated patches can share a triangle table, so the last ID in
+draw order determines the width. Larger draws retain 64-bit indices.
+Depth stays in double precision. The Carrera mesh and six reopened STEP
+panels matched the 64-bit reference on all 38 visibility passes, including
+six silhouette passes, and all 512 RGB frames.
+
+With four rotated samples per pixel at 1920 × 1080, this saves 33.18 MB
+during rasterization. For a complete still of the reopened windshield
+with interpolated normals, peak allocations measured by `tracemalloc`
+fell from 162.90 to 129.72 MB and median time from 208.21 to 198.51 ms
+over 16 alternating warm pairs. The perspective mesh peak fell from
+180.60 to 161.38 MB with little change in time. The orthographic mesh
+still peaked at 160.57 MB in a later stage.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all
