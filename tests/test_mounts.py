@@ -663,7 +663,7 @@ def test_weak_posts_go_where_a_neighbour_keeps_the_board_in(monkeypatch, kind, d
     assert left and all(f["p"][0] > 0 for f in left) == dropped and not m["open"] and not m["unbalanced"], (left, m)
 
 
-def _buttoned(through, slack=0.25, ring=13.2):
+def _buttoned(through, slack=0.25, ring=13.2, ports=()):
     """A 40 x 30 mm box split at z 0, a 0.2 g button through its +y wall on the seam, and a 7 g board 0.3 mm behind it."""
     from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
     ext = MeshShape(_box([-20, -15, -8], [20, 15, 8]))
@@ -674,8 +674,8 @@ def _buttoned(through, slack=0.25, ring=13.2):
         d = ext.sdf(p)
         hole = np.max(np.column_stack([np.abs(p[:, 0]) - a, np.abs(p[:, 2]) - a, 10.0 - p[:, 1]]), axis=1)
         return np.maximum.reduce([d, -d - 1.5, -hole])
-    lower = mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.maximum(wall(p), np.asarray(p)[:, 2]), [], {"button", "board"})
-    upper = mounts.Shell("cover", np.array([0, 0, -1.0]), lambda p: np.maximum(wall(p), -np.asarray(p)[:, 2]), [])
+    lower = mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.maximum(wall(p), np.asarray(p)[:, 2]), [], {"button", "board"}, ports=list(ports))
+    upper = mounts.Shell("cover", np.array([0, 0, -1.0]), lambda p: np.maximum(wall(p), -np.asarray(p)[:, 2]), [], ports=list(ports))
     up = [(np.array([0.0, 0.0, 1.0]), None)]
     body = trimesh_from_manifold(manifold_from_trimesh(_box([-2, 12, -2], [2, 16, 2])) + manifold_from_trimesh(_box([-3, 12, -3], [3, ring, 3])))
     parts = [mounts.Part("button", body, mass=2e-4, kind="part", legs=up, through=through),
@@ -720,6 +720,16 @@ def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board(tmp_path):
     import manifold3d as m3d
     stem = m3d.Manifold.cube([4.4, 4.0, 4.4]).translate([-2.2, 12.5, -2.2])
     assert all((f["solid"] ^ stem).volume() < 1e-3 for f in pads)
+    # told the hole, its corners round, they end flush with it: a watch's showed eight straight sides through its round corners
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    hole = m3d.Manifold.extrude(m3d.CrossSection.square([3.6, 3.6], True).offset(0.6, m3d.JoinType.Round, 2.0, 48), 6.0).rotate([-90, 0, 0]).translate([0, 11, 0])
+    r = _buttoned(True, 0.4, 12.5, ports=[MeshShape(trimesh_from_manifold(hole))])
+    pads = [f["solid"] for f in r["features"] if f["part"] == "button"]
+    wider = hole.scale([5.0 / 4.8, 1.0, 5.0 / 4.8])
+    for f in pads:
+        assert (f ^ hole).volume() < 1e-3
+        band = (wider - hole) ^ m3d.Manifold.cube([8.0, 0.2, 2.0]).translate([-4.0, 13.2, -2.5 if f.bounding_box()[2] < -1 else 0.5])
+        assert (f ^ band).volume() > 0.95 * band.volume()
 
 
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():

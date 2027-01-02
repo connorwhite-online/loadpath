@@ -3227,11 +3227,13 @@ def _side_pad(job, view, part, d=None) -> dict | None:
     pendant's round wall): the wall's own curve met the motor on one line, and it swung about that. The pad is all of that
     face its half has wall behind and nothing else in front of, flat, the fit's play off the part. None further off than two
     walls (assumed: past that it is a post), or where the process sinks over it or cannot draw it (moulding). d: only behind
-    a face that looks that way, clear of the part's own way in (a button's flange, whose stem comes in past the pad)."""
+    a face that looks that way, clear of the part's own way in (a button's flange, whose stem comes in past the pad), its edge the
+    hole's own outline where it goes round one."""
     import manifold3d as m3d
     import shapely
     import shapely.geometry as sg
     from scipy.ndimage import binary_opening, label
+    from scipy.spatial import cKDTree
     from shapely.ops import unary_union
     if job.process == "moulding":
         return None
@@ -3279,10 +3281,14 @@ def _side_pad(job, view, part, d=None) -> dict | None:
         size[0] = 0
         if size.any() and (best is None or size.max() > best[0]):
             cells = tag == size.argmax()
-            best = (size.max(), G[cells], R, level, float(far.reshape(cells.shape)[cells].max()), gap)
+            deep = float(far.reshape(cells.shape)[cells].max())
+            # the wall that already stands nearer than the pad would, with the pad's root inside it
+            root = np.column_stack([q, np.full(len(q), level + deep + 0.3)]) @ R
+            met = (far < gap["drawn"]) & ~near.any(axis=1) & (view.read(job.space.ext, view.local(root)) < -0.05)
+            best = (size.max(), G[cells], R, level, deep, gap, face, q, ~(on | met))
     if best is None:
         return None
-    _s, at, R, level, deep, gap = best
+    _s, at, R, level, deep, gap, face, q, off = best
     e, g = 0.5 * h, gap["drawn"]
     # (each cell a hair wide of its own, or rounding leaves slits between them)
     area = unary_union([sg.box(x - e, y - e, x + e, y + e).buffer(1e-3) for x, y in at]).buffer(-e).buffer(e).simplify(0.1 * h)
@@ -3290,6 +3296,21 @@ def _side_pad(job, view, part, d=None) -> dict | None:
     area = area.simplify(0.8 * h).buffer(-h).buffer(2 * h).buffer(-h)
     if area.geom_type != "Polygon" and d is None:
         return None
+    holes = [] if d is None else [m for o in view.shell.ports if not (
+        m := o.to_manifold().transform(np.hstack([R, np.zeros((3, 1))])).trim_by_plane((0.0, 0.0, 1.0), level + g)).is_empty()]
+    holes = unary_union([sg.Polygon(c).buffer(0) for m in holes for c in m.project().to_polygons()])
+    if holes.intersects(face):
+        # round a hole that is seen the cells are not followed: the pad ends flush with the hole's own outline, and runs on into the
+        # wall where that comes nearer. Through a watch's round-cornered button holes the eight straight sides of the cells
+        # showed, and beside them a slit as wide as a cell. Only what is kept off for another reason is cut out of it
+        # (the seam): at the edges of the flange and the hole a cell is as the nearest one well inside
+        sure = shapely.contains_xy(face.buffer(-h), q[:, 0], q[:, 1]) & ~shapely.contains_xy(holes.buffer(1.5 * h), q[:, 0], q[:, 1])
+        if sure.any():
+            off = off[sure][cKDTree(q[sure]).query(q)[1]]
+        gone = unary_union([sg.box(x - e, y - e, x + e, y + e).buffer(1e-3) for x, y in q[off]]).simplify(0.8 * h)
+        r = 0.45 * job.t
+        area = face.difference(gone).buffer(-r).buffer(r).difference(holes)
+        area = unary_union([q for q in getattr(area, "geoms", [area]) if q.area > job.t ** 2])
     flat = m3d.CrossSection([np.asarray(c.coords)[:-1] for q in getattr(area, "geoms", [area]) for c in (q.exterior, *q.interiors)], m3d.FillRule.EvenOdd)
     man = m3d.Manifold.extrude(flat, deep - g + 0.3).translate((0.0, 0.0, level + g))
     rim = np.vstack([np.column_stack([at, np.full(len(at), level + z)]) for z in (g, 0.5 * (g + deep), deep)]) @ R
