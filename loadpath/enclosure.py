@@ -2416,7 +2416,13 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     Nothing holds a loose product at one spot: a hand, or its own inertia, takes what a load does not balance itself,
     and takes it over the whole outside. The study's one support is there to keep the solve still; a cable pulled
     sideways twisted a watch about it (8 N at 50 mm), and its 1.2 mm back read 0.75 of 1.5 on that 6 mm spot at any
-    wall thickness. For studies whose supports are ours: what a brief says holds the product is left to hold it."""
+    wall thickness. For studies whose supports are ours: what a brief says holds the product is left to hold it.
+
+    With every case in balance the support has nothing left to carry, and a patch still clamps the wall it is on: a 6 mm
+    disc that cannot bend, in the middle of a floor that has to. A dev board case's base read 0.89 of 1.5 at the disc's
+    edge and 4.14 without it, the same 4.1 g (#234). So nothing holds it (`inertiaRelief.balanced`, balance.py). A half that
+    sits on the other one's rim stays on it: that is a part that is there, and near-DAP's cover, 2.04 in a hand on it, read 1.06 on
+    nothing. So does a study that is more than plain loads on a shell (a feel target, heat, a pressure) keep its support."""
     from .spec import study_from_dict
     st = study_from_dict(study, base_dir=out_dir)
     lo, hi = (np.asarray(v, float) for v in st.bounds())
@@ -2427,7 +2433,7 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     P = P[np.max([s.sdf(P) for s in st.design_space], axis=0) <= 0] if len(P) else P
     if not len(P):
         return {}
-    c, seen, out = P.mean(axis=0), {}, {}
+    c, seen, out, even = P.mean(axis=0), {}, {}, True
 
     def middle(ld):
         """Where a load acts: the middle of the material it is on."""
@@ -2450,14 +2456,21 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
         for ld in case.loads:
             at = middle(ld) if np.any(ld.force) else c
             if at is None or ld.pressure or ld.direction:
+                even = False
                 break
             m = np.cross(at - c, ld.force) + ld.moment
             F, M = F + ld.force, M + m
             size, turn = size + float(np.linalg.norm(ld.force)), turn + float(np.linalg.norm(m))
         else:
-            if np.linalg.norm(F) > 0.02 * size or np.linalg.norm(M) > 0.02 * max(turn, size * h):
+            if np.linalg.norm(F) > 1e-3 or np.linalg.norm(M) > 1e-2:
                 raw["loads"].append({"region": "skin", "force": _r(-F, 4), "moment": _r(-M, 3)})
+            if np.linalg.norm(F) > 0.02 * size or np.linalg.norm(M) > 0.02 * max(turn, size * h):
                 out[case.name] = (round(float(np.linalg.norm(F)), 2), round(float(np.linalg.norm(M)), 1))
+    from .skinribs import covers
+    spot = [(q.get("shape") or {}).get("type") == "sphere" and not q.get("region") for q in study.get("supports") or []]
+    if even and spot and all(spot) and not study.get("inertiaRelief") and covers(study) is None:
+        study.pop("supports", None)
+        study["inertiaRelief"] = {"balanced": True}
     return out
 
 

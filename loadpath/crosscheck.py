@@ -292,7 +292,7 @@ def unsupported(study: Study) -> str | None:
     process is covered: the stiffness is the voxel verify's (study.elastic:
     transversely isotropic about the build direction) and the safety factor
     takes the same across-layer bond check (process.interlayer)."""
-    if not study.supports:
+    if not study.supports and not study.balanced:
         return "no supports (a self-equilibrated part)"
     if study.gravity is not None:
         return "gravity loads"
@@ -632,7 +632,16 @@ def _tet_mesh_once(mesh, size, order, algo):
 def _supports_on(study, pts, nodes, edges, surf, tol):
     """The study's supports on a quadratic tet mesh: (fixed dof mask,
     [(held nodes, fix, pin or None)], pin spring blocks, held vertices per
-    support)."""
+    support). A free part (balance.free) is held at three vertices, which its balanced loads leave alone: they are no
+    contact, so they come back as no held vertices."""
+    if study.balanced:
+        from .balance import three_points
+
+        fixed = three_points(pts, surf)
+        at = np.nonzero(fixed.any(axis=1))[0]
+        whole = np.zeros(3 * len(nodes), bool)
+        whole[:fixed.size] = fixed.ravel()
+        return whole, [(np.array([i]), tuple(bool(v) for v in fixed[i]), None) for i in at], [], [np.zeros(0, int)]
     # on the quadratic mesh: an edge node is held when both its
     # ends are; per axis as the study says (a sliding support holds one)
     fixed_dof = np.zeros(3 * len(nodes), bool)
@@ -2069,7 +2078,11 @@ def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher,
     nodes, conn, edges = _p2_mesh(pts, tets)
     fixed_dof, supports, pin_blocks, fixed_nodes = _supports_on(study, pts, nodes, edges, surf, tol)
     fixed_nodes = np.unique(np.concatenate(fixed_nodes))
-    _all_held(pts, tets, fixed_nodes, loads, size)
+    _all_held(pts, tets, fixed_nodes if len(fixed_nodes) else np.concatenate([h for h, *_ in supports]), loads, size)
+    if study.balanced:
+        from .balance import at_rest, own_shape, tet_mass
+        mass = tet_mass(pts, tets)
+        loads = [(n, at_rest(n, f, pts, mass), *rest) for n, f, *rest in loads]
     contact = np.unique(np.concatenate([fixed_nodes] + banded))
     # Left out of the peak: within `band` of a region a load or a support is
     # applied over, measured to the region as drawn. (It was measured to the
@@ -2129,6 +2142,8 @@ def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher,
         sfs, sfs_raw = [], []
         for (name, f, lnodes), res, d in zip(loads, results, dirs):
             u, vm = res[0], res[1]
+            # (a free part's own shape change: where it drifted to is where its three points happened to be)
+            moved = u if not study.balanced else own_shape(u, nodes, mass)
             sn = res[2] if len(res) > 2 else None
             peak, peak_at = peak_of(vm)
             raw = mat.strength / peak if peak > 0 else float("inf")
@@ -2146,9 +2161,9 @@ def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher,
             sfs_raw.append(raw * cf)
             sfs.append(raw * cf / STRESS_ALLOWANCE)
             cases.append({"name": name, "peakStress": peak, "peakAt": np.asarray(peak_at).tolist(),
-                          "deflection": float(np.linalg.norm(u[lnodes].mean(axis=0))),
-                          "maxDisplacement": float(np.linalg.norm(u, axis=1).max()),
-                          **({"clearances": _clearance_rows(study, name, pts, u, clear_nodes)}
+                          "deflection": float(np.linalg.norm(moved[lnodes].mean(axis=0))),
+                          "maxDisplacement": float(np.linalg.norm(moved, axis=1).max()),
+                          **({"clearances": _clearance_rows(study, name, pts, moved, clear_nodes)}
                              if clear_nodes else {}),
                           "safetyFactor": raw / STRESS_ALLOWANCE, **row,
                           **({"worstDirection": [float(v) for v in d]} if d is not None else {})})

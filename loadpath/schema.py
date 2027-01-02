@@ -2479,7 +2479,10 @@ STUDY_SCHEMA = {
                                                                             "its centre, kg mm^2 (default from size, "
                                                                             "else a point mass)"}},
                                   "x-requireOne": [["region"], ["shape"]], "required": ["mass"],
-                                  "additionalProperties": False}}},
+                                  "additionalProperties": False}},
+                              "balanced": {"type": "boolean", "description": "every case is written in balance (a drop with its "
+                                           "floor, a squeeze): the part's inertia takes only what a mesh leaves over, and a case "
+                                           "that lost a load is refused"}},
                               "additionalProperties": False}],
                           "description": "A part nothing holds (a drone frame, a dropped or thrown part): no "
                                          "supports; inertia balances each case's loads (inertia relief) and a 3-2-1 "

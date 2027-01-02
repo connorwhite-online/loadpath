@@ -741,6 +741,10 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "balanced": {
+              "type": "boolean",
+              "description": "every case is written in balance (a drop with its floor, a squeeze): the part's inertia takes only what a mesh leaves over, and a case that lost a load is refused"
             }
           },
           "additionalProperties": false

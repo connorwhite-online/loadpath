@@ -1001,6 +1001,13 @@ class Study:
         the loads (study `inertiaRelief`)."""
         return bool((self.raw or {}).get("inertiaRelief"))
 
+    @property
+    def balanced(self) -> bool:
+        """The cases are written in balance (`inertiaRelief.balanced`): what one leaves over is an error past what a grid or
+        a mesh makes of its loads (balance.at_rest)."""
+        relief = (self.raw or {}).get("inertiaRelief")
+        return bool(isinstance(relief, dict) and relief.get("balanced"))
+
     # impact cases' loads scaled to the coupled peak force while a part is
     # verified ({case name: factor on the loads as written}; verify_part)
     impact_scale: dict = field(default_factory=dict)
@@ -2273,9 +2280,12 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     relief = d.get("inertiaRelief")
     inertia_masses, inertia_bodies = [], []
     if isinstance(relief, dict):
-        unknown = set(relief) - {"masses"}
+        unknown = set(relief) - {"masses", "balanced"}
         if unknown:
-            raise ValueError(f"inertiaRelief takes masses (what the free part carries); unknown: {sorted(unknown)}")
+            raise ValueError(f"inertiaRelief takes masses (what the free part carries) and balanced; unknown: {sorted(unknown)}")
+        if relief.get("balanced") and relief.get("masses"):
+            raise ValueError("inertiaRelief.balanced says the loads need no inertia to balance them: what the part carries "
+                             "pushes on it as a load (loads[].mass), not as inertiaRelief.masses")
         for i, m in enumerate(relief.get("masses") or []):
             label = f"inertiaRelief.masses[{i}]"
             if not isinstance(m, dict) or not isinstance(m.get("mass"), (int, float)) or m["mass"] <= 0:

@@ -340,11 +340,12 @@ never edited, with no skin across the openings; where the exterior draws
 the port inside an opening, a USB-C stadium in a box drawn round it, only
 the port's own section is cut, so its rounded wall stays), the whole interior as
 design space, components as keep-outs with their paths, cradles as
-preserves, supports on a small patch of the rest face (the drop and
-squeeze cases balance themselves; the patch only holds the part still, and
-what any other case leaves over, a cable's twist say, is put on the whole
-skin, as a hand or the product's own weight takes it: `heldByHand` in the
-report; not where the brief gives `supports`).
+preserves, and no supports (`inertiaRelief: {"balanced": true}`): a drop and
+a squeeze balance themselves, and what any other case leaves over, a cable's
+twist say, is put on the whole skin, as a hand or the product's own weight
+takes it: `heldByHand` in the report. Where the brief gives `supports` they
+hold it, a cover that sits on the base's rim is held there, and a study with
+more than plain loads (a `feel` block, heat) on a small patch of the rest face.
 With `fixed` parts the supports and mounts are checked against them,
 because that is what `verify` reads: a rest face with a window in its
 middle stands on three points of the fixed part round it instead, and a

@@ -748,6 +748,16 @@ class Interior:
                 if sup.fix[a]:
                     springs[a::3] += k[a::3]
             held = np.minimum(held, d)
+        self.drift = None
+        if st.balanced:                                     # nothing holds it, and nothing has to: three points stop the drift
+            from .balance import at_rest, three_points
+            from .fem import rigid_body_modes
+            of = m.load(solid.astype(float), (1.0, 0.0, 0.0))[::3]
+            self.drift = of, rigid_body_modes(m.nodes)
+            for c, flats in enumerate(self.flats):
+                f = self.F[:, c] + sum(q["unit"] @ q["even"] for q in flats)
+                self.F[:, c] += at_rest(st.load_cases[c].name, f, m.nodes, of) - f
+            springs[three_points(m.nodes, np.nonzero(of > 0.01 * of.max())[0]).ravel()] = self.material.E * 1e2 * m.dv
         self.springs = springs
         self.counted = held > self.band
         self.skin_solid = solid
@@ -1133,6 +1143,9 @@ class Interior:
         phi, off, dw, dr = self.fill(wall, z, basis)
         u, again = m.solve(phi, self.F, self.springs, off)
         u, held, pushes = self._floor(again, u)
+        if self.drift:                                      # how far the wall goes is read without where the whole part drifted to
+            from .domain import inertia_balance, rigid_free
+            u = rigid_free(u, *self.drift)
         ratio = compression_ratio(self.material)[0]
         nz = sum(b["n"] for b in basis)
         vol = float(phi.sum() * m.dv)
@@ -1216,7 +1229,8 @@ class Interior:
             return fs, fn.ravel(), direct.reshape(phi.shape), (pn, scale, tu * tot_u ** (1 / power)), tu
         with ThreadPoolExecutor(_WORKERS) as pool:
             ends = list(pool.map(norms, range(len(adj))))
-            lam = held(again(np.stack([f for e in ends for f in e[:2]], 1)))
+            rhs = [f if not self.drift else inertia_balance(f, *self.drift)[0] for e in ends for f in e[:2]]     # (rigid_free's transpose)
+            lam = held(again(np.stack(rhs, 1)))
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
