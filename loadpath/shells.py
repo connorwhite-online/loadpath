@@ -3823,12 +3823,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             # the lip stands on the very wall the teeth bend open
             on_base = [q["shape"] for q in study.get("preserve") or [] if held_in.get(q.get("id")) == "base"] + [q["shape"] for q in pads["base"]]
             got, w_ = _lip_lets_go(out_dir, lip, screws, snaps, gives_, skinned, C, c_fit, strips["openings"],
-                                   [shape_from_spec(q, out_dir) for q in on_base], lip_by)
+                                   [shape_from_spec(q, out_dir) for q in on_base], lip_by, off=(before or {}).get("lipOff", 0.0))
             lip, read = got if got else (None, None)
             if read and "pushOut" in read:
                 # (what a hand shuts it with goes up with the wall it has to spread)
                 snap_summary.update(push=round(snap_summary["push"] * read["pushOut"] / gives_["pushOut"], 2), strain=read["strain"], strainWorst=read["strain"])
-                gives_["withLip"] = {**read, "lipOff": max(read["lipOff"], (before or {}).get("lipOff", 0.0))}
+                gives_["withLip"] = read
         else:
             lip, w_ = _lip_ends(out_dir, lip, screws, **lip_by)
         warnings += w_
@@ -4630,9 +4630,10 @@ def _lip_ends(out_dir, lip, screws, **by) -> tuple:
     return out, warn
 
 
-def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, c, openings, drawn, by) -> tuple:
+def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, c, openings, drawn, by, off: float = 0.0) -> tuple:
     """The lip kept off the wall that its own half's teeth have to bend: ((lip, how it opens), warnings), or (None, warnings) where
-    no lip is left. gives: the plan's reading of that half's bare skin, its teeth and what they may ask (`_wall_snaps`).
+    no lip is left. gives: the plan's reading of that half's bare skin, its teeth and what they may ask (`_wall_snaps`). off: mm
+    the breaks are already grown by.
 
     A lip is as thick as the wall it stands on, and the wall bends short and hard at each of its ends: a pocket case's base read 1.6%
     strain bare, 3.2% with the lip up to 5.7 mm from each tooth (3.1 allowed), 4.1% with its board's stops as well. So the half is read
@@ -4652,8 +4653,8 @@ def _lip_lets_go(out_dir, lip, screws, snaps, gives, ext, C, c, openings, drawn,
     teeth = [(np.array(q["at"]), np.array(q["inward"]), snaps[0]["bar"]["tooth"], gives["toothHeight"]) for q in gives["teeth"]]
     best, lh = None, lip["height"]
     try:
-        for more in (0.0, 3.0, 6.0, 9.0):
-            if more:
+        for more in [q for q in (0.0, 3.0, 6.0, 9.0) if q >= off]:
+            if more > off:
                 for a, b in zip(saved, files):
                     shutil.copy(a, b)
 
