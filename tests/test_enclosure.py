@@ -974,6 +974,16 @@ def test_milling_approaches_each_cup_through_its_open_face(tmp_path):
         assert study.access.directions == [(1, sign)] and study.access.tool_radius == 1
 
 
+def test_milled_cups_have_a_cutter_where_the_brief_names_none():
+    """Without one a study reads the cutter's centreline: inside corners come out sharp and nothing says so."""
+    from loadpath.enclosure import _cup_milling
+    from loadpath.interiormill import PLAIN
+    from loadpath.manufacture import parse_milling
+    split = {"normal": "z"}
+    assert parse_milling(_cup_milling({"process": "milling", "split": split})).tool_radius == PLAIN / 2
+    assert parse_milling(_cup_milling({"process": {"type": "milling", "toolDiameter": 2}, "split": split})).tool_radius == 1
+
+
 def test_unsupported_process_fails_before_reading_cad(tmp_path):
     import pytest
 

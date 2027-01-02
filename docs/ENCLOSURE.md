@@ -499,8 +499,8 @@ STEP, a generated mesh that needs repair, or an SDF: `handoff`'s intake
 For two milled cups, give `"material": "6061-t6", "process": "milling", "split": {"normal": "z"}`.
 The split search uses flat axis planes. Each half takes one 3-axis setup through its open face
 (`+z` on the base, `-z` on the cover in this example). Use the two half studies for design.
-By default access checks the cutter centreline. Give the smallest cutter in mm with
-`"process": {"type": "milling", "toolDiameter": 2}` to include its radius.
+Inside corners get the radius of the smallest cutter, 2.5 mm across unless you name another:
+`"process": {"type": "milling", "toolDiameter": 2}`. [INTERIOR.md](INTERIOR.md) says what of a half no cutter makes.
 
 ## The example
 

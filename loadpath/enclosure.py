@@ -465,6 +465,7 @@ def _cup_milling(brief):
         _process(process)
         return None
 
+    from .interiormill import PLAIN
     from .manufacture import parse_milling
     from .shells import _axis
 
@@ -477,7 +478,8 @@ def _cup_milling(brief):
         raise ValueError("milling cannot use printDirection")
     if opts.keys() - {"toolDiameter", "rates"}:
         raise ValueError("milling takes toolDiameter and rates. The split sets the 3-axis cutter directions")
-    milling = {"axes": 3, **opts}
+    # with no cutter named, the smallest most shops have: without one every inside corner came out sharp, and nothing read it
+    milling = {"axes": 3, "toolDiameter": PLAIN, **opts}
     parse_milling(milling)
     return milling
 
