@@ -1785,14 +1785,21 @@ def _swept_port(hx, zi, pts):
     cl = np.vstack([path, ext])
     rr = np.concatenate([rad, np.full(len(ext), rad[-1])])
     dist, k = cKDTree(cl).query(pts.astype(np.float64))
+    # the radius at the point's own place along the path, not its nearest sample's (a staircase a
+    # twentieth of a millimetre a step, which reads as rings on the pipe)
+    arc = np.arange(len(cl)) * (np.linalg.norm(np.diff(cl, axis=0), axis=1).mean())
+    tang = np.gradient(cl, axis=0)
+    tang /= np.linalg.norm(tang, axis=1)[:, None]
+    along = np.einsum("ij,ij->i", pts.astype(np.float64) - cl[k], tang[k])
+    r_here = np.interp(arc[k] + along, arc, rr)
     # the radius changes along the path: the true distance to the surface is shorter by the slope
-    slope = np.gradient(rr, 0.25)[k]
+    slope = np.gradient(rr, arc)[k]
     shrink = 1.0 / np.sqrt(1.0 + slope * slope)
     # (it starts on a flat face, as a cylinder does: a round end would reach back past the plenum's seal)
     t0 = (path[1] - path[0]) / np.linalg.norm(path[1] - path[0])
     start = -((pts - path[0]) @ t0).astype(np.float32)
-    bore = np.maximum((dist - rr[k]) * shrink, start).astype(np.float32)
-    tube = np.maximum((dist - rr[k] - hx.shell) * shrink, start).astype(np.float32)
+    bore = np.maximum((dist - r_here) * shrink, start).astype(np.float32)
+    tube = np.maximum((dist - r_here - hx.shell) * shrink, start).astype(np.float32)
     end = ((pts - zi["port"][1]) @ tend).astype(np.float32)
     return bore, np.maximum(tube, end)
 

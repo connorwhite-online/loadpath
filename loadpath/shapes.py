@@ -475,15 +475,16 @@ class Streams(Shape):
             r = r_end + (r_mid - r_end) * (0.5 - 0.5 * np.cos(2 * np.pi * u)) ** sharp
             tan = spl(s, 1)
             tan /= np.linalg.norm(tan, axis=1)[:, None]
-            self.tubes.append((cKDTree(pts), r, pts, tan))
+            self.tubes.append((cKDTree(pts), r, pts, tan, s))
             self._spec.append({"path": path.tolist(), "rEnd": r_end, "rMid": r_mid, "sharp": sharp})
-        self._lo = np.min([p.min(axis=0) - r.max() for _, r, p, _ in self.tubes], axis=0)
-        self._hi = np.max([p.max(axis=0) + r.max() for _, r, p, _ in self.tubes], axis=0)
+        self._lo = np.min([p.min(axis=0) - r.max() for _, r, p, _, _ in self.tubes], axis=0)
+        self._hi = np.max([p.max(axis=0) + r.max() for _, r, p, _, _ in self.tubes], axis=0)
 
     def _one(self, q, tube):
-        tree, r, pts, tan = tube
+        tree, r, pts, tan, arc = tube
         d, i = tree.query(q)
-        d = d - r[i]
+        # the section at the point's own place along the centreline, not its nearest sample's
+        d = d - np.interp(arc[i] + np.einsum("ij,ij->i", q - pts[i], tan[i]), arc, r)
         # flat ends: past the last sample's plane, or before the first's
         return np.maximum(d, np.maximum((q - pts[-1]) @ tan[-1], -((q - pts[0]) @ tan[0])))
 
