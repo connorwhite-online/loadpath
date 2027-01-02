@@ -2018,7 +2018,9 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     factor = np.full(len(it.names), first)
     best, known, last, sound, slim = None, {}, None, False, None
     log, most = [], max(rounds, 5)
+    read = {}                                               # {a plain shell's numbers: the solid of them and its reading}
     for k in range(most):
+        key = None
         if design == "baseline":
             walls = [f for f in (1.0, 1.2, 1.4, 1.7, 2.0) if f * wall <= make["wallMax"]]
             r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
@@ -2031,7 +2033,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             same = (r["ribs"].wall, r.get("height"), r["pitch"], sorted(r["holding"]))
             if same == last:
                 break                                       # the same solid again reads the same
-            last = same
+            last, key = same, repr(same)
             slim = thinner(it, make, r, factor, lambda e, k=k: say(dict(e, round=k)))
         else:
             if it.model is None:
@@ -2044,7 +2046,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 r = size(it, **go)
         it.holding = r.get("holding", it.holding)
-        mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
+        # two shells may take turns, each asked for by what the other read: a watch's back was solved five times for two solids
+        mesh, lost, tets = read.get(key) or (*solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width), None)
         loose = [] if sound else hanging(study, mesh, wall)
         sound = not loose
         if loose and not it.tied and k + 1 < most:
@@ -2058,10 +2061,13 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         if loose:
             raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
                              + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
-        study_ = it.landed(r["floor"])
-        it.model = it.bases = it.laid = None                # the tetrahedra take most of a machine: the model makes room
-        _release_memory()
-        tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
+        if tets is None:
+            study_ = it.landed(r["floor"])
+            it.model = it.bases = it.laid = None            # the tetrahedra take most of a machine: the model makes room
+            _release_memory()
+            tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
+            if key:
+                read[key] = mesh, lost, tets
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
                "use": np.round(tets["use"], 3).tolist(), "moved": round(float(tets["moved"]), 3), "model": np.round(np.array(r["stress"]), 3).tolist(),

@@ -345,6 +345,31 @@ def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_
         E._ribs(str(tmp_path / "tray.study.json"), _tray(), str(tmp_path), str(design), "whole", False, None)
 
 
+def test_shells_that_take_turns_are_each_read_once(monkeypatch):
+    """A watch's back swung between two shells, and each was solved on tetrahedra again every time it came up."""
+    from types import SimpleNamespace
+
+    import trimesh
+    turns, solved, now = iter([8.0, 12.0] * 3), [], {}
+
+    def baseline(it, **_):
+        now.update(pitch=next(turns), n=len(it.names))
+        return {"ribs": SimpleNamespace(wall=1.2), "height": 0.3, "pitch": now["pitch"], "holding": [], "floor": None, "mass": 5.0,
+                "stress": np.full(now["n"], 0.9), "gap": [0.1], "worst": 0.9}
+
+    def confirm(study, mesh, size):
+        solved.append(now["pitch"])
+        moved = 1.3 if now["pitch"] < 10.0 else 0.4          # the lighter one moves too far
+        return {"safetyFactor": 5.0, "moved": moved, "use": np.full(now["n"], max(moved, 0.6)), "cases": [{"peakAt": [0, 0, 0]}] * now["n"]}
+    for name, put in {"baseline": baseline, "_confirm": confirm, "hanging": lambda *a: [], "thinner": lambda *a, **k: None,
+                      "thinner_said": lambda *a: None, "reasons": lambda *a: {},
+                      "solid": lambda *a, **k: (trimesh.creation.box([40.0, 40.0, 1.2]), 0.0)}.items():
+        monkeypatch.setattr(skinribs, name, put)
+    monkeypatch.setattr(skinribs.Interior, "landed", lambda self, floor: self.study)
+    r = skinribs.structure(study_from_dict(_tray()), "baseline")
+    assert solved == [8.0, 12.0] and r["ok"] and r["moved"] == 0.4 and [q["moved"] for q in r["rounds"]] == [1.3, 0.4, 1.3, 0.4, 1.3]
+
+
 def test_a_solid_too_big_for_the_machine_is_said_so_before_it_is_sized(monkeypatch):
     """A 105 g speaker's check was stopped for memory after 25 minutes of sizing, with nothing delivered, and coarser elements
     read it wrongly (#291). Whether its tetrahedra fit is asked first, of what is drawn, and again of each solid."""
