@@ -265,13 +265,30 @@ def _pcbnew():
     return pcbnew
 
 
+def _via_width(v) -> float:
+    """A via's diameter, mm: KiCad 9 asks for the layer, 7 and 8 take none."""
+    pcbnew = _pcbnew()
+    try:
+        return pcbnew.ToMM(v.GetWidth(pcbnew.F_Cu))
+    except TypeError:
+        return pcbnew.ToMM(v.GetWidth())
+
+
+def _default_class(settings):
+    return settings.GetDefaultNetclass() if hasattr(settings, "GetDefaultNetclass") else settings.m_DefaultNetClass
+
+
 def apply_classes(board, classes: list[NetClass]):
-    """Write the classes into the board's design settings (and so into the DSN)."""
+    """Write the classes into the board's design settings (and so into the DSN). KiCad 9 keeps them behind functions, 7 in a map."""
     pcbnew = _pcbnew()
     MM = pcbnew.FromMM
     ns = board.GetDesignSettings().m_NetSettings
-    ns.ClearNetclasses()
-    ns.ClearNetclassPatternAssignments()
+    new = hasattr(ns, "SetNetclass")
+    if new:
+        ns.ClearNetclasses()
+        ns.ClearNetclassPatternAssignments()
+    else:
+        ns.m_NetClasses.clear()
     for c in classes:
         nc = pcbnew.NETCLASS(c.name)
         nc.SetTrackWidth(MM(c.width))
@@ -281,10 +298,16 @@ def apply_classes(board, classes: list[NetClass]):
         if c.diff_gap:
             nc.SetDiffPairGap(MM(c.diff_gap))
             nc.SetDiffPairWidth(MM(c.width))
-        ns.SetNetclass(c.name, nc)
-        for n in c.nets:
-            ns.SetNetclassPatternAssignment(n, c.name)
-    board.SynchronizeNetsAndNetClasses(False)
+        if new:
+            ns.SetNetclass(c.name, nc)
+            for n in c.nets:
+                ns.SetNetclassPatternAssignment(n, c.name)
+        else:
+            ns.m_NetClasses[c.name] = nc
+            for n in c.nets:
+                board.GetNetInfo().GetNetItem(n).SetNetClass(nc)
+    if new:
+        board.SynchronizeNetsAndNetClasses(False)
 
 
 def _pad_box(pad):
@@ -294,6 +317,92 @@ def _pad_box(pad):
     bb = pad.GetEffectiveShape(pad.GetLayer()).BBox()
     mm = pcbnew.ToMM
     return mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom())
+
+
+def _polys(ps) -> list:
+    """A KiCad polygon set as shapely polygons, mm."""
+    from shapely.geometry import Polygon
+    mm = _pcbnew().ToMM
+    ring = lambda c: [(mm(c.CPoint(k).x), mm(c.CPoint(k).y)) for k in range(c.PointCount())]      # noqa: E731
+    return [Polygon(ring(ps.Outline(i)), [ring(ps.Hole(i, h)) for h in range(ps.HoleCount(i))]).buffer(0) for i in range(ps.OutlineCount())]
+
+
+def _copper(pad, layer):
+    """The true copper of a pad on a layer: a round pad has no corners to end a track in."""
+    from shapely.ops import unary_union
+    try:
+        return unary_union(_polys(pad.GetEffectivePolygon()))           # KiCad 7
+    except TypeError:                                                   # from 8 on a pad may differ by layer
+        return unary_union(_polys(pad.GetEffectivePolygon(layer)))
+
+
+def _drawn(g, fp):
+    """A drawn shape on copper as a shapely polygon, mm. KiCad 7 gives a footprint's polygon in the footprint's own frame."""
+    from shapely import affinity
+    from shapely.geometry import LineString, Point, box
+    from shapely.ops import unary_union
+    pcbnew = _pcbnew()
+    mm = pcbnew.ToMM
+    kind, w = g.GetShape(), mm(g.GetWidth()) / 2
+    at = lambda p: (mm(p.x), mm(p.y))                                   # noqa: E731
+    if kind == pcbnew.SHAPE_T_POLY:
+        out = unary_union(_polys(g.GetPolyShape())).buffer(w)
+        bb = g.GetBoundingBox()
+        want = (mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+        if fp is not None and max(abs(p - q) for p, q in zip(out.bounds, want)) > 0.2:
+            out = affinity.translate(affinity.rotate(out, -fp.GetOrientationDegrees(), origin=(0, 0)), *at(fp.GetPosition()))
+        return out
+    if kind == pcbnew.SHAPE_T_CIRCLE:
+        disc, r = Point(at(g.GetCenter())), mm(g.GetRadius())
+        return disc.buffer(r + w) if g.IsFilled() else disc.buffer(r + w).difference(disc.buffer(max(r - w, 0)))
+    a, b = at(g.GetStart()), at(g.GetEnd())
+    if kind == pcbnew.SHAPE_T_RECT:
+        r = box(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+        return r.buffer(w) if g.IsFilled() else r.exterior.buffer(w)
+    if kind == pcbnew.SHAPE_T_SEGMENT:
+        return LineString([a, b]).buffer(max(w, 0.01))
+    bb = g.GetBoundingBox()                                             # an arc or a curve: what it stands in
+    return box(mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+
+
+def _board_area(board):
+    """The board itself, arcs, slots and cut-outs as drawn, a shapely polygon in mm."""
+    from shapely.ops import unary_union
+    ps = _pcbnew().SHAPE_POLY_SET()
+    if not board.GetBoardPolygonOutlines(ps) or not ps.OutlineCount():
+        raise ValueError("the board's outline is not closed: nothing can be routed in it")
+    return unary_union(_polys(ps))
+
+
+def _plane(board, net: str):
+    """Where a via of `net` meets a plane: its zones less what is kept clear of them, each layer by itself. None if the board has no zone of it."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    layers, kept = {}, {}
+    for z in list(board.Zones()) + [z for fp in board.GetFootprints() for z in fp.Zones()]:
+        rule = z.GetIsRuleArea()
+        if (rule and z.GetDoNotAllowCopperPour()) or (not rule and z.GetNetname() == net):
+            for l in z.GetLayerSet().Seq():
+                (kept if rule else layers).setdefault(l, []).extend(q for q in _polys(z.Outline()) if isinstance(q, Polygon))
+    if not layers:
+        return None
+    edge = _pcbnew().ToMM(board.GetDesignSettings().m_CopperEdgeClearance)
+    return unary_union([unary_union(v).difference(unary_union(kept.get(l, []))) for l, v in layers.items()]).intersection(_board_area(board).buffer(-edge))
+
+
+def _drawn_copper(board) -> list:
+    """Copper that is neither pad, track nor zone: [(layer, polygon, pads it touches)]. A printed antenna is one, and it is no net's."""
+    pcbnew = _pcbnew()
+    kinds = {getattr(pcbnew, k) for k in ("PCB_SHAPE_T", "PCB_FP_SHAPE_T") if hasattr(pcbnew, k)}
+    out = []
+    for fp, items in [(None, board.GetDrawings())] + [(f, f.GraphicalItems()) for f in board.GetFootprints()]:
+        for g in items:
+            for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
+                if g.IsOnLayer(layer) and g.Type() in kinds:            # (words on copper are left to KiCad's check)
+                    shape = _drawn(g, fp)
+                    if not shape.is_empty:
+                        out.append((layer, shape, [p for p in (fp.Pads() if fp else ()) if p.IsOnLayer(layer) and _copper(p, layer).intersects(shape)]))
+    return out
 
 
 def _obstacles(board, skip_net: str | None = None, extra: dict | None = None):
@@ -320,12 +429,14 @@ def _obstacles(board, skip_net: str | None = None, extra: dict | None = None):
         if skip_net and t.GetNetname() == skip_net:
             continue
         if t.Type() == pcbnew.PCB_VIA_T:
-            c = Point(mm(t.GetPosition().x), mm(t.GetPosition().y)).buffer(mm(t.GetWidth(pcbnew.F_Cu)) / 2)
+            c = Point(mm(t.GetPosition().x), mm(t.GetPosition().y)).buffer(_via_width(t) / 2)
             out["F"].append(c); out["B"].append(c)
         else:
             e = (extra or {}).get(t.GetNetname(), 0.0)
             ln = LineString([(mm(t.GetStart().x), mm(t.GetStart().y)), (mm(t.GetEnd().x), mm(t.GetEnd().y))]).buffer(mm(t.GetWidth()) / 2 + e)
             out["F" if t.GetLayer() == pcbnew.F_Cu else "B"].append(ln)
+    for layer, shape, _ in _drawn_copper(board):
+        out["F" if layer == pcbnew.F_Cu else "B"].append(shape)
     return out
 
 
@@ -334,18 +445,14 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
 
     The nearest free spot on a ring around the pad: a via (rules.via_dia) with the clearance to every other
     net's copper and to the board edge, joined to the pad by a minimum-width stub that also clears
-    everything. A pad with no room stays for the router. Returns {placed, skipped:[refs]}."""
+    everything. A pad with no room stays for the router. Returns {placed, skipped:[refs], at:[(x, y, side)] of those (a switch has two pads of one number)}."""
     from shapely.geometry import LineString, Point
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
     pcbnew = _pcbnew()
     mm, MM = pcbnew.ToMM, pcbnew.FromMM
     obs = _obstacles(board, skip_net=rules.ground, extra=extra)
-    outline = []
-    for d in board.GetDrawings():
-        if d.GetLayer() == pcbnew.Edge_Cuts:
-            outline.append(LineString([(mm(d.GetStart().x), mm(d.GetStart().y)), (mm(d.GetEnd().x), mm(d.GetEnd().y))]))
-    edge = unary_union(outline) if outline else None
+    room = _board_area(board).buffer(-max(mm(board.GetDesignSettings().m_CopperEdgeClearance), 0.2))
     keepouts = []
     zones = list(board.Zones()) + [z for fp in board.GetFootprints() for z in fp.Zones()]
     for z in zones:
@@ -359,7 +466,8 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
             obs[k].append(ko)
     gnd = board.GetNetInfo().GetNetItem(rules.ground)
     clr, vr, w = max(rules.clearance, rules.via_hole_clr - (rules.via_dia - rules.via_drill) / 2), rules.via_dia / 2, rules.min_width
-    placed, skipped = 0, []
+    placed, skipped, at = 0, [], []
+    plane = _plane(board, rules.ground)
     trees = {k: unary_union(v) for k, v in obs.items()}
     for fp in list(board.GetFootprints()):
         for pad in fp.Pads():
@@ -381,7 +489,8 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
                     vx, vy = cx + rr * math.cos(a), cy + rr * math.sin(a)
                     via = Point(vx, vy).buffer(vr + clr)
                     stub = LineString([(cx, cy), (vx, vy)]).buffer(w / 2 + clr)
-                    if trees[side].intersects(via) or (edge is not None and edge.distance(Point(vx, vy)) < vr + 0.25):
+                    if trees[side].intersects(via) or not room.contains(Point(vx, vy).buffer(vr)) or (
+                            plane is not None and not plane.contains(Point(vx, vy).buffer(vr))):
                         continue
                     # the stub may touch its own pad, but not other copper
                     if trees[side].intersects(stub) or trees["F" if side == "B" else "B"].intersects(via):
@@ -407,7 +516,8 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
                     break
             if not done:
                 skipped.append(f"{fp.GetReference()}-{pad.GetNumber()}")
-    return {"placed": placed, "skipped": skipped}
+                at.append((cx, cy, side))
+    return {"placed": placed, "skipped": skipped, "at": at}
 
 
 def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, routing_layers=None,
@@ -417,8 +527,8 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     `keepaway` is [(net, mm)]: no other copper that close to that net's drawn copper on the outer layer and
     the inner routing layers. Returns the same report as route_board (KiCad DRC counts)."""
     import numpy as np
-    from shapely.geometry import Polygon, LineString
-    from shapely.ops import unary_union, polygonize
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import unary_union
     import shapely
     from . import gridroute as gr
     pcbnew = _pcbnew()
@@ -430,6 +540,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     extra = {n: max(0.0, c.clearance - rules.clearance) for c in classes for n in c.nets}
     fan = gnd_fanout(board, rules, extra=extra)
     import dataclasses
+    joined = [t for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == rules.ground]
     pour_fan = {}
     for pnet, _pl in pours:       # a power net on a pour: each pad gets its own via, the pour joins them
         pour_fan[pnet] = gnd_fanout(board, dataclasses.replace(rules, ground=pnet), extra=extra)
@@ -440,17 +551,14 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     lid = {board.GetLayerID(n): i for i, n in enumerate(lnames)}
     lcore = {n: i for i, n in enumerate(lnames)}
     # outline
-    segs = [LineString([(mm(d.GetStart().x), mm(d.GetStart().y)), (mm(d.GetEnd().x), mm(d.GetEnd().y))])
-            for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
-    polys = sorted(polygonize(unary_union(segs)), key=lambda p: -p.area)
-    outer, holes = polys[0], polys[1:]
-    avail = outer.difference(unary_union(holes)) if holes else outer
+    avail = _board_area(board)
     x0, y0, x1, y1 = avail.bounds
     grid = gr.Grid(x0 - 1.0, y0 - 1.0, pitch, int((x1 - x0 + 2) / pitch) + 1, int((y1 - y0 + 2) / pitch) + 1, len(lnames))
     xs = grid.x0 + np.arange(grid.W) * pitch
     ys = grid.y0 + np.arange(grid.H) * pitch
     XX, YY = np.meshgrid(xs, ys)
-    inner = avail.buffer(-0.40)
+    # a net's disc already keeps `clearance` from what is hard: the rest of the board's own edge clearance is made up here
+    inner = avail.buffer(-max(mm(board.GetDesignSettings().m_CopperEdgeClearance) - rules.clearance, 0.0))
     ok = shapely.contains_xy(inner, XX, YY)
     grid.owner[:, ~ok] = gr.HARD
     # net ids
@@ -491,6 +599,10 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                 poly = Polygon([(mm(ol.GetPoint(k).x), mm(ol.GetPoint(k).y)) for k in range(ol.PointCount())])
                 m = shapely.contains_xy(poly, XX, YY)
                 grid.owner[:, m] = gr.HARD
+    for layer, shape, touch in _drawn_copper(board):       # hard, but for the way to the pads it is joined to
+        if layer in lid:
+            near = unary_union([_copper(q, layer).buffer(rules.clearance + rules.min_width + pitch) for q in touch]) if touch else None
+            grid.owner[lid[layer], shapely.contains_xy(shape.buffer(pitch / 2) if near is None else shape.buffer(pitch / 2).difference(near), XX, YY)] = gr.HARD
     pins = {}
     for fp in board.GetFootprints():
         for pad in fp.Pads():
@@ -513,12 +625,12 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                 grid.fill_rect(l, *r, val, 0, grow=g_)
             if nm and val > 0 and pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH and layers:
                 c = pad.GetPosition()
-                pins.setdefault(nm, []).append((mm(c.x), mm(c.y), layers[0], r))
+                pins.setdefault(nm, []).append((mm(c.x), mm(c.y), layers[0], r, _copper(pad, next(k for k in lid if pad.IsOnLayer(k)))))
     for t in board.GetTracks():
         nm = t.GetNetname()
         val = nid.get(nm, gr.HARD)
         if t.Type() == pcbnew.PCB_VIA_T:
-            grid.fill_disc(-1, mm(t.GetPosition().x), mm(t.GetPosition().y), mm(t.GetWidth(pcbnew.F_Cu)) / 2 + max(0.0, rules.via_hole_clr - (mm(t.GetWidth(pcbnew.F_Cu)) - mm(t.GetDrill())) / 2 - rules.clearance) + 0.5 * pitch, val)
+            grid.fill_disc(-1, mm(t.GetPosition().x), mm(t.GetPosition().y), _via_width(t) / 2 + max(0.0, rules.via_hole_clr - (_via_width(t) - mm(t.GetDrill())) / 2 - rules.clearance) + 0.5 * pitch, val)
         elif t.GetLayer() in lid:
             grid.fill_segment(lid[t.GetLayer()], (mm(t.GetStart().x), mm(t.GetStart().y)),
                               (mm(t.GetEnd().x), mm(t.GetEnd().y)), mm(t.GetWidth()), val)
@@ -533,33 +645,33 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         cxp, cyp = mm(fp.GetPosition().x), mm(fp.GetPosition().y)
         for pad in pads_:
             nm = pad.GetNetname()
-            sz = (mm(pad.GetSize().x), mm(pad.GetSize().y))
+            bx = _pad_box(pad)                              # on the board: a turned part's pads lie across their own axes
+            sz = (bx[2] - bx[0], bx[3] - bx[1])
             if (not nm or nm == rules.ground or nm in skip or min(sz) >= 0.3 or pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD
                     or not pad.IsOnLayer(pcbnew.F_Cu) or nm not in pins):
                 continue
             px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
-            if len(pads_) < 40:
-                # a part with few leads fans out only the leads the neighbours' clearance leave no way out of
-                # (a bare-board flood from the pad stays within a few hundred cells)
-                lay_ = lid.get(pad.GetLayer())
-                if lay_ is None:
-                    continue
-                c_ = cls_of.get(nm)
-                clr_ = c_.clearance if c_ else rules.clearance
-                o_ = gr.disc_offsets((rules.min_width / 2 + clr_ + 0.5 * pitch) / pitch)
-                i_ = gr.disc_offsets((rules.min_width / 2 + 0.5 * pitch) / pitch)
-                z_ = np.zeros(grid.owner.shape, np.uint8)
-                st_ = [(grid.cx(px), grid.cy(py))]
-                seen_ = set(st_)
-                while st_ and len(seen_) < 600:
-                    x_, y_ = st_.pop()
-                    for dx_, dy_ in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                        q_ = (x_ + dx_, y_ + dy_)
-                        if q_ not in seen_ and gr._free(grid.owner, z_, lay_, q_[0], q_[1], nid[nm], o_, False, i_):
-                            seen_.add(q_)
-                            st_.append(q_)
-                if len(seen_) >= 600:
-                    continue
+            # only the leads the neighbours' clearance leave no way out of: a via to every lead walls the others in
+            # (a bare-board flood from the pad stays within a few hundred cells)
+            lay_ = lid.get(pad.GetLayer())
+            if lay_ is None:
+                continue
+            c_ = cls_of.get(nm)
+            clr_ = c_.clearance if c_ else rules.clearance
+            o_ = gr.disc_offsets((rules.min_width / 2 + clr_ + 0.5 * pitch) / pitch)
+            i_ = gr.disc_offsets((rules.min_width / 2 + 0.5 * pitch) / pitch)
+            z_ = np.zeros(grid.owner.shape, np.uint8)
+            st_ = [(grid.cx(px), grid.cy(py))]
+            seen_ = set(st_)
+            while st_ and len(seen_) < 600:
+                x_, y_ = st_.pop()
+                for dx_, dy_ in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    q_ = (x_ + dx_, y_ + dy_)
+                    if q_ not in seen_ and gr._free(grid.owner, z_, lay_, q_[0], q_[1], nid[nm], o_, False, i_):
+                        seen_.add(q_)
+                        st_.append(q_)
+            if len(seen_) >= 600:
+                continue
             horiz = sz[0] > sz[1]
             ux, uy = (1 if px > cxp else -1, 0) if horiz else (0, 1 if py > cyp else -1)
             half = (sz[0] if horiz else sz[1]) / 2
@@ -569,6 +681,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
             vr = fvd / 2
             voffs_mm = vr + max(clr, rules.via_hole_clr - (fvd - (rules.fine_via_drill or rules.via_drill)) / 2) + 0.9 * pitch
             done_ = False
+            stub_, core_ = (gr.disc_offsets((rules.min_width / 2 + k + 0.5 * pitch) / pitch) for k in (clr, 0.0))
             for d in (half + 0.30, half + 0.65, half + 1.0, half + 1.35):
                 vx, vy = px + ux * d, py + uy * d
                 ix, iy = grid.cx(vx), grid.cy(vy)
@@ -584,17 +697,34 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                                 break
                     if not ok_:
                         break
+                ok_ = ok_ and gr._line_free(grid.owner, grid.ripable, lid[pcbnew.F_Cu], grid.cx(px), grid.cy(py), ix, iy, nid[nm], stub_, False, core_)
                 if ok_:
                     grid.fill_disc(-1, vx, vy, vr + 0.5 * pitch, nid[nm])
-                    grid.fill_segment(0, (px, py), (vx, vy), 0.1, nid[nm])
+                    grid.fill_segment(lid[pcbnew.F_Cu], (px, py), (vx, vy), rules.min_width, nid[nm])
                     fixed.append((nm, (px, py), (vx, vy)))
                     # the via stands for the pad: every layer, a small box
                     old = [q for q in pins[nm] if abs(q[0] - px) < 1e-6 and abs(q[1] - py) < 1e-6]
                     for q in old:
                         pins[nm].remove(q)
-                    pins[nm].append((vx, vy, -1, (vx - 0.1, vy - 0.1, vx + 0.1, vy + 0.1)))
+                    pins[nm].append((vx, vy, -1, (vx - 0.1, vy - 0.1, vx + 0.1, vy + 0.1), None))
                     done_ = True
                     break
+    # ground pads with no room for a via beside them: a track to the nearest place with room for one, or to ground that has one
+    gnd_left, gnd_routes = [], []
+    if fan["skipped"]:
+        g_ = gr.Net(nid[rules.ground], rules.ground, [], rules.min_width, rules.clearance, rules.via_dia, rules.via_drill, via_hole_clr=rules.via_hole_clr)
+        r_ = gr.Router(grid, [g_], log=log)
+        where = {(mm(pad.GetPosition().x), mm(pad.GetPosition().y), "F" if pad.IsOnLayer(pcbnew.F_Cu) else "B"): pad
+                 for fp in board.GetFootprints() for pad in fp.Pads() if pad.GetNetname() == rules.ground}
+        plane = _plane(board, rules.ground)
+        under = None if plane is None else shapely.contains_xy(plane.buffer(-rules.via_dia / 2), XX, YY)
+        on = [(mm(v.GetPosition().x), mm(v.GetPosition().y), -1, (0, 0, 0, 0)) for v in joined]
+        for name, xy in zip(fan["skipped"], fan["at"]):
+            pad = where[xy]
+            lay = next(k for k in lid if pad.IsOnLayer(k))
+            c = pad.GetPosition()
+            pin = (mm(c.x), mm(c.y), lid[lay], _pad_box(pad), _copper(pad, lay))
+            (gnd_routes if r_.to_plane(g_, pin, on, under) else gnd_left).append(name)
     # nets to route
     todo = []
     neck = 0.15      # power nets are routed at this width, then widened to the class width where the room allows
@@ -646,6 +776,9 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     byid = {n.id: n for n in todo}
     nets_pc = {n: board.GetNetInfo().GetNetItem(n) for n in names if n}
     wrote = 0
+    if gnd_routes:
+        byid[g_.id] = g_
+        router.routes[g_.id] = r_.routes[g_.id]
     for nid_, routes in router.routes.items():
         net = byid[nid_]
         ni = nets_pc[net.name]
@@ -670,12 +803,12 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         import dataclasses
         apply_classes(board, [dataclasses.replace(c, clearance=min(c.clearance, rules.fab_clearance)) if c.clearance <= rules.clearance
                               else c for c in classes])
-        board.GetDesignSettings().m_NetSettings.GetDefaultNetclass().SetClearance(MM(rules.fab_clearance))
+        _default_class(board.GetDesignSettings().m_NetSettings).SetClearance(MM(rules.fab_clearance))
     for nm, a, b in fixed:
         ni = nets_pc[nm]
         t = pcbnew.PCB_TRACK(board)
         t.SetStart(pcbnew.VECTOR2I(MM(a[0]), MM(a[1]))); t.SetEnd(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
-        t.SetWidth(MM(0.1)); t.SetLayer(pcbnew.F_Cu); t.SetNet(ni)
+        t.SetWidth(MM(rules.min_width)); t.SetLayer(pcbnew.F_Cu); t.SetNet(ni)
         board.Add(t)
         v = pcbnew.PCB_VIA(board)
         v.SetPosition(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
@@ -723,7 +856,10 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     rep = drc(Path(pcb_out), work / "drc.json")
     rep["classes"] = [c.__dict__ for c in classes]
     rep["groundFanout"] = fan
-    rep["gridFailedNets"] = sorted(failed.values())
+    rep["gridFailedNets"] = sorted([*failed.values(), *([rules.ground] if gnd_left else [])])
+    rep["groundByRouter"] = {"joined": gnd_routes, "open": gnd_left}
+    rep["openPins"] = {byid[i].name: n for i, n in router.open_pins.items()}
+    rep["onlyKiCadFoundOpen"] = sorted(set(rep["openNets"]) - set(rep["gridFailedNets"]))
     rep["gridRoutedNets"] = len(todo) - len(failed)
     rep["fineFanoutVias"] = len(fixed)
     rep["pourFanout"] = pour_fan
@@ -759,15 +895,64 @@ def freerouting(dsn: Path, ses: Path, jar: str, passes: int = 20, timeout: int =
     return log
 
 
+_NET = re.compile(r"\[([^\[\]]*)\](?: \(| of | on |$)")
+
+
+def _net_of(text: str) -> str:
+    """The net in KiCad's words for an item: "Pad 3 [GND] of U1 on F.Cu", "Zone [GND] on In1.Cu", "Via [SDA] on F.Cu - B.Cu"."""
+    m = _NET.search(text)
+    return m[1] if m else ""
+
+
+def read_report(text: str) -> tuple[dict, list]:
+    """(violations by type, [[item, item] of each missing connection]) of the text report KiCad writes (WriteDRCReport)."""
+    by, missing, kind = {}, [], None
+    for line in text.splitlines():
+        m = re.match(r"\[(\w+)\]: ", line)
+        if m:
+            kind = m[1]
+            if kind == "unconnected_items":
+                missing.append([])
+            else:
+                by[kind] = by.get(kind, 0) + 1
+        elif kind == "unconnected_items" and line.strip().startswith("@("):
+            missing[-1].append(line.split("): ", 1)[-1].strip())
+    return by, missing
+
+
 def drc(pcb: Path, out_json: Path) -> dict:
-    """KiCad's own check: violations and unconnected items, counted by type."""
-    subprocess.run(["kicad-cli", "pcb", "drc", "--severity-all", "--format", "json", "--all-track-errors",
-                    "-o", str(out_json), str(pcb)], capture_output=True, text=True)
-    d = json.loads(Path(out_json).read_text())
-    by = {}
-    for v in d.get("violations", []):
-        by[v["type"]] = by.get(v["type"], 0) + 1
-    return {"violations": by, "unconnected": len(d.get("unconnected_items", [])), "raw": d}
+    """KiCad's own check, under the rules of the project file beside the board (`<board>.kicad_pro`; without one KiCad's own defaults
+    hold, and `rules` says so). `violations` by type; `unconnected`, the connections missing; `openNets`, how many on each net. Every
+    net counts, the ground's too: a plane that does not reach a pad leaves its net open. Fill the zones first.
+
+    KiCad 8 and later by `kicad-cli pcb drc`. KiCad 7's has no such command: there its Python writes the same check's report."""
+    pcb, out_json = Path(pcb), Path(out_json)
+    out_json.unlink(missing_ok=True)                        # never read an older run's
+    r = None
+    if shutil.which("kicad-cli"):
+        r = subprocess.run(["kicad-cli", "pcb", "drc", "--severity-all", "--format", "json", "--all-track-errors",
+                            "-o", str(out_json), str(pcb)], capture_output=True, text=True)
+    if out_json.exists():
+        d = json.loads(out_json.read_text())
+        by = {}
+        for v in d.get("violations", []):
+            by[v["type"]] = by.get(v["type"], 0) + 1
+        missing = [[i.get("description", "") for i in v.get("items", [])] for v in d.get("unconnected_items", [])]
+    else:
+        pcbnew = _pcbnew()
+        txt = out_json.with_suffix(".rpt")
+        txt.unlink(missing_ok=True)
+        if not pcbnew.WriteDRCReport(pcbnew.LoadBoard(str(pcb)), str(txt), pcbnew.EDA_UNITS_MILLIMETRES, True) or not txt.exists():
+            raise RuntimeError("KiCad's rule check did not run: " + ((r.stderr or r.stdout)[-300:] if r else "no kicad-cli, and its Python wrote no report"))
+        d = {"report": txt.read_text()}
+        by, missing = read_report(d["report"])
+    nets = {}
+    for q in missing:
+        n = next((x for x in map(_net_of, q) if x), "")
+        nets[n] = nets.get(n, 0) + 1
+    pro = pcb.with_suffix(".kicad_pro")
+    return {"violations": by, "unconnected": len(missing), "openNets": dict(sorted(nets.items())), "rules": pro.name if pro.exists() else "KiCad's defaults",
+            "raw": d}
 
 
 def route_board(pcb_in: str, rules: Rules, pcb_out: str, jar: str, passes: int = 20, timeout: int = 1800,

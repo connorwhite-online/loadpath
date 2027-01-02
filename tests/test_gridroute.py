@@ -87,7 +87,60 @@ def test_negotiation_leaves_a_legal_board_and_reports_the_open_net():
     assert r.routes[kept] and not r.routes[3 - kept]
 
 
-TESTS = [test_routes_around_a_foreign_pad_with_clearance, test_single_layer_net_has_no_via_and_open_net_is_reported,
+def test_a_track_ends_on_a_round_pad_and_not_in_the_corner_of_its_box():
+    from shapely.geometry import Point
+    g = _board()
+    a, b = _pad(g, 1, 2, 2, s=1.0), _pad(g, 1, 18, 8, s=1.0)
+    n = gr.Net(1, "A", [(*a, Point(2, 2).buffer(0.5)), (*b, Point(18, 8).buffer(0.5))], 0.2, 0.15, 0.4, 0.2)
+    r = gr.Router(g, [n], log=lambda *_: None)
+    assert r.run([n], rounds=1) == {}
+    ends = [p for s in r.routes[1] if s[0] == "seg" for p in (s[2], s[3])]
+    for c in ((2, 2), (18, 8)):
+        assert min(math.dist(p, c) for p in ends) <= 0.5, "stops short of the copper"
+
+
+def test_one_pin_with_no_way_leaves_the_others_joined_and_is_counted():
+    g = _board(layers=1)
+    pins = [_pad(g, 1, x, 5) for x in (2, 5, 8, 18)]
+    g.fill_rect(0, 12, 0, 12.5, 10, 2, 0)                   # a wall: the last pin is alone behind it
+    n = gr.Net(1, "A", pins, 0.2, 0.15, 0.4, 0.2)
+    r = gr.Router(g, [n], log=lambda *_: None)
+    assert r.run([n], rounds=2) == {1: "A"} and r.open_pins == {1: 1}
+    assert {round(p[0]) for s in r.routes[1] for p in (s[2], s[3])} >= {2, 5, 8}
+
+
+def test_a_slanted_run_keeps_its_clearance():
+    import numpy as np
+    from shapely.geometry import LineString, box
+    g = _board(w=6, h=6, layers=1, pitch=0.05)
+    g.fill_rect(0, 2.82, 2.78, 3.22, 3.18, 2)               # off the grid, as real pads are
+    offs, core, post = gr.disc_offsets((0.1 + 0.15 + 0.025) / 0.05), gr.disc_offsets(1.0), box(2.82, 2.78, 3.22, 3.18)
+    rng, said = np.random.default_rng(0), 0
+    for x0, y0, x1, y1 in rng.integers(10, 110, (4000, 4)):
+        if gr._line_free(g.owner, g.ripable, 0, int(x0), int(y0), int(x1), int(y1), 1, offs, False, core):
+            said += 1
+            gap = LineString([g.xy(x0, y0), g.xy(x1, y1)]).distance(post) - 0.1 if (x0, y0) != (x1, y1) else 1
+            assert gap >= 0.15 - 1e-6, (x0, y0, x1, y1, gap)
+    assert said > 1000
+
+
+def test_ground_goes_down_where_the_plane_is():
+    import numpy as np
+    g = _board()
+    pad = _pad(g, 1, 5, 5)
+    under = np.zeros((g.H, g.W), bool)
+    under[:, g.cx(12):] = True                              # the plane starts 7 mm away
+    n = gr.Net(1, "GND", [], 0.2, 0.15, 0.4, 0.2)
+    r = gr.Router(g, [n], log=lambda *_: None)
+    assert r.to_plane(n, pad, [], under)
+    vias = [s for s in r.routes[1] if s[0] == "via"]
+    assert len(vias) == 1 and vias[0][1][0] >= 12 - 1e-6
+    assert not r.to_plane(gr.Net(1, "GND", [], 0.2, 0.15, 0.4, 0.2), pad, [], under & False)
+
+
+TESTS = [test_a_track_ends_on_a_round_pad_and_not_in_the_corner_of_its_box, test_one_pin_with_no_way_leaves_the_others_joined_and_is_counted,
+         test_a_slanted_run_keeps_its_clearance, test_ground_goes_down_where_the_plane_is,
+         test_routes_around_a_foreign_pad_with_clearance, test_single_layer_net_has_no_via_and_open_net_is_reported,
          test_rip_up_resolves_a_crossing, test_negotiation_leaves_a_legal_board_and_reports_the_open_net]
 
 if __name__ == "__main__":

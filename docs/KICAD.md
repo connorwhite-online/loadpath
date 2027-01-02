@@ -261,6 +261,43 @@ an antenna's clear edge no keep-out draws, a sensor away from heat. Say so
 with `--fixed`. It moves one thing at a time, lays no track, and says a
 form can come in only where a straight length can be taken out of it.
 
+## Trace routing, by KiCad's own check
+
+![Watchy v3: the router before, now, and the maker's own](images/boards/watchy-routing.png)
+
+`pcbroute.route_grid` lays tracks on a placed board and `pcbroute.drc` has
+KiCad judge them, under the rules of the project file beside the board:
+`violations` by type, and `openNets`, how many connections each net lacks,
+the ground's too. KiCad 8 and later by `kicad-cli pcb drc`; KiCad 7 (what
+Ubuntu 24.04 has) by its Python, which writes the same check's report.
+
+`python3 -m loadpath.evals.routing OUT` (issue #268, 2027-01-02, KiCad
+7.0.11) takes the tracks off three versions of one watch board, Watchy
+(MIT), routes the copies, and holds them to the maker's own routing:
+
+| | connections | the maker's: open, too close | before: open, too close, too thin | now |
+|---|---|---|---|---|
+| Watchy v3, 4 layers, 3 with tracks | 192 | 0, 9 | 48, 31, 8 | 5, 9, 0 |
+| Watchy v1.0, 2 layers | 114 | 1, 18 | 47, 50, 16 | 20, 15, 0 |
+| Watchy v2.0, 2 layers | 125 | 1, 18 | 53, 42, 19 | 26, 15, 0 |
+
+"Too close" is KiCad's `clearance`; what the maker's board has is its own
+(an antenna drawn over its feed), so that count is the bar. Before, the
+router named 3 nets open on v3 where KiCad found 7, the ground among them.
+Now the two lists are the same there. On the two-layer boards KiCad still
+finds 4 and 5 gaps in the ground that the router does not name: its tracks
+cut the poured ground into pieces, and nothing stitches them yet. That was 2
+and 3 before, with fewer tracks laid.
+
+**No board comes out finished.** The maker closed every net and ours did not,
+so treat what it gives as a start to finish by hand. The maker's power tracks
+are wide and its chip's ground pad has ten vias; ours are as narrow as the
+narrowest piece the maker used on that net, with one via. One design in three
+versions; no pair, impedance or heat was read; nothing was built. It takes
+about 2 to 3 minutes a board where it took under one. Starting over with the nets that
+failed first (6 and 7 tries) and priced overlaps (`NEGOTIATE=8`) both left
+more open than the first try.
+
 ## Limits
 
 - The body of a part with a model is its model's solids, not the hull of
