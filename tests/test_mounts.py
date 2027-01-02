@@ -1021,3 +1021,37 @@ def test_a_board_slid_into_its_port_cannot_slide_back():
         sigma = 6 * N * f["arm"] / (f["t"] * f["width"] ** 2)
         push = next(c for c in f["checks"] if c["id"] == "push")
         assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
+
+
+def test_an_upright_cell_is_kept_by_curved_arms_that_carry_its_drops():
+    """A speaker's 18650 stood in a board's way in, stopped only 1 mm up its front, and two flat hooks of 5 x 2.4 mm over its
+    top took 77 N: 0.50 of the 1.5 asked (#196). Curved arms stand on the front of its back ribs, each as wide and thick as
+    its load, its lip's lever and a push at its tip ask."""
+    import trimesh
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(_box([-26, -24, -50], [26, 24, 60]))
+    cavity = MeshShape(_box([-24.4, -22.4, -48.4], [24.4, 22.4, 70]))
+    up = np.array([0.0, 0.0, 1.0])
+    cell = mounts.Part("cell", trimesh.creation.cylinder(9.2, 65.0, sections=96, transform=trimesh.transformations.translation_matrix(
+        [0, 9.0, -14.4])), mass=0.046, legs=[(up, None)], kind="can", order=1)
+    amp = mounts.Part("amp", _box([-16, -22, -37], [16, 2, -35.4]), mass=0.01, legs=[(up, None)], kind="board")
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(ext.sdf(p), -cavity.sdf(p)), home={"cell", "amp"})
+    r = mounts.hold(ext, [amp, cell], [shell], 1.6, "petg", "fdm", up, 1.2, 1.5, {f: 150.0 for f in ("-x", "+x", "-y", "+y", "-z")})
+    assert not r["parts"]["cell"]["open"] and not r["parts"]["cell"]["unbalanced"], r["warnings"]
+    arms = [f for f in r["features"] if f["kind"] == "clip" and f["part"] == "cell"]
+    assert 2 <= len(arms) <= 3 and max(f["load"] for f in arms) > 20.0
+    for f in arms:
+        assert all(c["pass"] for c in f["checks"]), f["checks"]
+        m = trimesh_from_manifold(f["solid"])
+        d = np.linalg.norm(m.vertices[:, :2] - [0, 9.0], axis=1)
+        side = m.vertices[:, 2] < 18.0
+        # the same gap all round the can, and a lip over its rim by the catch
+        assert d[side].min() == pytest.approx(9.2 + f["gap"]["drawn"], abs=0.03)
+        assert d.min() == pytest.approx(9.2 - f["catch"], abs=0.03)
+
+
+def test_a_curved_arms_section_is_a_ring_sectors():
+    """By hand: a half ring of radii 9 and 10 has area 9.5 pi and its centroid 4 (r2^3 - r1^3) / (3 pi (r2^2 - r1^2)) out."""
+    A, c, I, inner, outer = mounts._sector(9.0, 1.0, np.pi / 2)
+    assert A == pytest.approx(9.5 * np.pi) and c == pytest.approx(4 * 271 / (3 * np.pi * 19))
+    assert I == pytest.approx(np.pi / 8 * (10 ** 4 - 9 ** 4) - A * c ** 2) and inner == pytest.approx(c) and outer == pytest.approx(10 - c)

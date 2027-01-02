@@ -52,7 +52,8 @@ What sets each number:
   bar between two air slots; one with no such place is left out where the
   others hold the part. A side cut by a notch is tried on every piece.
 - *Clips and latches* are sized by strain (snapfit.py) and then by the load
-  they hold.
+  they hold. Round a part with a round outline (an upright cell) they are
+  curved arms (`_arms_round`), on the front of its ribs where there is room.
 
 The ribs are drawn to the wall, whole: they hold the part without the
 optimizer, which adds to them where the product's own loads ask for it.
@@ -666,6 +667,52 @@ def _poly_points(view, p, n, R_, lo, hi, width, step=0.45):
             q = p + r * n + w * width * tan
             out.append(np.column_stack([np.tile(q, (len(s), 1)), s]))
     return np.vstack(out) if out else np.zeros((0, 3))
+
+
+def _round(part, view):
+    """(centre, radius) of a part whose outline across `up` is a circle to 0.1 mm, else None."""
+    key = "round" + view.shell.id
+    if key not in part.levels:
+        P = _outline(part.mesh, view.R, part.kind == "motor")
+        c, *_ = np.linalg.lstsq(np.column_stack([2 * P, np.ones(len(P))]), (P ** 2).sum(axis=1), rcond=None)
+        d = np.linalg.norm(P - c[:2], axis=1)
+        part.levels[key] = (c[:2], float(d.max())) if np.ptp(d) < 0.1 and _edges(P)[0]["kind"] == "round" else None
+    return part.levels[key]
+
+
+def _curl(q, p, n, R):
+    """Local points laid out flat at p, bent round the circle of radius R that p lies on: the way across becomes the arc."""
+    q = np.asarray(q, float)
+    d = q[:, :2] - p
+    r, a = R + d @ n, d @ np.array([-n[1], n[0]]) / R
+    return np.column_stack([p - R * n + (r * np.cos(a))[:, None] * n + (r * np.sin(a))[:, None] * np.array([-n[1], n[0]]), q[:, 2:]])
+
+
+def _sector(r0, t, a) -> tuple:
+    """(area, centroid's radius, second moment about its own tangent, inner and outer fibre) of a ring's sector +-a."""
+    r1 = r0 + t
+    A = a * (r1 ** 2 - r0 ** 2)
+    c = 2 * math.sin(a) * (r1 ** 3 - r0 ** 3) / (3 * A)
+    return A, c, (r1 ** 4 - r0 ** 4) / 4 * (a + math.sin(a) * math.cos(a)) - A * c ** 2, c - r0 * math.cos(a), r1 - c
+
+
+def _swept(view, p, n, poly, width, R):
+    """`_prism` bent round the circle of radius R: a curved arm, `width` of arc wide at R."""
+    import manifold3d as m3d
+    P = np.asarray(poly, float) + [R, 0.0]
+    a = 0.5 * float(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]))
+    wide = math.degrees(width / R)
+    man = m3d.Manifold.revolve(m3d.CrossSection([P if a > 0 else P[::-1]]), 256, wide)
+    at = math.atan2(n[1], n[0]) - math.radians(wide) / 2
+    c, k = math.cos(at), math.sin(at)
+    o = np.append(p - R * np.asarray(n), 0.0)
+    A = view.R.T @ np.array([[c, -k, 0.0], [k, c, 0.0], [0.0, 0.0, 1.0]])
+    return man.transform(np.hstack([A, (view.R.T @ o)[:, None]]))
+
+
+def _clip_solid(view, f):
+    return _swept(view, f["p"], f["n"], f["poly"], f["width"], f["R"]) if f.get("R") else \
+        _prism(view, f["p"], f["n"], f["poly"], f["width"])
 
 
 def _clear_of(pts, tree_pts, d) -> bool:
@@ -1970,9 +2017,13 @@ def _strain_ok(job, L, t, b, y, along):
     return r, al
 
 
-def _clip(job, view, part, p, n, b, load_N=0.0):
-    """A hook standing beside the part's edge, its barb over the edge."""
+def _clip(job, view, part, p, n, b, back=None, t=2.4, lower=None):
+    """A hook standing beside the part's edge, its barb over the edge. Beside a round part it is a curved arm, `b` of arc
+    wide. t: at most this thick. back: a rib of the same part that it stands on the front of, free above the rib's top.
+    lower: a curved arm's thickness below its lip's own stretch, sqrt(R t) long, over which the bending of a shell's edge
+    dies out; further down the arc's whole depth carries the lip's lever."""
     mesh = part.mesh
+    R = (_round(part, view) or (None, 0.0))[1]
     lo_e, hi_e = _heights(mesh, view, (p - 0.3 * n)[None])
     if not np.isfinite(hi_e[0]):
         return None, "no edge here"
@@ -1999,13 +2050,19 @@ def _clip(job, view, part, p, n, b, load_N=0.0):
     if not solid[0]:
         return None, "no wall under it"
     s_in = top + vgap
-    L = s_in - float(f[0])
+    L = s_in - (float(np.max(back["poly"][:, 1])) if back else float(f[0]))
     if L < 3.0:
         return None, f"too short to bend ({L:.1f} mm)"
     along = view.up
     tb = None
-    for tt in np.arange(2.4, _min_wall(job.process) - 0.01, -0.2):
-        r, al = _strain_ok(job, L, float(tt), b, y, along)
+    for tt in np.arange(t, _min_wall(job.process) - 0.01, -0.2):
+        deep, wide = float(tt), b
+        if R:
+            # the flat beam with the curved one's stiffness and its furthest fibre
+            _A, _c, I, *ends = _sector(R + gd, min(lower or 9.9, float(tt)), 0.5 * b / R)
+            deep = 2 * max(ends)
+            wide = 12 * I / deep ** 3
+        r, al = _strain_ok(job, L, deep, wide, y, along)
         if r and r.get("strain") is not None and r["strain"] <= al["strain"]:
             tb = float(tt)
             break
@@ -2014,7 +2071,10 @@ def _clip(job, view, part, p, n, b, load_N=0.0):
     hb = max(job.t, (y) / math.tan(math.radians(35)))
     # the hook, the space it bends into, and the barb's landing
     rs = np.arange(gd, gd + tb + y + 0.3, 0.4)
-    free = _poly_points(view, p, n, rs, np.where(rs <= gd + tb, f[0], f[0] + 0.35 * L), np.full(len(rs), s_in + hb), b + 0.6)
+    bends = s_in - 0.65 * L
+    free = _poly_points(view, p, n, rs, np.where(rs <= gd + tb, f[0], bends), np.full(len(rs), s_in + hb), b + 0.6)
+    if R:
+        free = _curl(free, p, n, R)
     E = view.read(job.space.ext, free)
     if (E > -job.skin + 0.05)[free[:, 2] > f[0] + 0.3 * L].any():
         return None, "the wall is in its way"
@@ -2027,25 +2087,39 @@ def _clip(job, view, part, p, n, b, load_N=0.0):
     # purpose: it bends out of it
     rb = np.arange(-catch, gd, 0.3)
     barb = _poly_points(view, p, n, rb, np.full(len(rb), s_in), np.full(len(rb), s_in + hb), b)
+    if R:
+        barb = _curl(barb, p, n, R)
     if (view.read(job.vol[part.id], barb) < 0.5 * vgap - 0.5 * job.space.h).any():
         return None, "something on the part"
     if (view.read(view.others(part.id), barb) < CLEAR).any():
         return None, "another part or its way in"
     W = view.world(np.vstack([free, barb]))
     for q in job.fixed_pts.values():
+        if back is not None and len(q):
+            q = q[~_near(q, back["pts"], 1e-6)]
         if not _clear_of(W[view.local(W)[:, 2] > f[0] + 0.4], q, 0.45):
             return None, "a rib"
     poly = [(gd, f[0] - 0.6 * job.skin), (gd + tb, f[0] - 0.6 * job.skin), (gd + tb, s_in + hb),
             (gd + min(0.4, 0.4 * tb), s_in + hb), (-catch, s_in + 0.35), (-catch, s_in), (gd, s_in)]
+    low = min(lower or tb, tb) if R else tb
+    if low < tb - 0.01:
+        z = s_in - math.sqrt(R * tb)
+        poly[1:2] = [(gd + low, f[0] - 0.6 * job.skin), (gd + low, z - (tb - low)), (gd + tb, z)]
     return {"kind": "clip", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "width": b, "t": tb, "w": tb,
             "L": L, "y": y, "catch": catch, "gap": {**g, "vertical": round(vgap, 3)}, "poly": np.asarray(poly),
             "pts": W, "strain": r["strain"], "allow": al["strain"], "basis": al["basis"], "push": r.get("push"),
-            "s": top, "hb": hb}, None
+            "s": top, "hb": hb, "tall": s_in - float(f[0]), **({"R": R, "back": back, "lower": low} if R else {})}, None
 
 
 def _clip_contact(view, f):
-    q = np.append(f["p"] - 0.5 * f["catch"] * f["n"], f["s"] + f["gap"]["vertical"])
-    return {"p": view.world(q), "d": view.up, "what": "clip", "half": (0.5 * f["catch"] + 0.2, 0.5 * f["width"], 0.6)}
+    q, deep = f["p"] - 0.5 * f["catch"] * f["n"], 0.5 * f["catch"] + 0.2
+    if f.get("R"):                                       # the middle of the curved lip stands inside its arc
+        a = 0.5 * f["width"] / f["R"]
+        r = f["R"] - 0.5 * f["catch"]
+        q = q - r * (1 - math.sin(a) / a) * f["n"]
+        deep += 0.5 * r * (1 - math.cos(a))
+    return {"p": view.world(np.append(q, f["s"] + f["gap"]["vertical"])), "d": view.up, "what": "clip",
+            "half": (deep, 0.5 * f["width"], 0.6)}
 
 
 def _clip_checks(job, view, f, N):
@@ -2057,7 +2131,72 @@ def _clip_checks(job, view, f, N):
             _row("pull", N / (b * t) + 6 * N * arm / (b * t ** 2), a, basis="tension and the barb's lever",
                  target=job.sf),
             _row("barb-shear", 1.5 * N / (b * f["hb"]), job.st["inPlane"] / math.sqrt(3), basis="barb root",
-                 target=job.sf)]
+                 target=job.sf),
+            *(_arm_checks(job, f, N, a) if f.get("R") else [])]
+
+
+def _arm_checks(job, f, N, a) -> list:
+    """A curved arm below its lip: pulled off its own middle, and, as tall as the part, pushed along its edge like any post."""
+    from .joints import _row
+    half = 0.5 * f["width"] / f["R"]
+    A, c, I, inner, outer = _sector(f["R"] + f["gap"]["drawn"], f["lower"], half)
+    off = c - (f["R"] - 0.5 * f["catch"]) * math.sin(half) / half
+    return [_row("arm-pull", N / A + N * off * inner / I, a, basis="the curved section, pulled at its lip", target=job.sf),
+            _row("side-push", 6 * SIDE_PUSH * f["tall"] / (f["lower"] * f["width"] ** 2), a,
+                 basis=f"{SIDE_PUSH:g} N at the tip, cantilever", target=1.0)]
+
+
+def _arms_round(job, view, part, feats, drop, why) -> list:
+    """The curved arms that keep a round part in: the fewest and narrowest, stood where the reactions to its loads leave
+    them the most margin, each on the front of one of the part's ribs or clear of them all.
+
+    So an upright cell is held in makers' packs: each end in a collar 1.2 mm thick round the can, with a lip 1 mm thick
+    over its rim (github.com/Addy771/Hex-Cell-Holder, hex_cell.scad: wall, separation, cell_top_overlap, read 2027-01-02).
+    Here the collar is cut into arms, so that the lip bends out of the cell's way in."""
+    from itertools import combinations
+    c, R = _round(part, view)
+    ribs = [f for f in feats if f["part"] == part.id and f["kind"] == "rib"]
+    cs = [q for f in feats if f["part"] == part.id for q in f["contacts"]]
+    loads = [*_loads_of(job, part, drop), ("knock", part.mass * 9.81 * _KNOCK_G * view.up, part.com)]
+    free = [(n, None) for n in (np.array([math.cos(a), math.sin(a)]) for a in np.radians(np.arange(0, 360, 10)))]
+    spots = [(f["n"], f) for f in ribs] + free
+    T = [round(float(t), 2) for t in np.arange(job.t, 3 * job.t + 0.01, 0.4)]
+    H = float(np.ptp(view.local(np.vstack([part.lo, part.hi]))[:, 2]))
+    sizes = sorted(((b, t, low) for b in np.arange(5.0, 0.5 * math.pi * R, 1.0).tolist() for t in T for low in T if low <= t),
+                   key=lambda x: x[0] * (x[2] * H + (x[1] - x[2]) * math.sqrt(R * x[1])))
+    can, best, tried, no_room, tall = {}, None, set(), {}, H
+    for k in (2, 3):
+        for b, t, lower in sizes:
+            if 6 * SIDE_PUSH * tall / (lower * b ** 2) > job.allow(view.up) * job.sf:
+                continue                                 # too narrow to stand as tall as the part, wherever it goes
+            if (b, t, lower) not in can:
+                can[b, t, lower] = []
+                for i, (n, back) in enumerate(spots):
+                    if any(b >= b_ and t >= t_ for b_, t_ in no_room.get(i, ())):
+                        continue                         # a smaller one found no room there
+                    g, w = _clip(job, view, part, c + R * n, n, b, back, t, lower)
+                    if g is not None:
+                        can[b, t, lower].append(g)
+                        tall = g["tall"]
+                    else:
+                        tried.add(w)
+                        if "too short" not in w:
+                            no_room.setdefault(i, []).append((b, t))
+            for gs in combinations(can[b, t, lower], k):
+                if any(math.acos(np.clip(float(x["n"] @ y["n"]), -1, 1)) * R < b + job.min_slot for x, y in combinations(gs, 2)):
+                    continue
+                on = [_clip_contact(view, g) for g in gs]
+                r = [reactions(cs + on, F, at, mu=FRICTION) for _n, F, at in loads]
+                peak = np.max([q["f"][-k:] for q in r], axis=0)
+                low = min(_met(x) for g, N in zip(gs, peak) for x in _clip_checks(job, view, g, float(N)))
+                fit = (max(q["left"] for q in r) <= 0.05, low)
+                if best is None or fit > best[0]:
+                    best = (fit, gs)
+            if best and best[0][0] and best[0][1] >= 1.0:
+                return [dict(g) for g in best[1]]
+    if best is None:
+        why.setdefault("clips", []).extend(sorted(tried))
+    return [dict(g) for g in best[1]] if best else []
 
 
 def _latch(job, view, part, p, n, b, back=None):
@@ -2696,13 +2835,17 @@ def _place(job, parts, shells, drop):
     todo = [p for p in parts if p.holds and not p.external]
     feats, warnings, why = [], [], {}
     home_of = {p.id: next((s for s in shells if p.id in s.home), shells[0]) for p in todo}
+    if len(shells) == 1:
+        # an upright round part's arms first: they stand only round it, where a driver's posts, 30 mm from its middle, can move
+        todo.sort(key=lambda p: bool(p.held or not _round(p, job.views[home_of[p.id].id])
+                                     or _touching(job, p, job.views[home_of[p.id].id].up, 1.6)))
 
     def add(view, got, contacts):
         for f in got:
             f["contacts"] = contacts(view, f)
             _no_step(view, job.parts[f["part"]], f)
             f["contacts"] = f["contacts"] if isinstance(f["contacts"], list) else [f["contacts"]]
-            f["solid"] = _prism(view, f["p"], f["n"], f["poly"], f["width"])
+            f["solid"] = _clip_solid(view, f) if f["kind"] == "clip" else _prism(view, f["p"], f["n"], f["poly"], f["width"])
             if f["solid"] is None:
                 continue
             feats.append(f)
@@ -2867,8 +3010,11 @@ def _springs(job, view, part, drop, feats, add, why, far=None):
     up_N = part.mass * 9.81 * max([g for f, g in drop.items() if _vec(f) @ view.up > 0.7] or [_KNOCK_G])
     stopped = far is None and bool(_touching(job, part, view.up, 1.6))
     if not stopped:
-        got = []
-        order = sorted(range(len(edges)), key=lambda i: -edges[i]["L"])
+        got = _arms_round(job, view, part, feats, drop, why) if _round(part, view) else []
+        for g in got:
+            g["edge"] = 0
+            add(view, [g], _clip_contact)
+        order = sorted(range(len(edges)), key=lambda i: -edges[i]["L"]) if not got else []
         for i in order:
             ed = edges[i]
             S = (np.arange(2) + 0.25) * ed["L"] / 2
@@ -2957,8 +3103,8 @@ def _grow_clips(job, view, part, drop, feats):
             for b in (6.5, 8.0, 10.0):
                 if all(q["pass"] for q in f["checks"]):
                     break
-                g = _clip(job, view, part, f["p"], f["n"], b)[0] if b > f["width"] + 0.05 else None
-                solid = _prism(view, g["p"], g["n"], g["poly"], g["width"]) if g else None
+                g = _clip(job, view, part, f["p"], f["n"], b, f.get("back"), **({"t": f["t"], "lower": f["lower"]} if f.get("R") else {}))[0] if b > f["width"] + 0.05 else None
+                solid = _clip_solid(view, g) if g else None
                 if solid is None:
                     continue
                 f.update(g, solid=solid, contacts=[_clip_contact(view, g)], checks=_clip_checks(job, view, g, peak[id(f)]))
