@@ -2029,7 +2029,8 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
     snaps, screws = sp.get("snaps") or {}, sp.get("screws") or []
     n_snap = int(snaps.get("count") or 0)
     way = str(sp["cut"].get("normal"))
-    how = [f"until its {n_snap} hooks click"] * bool(n_snap) + [f"and drive {len(screws)} screws"] * bool(screws)
+    ring = snaps.get("form") == "ring"
+    how = ["one edge first and then the other, until the ring clicks all round"] * ring + [f"until its {n_snap} hooks click"] * bool(n_snap and not ring) + [f"and drive {len(screws)} screws"] * bool(screws)
     out.append({"component": "cover", "half": "cover",
                 "text": f"Lower the cover onto the base against {way}" + (", " + " ".join(how) if how else "; nothing holds "
                                                                           "it there") + "."})
@@ -2042,6 +2043,7 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
         "how": ("the hooks have square backs: the halves stay shut until a hook breaks. For a product that is opened again, "
                 "slope them (split.snaps.returnAngle 45 to 60) or close it with screws (split.screws.from)") if once
         else "undo the screws and lift the cover off" if screws
+        else f"prise the cover up at one edge, at the seam ({snaps.get('pull')} N on a usual pair)" if ring
         else f"pull the halves apart ({snaps.get('pull')} N a hook)" if n_snap else "nothing holds the halves",
         "takeOutFirst": {c: fitted[half][i + 1:][::-1] for half in fitted for i, c in enumerate(fitted[half])}}
 
@@ -3089,7 +3091,7 @@ def _headline(out: dict) -> tuple[bool, str]:
     if not out["retention"]["ok"]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
     if not out.get("closure", {"ok": True})["ok"]:
-        bad.append(f"the snap over the outer wall: {out['closure']['why']}")
+        bad.append(f"the closure, read on the finished halves: {out['closure']['why']}")
     for q in out.get("closedFeel") or []:
         if not q["ok"]:
             bad.append(f"{q['name']} on the closed product: " + (q.get("why") or f"{q['apart']:.3g} N/mm where the joint slides, "
@@ -3304,6 +3306,17 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
 
             from .wallsnap import check_delivered_half
             out["closure"] = check_delivered_half(trimesh.load(parts[snaps["gives"]["half"]]["part"], force="mesh"), snaps)
+        except Exception as exc:                      # a check that cannot run has not passed
+            out["closure"] = {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
+        out["ok"] = bool(out["ok"] and out["closure"]["ok"])
+    elif snaps.get("ring"):
+        # so was a ring all round the seam (ringsnap.py)
+        try:
+            import trimesh
+
+            from .ringsnap import check_delivered
+            out["closure"] = check_delivered(*(trimesh.load(parts[h]["part"], force="mesh") for h in ("base", "cover")), snaps,
+                                             r["report"]["split"]["seam"])
         except Exception as exc:                      # a check that cannot run has not passed
             out["closure"] = {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
         out["ok"] = bool(out["ok"] and out["closure"]["ok"])

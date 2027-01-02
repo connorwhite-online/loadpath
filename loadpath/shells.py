@@ -1622,7 +1622,7 @@ def _lip_grid(ext, cut, t, c, h, step=0.15) -> tuple:
 
 
 def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0,
-              bodies=(), least: float | None = None, grid: tuple | None = None):
+              bodies=(), least: float | None = None, grid: tuple | None = None, roof: float | None = None):
     """The lip (room=False: base preserve) or the room the cover keeps
     clear round it (room=True), as a closed mesh: a wall `w` thick that
     stands straight up along the lift just inside the cover's inner wall,
@@ -1634,6 +1634,7 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     instead, as it once was, it followed a flat back lying just beyond the
     cut and became a 5 mm shelf (a 12.5 mm thick watch, #174).
 
+    roof: mm it keeps from the cover otherwise, where its gap to the wall is wider than it needs over its top (a ring's).
     bodies: (shape, whether it goes in past the lip, how far it may stand to
     each side: `_side_room`) of each part. Where one leaves less than `least`
     of the thickness there is no lip: a cell's way in had shaved a puck's to
@@ -1684,7 +1685,7 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         else:
             # below the cut the lip runs into the base's skin, so it is one
             # piece with it
-            f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
+            f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + (c if roof is None else roof))), -(e + w))
         # its two ends a cell long, and cut flat below: traced on the grid their edges came out ragged, 0.1 mm in and out
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
@@ -3056,7 +3057,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
 
         # snaps
         snaps_v = split.get("snaps", {} if not screws else False)
-        snaps = []
+        snaps, ring = [], None
         if snaps_v is not False and snaps_v is not None:
             sv = dict(snaps_v) if isinstance(snaps_v, dict) else {}
             across = bool(pkind == "fdm" and build is not None and abs(float(np.asarray(build) @ n)) > 0.7)
@@ -3361,18 +3362,32 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                         snap_summary.update(gives=g_, strain=g_["strain"], strainWorst=g_["strain"], deflection=round(g_["by"], 3),
                                             deflectionWorst=round(g_["by"], 3), acrossLayers=across,
                                             holds="until the lip's strap or the tooth breaks (square return); the outer wall gives")
+            if form == "ring" or (form == "auto" and not screws and not seam_row["ok"] and split.get("lip", {}) is not False):
+                # a bead all round that clicks past another (ringsnap.py)
+                from . import ringsnap
+                # (and the room each part's own stops leave it, which the lip is cut by too)
+                rooms = [{"id": str(k["id"])[5:], "shape": shape_from_spec(k["shape"], base_dir), "room": True} for k in study.get("keepOut") or []
+                         if str(k.get("id")).startswith("room-")]
+                got = ringsnap.for_split(bare, C, t, comps + rooms, study, seam, split, strips["openings"], clearance=c_fit, target=c_target, bias=tolj["bias"],
+                                         face=tolj["face"], worst=worst_case, widths=(lip_wall, min_member), margin=margin, process=pkind, build=build)
+                if got.get("row", {}).get("ok") or (got.get("row") and form == "ring"):
+                    ring, seam_row, snap_summary = got["ring"], got["row"], got["summary"]
+                    taken, snaps, wanted = [i for i in taken if i not in {sn["site"] for sn in snaps}], [], max(len(screws), 1)
+                    warnings = [w_ for w_ in warnings if not w_.startswith(("no room for a snap", "the snap beams run", "no snap over the outer", "the lip and its snaps", "lip snaps:"))]
+                else:
+                    warnings.append("no ring round the seam (split.snaps.form \"ring\"): " + (got.get("why") or got["row"]["why"]))
             if not seam_row["ok"]:
                 warnings.append("the seam: " + seam_row["why"])
-        elif snap_summary and isinstance(snaps_v, dict) and snaps_v.get("form") in ("lip", "wall"):
+        elif snap_summary and isinstance(snaps_v, dict) and snaps_v.get("form") in ("lip", "wall", "ring"):
             warnings.append(f"split.snaps.form \"{snaps_v['form']}\" is sized from a drop on parts of known mass, and this study has none: "
                             "hooks are drawn instead")
 
         return {"tolerance": {**tolj, "clearance": gap_stack,
                               "snapCatch": snap_summary.get("catch") if snap_summary else None},
                 "cut": C, "n": n, "where": where, "frames": frames, "c_fit": c_fit,
-                "seam": seam_row, "screws": screws, "snaps": snaps, "snap_summary": snap_summary,
+                "seam": seam_row, "screws": screws, "snaps": snaps, "ring": ring, "snap_summary": snap_summary,
                 "exterior_changes": exterior_changes, "r_ring": r_ring, "r_sleeve": r_sleeve,
-                "warnings": warnings, "placed": len(screws) + len(snaps), "wanted": wanted}
+                "warnings": warnings, "placed": len(screws) + len(snaps) + bool(ring), "wanted": wanted}
 
     J = _joints(cut)
     if how == "searched":
@@ -3424,11 +3439,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         cut["chosenFor"] = "joints placed" if cut is not ranked[0] else "score"
     C, where, frames = J["cut"], J["where"], J["frames"]
     c_fit, screws, snaps, snap_summary = J["c_fit"], J["screws"], J["snaps"], J["snap_summary"]
-    seam_row = J["seam"]
+    seam_row, ring = J["seam"], J["ring"]
     if capture and cut.get("ok"):
         # the joints as placed hold the cover on: screws with no play,
         # snaps with their clearance, nothing at all if none fitted
-        held_by = ("screws", 0.0) if screws else (("snaps", float(c_fit)) if snaps else ("none", float(c_fit)))
+        held_by = ("screws", 0.0) if screws else (("snaps", float(c_fit)) if snaps or ring else ("none", float(c_fit)))
         cut["capture"] = _capture_for_cut(capture, C, where, cut.get("paths"), split, held_by)
         cut["captureOk"] = False if any(v["ok"] is False for v in cut["capture"].values()) else True
     exterior_changes, r_ring = J["exterior_changes"], J["r_ring"]
@@ -3464,6 +3479,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 hit |= cut_.sdf(np.array(P)) < 0.0
             return np.flatnonzero(hit.reshape(len(frames), -1).any(1))
         ds_ = float(np.median(np.linalg.norm(np.diff([f.o for f in frames], axis=0), axis=1)))
+        c_lip = ring["profile"]["gap"] if ring else c_fit
+        if ring:
+            lv = {**lv, "width": ring["width"], "height": ring["tall"]}
         thin = bar["width"] if bar else lip_wall
         lroot = float(lv.get("root", 1.5))
         # each part with the play its stops leave it: cut to the part itself, a dev board's lip touched it all round
@@ -3480,7 +3498,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
 
         @functools.lru_cache(maxsize=None)
         def grid(lh):
-            return _lip_grid(bare, C, t, c_fit, max(lh, tall))
+            return _lip_grid(bare, C, t, c_lip, max(lh, tall))
 
         def drawn(lw, lh, room=False):
             """The lip `lw` thick and `lh` tall, or its room, with the breaks for the joints, the openings and the parts:
@@ -3506,13 +3524,14 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     along_ = (tab_[0] - free, tab_[1] + post) if sn["side"] > 0 else (tab_[0] - post, tab_[1] + free)
                 deep = sn["deep"] if bar else 12.0
                 gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
-            lip_ = _lip_mesh(bare, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room, tall=tall, bodies=bodies, least=min(lw, thin), grid=grid(lh))
+            lip_ = _lip_mesh(bare, C, t, c_lip, lw, lh, lroot, gaps + mouth_, room, tall=tall, bodies=bodies, least=min(lw, thin), grid=grid(lh),
+                             roof=c_fit if ring else None)
             full = float(lip_.volume) if lip_ is not None else 0.0
             if lip_ is not None and not room:
                 lip_ = _off_parts(lip_, [(own[q["id"]], True) for q in comps if q["id"] in own], C.n, lw, _free_lip(C, lh))
             return lip_, len(gaps), full
         bars_ = [shape_from_spec(sn["shapes"]["hook"], out_dir) for sn in snaps if bar and sn["hookOn"] == "base"]
-        lip_by = dict(C=C, t=t, c=c_fit, grid=grid, mouths=[q for _i, q in strips["openings"]], seam=J.get("seam"), study=study, pkind=pkind, bars=bars_,
+        lip_by = dict(C=C, t=t, c=c_lip, grid=grid, mouths=[q for _i, q in strips["openings"]], seam=J.get("seam"), study=study, pkind=pkind, bars=bars_,
                       goal=float((study.get("goal") or {}).get("safetyFactor") or 2.0))
         size_, m_lip, m_room, gaps_, full = _lip_size(lv, drawn, thin, c_fit, lip_by)
         if m_lip is None or m_room is None:
@@ -3520,7 +3539,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         else:
             _write_closed(m_lip, os.path.join(cad, "lip.stl"), "the lip")
             _write_closed(m_room, os.path.join(cad, "lip-room.stl"), "the room the cover keeps round the lip")
-            lip = {**size_, "clearance": round(c_fit, 3), "gaps": gaps_, "volume": round(float(m_lip.volume), 1)}
+            lip = {**size_, "clearance": round(c_lip, 3), "gaps": gaps_, "volume": round(float(m_lip.volume), 1)}
             if m_lip.volume < 0.99 * full:
                 lip["left"] = round(float(m_lip.volume) / full, 2)         # (by the parts beside it; what that carries is read last, `_lip_ends`)
 
@@ -3679,6 +3698,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if lip:
         lip, w_ = _lip_ends(out_dir, lip, screws, **lip_by)
         warnings += w_
+    if ring:
+        # its beads last, on the lip that ribs, stops and sockets have left
+        from . import ringsnap
+        got = ringsnap.drawn(ring, out_dir) if lip else {"why": "there is no lip to carry it"}
+        if got.get("summary"):
+            snap_summary, seam_row = got["summary"], got["row"]
+        if not got.get("row", {}).get("ok"):
+            seam_row = {**seam_row, "ok": False, "why": got.get("why") or got["row"]["why"]}
+            warnings.append("the ring round the seam: " + seam_row["why"])
+        ring, snap_summary = (None, None) if "why" in got else (got["ring"], snap_summary)
     res = study.get("resolution") or {}
     reach = 0.5 * float(res.get("pitch") or study.get("minMember") or 1.0)
     # what a hand asks of the closed product, on the half that carries it (splittargets.py)
@@ -3799,6 +3828,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 p = _pressed_at(ext, _half_skin(ext, skin, C, side, base_dir)[1], sn["at"], out)
                 if p is not None:
                     close_loads.append({"shape": {"type": "sphere", "center": _r(p, 3), "r": 8.0}, "force": _r(-shut * out, 6)})
+        if ring:
+            bead = "ring-hook" if side == "base" else "ring-ledge"
+            pres.append({"id": bead, "shape": {"type": "mesh", "path": f"cad/{bead}.stl"}})
+            joint_loads.append({"region": bead, "force": _r((pull if side == "base" else -pull) * C.n, 6)})
         for sc in screws:
             if sc[side]:
                 fast.append(copy.deepcopy(sc[side]))
@@ -3974,7 +4007,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                                                      "inward": sn["inward"], "hookOn": sn["hookOn"]}
                                                                     for sn in snaps]},
               **({"holding": holding} if holding else {}),
-              **({"seam": J["seam"]} if J["seam"] else {}),
+              **({"seam": seam_row} if seam_row else {}),
               **({"targets": targets} if targets else {}),
               "exteriorChanges": exterior_changes, "clearance": round(c_fit, 3), "tolerance": J["tolerance"],
               "loadsThroughSeam": transferred, "capture": cap_report, "warnings": warnings, "lint": lint_rows,

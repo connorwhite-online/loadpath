@@ -219,9 +219,9 @@ Every joint sits inside the skin.
   are in. A 25 mm nylon pendant closes with two teeth at 1.3% of 5% allowed,
   a 31 x 48 x 12 mm PETG box round a development board at 0.9% of 1.8%. The
   solve agrees with the textbook ring; no printed one has been measured.
-  `snaps.form` asks for `hook`, `lip` or `wall`; `auto` takes the first of
-  them that holds the halves in a drop, and hooks alone where screws are
-  allowed.
+  `snaps.form` asks for `hook`, `lip`, `wall` or `ring`; `auto` takes the
+  first of them that holds the halves in a drop, and hooks alone where screws
+  are allowed. A `ring` is a bead all round (docs/JOINTS.md).
 - **Screw posts** need `screws.from`, the base's far face, which the
   designer allows holes through. Each post is a `fasteners` entry in each
   half. The base gets a clearance bore whose fit is drawn for the process

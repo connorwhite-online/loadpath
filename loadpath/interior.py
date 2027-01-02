@@ -520,11 +520,11 @@ def _joint(out_dir) -> dict | None:
     sn = sp.get("snaps") or {}
     if not sn.get("count"):
         return None
-    if sn.get("form") == "lip" and sn.get("strain") and sn.get("deflection"):
+    if sn.get("form") in ("lip", "ring") and sn.get("strain") and sn.get("deflection"):
         # a bar held at both ends, or the outer wall spreading: no cantilever. Linear, so what the split solved
         # scales to the strain the material allows, in the plane and across the layers
         g = sn.get("gives") or {}
-        most = min(a / e for a, e in ((sn.get("allowable"), sn["strain"]), (g.get("allowableAcross"), g.get("strainAcross"))) if a and e)
+        most = min(a / e for a, e in ((sn.get("allowable"), sn["strain"]), ((g or sn).get("allowableAcross"), (g or sn).get("strainAcross"))) if a and e)
         return {"by": "snap", "gives": round(sn["deflection"] * most, 2)}
     return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}}
 

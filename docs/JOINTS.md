@@ -121,6 +121,37 @@ takes 447 N to press evenly over its bead, against a thumb's 50. What it found t
   short webs of moulded polypropylene yield on their first fold, which this
   does not model.
 
+### A ring round a split case
+
+`ringsnap.py` closes a round or oval case the way a pen cap does: a bead on the lip clicks past a bead on
+the other half's wall. Both lie in the gap between them, so it needs 1.3 to 1.5 mm beside the wall where a lip snap
+needs 2. `loadpath enclosure` tries it when hooks, lip snaps and a giving wall all find no
+place, or when `split.snaps.form` is `"ring"`. What decides is force, not strain: an even 0.2 mm
+a side round a 25 mm nylon case strains it 1% of 5% allowed and takes 290 N. So the bead comes in stretches,
+which lets the ring go oval, and the lid goes on one edge first.
+
+Each half is solved as a thin shell, and the beads push on each other through that, one way only, with friction; the pull
+acts beside both walls and tips their mouths apart, which is in the numbers. The overlap is the least
+that holds the goal on a loose pair; the push and the strain are then read on a tight one (each face at its
+process limit, root sum square). `split.snaps` gives `letsGoAt`, `pull` with its range, `push` from one edge,
+`pushEven`, and `atWorst`, the same with every face at its limit at once. Once the lip's breaks for ribs and parts are made the ring is
+read again on what is left, and after the run the finished halves are solved on tetrahedra (`closure`).
+
+A ring needs most of its lip, all round. Measured (simulated), pa12 by MJF, goal 1.5:
+
+| | the ring as sized | as drawn |
+|---|---|---|
+| A made-up round tag, 24 x 8 mm, 1.2 mm walls, a drop pulls with 5.1 N; no other snap finds a place | lets go at 13.8 N, 28 N to close, 2.5% strain of 5% | run whole, its finished halves let go at 17.8 N and close with 38.5 |
+| The pendant of issue #199, 25.5 mm, 6.9 N | holds, on a lip round 73% of the seam | motor, magnets and ribs leave 42% of the lip: 2.3 N, refused |
+
+The pendant closes with the lip snap the plan finds by itself. With every face at its limit at once the tag's lets go at 5.6 N: more than the drop, less than the goal.
+
+Where it cannot be, it says which thing is in the way: a part and how many hundredths short, a corner too sharp, a push over 50 N,
+a strain over the card's, or a pull it lets go at.
+
+Checked against the closed form for a round tube (within 15%) and the tetrahedra (within 30%, the shells reading low).
+Not read: creep of a ring left tight, and wear. No printed ring has been measured.
+
 `solve_hook` puts a hook cut out of any part's mesh through the solver:
 strain, push and pull with the root it really has.
 `examples/snapfit/neardap.py` uses it on that enclosure's lid and rebuilds the
