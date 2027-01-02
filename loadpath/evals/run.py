@@ -702,6 +702,16 @@ def interior_checks(got: dict, base: dict | None) -> list:
             for k in sorted(set(fails) | set(base))]
 
 
+def _falls(path: str) -> list:
+    """[(name, maxG over the peak)] of a feel design's drop targets, the worst of its design and delivered readings."""
+    try:
+        rows = json.load(open(path)).get("feel") or []
+    except (OSError, ValueError):
+        return []
+    got = [(r["name"], [d["margin"] for d in (r.get("delivered") or []) + r["directions"] if "margin" in d]) for r in rows]
+    return [(n, min(m)) for n, m in got if m]
+
+
 def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> dict:
     """A product from its outside in (`loadpath enclosure --run`): the case's
     `enclosure` is {"product": name} (products.py writes its exterior, parts
@@ -822,6 +832,10 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
                             expect.get("maxKeepOutIntrusion", 1.0))]
             if "passes" in dr and expect.get("designTargets", True):
                 checks.append((f"switch/feel/cooling targets{tag}", bool(dr["passes"]), "==", True))
+            checks += [(f"hard part in {q['id']}'s foam mm^3{tag}", q["volume"], "<=", 0.05) for q in c.get("foamRoom") or []]
+            # (how far under its limit each fall peaks, on the delivered part where it was read)
+            for q in _falls(os.path.join(enc, "design" if half == "whole" else f"design-{half}", "report.json")):
+                checks.append((f"{q[0]}: allowed g over peak{tag}", q[1], ">=", 1.0))
         row["best"] = {"mass": round(mass, 2), "placed": placed, "blocked": blocked}
         row["seconds"] = time.time() - t0
         row["interior"] = res["interior"]

@@ -372,8 +372,9 @@ def band_pod(out):
     all round, under the 1 mm rim the skin leaves there. Its corners are round, since a rim stretches most there. Pushed
     straight in, the window's 100 mm edge stretches to the flange's 102.3, 2.3% of the 5% a snap of 88A is allowed
     (waysin._rim_way reads it, with the sizes it may be made to). The board and motor come with the back, stuck to it, so what
-    the soft shell holds is the cell, in a rim round the foam pad it is taped up with. Assumed: 0.5 mm of tape under the board,
-    clear of the cell's two bare leads there; and the pad's cushion factor, 4 of the usual 3 to 6 (feel.CUSHION), for no foam is named.
+    the soft shell holds is the cell, in a rim round it and the foam it hangs from: two layers of PORON 4790-92-12049, 2.49 mm,
+    15.6 x 7 mm, which is as little as its charts cushion best at for 3 g (feel.FOAMS). Assumed: 0.5 mm of tape under the board,
+    clear of the cell's two bare leads there, and that two layers stuck together cushion as one.
     Ribs grown soft enough to be the spring instead met the drop too, and left slots that powder stays in."""
     import manifold3d as m3d
     L, W, H = 42.0, 30.0, 15.0
@@ -382,11 +383,11 @@ def band_pod(out):
     back = _box((-14.8, -9.8, -H / 2), (14.8, 9.8, -H / 2 + 1.1)) + m3d.Manifold.batch_hull(
         [_cyl([x, y, -H / 2 + 1.05], "+z", 0.8, 1.0) for x in (-14.5, 14.5) for y in (-9.5, 9.5)])
     back -= _box((-12.9, -9.2, -H / 2 + 1.05), (12.9, 9.2, H))              # the board lies in it
-    at_board, at_motor, at_cell = -H / 2 + 1.55, -H / 2 + 1.55 + 2.6, 2.25   # its underside, the top of its shield, the cell's middle
+    at_board, at_motor, at_cell = -H / 2 + 1.55, -H / 2 + 1.55 + 2.6, H / 2 - 1.0 - 2.49 - 1.85   # its underside, the top of its shield, the cell's middle
     board = _listed("XIAO nRF52840")                                   # Seeed Studio's, from its KiCad file (devboards.py)
     f = {"exterior": _stl(ext - win, out, "exterior.stl"), "window": _stl(win, out, "sensor-window.stl"),
          "back": _stl(back, out, "sensor-back.stl"), "board": _stl(_man(board.solid).translate((0, 0, at_board)), out, "board.stl"),
-         "cell": _stl(_pouch_cell().rotate((0, 0, 180)).translate((0, 0, at_cell)), out, "cell.stl"), "pad": _stl(_box((-12.0, -8.0, at_cell + 1.85), (12.0, 8.0, H / 2 - 1.0)), out, "pad.stl"),
+         "cell": _stl(_pouch_cell().rotate((0, 0, 180)).translate((0, 0, at_cell)), out, "cell.stl"), "pad": _stl(_box((-7.8, -3.5, at_cell + 1.85), (7.8, 3.5, H / 2 - 1.0)), out, "pad.stl"),
          "motor": _stl(_coin_motor().rotate((0, 0, 180)).translate((-2.2, -1.5, at_motor)), out, "motor.stl")}
     return {
         "name": "band-pod",
@@ -405,7 +406,7 @@ def band_pod(out):
              # holes are at the other edge (3V3 and D10), all off Seeed's KiCad file. A pin cannot give a motor's current: the
              # transistor between them is on no list and not drawn
              "ports": [_port("batt", [1.3, 9.7, at_board + 1.8], "-x", pad=1.5), _port("motor", [1.3, -7.6, at_board + 2.3], "-x", pad=1.5)]},
-            # 2.4 mm of foam over the cell, which its cushioning takes (its top lands first, and it comes in from below)
+            # 2.49 mm of foam over the cell, which its cushioning takes (its top lands first, and it comes in from below)
             {"id": "cell", "shape": f["cell"], "mass": 0.003, "place": "given", "held": "tape", "kind": "pouch-cell",
              "ports": [_port("tabs", [-13.0, 0.0, at_cell], "-x", pad=2.0)]},
             {"id": "pad", "shape": f["pad"], "mass": 0.0002, "installedOn": "cell", "held": "tape", "joint": "none"},
@@ -424,8 +425,8 @@ def band_pod(out):
                 {"kind": "squeeze", "name": "pinch", "direction": "-y", "force": 10, "travel": [0.2, 0.8],
                  "hold": {"face": "-y"}, "press": {"face": "+y"}},
                 {"kind": "drop", "name": "face-drop", "lands": {"face": "+z"}, "mass": {"region": "mount-cell"},
-                 "kg": 0.006, "height": 1.2, "maxG": 2000, "maxTravel": 1.6,
-                 "cushion": {"thickness": 2.4, "area": 384, "factor": 4, "what": "soft foam, taped to the roof and to the cell", "from": "assumed"}},
+                 "kg": 0.003, "height": 1.2, "maxG": 2000, "maxTravel": 1.6,
+                 "cushion": {"thickness": 2.49, "area": 109, "foam": "poron-4790-92-12", "what": "two layers of 4790-92-12049-04P, stuck to the roof and the cell"}},
             ]},
         "material": "tpu88a", "process": "sls", "minMember": 1.0,
         "goal": {"volumeFraction": 0.3},
@@ -688,7 +689,7 @@ PRODUCTS = {"remote": remote, "band-pod": band_pod, "speaker": speaker, "tool-gr
 # whose each component is; None for one that is drawn, because nothing sold fits it. A door, back or cover belongs to the product and is not here
 MAKERS = {
     "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"},
-    "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F", "pad": None},
+    "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F", "pad": "Rogers PORON 4790-92-12049-04P"},
     "tool-grip": {"motor": "Mabuchi RS-380SH", "cell": "Samsung INR18650-35E", "trigger": "Omron D2F", "board": "Adafruit 5648"},
     "smart-button": {"switch": "C&K PTS645SM43SMTR92", "board": None, "cell": "Panasonic CR2032 in a Keystone 3034"}}
 

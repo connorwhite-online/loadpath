@@ -1184,6 +1184,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     # what holds each part, drawn to the loads now on it (mounts.py). A
     # split product's is drawn once the cut and its joints are chosen
     # (shells.apply_split), from the same list
+    from .feel import falls_onto
     mounting = None
     todo = [k for k, v in mounts.items() if v["shape"] is None]
     if todo:
@@ -1203,7 +1204,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         study["keepOut"] += [{k: v for k, v in r_.items() if k != "gap"} for r_ in _mt.rooms(
             items, b.get("material", "pa12"), _process_kind(study), None, out_dir,
             {k["id"]: k.get("insertFrom") for k in study["keepOut"]
-             if not any(_turns(x) for x in _legs_of(k.get("insertFrom")) or [])})]
+             if not any(_turns(x) for x in _legs_of(k.get("insertFrom")) or [])},
+            {pid: (d, deep) for pid, d, deep, _t in falls_onto(study)})]
         if not split:
             ups = [np.asarray(it["legs"][-1][0], float) for it in items if it["legs"] and not _turns(it["legs"][-1])]
             up = ups[0] if ups else -_axis_vec("-z")
@@ -2862,6 +2864,15 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
     except ValueError as exc:
         out["bodyIntrusion"] = {"ok": False, "error": f"the delivered mesh is not a solid: {exc}"}
     ok = ok and out["bodyIntrusion"]["ok"]
+    # what falls onto foam falls onto nothing harder first
+    bodies = {k.id: k.body for k in study.keep_out if getattr(k, "body", None) is not None}
+    from .feel import falls_onto, foam_room
+    for pid, d, deep, t in falls_onto(raw):
+        if pid in bodies and "error" not in out["bodyIntrusion"]:
+            from .sharp import exact_manifold
+            r = foam_room(exact_manifold(bodies[pid]), manifold_from_trimesh(mesh), d, deep)
+            out.setdefault("foamRoom", []).append({"id": pid, "target": t.get("name"), **r})
+            ok = ok and r["ok"]
     if study.load_cases:
         if on_progress:
             on_progress({"stage": "check", "message": "load cases on the delivered part"}, None)
@@ -2919,6 +2930,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
                       f"coverage {100 * ex['coverage']:.2f}%)"
                       + (f"; parts clear (deepest {bi.get('maxDepth', 0):.3f} mm)" if bi.get("ok")
                          else f"; IN PARTS: {bi.get('error') or bi['bodies'][0]}")
+                      + "".join(f"; {r['id']} MEETS {r['volume']:g} mm3 OF HARD PART BEFORE ITS FOAM" for r in out.get("foamRoom", []) if not r["ok"])
                       + (f"; min safety factor {out['verify'].get('safetyFactor')}"
                          if out.get("verify") else ""))
     return out

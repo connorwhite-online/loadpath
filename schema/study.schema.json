@@ -3170,6 +3170,12 @@
                     "exclusiveMinimum": 0,
                     "description": "the foam's J = G T / h at this fall's energy per volume: 1 perfect, most 3 to 6"
                   },
+                  "foam": {
+                    "enum": [
+                      "poron-4790-92-12"
+                    ],
+                    "description": "or a foam by name, its J read off its maker's charts at this fall (feel.FOAMS)"
+                  },
                   "what": {
                     "type": "string"
                   },
@@ -3179,8 +3185,7 @@
                 },
                 "required": [
                   "thickness",
-                  "area",
-                  "factor"
+                  "area"
                 ],
                 "additionalProperties": false
               },

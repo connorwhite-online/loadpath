@@ -10,6 +10,7 @@ import traceback
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -81,6 +82,35 @@ def test_a_drop_onto_a_pad_asks_the_shell_only_to_stand_behind_it():
         assert "2 mm of that foam" in str(e), e
     else:
         raise AssertionError("a pad too thin for the fall went through")
+
+
+def test_a_named_foam_is_read_at_its_worst_chart_and_thinnest_sheet():
+    """PORON 4790-92-12: its two charts read J 2.36 and 3.2 at 130 kJ/m3; the worse counts, 10% thin. Off the charts it is refused."""
+    foam = "poron-4790-92-12"
+    assert feel.foam_factor(foam, 134) == pytest.approx(3.2) and feel.foam_factor(foam, 26) == pytest.approx(10.6)
+    pad = {"thickness": 2.0, "area": 100.0, "foam": foam}
+    kg = 134 * 1.8 * 100 / (feel.G0 * 1.0 * 1e6)                # 134 kJ/m3 in a 1 m fall on 1.8 mm
+    r = feel.cushion_response(pad, kg, 1.0)
+    assert r["peakG"] == pytest.approx(3.2 * 1000 / 1.8) and r["energyDensity"] == pytest.approx(134)
+    for m in (0.1, 3.0):
+        with pytest.raises(ValueError, match="of it under the part"):
+            feel.cushion_response(pad, m * kg, 1.0)
+
+
+def test_something_hard_beside_the_foam_is_met_before_it():
+    """A 10 mm cube 2 mm off a wall on a 4 mm pad: clear, until a 1.5 mm step stands on the wall beside the pad."""
+    import manifold3d as m3d
+    for way in ("+z", "-x", "+y"):
+        ax, sg = "xyz".index(way[1]), 1 if way[0] == "+" else -1
+
+        def box(lo, hi):                                             # (along, across, up) with `along` the way it falls
+            q = np.sort(np.array([[sg * lo[0], *lo[1:]], [sg * hi[0], *hi[1:]]], float), axis=0)
+            q = q[:, [(k - ax) % 3 for k in range(3)]]
+            return m3d.Manifold.cube(tuple(q[1] - q[0])).translate(tuple(q[0]))
+        body, wall = box((0, 0, 0), (10, 10, 10)), box((12, -5, -5), (14, 15, 15))
+        assert feel.foam_room(body, wall, way, 2.0)["ok"], way
+        got = feel.foam_room(body, wall + box((10.5, 0, 0), (12, 10, 2)), way, 2.0)
+        assert not got["ok"] and got["volume"] == pytest.approx(1.45 * 20, rel=0.02), way
 
 
 def test_lints_clean_without_supports_or_loads():

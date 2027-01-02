@@ -63,6 +63,12 @@ maxTravel >= 2 h / maxG whatever is inside: a 1 m fall at under 1500 g
 needs at least 1.3 mm. If the numbers ask for less, the study is refused
 with that sentence. A linear spring is the worst shape a cushion can have;
 a constant-force crush (a lattice, [IMPACT.md](IMPACT.md)) halves the travel.
+A foam pad between the part and the shell is a `cushion` ({thickness, area,
+foam}): the peak is read off the foam's published curve, at the worse of its
+charts and its thinnest sheet, and `margin` is what is left of `maxG`. Its
+makers' charts are in `feel.FOAMS`; a foam that is not takes your own `factor`.
+The part's way into the pad is kept clear of hard material (`foamRoom` in
+`checks.json`).
 The shell's own mass is left out: what is asked for is the part's
 deceleration.
 

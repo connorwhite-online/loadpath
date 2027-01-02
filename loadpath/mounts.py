@@ -3279,12 +3279,47 @@ def _stuck_on(job, part, pad) -> dict | None:
     return by and {"by": by, "d": R[2], "gap": pad["gap"]["drawn"], "area": area, "stress": worst / job.sf, "points": [q["p"] for q in pad["contacts"]]}
 
 
+def _slot_behind(job, view, others, P, N, keep, foot, top) -> list:
+    """What fills the slot between a rim and the side wall it runs along, where that is narrower than the rim is thick: powder
+    stays in it (`interiorstandard.slots`). [(loop, height)]: run by run of the rim's stations `P` (`N` outward), from the
+    middle of the rim into the wall, up to where the wall has curved far enough away. A band pod's rim stood 0.75 mm off its side."""
+    import shapely.geometry as sg
+    reach, n = job.t + 0.1, len(P)
+    r, z = np.arange(0.0, reach + 2.0 * job.t, 0.1), np.arange(float(foot[keep].min()), top + 1e-6, 0.1)
+    R, Z = np.meshgrid(0.5 * job.t + r, z, indexing="ij")
+    Q = np.column_stack([(P[:, None, None] + R[None, ..., None] * N[:, None, None]).reshape(-1, 2), np.tile(Z.ravel(), n)])
+    wall = (view.read(view.solid, Q) < 0.0).reshape(n, len(r), len(z))
+    free = ((view.read(others, Q) > CLEAR) & ~view.shell.loses(view.world(Q))).reshape(wall.shape)
+    off = np.where(wall.any(axis=1), r[np.argmax(wall, axis=1)], np.inf)                  # (station, level): to the wall
+    near = off < reach
+    high = np.where(near.all(axis=1), len(z), np.argmin(near, axis=1))                    # levels up from the floor with it near
+    on = keep & (high * 0.1 > 0.3) & free[:, r <= reach].all(axis=(1, 2)) & ((off[:, 0] > 0.05) | (high > 3))
+    if not on.any():
+        return []
+    k0 = 0 if on.all() else int(np.argmin(on))
+    idx, out = (np.arange(n) + k0) % n, []
+    for run in np.split(idx, np.nonzero(np.diff(on[idx].astype(int)))[0] + 1):
+        if not on[run[0]] or len(run) < 3 or float(np.linalg.norm(P[run[-1]] - P[run[0]])) < 2 * job.t:
+            continue
+        lv = int(np.median(high[run]))                  # one height, and square ends: none where a corner takes the wall away
+        ok = np.flatnonzero(high[run] >= lv - 2)
+        run = run[ok[0]:ok[-1] + 1]
+        far = np.array([min(off[i, min(lv, len(z)) - 1], reach + job.t) for i in run]) + 0.3
+        ring = np.vstack([P[run], (P[run] + (0.5 * job.t + far)[:, None] * N[run])[::-1]])
+        g = sg.Polygon(ring).buffer(0)
+        for h in getattr(g, "geoms", [g]):
+            if h.area > 0.1:
+                out.append((np.asarray(sg.polygon.orient(h, 1.0).exterior.coords)[:-1], float(z[lv - 1])))
+    return out
+
+
 def _pocket(job, view, part, bond) -> dict | None:
     """The one rim round a part glued to the wall it goes in toward: its own outline, the fit's gap wider, a wall thick,
     standing on that wall. The glue carries the part, so the rim only says where it goes and keeps it there while the
     glue sets: as far up its side as the rim is thick, and no more than half (assumed). Where that wall only meets a
     corner of it (a magnet in the round of a pendant), the rim is filled up to the glue line under the part, so that it
-    is glued over its whole face. Left out where a neighbour, its
+    is glued over its whole face; not where it lies on a pad of its own (a foam one, `riders`), which nothing hard may
+    stand beside under it. Left out where a neighbour, its
     way in or an opening is; None where neither what is left nor that neighbour stops it one of the four ways."""
     import shapely.geometry as sg
     from shapely.ops import unary_union
@@ -3316,6 +3351,10 @@ def _pocket(job, view, part, bond) -> dict | None:
         c = q - q.mean(axis=0)
         pad = {"d": -view.up, "gap": glue, "area": float(whole.difference(taken).area), "floor": float(f.min()), "points": [
             view.world(np.append(q[int(np.argmax(c @ np.array([u, v])))], lo)) for u in (-1, 1) for v in (-1, 1)]}
+        on = [sg.Polygon(_outline(m, view.R)) for m in part.riders if (m.vertices @ view.up).min() < lo - glue - CLEAR]
+        on = [g for g in on if g.intersection(whole).area > 0.5 * g.area]
+        if on:                                              # its own pad carries it, as large as that is
+            pad.update(own=True, area=float(unary_union(on).intersection(whole).area))
     ring = whole.buffer(gap["drawn"] + 0.5 * job.t).exterior
     n = max(int(ring.length / 0.4), 12)
     s = np.arange(n) * ring.length / n
@@ -3356,7 +3395,7 @@ def _pocket(job, view, part, bond) -> dict | None:
     polys = [sg.polygon.orient(g, 1.0) for g in getattr(area, "geoms", [area])]
     flat = m3d.CrossSection([np.asarray(r.coords)[:-1] for g in polys for r in (g.exterior, *g.interiors)], m3d.FillRule.EvenOdd)
     man = m3d.Manifold.extrude(flat, top - base).translate((0.0, 0.0, base))
-    if pad:
+    if pad and not pad.get("own"):
         base = min(base, pad["floor"] - 0.3)
         # what fills the wall up under it stays clear of a neighbour that reaches as deep (a cell between its magnets)
         # or what rides on it (the cell on a pendant's board: the fill ran into it, and the cell stopped the board at no play)
@@ -3376,6 +3415,8 @@ def _pocket(job, view, part, bond) -> dict | None:
                 h = sg.polygon.orient(h, 1.0)
                 sec = m3d.CrossSection([np.asarray(r.coords)[:-1] for r in (h.exterior, *h.interiors)], m3d.FillRule.EvenOdd)
                 man = man + m3d.Manifold.extrude(sec, lo - pad["gap"] - base).translate((0.0, 0.0, base))
+    for g, up in _slot_behind(job, view, others, P, N, keep, foot, top):
+        man = man + m3d.Manifold.extrude(m3d.CrossSection([g]), up - base).translate((0.0, 0.0, base))
     a, b, c, d = area.bounds
     z = np.linspace(base + 0.3, top, 4)
     pts = np.column_stack([np.repeat(P[keep], len(z), axis=0), np.tile(z, int(keep.sum()))])
@@ -4403,11 +4444,13 @@ def _save(mesh, path: str):
     m.export(path)
 
 
-def rooms(items: list, material, process, build, out_dir: str, ways: dict | None = None) -> list:
+def rooms(items: list, material, process, build, out_dir: str, ways: dict | None = None, falls: dict | None = None) -> list:
     """Keep-outs that keep the designed material a fit away from each part
     (the features drawn above stand at their own gaps, inside these):
     [{id: room-<component>, ...}]. ways: {component: insertFrom}, its way in,
-    which the room follows."""
+    which the room follows. falls: {component: (direction, thickness)}, what
+    lies on foam: its room takes in the way it goes into the foam, or the
+    designed rim bulges in over the part and is landed on first."""
     import os
 
     from .fits import HOLES
@@ -4426,6 +4469,13 @@ def rooms(items: list, material, process, build, out_dir: str, ways: dict | None
                 seat = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
                 g = seat if cid == it["id"] else max(g, seat)
             m = _grown(mesh, g)
+            if cid in (falls or {}):
+                from .feel import _axis, fall_room
+                from .shapes import manifold_from_trimesh, trimesh_from_manifold
+                m, (d, deep) = manifold_from_trimesh(m), falls[cid]
+                back = np.zeros(3)
+                back[_axis(d)[0]] = -_axis(d)[1] * g                 # from the part's own face, not its room's
+                m = trimesh_from_manifold(m + fall_room(m, d, deep).translate(back))
             path = os.path.join(out_dir, "cad", f"room-{cid}.stl")
             _save(m, path)
             way = (ways or {}).get(cid)

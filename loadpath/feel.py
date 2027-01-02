@@ -116,19 +116,78 @@ def drop_response(k: float, kg: float, height: float) -> dict:
 CUSHION = (3.0, 6.0)
 
 
+# J of a foam sold for this against the energy it takes per volume (kJ/m3), read off its maker's charts: {"U": .., "J": ..} each.
+# The same guide gives two readings of PORON 4790-92-12 and they do not agree: its J-U curve (figure 2, "about 2" at 80 in the text),
+# and the stress it squeezes at, at 2000 per second, a handheld's fall (figure 6: J = stress / the area under it, 200 kJ/m3 here to
+# the 184 its text gives). The worse of the two is taken. Sold at 12 lb/ft3 from 0.5 to 1.5 mm on
+# film and from 3.18 mm without (https://www.insulfab.net/poron-4790-92.html), +-10%. No charts were found for other foams.
+FOAMS = {"poron-4790-92-12": {
+    "what": "Rogers PORON 4790-92, 192 kg/m3", "tolerance": 0.10, "rate": 2000.0,
+    "curves": [{"U": [20, 30, 40, 50, 66, 80, 100, 130, 160, 200], "J": [3.67, 2.72, 2.23, 1.97, 1.86, 1.92, 2.09, 2.36, 2.64, 3.04]},
+               {"U": [26, 37, 50, 62, 75, 89, 103, 118, 134, 153, 175, 201], "J": [10.6, 7.9, 6.3, 5.2, 4.4, 3.9, 3.55, 3.3, 3.2, 3.25, 3.36, 3.66]}],
+    "from": "https://tools.rogerscorp.com/documents/992/hpf/poron/industrial/Shock-Control-Design-Guide.aspx (read 2027-01-02)"}}
+
+
+def foam_factor(foam: str, energy: float) -> float:
+    """J of a named foam at `energy` kJ/m3, the worst its maker's charts show there; refused off their ends, where it is not known."""
+    if foam not in FOAMS:
+        raise ValueError(f"no cushioning chart for {foam!r}: one of {', '.join(FOAMS)}, or give its factor")
+    rows = FOAMS[foam]["curves"]
+    lo, hi = max(r["U"][0] for r in rows), min(r["U"][-1] for r in rows)
+    if not lo <= energy <= hi:
+        raise ValueError(f"{foam} would take {energy:.0f} kJ/m3 and its charts go from {lo:g} to {hi:g}: " + ("more" if energy > hi else "less") + " of it under the part")
+    return float(max(np.interp(np.log(energy), np.log(r["U"]), r["J"]) for r in rows))
+
+
 def cushion_response(pad: dict, kg: float, height: float) -> dict:
     """The peak of a fall of `height` m onto `pad` (a drop target's `cushion`) with something stiff behind it: G = J h / T. And
-    the energy it takes per volume (kJ/m3), which a foam's J is read at: it holds only near there."""
-    t, a, j = (float(pad[k]) for k in ("thickness", "area", "factor"))
+    the energy it takes per volume (kJ/m3), which a foam's J is read at: it holds only near there. A named `foam` is read off its
+    maker's charts (FOAMS), at the thinnest it may come."""
+    t, a = float(pad["thickness"]), float(pad["area"])
+    thin = 1.0 - FOAMS[pad["foam"]]["tolerance"] if pad.get("foam") in FOAMS else 1.0
+    if min(t, a) > 0 and pad.get("foam"):
+        # at the thinnest it is sold as
+        t *= thin
+        j = foam_factor(pad["foam"], kg * G0 * height * 1e6 / (a * t))
+    else:
+        j = float(pad["factor"])
     if min(t, a) <= 0 or j < 1:
         raise ValueError("cushion: thickness (mm) and area (mm2) are positive, and factor (J = G T / h) is 1 for a perfect cushion, more for a real one")
     g = j * 1000.0 * height / t
-    return {"peakG": g, "peakForce": g * kg * G0, "energyDensity": kg * G0 * height * 1e6 / (a * t)}
+    return {"factor": round(j, 2), "peakG": g, "peakForce": g * kg * G0, "energyDensity": kg * G0 * height * 1e6 / (a * t)}
 
 
 def pad_for(height: float, max_g: float) -> tuple:
     """The thinnest and thickest pad (mm) a fall of `height` m at under `max_g` takes, for the typical cushions (CUSHION)."""
     return tuple(j * 1000.0 * height / max_g for j in CUSHION)
+
+
+def fall_room(body, direction: str, thickness: float, tol: float = 0.05):
+    """The room over `body`'s whole outline, `thickness` deep along `direction` ("+z"), `tol` short at both ends. A manifold."""
+    import manifold3d as m3d
+    ax, sg = _axis(direction)
+    turn = np.zeros((3, 4))
+    turn[2, ax], turn[0, (ax + 1) % 3], turn[1, (ax + 2) % 3] = sg, 1.0, sg            # (a rotation: the way it falls is up)
+    b = body.transform(turn)
+    room = m3d.Manifold.extrude(b.project(), thickness - 2 * tol).translate((0.0, 0.0, b.bounding_box()[5] + tol))
+    return room.transform(np.column_stack([turn[:, :3].T, np.zeros(3)]))
+
+
+def falls_onto(raw: dict):
+    """(component, direction, pad thickness, target) of each `drop` that lands a part on a foam pad."""
+    for t in (raw.get("feel") or {}).get("targets") or []:
+        m, d = t.get("mass"), t.get("direction") or (t.get("lands") or {}).get("face")
+        pid = str((m if isinstance(m, dict) else {}).get("region", ""))
+        if t.get("cushion") and d and pid.startswith("mount-"):
+            yield pid[len("mount-"):], d, float(t["cushion"]["thickness"]), t
+
+
+def foam_room(body, part, direction: str, thickness: float, tol: float = 0.05) -> dict:
+    """Whether the foam is what a falling part lands on: how much of the delivered `part` stands in the room over `body`'s whole
+    outline, the pad's `thickness` deep along `direction` ("+z"). Anything hard there is met first. Both manifolds. {"volume": mm3, "ok"}.
+    A band pod's pad was smaller than its cell, and the cell's rim was filled in round it 0.2 mm off the cell."""
+    v = float((fall_room(body, direction, thickness, tol) ^ part).volume())
+    return {"volume": round(v, 3), "ok": v < tol}
 
 
 def isolation_ratio(t_max: float, eta: float) -> float:
@@ -357,11 +416,11 @@ def feel_from_study(study, domain: Domain, only_zone: str | None = None) -> list
                 try:
                     pad = cushion_response(t["cushion"], float(t["kg"]), float(t["height"]))
                 except (KeyError, ValueError) as e:
-                    raise ValueError(f"{lab}.cushion: thickness (mm), area (mm2) and factor (J = G T / h) are needed: {e}") from None
+                    raise ValueError(f"{lab}.cushion: thickness (mm), area (mm2) and factor (J = G T / h) or foam ({', '.join(FOAMS)}) are needed: {e}") from None
                 if t.get("maxG") and pad["peakG"] > 1.001 * float(t["maxG"]):
-                    raise ValueError(f"{lab} ({name}): a {float(t['cushion']['thickness']):g} mm pad of cushion factor {float(t['cushion']['factor']):g} "
+                    raise ValueError(f"{lab} ({name}): a {float(t['cushion']['thickness']):g} mm pad of cushion factor {pad['factor']:g} "
                                      f"peaks at {pad['peakG']:.0f} g in a {float(t['height']):g} m fall, over the {float(t['maxG']):g} allowed: it takes "
-                                     f"{float(t['cushion']['factor']) * 1000 * float(t['height']) / float(t['maxG']):.2g} mm of that foam")
+                                     f"{pad['factor'] * 1000 * float(t['height']) / float(t['maxG']):.2g} mm of that foam")
                 # the pad is the spring; what is behind it only has to stand there
                 kmin, kmax = (pad["peakForce"] / float(t["maxTravel"]) if t.get("maxTravel") else None), None
         elif kind == "isolate":
@@ -614,9 +673,13 @@ def feel_readings(prob: FeelProblem, xp: np.ndarray, comp=None, targets=None) ->
             elif t.kind == "drop" and t.params.get("cushion"):
                 pad = cushion_response(t.params["cushion"], float(t.params["kg"]), float(t.params["height"]))
                 r.update({**pad, "behind": pad["peakForce"] / k})
+                if t.params.get("maxG"):
+                    r["margin"] = round(float(t.params["maxG"]) / pad["peakG"], 2)
             elif t.kind == "drop":
                 kg, h = float(t.params["kg"]), float(t.params["height"])
                 r.update(drop_response(k, kg, h))
+                if t.params.get("maxG"):
+                    r["margin"] = round(float(t.params["maxG"]) / r["peakG"], 2)
                 if t.params.get("maxG") and r["peakG"] > 1.02 * float(t.params["maxG"]):
                     top = float(t.params["maxG"])
                     r["say"] = (f"{t.name}: {r['travel']:.2g} mm of give where a spring needs {2000 * h / top:.2g} mm for {top:g} g. "

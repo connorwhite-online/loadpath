@@ -731,6 +731,50 @@ def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one(tmp_path):
         assert drawn.contains(lo + (hi - lo) * np.random.default_rng(0).random((400, 3))).mean() > 0.05, q      # (a corner of it, and 0.3 mm into the floor)
 
 
+def test_no_land_is_drawn_round_the_foam_a_cell_hangs_from():
+    """A cell taped up on a 2.5 mm pad of its own: a rim stands round it, and nothing in the room over it but the pad. It was
+    filled in 0.2 mm off the cell, which landed on that and not on the foam."""
+    import manifold3d as m3d
+
+    from loadpath.feel import foam_room
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    ext = MeshShape(_box([-20, -15, -8], [20, 15, 8]))
+    for pad in ([_box([-7, -3, 4.5], [7, 3, 7])], []):
+        shell = mounts.Shell("whole", np.array([0, 0, -1.0]), lambda p: np.maximum(ext.sdf(p), -1.0 - ext.sdf(p)), home={"cell"})
+        cell = mounts.Part("cell", _box([-11, -7, 1], [11, 7, 4.5]), pad, mass=0.003, kind="battery", held="tape")
+        r = mounts.hold(ext, [cell], [shell], 1.0, "tpu88a", "sls", None, 0.8, 2.0, {f: 150.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+        drawn = m3d.Manifold.batch_boolean([f["solid"] for f in r["features"]], m3d.OpType.Add)
+        assert [f["kind"] for f in r["features"]] == ["pocket"] and not r["parts"]["cell"]["open"]
+        assert foam_room(manifold_from_trimesh(cell.mesh), drawn, "+z", 2.5)["ok"] == bool(pad)
+
+
+def test_the_slot_between_a_rim_and_the_wall_beside_it_is_filled():
+    """A 0.8 mm rim 0.6 mm off the side wall: powder stays in a slot narrower than the rim, so the two are one. 3.3 mm off, it stands free."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape
+    for half, filled in ((7.6, True), (10.3, False)):
+        ext = MeshShape(_box([-20, -half, -8], [20, half, 8]))
+        shell = mounts.Shell("whole", np.array([0, 0, -1.0]), lambda p, e=ext: np.maximum(e.sdf(p), -1.0 - e.sdf(p)), home={"cell"})
+        cell = mounts.Part("cell", _box([-11, -5, 1], [11, 5, 4.5]), [_box([-7, -3, 4.5], [7, 3, 7])], mass=0.003, kind="battery", held="tape")
+        r = mounts.hold(ext, [cell], [shell], 1.0, "tpu88a", "sls", None, 0.8, 2.0, {f: 150.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+        f, = r["features"]
+        rim = f["solid"].bounding_box()[2]
+        slot = m3d.Manifold.cube((16.0, 0.3, 1.0)).translate((-8.0, half - 1.3, rim + 1.0))
+        assert ((slot ^ f["solid"]).volume() > 0.99 * slot.volume()) == filled, half
+
+
+def test_what_lies_on_foam_keeps_its_way_into_it_clear(tmp_path):
+    """Its room runs on over the pad's depth, as wide as the room round it, and stops short of the wall the pad is on."""
+    import trimesh
+    (tmp_path / "cad").mkdir()
+    items = [{"id": "cell", "members": ["cell"], "meshes": [_box([-11, -5, 1], [11, 5, 4.5])]}]
+    got, = mounts.rooms(items, "tpu88a", "sls", None, str(tmp_path), None, {"cell": ("+z", 2.5)})
+    lo, hi = trimesh.load(got["shape"]["path"]).bounds
+    assert hi[2] == pytest.approx(7.0 - 0.05, abs=0.01) and lo[2] == pytest.approx(1.0 - got["gap"], abs=0.02)
+    assert hi[1] == pytest.approx(5.0 + got["gap"], abs=0.02)
+
+
 def test_a_part_in_a_hole_of_the_wall_gets_a_collar_for_its_foam():
     """An air sensor that looks out of the back: nothing printed can stop it there, so a foam strip squeezed all round it does."""
     import trimesh
