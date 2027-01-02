@@ -4918,6 +4918,12 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                 break
                             # both measured too weak: the search goes on from the heavier, on tets
                             o, mt = up, mu
+                    elif mt < 1.0 and confirms == 1 and block_on_tets():
+                        # So far under the voxels that no step up mends it, unless the block itself holds. A bracket
+                        # on two bolts (corpus-bracket-4: tets 1.2, voxels 5.0) was searched to 70% full on three
+                        # grids for 24 minutes, each part turned down by the first one's ratio, and refused with no
+                        # reason; its 269 g part reads 1.7 for 3 beside a bolt.
+                        break
                     k = o.tet_k
                     for q in outcomes:
                         calibrate(q, k)

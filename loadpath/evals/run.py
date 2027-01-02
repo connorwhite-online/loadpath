@@ -285,6 +285,10 @@ def score_case(raw: dict, result, seconds: float, study=None, tier: str = "full"
     if best is None:
         out["pass"] = False
         out["error"] = "no outcome met the goal"
+        # the envelope itself was read and misses it: the sentence that says by how much, and what would carry it instead
+        bound = next((o.report["bound"]["note"] for o in result.outcomes if (o.report.get("bound") or {}).get("outOfReach")), None)
+        if bound:
+            out["bound"] = bound
         best = min(range(len(result.outcomes)),
                    key=lambda i: -(result.outcomes[i].report.get("safetyFactor") or 0)) if result.outcomes else None
         if best is None:

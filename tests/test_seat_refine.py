@@ -155,13 +155,15 @@ def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, disagree=0.0, goal=Non
     return st.run_study(study_from_dict(beam))
 
 
-def test_a_goal_the_solid_block_misses_on_tets_ends_the_search(monkeypatch):
+@pytest.mark.parametrize("disagree, read", [(0.0, 2), (1.0, 1)])
+def test_a_goal_the_solid_block_misses_on_tets_ends_the_search(monkeypatch, disagree, read):
     # a mount whose bolts bend it at 2.5 for 3 when it is solid: the voxels passed the block, and 147 g went out at 2.4
     # (loaded until the voxels pass it by little: with room to spare the block is not asked)
-    res = _beam_read_at(monkeypatch, 1.1, force=100.0, start=0.6)
+    # and a part read far under its voxel reading is enough to ask (corpus-bracket-4: 1.2 against 5.0)
+    res = _beam_read_at(monkeypatch, 1.1, force=100.0, start=0.6, disagree=disagree)
     *parts, block = res.outcomes
     assert block.volume_fraction == 1.0 and block.report["bound"]["outOfReach"] and res.best is None
-    assert sum((o.report.get("confirm") or {}).get("method") == "tet" for o in parts) == 2
+    assert sum((o.report.get("confirm") or {}).get("method") == "tet" for o in parts) == read
     assert any("as one solid block" in w and "reads safety factor 1.10" in w for w in res.warnings)
 
 

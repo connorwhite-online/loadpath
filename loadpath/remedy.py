@@ -34,15 +34,15 @@ def _holes(study):
     return out if all(abs(h[1] @ out[0][1]) > 0.999 for h in out) else []
 
 
-def _depth(study, hole) -> float:
-    """How much of the design space's material a hole runs through, along its axis, 1.5 radii out."""
+def _depth(study, hole) -> tuple:
+    """(how much of the design space's material a hole runs through along its axis, 1.5 radii out, the middle of it)."""
     _, a, c, r = hole
     u = np.cross(a, np.eye(3)[np.argmin(abs(a))])
     u /= np.linalg.norm(u)
     lo, hi = study.bounds()
     z = np.linspace(-1.0, 1.0, 401) * float(np.linalg.norm(hi - lo))
-    counts = [_inside(study, c + 1.5 * r * w + z[:, None] * a).sum() for w in (u, -u, np.cross(a, u), -np.cross(a, u))]
-    return float(max(counts) * (z[1] - z[0]))
+    at = max((_inside(study, c + 1.5 * r * w + z[:, None] * a) for w in (u, -u, np.cross(a, u), -np.cross(a, u))), key=np.sum)
+    return (float(at.sum() * (z[1] - z[0])), c + z[at].mean() * a) if at.any() else (0.0, c)
 
 
 def _inside(study, pts):
@@ -62,8 +62,7 @@ def _furthest(study, c, a, across, r):
     span = float(np.linalg.norm(hi - lo))
     g = np.linspace(-span, span, 161)
     X, Y = (v.ravel() for v in np.meshgrid(g, g))
-    mid = c + ((0.5 * (lo + hi) - c) @ a) * a
-    pts = mid + X[:, None] * across + Y[:, None] * along
+    pts = c + X[:, None] * across + Y[:, None] * along
     ok = _inside(study, pts)
     for t in np.linspace(0.0, 2.0 * np.pi, 8, endpoint=False):
         ok[ok] &= _inside(study, pts[ok] + 2.0 * r * (np.cos(t) * across + np.sin(t) * along))
@@ -105,7 +104,7 @@ def remedies(study, report: dict, case: dict, short: float) -> list[str]:
     if away(holes[k]) > 2.0 * r:
         return out
     F, M = (np.asarray(rows[name][q], float) for q in ("force", "moment"))
-    t = _depth(study, holes[k])
+    t, mid = _depth(study, holes[k])
     if t <= 0:
         return out
     bent = float(np.linalg.norm(M - (M @ a) * a))
@@ -123,7 +122,7 @@ def remedies(study, report: dict, case: dict, short: float) -> list[str]:
         m = float(np.linalg.norm(turn))
         if m < 0.5 * bent:
             return out
-        spot = _furthest(study, c, a, np.cross(turn / m, a), r)
+        spot = _furthest(study, mid, a, np.cross(turn / m, a), r)
         if spot is None or spot[0] < 4.0 * r:
             return out
         d, p = spot
