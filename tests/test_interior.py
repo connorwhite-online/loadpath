@@ -70,6 +70,17 @@ def row(rep, mid, subject):
     return next(r for r in m(rep, mid)["rows"] if r["subject"].endswith(subject))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def no_push():
+    """How hard a snap pushes, going in and once home, is tests/test_closingforce.py's: solved here, the tray's took 50 s in every test."""
+    from loadpath import closing
+    from loadpath.interior import _row
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(closing, "_push_rows", lambda *a: [])
+        mp.setattr(closing, "_left_bent", lambda r, x, *a: _row(f"{x.id}: left bent", None, "info", "not asked in this file"))
+        yield
+
+
 @pytest.fixture(scope="module")
 def good():
     return grade(tray())
