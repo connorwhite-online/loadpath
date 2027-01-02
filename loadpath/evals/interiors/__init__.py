@@ -16,6 +16,8 @@ import os
 
 import numpy as np
 
+from ...shapes import sound
+
 PRODUCTS = ("tinywatch", "multisensor", "omi", "ubo", "neardap", "pi3case")
 HOLE_OFF = 1.0          # mm^2 of a hole more than 0.15 mm (a printer's own scatter) from the maker's edge; right ones read under 0.4
 
@@ -203,26 +205,6 @@ def mouth(maker, axis, at, lo, hi, a, b):
 def _manifold(m):
     import manifold3d as m3
     return m3.Manifold(m3.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
-
-
-def sound(k):
-    """A manifold as a mesh still closed after a round trip through STL. Its slivers under 0.005 mm are collapsed, and
-    where two sheets touch in one point the copies are moved 0.002 mm apart: the file's welding would join them and tear
-    the mesh open (`loadpath enclosure` then wraps the whole mesh again, for minutes)."""
-    import trimesh
-    r = k.simplify(0.005).to_mesh()
-    V, F, rng = np.array(r.vert_properties[:, :3], np.float32), r.tri_verts, np.random.default_rng(0)
-    for _ in range(20):
-        _, first, inv = np.unique(V, axis=0, return_index=True, return_inverse=True)
-        twin = first[inv.ravel()] != np.arange(len(V))
-        if not twin.any():
-            break
-        V[twin] += rng.uniform(-0.002, 0.002, (twin.sum(), 3)).astype(np.float32)
-    t = trimesh.load(trimesh.util.wrap_as_stream(trimesh.Trimesh(V, F, process=False).export(file_type="stl")), file_type="stl")
-    if not t.is_watertight:
-        raise ValueError("a mesh does not survive a round trip through STL")
-    specks = t.split(only_watertight=False)                     # a flat speck of no volume counts as a body, and wraps too
-    return trimesh.util.concatenate([q for q in specks if abs(q.volume) > 1e-3]) if len(specks) > 1 else t
 
 
 def minus(a, *cuts):

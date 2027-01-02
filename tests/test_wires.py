@@ -80,6 +80,12 @@ def test_lay_free_and_short():
           f"against {u['allowedBendRadius']:.1f} refused")
 
 
+def _read_back(mesh):
+    """A mesh as it comes back from its STL file."""
+    import trimesh
+    return trimesh.load(trimesh.util.wrap_as_stream(mesh.export(file_type="stl")), file_type="stl")
+
+
 def test_lay_round_a_block():
     from loadpath.shapes import shape_from_spec
     block = shape_from_spec({"type": "box", "min": [14, -12, -12], "max": [26, 12, 12]})
@@ -96,6 +102,7 @@ def test_lay_round_a_block():
     # the space it needs, as a solid to keep clear
     ch = W.channel_mesh([lw], clearance=0.5)
     assert ch.is_watertight, (len(ch.vertices), len(ch.faces), ch.euler_number)
+    assert _read_back(ch).is_watertight                   # this lead's came back torn until `shapes.sound`
     assert ch.volume > np.pi * cab.radius ** 2 * rep["length"], ch.volume
     # walled in: no way
     wall = shape_from_spec({"type": "box", "min": [14, -40, -40], "max": [26, 40, 40]})
@@ -103,6 +110,22 @@ def test_lay_round_a_block():
     room2 = W._Room.of([fw], np.array([-10, -30, -30.0]), np.array([50, 30, 30.0]), 0.75)
     assert W.lay(cab, _port((0, 0, 0), "+x"), _port((40, 0, 0), "-x"), [fw], room=room2) is None
     print(f"lay round a block ok: {rep['length']:.1f} mm, {d.min():.2f} mm off it, tightest {rep['minBendRadius']:.1f} mm")
+
+
+def test_a_channel_is_still_closed_once_it_is_read_back_from_its_file():
+    """An STL's reader joins corners at one place, so a lead whose swept steps touch came back torn (the band pod's cell)."""
+    import manifold3d as m3d
+    import trimesh
+    from loadpath.shapes import sound
+    cube = m3d.Manifold.cube((1.0, 1.0, 1.0))
+    # two cubes that meet along an edge, its corners alike to the last bit or a hair apart round zero: closed as
+    # solids, torn by a reader
+    for hair in (0.0, 1e-9):
+        touch = cube + cube.translate((1.0, 1.0, hair))
+        r = touch.to_mesh()
+        assert not _read_back(trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False)).is_watertight
+        got = _read_back(sound(touch))
+        assert got.is_watertight and abs(got.volume - 2.0) < 0.01, got.volume
 
 
 def test_lay_through_clips():
@@ -173,7 +196,7 @@ def test_a_flat_cables_channel_is_its_flat_section():
     hw, t2 = cab.half_width, cab.radius                 # half its width, half its thickness
     lw = W.lay(cab, _port((0, 0, 0), "+x", up="+z"), _port((30, 0, 0), "-x", up="+z"), slack=0.02)
     ch = W.channel_mesh([lw], clearance=0.5)
-    assert ch.is_watertight
+    assert ch.is_watertight and _read_back(ch).is_watertight
     mid = lw.rod.x[len(lw.rod.x) // 2]
     # across its width it is all there, edge to edge plus clearance
     assert ch.contains([mid + [0, hw + 0.3, 0], mid - [0, hw + 0.3, 0]]).all()
