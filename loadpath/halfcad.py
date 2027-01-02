@@ -1349,6 +1349,13 @@ def _rows(f, u, v):
     p, one, two, L, a, b = f.bend
     path = [c * one + d * two for c, d in zip(PATH, PATH[::-1])]
     foot, ups = _piece([p + L * q for q in path], a, b), _piece([one + two - q for q in path], a, b)
+    # where the mount ends on the corner the way up is its own edge's, from half the way on; all the way, where it is so at the other end too.
+    # (Square to the wall there, a desk hub's lip kept a notch 7 degrees wide between its end and its foot.)
+    far = {k: ups[5 - 5 * k] for k in (0, 1)}
+    for k, up in getattr(f, "up", {}).items():
+        same = up @ far[k] > (1 - 1e-6) * np.linalg.norm(far[k])
+        for i in range(6) if same else range(3) if k == 0 else range(3, 6):
+            ups[i] = up
 
     def row(x, y):
         return [q + y * up + x * f.tw for q, up in zip(foot, ups)]
@@ -1420,6 +1427,7 @@ def _run(f, past=None, by=0.0):
         g, far = copy(f), np.linalg.norm(past - f.b) < np.linalg.norm(past - f.a)
         *c, a, b = f.bend
         g.bend = (*c, b, 1.0) if far else (*c, 0.0, a)
+        g.up = {k: f.up[int(far)] for k in (0, 1)} if int(far) in getattr(f, "up", {}) else {}
         more = [_round_bend(g)] if g.bend[5] - g.bend[4] > 1e-3 else []
         q, way, up = (c[0] + c[3] * c[2], c[2], c[1]) if far else (c[0] + c[3] * c[1], c[1], c[2])
         return more + [_solidify(BRepPrimAPI_MakePrism(_blade(q, f.tw, up, f.legs), gp_Vec(*(float(x) for x in by * way))).Shape())]
@@ -1500,6 +1508,10 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
             got = min(room.walk(x, f.tw, 2 * r, free, 24)[0] for x in ends)
             f.legs[0] = leg = min(r, 0.5 * got if got < 2 * r - 1e-6 else r)
             f.room, (_, turn) = room, room.walk(p, f.tw, leg)
+            while turn is not None and len(turn) > 4 and len(turn[4]) > 1 and len(turn[4][0]) == 6 and leg > 0.5 * r:
+                # (begun on the curve it ends on it: a leg 0.05 mm past it cut the mitre beside it in two, the last of it 1.3 degrees)
+                leg -= 0.01
+                f.legs[0], turn = leg, room.walk(p, f.tw, leg)[1]
             if turn is not None and turn[3] == 0.0 and len(turn) < 5:          # (past the round onto the next flat: no blend is that long)
                 continue
             f.ends = (turn, None)
@@ -1787,6 +1799,10 @@ def blends(feet_):
             bad = 0
             for f, g, p in corners:
                 if f.bend or g.bend or f.ends[0] is not None or g.ends[0] is not None:          # (the wall turns under one of them: the two mitred)
+                    if f.bend or g.bend:
+                        b, t = (f, g) if f.bend else (g, f)
+                        up = np.cross(b.m, t.m)
+                        b.up = {**getattr(b, "up", {}), int(np.linalg.norm(p - b.b) < np.linalg.norm(p - b.a)): up * np.sign(up @ t.tm) / np.linalg.norm(up)}
                     one, two = (_run(f, p, 1.5 * f.legs[0]), _run(g, p, 1.5 * f.legs[0]))
                     least[id(f), id(g)] = [q for x in one for q in _all(_bool("common", x, two), "solid")]
                     continue
