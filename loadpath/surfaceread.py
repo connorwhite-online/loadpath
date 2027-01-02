@@ -133,21 +133,100 @@ def _flat(r, limit, check):
                    f"{r['flatness']:.3g} mm out of flat"}
 
 
-def _step(path):
-    """What `loadpath surface-check` says of the STEP file, with every failure's place."""
+ON_GIVEN = 0.05          # mm: enclosure.exterior_check's tolerance, how near the given surface an edge lies that is on it
+SAME_BEND = 0.15         # of the jump: how near the given form's bend on each side has to be to the STEP's
+
+
+def as_given(shape, rows, given) -> set:
+    """The edges of `rows` (`classa.check` rows of the B-rep `shape`) that are the designer's own: {edge}. Each of five places along such an
+    edge lies on the `given` exterior (a mesh) itself, and that bends there as the STEP does, on both sides of the edge: a plain round drawn
+    from arc to flat, kept as drawn. What the form does is read from the form: points a little off the place, straight across the edge, are
+    dropped on to it, and the way its facets face there turns as tan a = k s does where it bends by k (1/mm). Nothing is known of the edge
+    but that, its size least of all; an edge a wall inside, or one on the outside where the form runs on smooth, is not given."""
+    import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.GeomLProp import GeomLProp_SLProps
+    from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.TopAbs import TopAbs_REVERSED
+    from trimesh.proximity import closest_point
+
+    from .classa import _topology
+
+    faces, edges, _ = _topology(shape, seams=True)
+    at, out = {e[0]: e[1] for e in edges}, set()
+
+    def faced(f, q):
+        """The way out of face f nearest q."""
+        srf = BRep_Tool.Surface_s(faces[f])
+        u, v = GeomAPI_ProjectPointOnSurf(gp_Pnt(*q), srf).LowerDistanceParameters()
+        p = GeomLProp_SLProps(srf, u, v, 1, 1e-9)
+        n = np.array([p.Normal().X(), p.Normal().Y(), p.Normal().Z()])
+        return -n if faces[f].Orientation() == TopAbs_REVERSED else n
+
+    def on(f, q):
+        return BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*q)).Vertex(), faces[f]).Value()
+
+    def same(edge, two):
+        c = BRepAdaptor_Curve(at[edge])
+        for x in np.linspace(0.1, 0.9, 5):
+            p, t = gp_Pnt(), gp_Vec()
+            c.D1(c.FirstParameter() + x * (c.LastParameter() - c.FirstParameter()), p, t)
+            p, t = np.array([p.X(), p.Y(), p.Z()]), np.array([t.X(), t.Y(), t.Z()])
+            if closest_point(given, p[None])[1][0] > ON_GIVEN:
+                return False
+            n = faced(two[0], p)
+            d = np.cross(n, t)
+            d /= np.linalg.norm(d)
+            if on(two[0], p + 0.02 * d) > on(two[0], p - 0.02 * d):
+                d = -d
+            has = [(faced(f, p + 1e-3 * w) - faced(f, p)) @ w / 1e-3 for f, w in zip(two, (d, -d))]
+            jump = abs(has[0] - has[1])
+            if jump < 1e-6:
+                return False
+            s = np.linspace(0.0, 0.7 / max(map(abs, has)), 41)[1:]                  # (35 degrees round the tighter side)
+            for k, w in zip(has, (d, -d)):
+                m = given.face_normals[closest_point(given, p + s[:, None] * w)[2]]
+                sharp = (m * np.vstack([n, m[:-1]])).sum(1) < np.cos(np.radians(25.0))
+                so = int(np.argmax(sharp)) if sharp.any() else len(s)           # (as far as a drawn corner, a port's edge beside the round)
+                if so < len(s) // 4:
+                    return False
+                turn = (m @ w)[:so] / (m @ n)[:so]
+                if abs(float(turn @ s[:so] / (s[:so] @ s[:so])) - k) > SAME_BEND * jump:
+                    return False
+        return True
+    for r in rows:
+        try:
+            if same(r["edge"], r["faces"]):
+                out.add(r["edge"])
+        except (RuntimeError, ValueError, KeyError):      # a place that cannot be read is nobody's
+            continue
+    return out
+
+
+def _step(path, given=None):
+    """What `loadpath surface-check` says of the STEP file, with every failure's place. `given`: the exterior the designer drew (a mesh). A
+    kink that is its own (`as_given`) has "asGiven": it is told, and whoever judges the file leaves it out. Nothing else is: a gap or a break
+    in tangent fails wherever it is."""
     from .classa import check_file
     from .step import _faces_report, read_step
 
-    if not _faces_report(read_step(path), [])["smoothArea"]:
+    shape = read_step(path)
+    if not _faces_report(shape, [])["smoothArea"]:
         return [], False
-    rep, out = check_file(path), []
+    rep, out = check_file(path, limit=10000), []
+    own = as_given(shape, [f for f in rep["failures"] if f["metric"] == "kink"], given) if given is not None else set()
     for f in rep["failures"]:
         if f["metric"] == "flat":
             out.append(_flat(f, f["limit"], "step"))
             continue
         where = f"STEP face {f['face']}" if "face" in f else f"STEP edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})"
         out.append({"check": "step", "what": f["metric"], "where": where, "at": _point(f["point"]),
-                    "why": f"{f['value']:.3g} {f['unit']}, {f['limit']:.3g} allowed"})
+                    "why": f"{f['value']:.3g} {f['unit']}, {f['limit']:.3g} allowed",
+                    **({"asGiven": True} if f["metric"] == "kink" and f["edge"] in own else {})})
     for f in (rep.get("faceWiggle") or {}).get("failures") or []:
         out.append({"check": "step", "what": "ripple", "where": f"STEP face {f['face']}", "at": _point(f["from"]),
                     "why": f"a wave that repeats, {f['heightUm']:.3g} um high, turning {f['turnDeg']:.3g} deg"})

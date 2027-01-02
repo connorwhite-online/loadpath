@@ -91,14 +91,6 @@ def test_an_outer_corners_blend_meets_its_runs_with_no_curvature_across():
                 assert min(abs(q.MinCurvature()), abs(q.MaxCurvature())) < 1e-6 < 0.5 < max(abs(q.MinCurvature()), abs(q.MaxCurvature()))
 
 
-def test_a_slot_between_two_parts_is_filled_where_a_ribs_width_does_not_fit():
-    one, far = halfcad._box((0, 0, 0), (3, 2, 1)), halfcad._box((0, 0, 3.0), (3, 2, 4))
-    near = halfcad._box((1, 0, 1.6), (5, 2, 2))
-    got = halfcad._slots([[one], [near], [far]], [], 1.2)
-    assert sorted(round(halfcad.volume(q), 6) for q in got) == [pytest.approx(2 * 2 * 0.6), pytest.approx(2 * 2 * 1.0)]
-    assert not halfcad._slots([[one], [near]], [halfcad._box((1.5, 0.5, 1.2), (2, 1, 1.4))], 1.2)     # a part's room between
-
-
 def test_a_valley_is_filled_as_deep_as_its_blend_at_any_angle():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
     from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset

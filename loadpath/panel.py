@@ -16,6 +16,8 @@ Checked rectangular grid writes against indexed evaluation on repeated
 and shuffled seam hits and the full Carrera zebra grids.
 Checked staggered distances against explicit XYZ differences in all
 six axis views and on the reopened Carrera windows.
+Checked scattered probes against face masks on repeated seams, shuffled
+samples and the 50,000 independent rays on each reopened Carrera window.
 Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
 Checked skipping discarded GLB normals against the ordinary scene loader
@@ -430,13 +432,28 @@ class _PanelMap:
         if len(self.faces) != (len(lines[0])-1)*(len(lines[1])-1):
             raise RuntimeError("missing STEP panel face")
 
+    def _distances(self, points, coords, total, scratch):
+        """Accumulate distances from chart coordinates without building an XYZ copy."""
+        # _layout is a signed permutation. Sum squares in world XYZ order
+        # as in np.linalg.norm, since even one ulp can change a pass.
+        for k, axis in enumerate(np.abs(self.frame).argmax(axis=0)):
+            d = total if k == 0 else scratch
+            difference = np.subtract if self.frame[axis, k] > 0 else np.add
+            difference(points[..., k], coords[axis], out=d)
+            np.square(d, out=d)
+            if k:
+                total += d
+        np.sqrt(total, out=total)
+
     def deviation(self, xy, heights, tolerance):
         """Return a summary and per-ray distances including lateral drift after STEP import."""
         points = self.evaluate(xy, normals=False)[0]
-        source = np.column_stack((xy, heights)) @ self.frame
-        error = np.linalg.norm(points - source, axis=1)
+        error = np.empty(len(points))
+        heights = np.asarray(heights).reshape(len(points))
+        self._distances(points, (*xy.T, heights), error, np.empty_like(error))
         worst = int(np.argmax(error))
-        return self._deviation(error, tolerance, source[worst], points[worst])
+        source = np.array([*xy[worst], heights[worst]]) @ self.frame
+        return self._deviation(error, tolerance, source, points[worst])
 
     def staggered_deviation(self, x, y, heights, tolerance):
         """Check the three withheld groups in their original row-major order."""
@@ -447,9 +464,6 @@ class _PanelMap:
                  "vMidpoints": np.s_[::2, 1::2]}
         error = np.empty(heights.size - heights[::2, ::2].size)
         scratch = np.empty(max(heights[ij].size for ij in sites.values()))
-        # _layout is a signed permutation. Sum squares in world XYZ order
-        # as in np.linalg.norm, since even one ulp can change a pass.
-        axes = np.abs(self.frame).argmax(axis=0)
         groups = {}
         start = 0
         for name, (i, j) in sites.items():
@@ -457,16 +471,9 @@ class _PanelMap:
             section = slice(start, start + h.size)
             total = error[section].reshape(h.shape)
             coords = x[i, None], y[j], h
-            for k, axis in enumerate(axes):
-                d = total if k == 0 else scratch[:h.size].reshape(h.shape)
-                difference = np.subtract if self.frame[axis, k] > 0 else np.add
-                difference(grid[i, j, k], coords[axis], out=d)
-                np.square(d, out=d)
-                if k:
-                    total += d
+            self._distances(grid[i, j], coords, total, scratch[:h.size].reshape(h.shape))
             groups[name] = section
             start = section.stop
-        np.sqrt(error, out=error)
 
         # Recover only the first worst pair, preserving ties between groups.
         worst = int(np.argmax(error))
@@ -534,23 +541,51 @@ class _PanelMap:
             del D
         return points, normals
 
+    def _probe_groups(self, xy):
+        """Yield each occupied face and the indices of its scattered probes."""
+        if not len(xy):
+            return
+        if len(self.faces) == 1:
+            yield self.faces[0, 0], slice(None), len(xy)
+            return
+        # Group once in row-major cell order. Left insertion keeps exact
+        # seam hits on the lower face and a stable sort preserves probe
+        # order within each call, independent of STEP face enumeration.
+        cols = len(self.lines[1]) - 1
+        cells = np.searchsorted(self.lines[0][1:-1], xy[:, 0])
+        cells *= cols
+        cells += np.searchsorted(self.lines[1][1:-1], xy[:, 1])
+        order = np.argsort(cells, kind="stable")
+        offsets = np.r_[0, np.cumsum(np.bincount(cells, minlength=len(self.faces)))]
+        del cells
+        for (r, c), face in self.faces.items():
+            cell = r*cols + c
+            start, stop = offsets[cell:cell+2]
+            if start != stop:
+                yield face, order[start:stop], stop - start
+
     def evaluate(self, xy, *, normals=True):
         """Points and normals in the source frame from positions in the view plane."""
-        i, j = [np.searchsorted(a[1:-1], p) for a, p in zip(self.lines, xy.T)]
+        # Match promotion against the float64 bounds even on NumPy versions
+        # that would downcast scalar bounds to the probe dtype.
+        xy = np.asarray(xy, dtype=np.result_type(xy, float))
         points = np.empty((len(xy), 3))
         normals = np.empty_like(points) if normals else None
-        for (r, c), (ev, bounds, limits) in self.faces.items():
-            mask = (i == r) & (j == c)
-            if not mask.any():
-                continue
-            uv = bounds[0] + (xy[mask] - limits[0]) * (bounds[1] - bounds[0]) / (limits[1] - limits[0])
+        for (ev, bounds, limits), idx, count in self._probe_groups(xy):
+            # Keep the multiply before the division. Rounding a scale
+            # in advance can move a parameter to the other side of a knot.
+            uv = np.empty((count, 2))
+            for k in range(2):
+                uv[:, k] = (bounds[0, k] + (xy[idx, k] - limits[0, k]) * (bounds[1, k] - bounds[0, k])
+                            / (limits[1, k] - limits[0, k]))
             D = ev.derivs(uv, order=int(normals is not None))
-            points[mask] = D[0, 0]
+            points[idx] = D[0, 0]
             if normals is not None:
-                normals[mask] = np.cross(D[1, 0], D[0, 1])
-        if normals is None:
-            return points, None
-        return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
+                normals[idx] = np.cross(D[1, 0], D[0, 1])
+            del D, uv
+        if normals is not None:
+            normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        return points, normals
 
 
 def _blend_wiggles(trial):
@@ -585,15 +620,17 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     subcellRefit tries the same knots with quarter stations on each
     axis. On this refit, projectedFraction marks a further step that
     reduced jerk and lowered RMS, p99 and peak on both grids.
-    subcellMax covers the expanded grid. The usual fit statistics
-    still describe the original grid.
+    subcellMax covers the expanded grid. If a passing initial fit
+    survives the band search, degreeElevated marks a successful
+    constrained polish in a quintic basis with the same seams.
+    The usual fit statistics still describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
     from OCP.TopoDS import TopoDS
     from . import classa, step, turned
-    from .panelfit import fit_panel, _refair, _POLISH_GRID
+    from .panelfit import fit_panel, _refair, _polish_elevated, _POLISH_GRID
 
     start = time.perf_counter()
     if not np.isfinite([scale, tolerance, *window]).all() or min(scale, tolerance) <= 0:
@@ -654,6 +691,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is not None:
                 return trial, projected, grade
 
+        initial = fit
         candidates = _refair(x, y, z, tolerance, cuts, polish=polish, sample=None if accepted else sample)
         for candidate, stats, improve in candidates:
             if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
@@ -672,6 +710,10 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if result is not None:
                 world, fit, whole = result
             break
+        if accepted and fit is initial:
+            result = _polish_elevated(face, x, y, z, tolerance, fit, select=graded_projection)
+            if result is not None:
+                world, fit, whole = result
     if joined:
         world = _split(world, lines)
     fitted = time.perf_counter()

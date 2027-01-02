@@ -7801,6 +7801,67 @@ calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
 
+### Measuring distance on a reference comb
+
+In a spline comparison with a reference, estimate each station interval
+from both positions and both parameter derivatives. On a flat 100 × 40 mm
+panel with quadratic X poles at 0, 6.25, 18.75 and 100 mm, the exact
+offset from a tilted plane is just 0.004 X. Using only the speed at the
+start of each interval gave a 1.093° ripple on the default grid. Reversing
+the parameter gave 0.787°. Both now read below 10⁻¹⁰° after STEP readback.
+Adding a 10 µm cosine of period 40 mm at grid 25 gave 1.119° before and
+0.718° after, matching the reading from the exact station distances.
+
+Interpolate the endpoints and tangents by a cubic Hermite curve on each
+interval. Apply Simpson's rule to its speed. For step h, chord vector D
+and endpoint derivatives A and B, the length estimate is
+`h (|A| + |B|) / 6 + |D − h (A + B) / 6|`. Share it across the face,
+form and reference walks and ripple fit. Gaps still break the section.
+This uses the existing stations and assumes a smooth interval between
+them. A coarse fixed grid can miss features between samples.
+
+Compared with `ef65064a`, on six reopened Carrera windows at grid minima
+12, 33, 65 and 129, the maximum distance error across 1,082,592 intervals
+fell from 0.17225 to 0.00000483 mm or less. The largest error in the peak
+ripple angle fell from 0.01468° to below 0.000000226°. The comparison
+used 12-point Gauss integration of OpenCascade D1 speeds and a separate
+quadratic fit and crossing search at the same stations. All 78 nonzero
+peak readings moved closer. The same 76 of 96 face checks failed at
+the same points. The reference extremum count on one door face changed
+from zero to one, matching a replay with six-point Gauss lengths.
+
+On one logical CPU, detailed reference grading at minimum grid 129
+took a median 1.1% longer within 24 warm pairs against `ef65064a`.
+Repeating 24 pairs after the station spacing change on `d80f02d8`
+gave the same readings and a 6.9% median increase (537 → 562 ms
+across the two runs). Peak traced memory rose from 5.98 to 6.45 MB.
+The surfaces, joins and ordinary grades were unchanged.
+
+### Fitting the trend on open reference sections
+
+Complete open sections can share the setup for a quadratic fit. Each
+row still uses its own cumulative arc lengths, offset samples and
+singular value decomposition. For a curvature reference, integrate
+twice along each row before fitting. The block size follows the basis
+workspace budget. A gap, a closed section or a short row sends the
+grid through the individual section walk.
+
+For an open run of `n` samples, use the same relative singular value
+cutoff as `numpy.linalg.lstsq(..., rcond=None)`, namely `n` times
+double precision epsilon for these three-column systems with at least
+five samples. The cache holds the LAPACK workspace sizes and rank cutoff
+by row length. On 2,640 fits including rank-deficient controls, using LAPACK's
+default cutoff changed 178 ranks. The explicit cutoff reproduced the
+NumPy ranks and coefficients on the test machine.
+
+On six sewn Carrera windows reopened from STEP (24 faces), the median
+time for a detailed mesh-reference check at a minimum grid of 129 fell
+from 1,006 to 792 ms over 24 warm pairs on one CPU. The two runs used
+the same reference meshes as `e2b7b21d`. Peak traced memory stayed near
+6 MB. At grid minima of 12, 33, 65 and 129, all 96 face reports matched,
+including 76 failures. This measures inspection speed. The fit, the
+joins and the grading limits are unchanged.
+
 ### Locating the crest of a reference ripple
 
 A face can fail the 1° ripple check even with zero curvature extrema.
@@ -7824,6 +7885,64 @@ with XYZ rounded to 0.01 mm. All grades and ripple measurements
 stayed the same. At minimum 129, checking all six windows took
 1,078 → 1,102 ms (12 alternating warm pairs, one logical CPU).
 The repeat shared the CPU with another job and took 2,152 → 2,184 ms.
+
+### Curvature bumps across a trimmed STEP seam
+
+A slot can leave one continuous open arc spanning both ends of a
+periodic parameter range. Start the bump scan just after a missing
+station, count the seam once and keep each interval's original
+length. Stop at every real gap. When a bump alone fails the face,
+`worst.wiggle` gives its turn in degrees, position and section type.
+The extrema count can belong to a different section.
+
+On `f97726aa` a slotted quintic tube with a dent between intact rims
+passed A+ at grid 121 after STEP readback. The rims still have four
+extrema, but the open arc now fails at 1.388° against the same 1°
+limit. Run `python -m pytest tests/test_classa.py -k 'trimmed_ring_bump or trimmed_bump'`.
+On a separate synthetic cubic tube scaled to the pinned Carrera's
+rear tire, seven seam placements at 6° intervals gave 0° → 1.125°
+at the default 241 stations. OpenCascade D2 samples taken in physical
+arc order agreed within 0.000001° using the same bump score. The
+cubic already failed the A+ curvature-rate check.
+
+The six Carrera windows kept all grades across three fits and eleven
+grid settings. In 18 failing windshield checks, the headline now
+locates the recorded bump instead of a passing count of two extrema.
+The two-axis windshield took 16.46 → 16.92 ms to inspect at default
+settings (60 alternating warm pairs, one logical CPU, excluding I/O).
+
+### Reference ripples on a complete loop
+
+An intact closed section repeats one station at the STEP seam.
+An open quadratic fit there can absorb a real crest or cut it in
+two. For a loop, the only quadratic with periodic value and slope
+is a constant. Subtract the mean offset weighted by arc length. For
+curvature data, also remove the mean curvature difference and mean
+slope before their respective trapezoidal integrations so each
+primitive closes. Walk from crossing to crossing, keeping the last
+leg back to the first site and counting each station once. Open
+sections and runs separated by trims keep the open quadratic fit.
+
+At unit millimetre pitch, the eight offsets
+`[6, 1, −2, −1, −2, −1, −2, 1]` µm have a crest of 6 µm between
+crossings at ±4/3 mm. The 1° check detected it at three of eight
+seam placements on `ed4943d0`. It now reads 2.545° at all eight,
+also from the corresponding sampled curvature. See
+`python -m pytest tests/test_classa.py -k 'closed_ripple or closed_reference_ripple'`.
+
+On the pinned Carrera, fit a circle to alternate sites on the 60-site
++X rear tire ring described below. Linearly interpolate the measured
+radial offsets in angle and extend this profile along the axis of a
+STEP cylinder of the fitted radius. Rotate the seam by 6° per run,
+holding the physical stations fixed, and reopen at grid 61. With
+one station pitch as reference resolution, the worst turn ranged
+from 0.420° to 0.684° and found the correct circumferential crest
+53/60 times. All 60 now read 0.485° at that crest. Each passed
+before and after. At the initial seam, median inspection time was
+30.7 → 29.9 ms over 30 alternating warm pairs on one logical CPU.
+The six sewn body windows retained all 96 mesh-reference readings.
+The ring check measures a single profile extended along the axis.
+It gives no continuity grade for the tire or its joins.
 
 ### Following a trimmed reference section across a seam
 
@@ -9584,6 +9703,74 @@ the windshield. These are medians of 20 alternating pairs on prepared
 views. Compiling the averaging loop costs more up front. On a 960 × 540
 windshield the first call took 450 → 595 ms with an empty compiler
 cache and 3.91 → 4.62 ms with cached code (six pairs each).
+
+For a supersampled still on a colored background, NumPy blends the
+missing samples one strip at a time. Empty strips copy the background
+and fully covered strips average the packed shades directly. Repeated
+NumPy sweeps cache the background sums for mixed strips. Both paths
+matched dense 64-bit averages on 448 images of the Carrera mesh and
+six reopened STEP panels.
+
+At 1920 × 1080 with four rotated samples per pixel on RGB (14, 26, 38),
+peak allocations for setting up and averaging one still fell from 20.24
+to 8.08 MB on both the mesh and windshield. Median times over 20
+alternating pairs fell from 12.22 to 8.97 ms on the mesh and 13.24 to
+11.43 ms on the windshield. These timings and `tracemalloc` peaks include
+the output image and exclude visibility and shading. Complete renders
+at 640 × 360 (mesh) and 480 × 320 (windshield) changed by less than 1%
+in median time, with unchanged peak memory to 0.01 MB.
+
+Zebra renders store the visible triangle at each sample as a signed
+32-bit index when the largest global triangle ID fits. Background stays
+at −1. Repeated patches can share a triangle table, so the last ID in
+draw order determines the width. Larger draws retain 64-bit indices.
+Depth stays in double precision. The Carrera mesh and six reopened STEP
+panels matched the 64-bit reference on all 38 visibility passes, including
+six silhouette passes, and all 512 RGB frames.
+
+With four rotated samples per pixel at 1920 × 1080, this saves 33.18 MB
+during rasterization. For a complete still of the reopened windshield
+with interpolated normals, peak allocations measured by `tracemalloc`
+fell from 162.90 to 129.72 MB and median time from 208.21 to 198.51 ms
+over 16 alternating warm pairs. The perspective mesh peak fell from
+180.60 to 161.38 MB with little change in time. The orthographic mesh
+still peaked at 160.57 MB in a later stage.
+
+Large orthographic mesh views reflect one block of interpolated normals
+at a time. A reusable view replaces each block with its reflected rays.
+For a mesh still with either lens, the angles occupy the start of that
+same private array. Each angle uses one slot per three consumed, so a
+write cannot reach any normal still needed. Across four Carrera cameras,
+16,753,118 angles matched the original view projections bit for bit.
+
+On the full Carrera mesh at 1920 × 1080 with four rotated samples per
+pixel, the orthographic still took 416.43 → 385.25 ms and preparing a
+reusable view took 434.18 → 400.82 ms. Peak allocations fell from 160.57
+to 117.80 MB in both cases. With nine samples per pixel the still took
+853.31 → 742.71 ms and peaked at 361.25 → 242.24 MB. These are medians
+of 12 alternating warm pairs with separate `tracemalloc` measurements.
+At 960 × 540 with four samples the peak stayed at 43.14 MB. Perspective
+stills at 1920 × 1080 with four samples fell from 161.37 to 147.42 MB
+with little change in elapsed time.
+
+For a large perspective mesh the compiled path visits the coverage
+mask in row order. It recovers the sample position and reflects the
+incident ray into each private normal slot, without storing a list of
+visible indices. It checks the packed dot product against NumPy on
+first use. If the rounding differs or compilation is disabled, the
+blocked NumPy path still handles the view. All 704 sweep frames and
+26,061,384 still angles matched on five Carrera mesh views and six
+reopened STEP windows. The still angles cover the mesh views only.
+
+At 1920 × 1080 with four rotated samples per pixel, projecting the
+3,668,767 visible samples to angles took 120.74 → 63.61 ms. Its peak
+temporary allocation fell from 35.64 to 1.05 MB. The whole still
+took 601.51 → 555.42 ms and preparing a reusable view took 528.06 →
+484.56 ms. Both still peaked at 147.42 MB during earlier work. For
+a closer view of the nose the complete still peaked at 230.34 →
+221.16 MB. These are 12 alternating warm pairs on one CPU with
+separate `tracemalloc` measurements. Compiling and checking the
+reflection loop once took another 300 ms with the rasterizer warm.
 
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
@@ -11833,6 +12020,35 @@ Over four warm pairs the median peak traced by Python for one
 143 × 143 screen fell from 3.93 to 3.01 MiB on each window.
 For complete fits the largest per-window median rose from 13.31
 to 13.52 MiB.
+
+### Spacing adaptive comb stations
+
+Both parameter axes need the same number of stations. A single span
+can take all the spare steps at once. On several spans, clip the
+sorted knot sequence to the trim and merge repeats and near neighbours.
+Keep assigning steps wherever the pitch is at least half the widest.
+Only sort when too few steps remain for a whole round. Equal pitches
+still favour the earlier span. When step counts match, evaluate the
+spans together, restarting at each knot to preserve rounding.
+
+Compare with `a2228219` on the five STEP files from the
+[joined Carrera benchmark](RESURFACE.md#playcanvas-carrera-4s) with
+`--polish`. Across 20 reopened faces, 56,000 station coordinates on
+240 grids matched bit for bit. The detailed A+ reports with automatic
+grids and minimum counts of 12, 33, 65 and 129 matched apart from time.
+The windshield still uses 41 stations per axis at the default minimum.
+All five STEP data sections and nine images matched.
+
+On one logical CPU with one BLAS thread, building the automatic grids
+for all 20 faces took 3.54 → 1.04 ms over 96 alternating warm pairs.
+With the shapes and evaluators already loaded, computing the adaptive
+face reports took 67.38 → 63.64 ms over 72 pairs (median paired change
+−8.3%, 95% bootstrap interval −14.2% to −2.8%, resampling adjacent
+pairs of opposite order together). Full A+ checks including the joins
+took 90.59 → 90.10 ms over 48 pairs. Their interval spanned −12.1%
+to +0.2%, so the full check speed change is unresolved. The joined
+polish batch with one GLB decode also showed no clear change over
+24 pairs (1.426 → 1.388 s, interval −11.9% to +4.6%).
 
 ### Sampling open curvature combs in batches
 

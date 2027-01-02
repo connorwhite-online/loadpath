@@ -44,7 +44,8 @@ on the part as delivered, not the optimizer's grid:
   screw, glue, snap, press-fit, ...). A way in says a part gets there;
   this says it stays.
 
-Nothing here edits the exterior, but for a port the brief asks to open for its plug (an opening's `plug: "enters"`). A component with no place, or no way in,
+Nothing here edits the exterior, but for a port the brief asks to open for its plug (an opening's `plug: "enters"`) or a hole widened round
+the part in it (`part: "clears"`). A component with no place, or no way in,
 is reported, with where it came closest, for the designer to resolve.
 """
 from __future__ import annotations
@@ -553,6 +554,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         o.setdefault("depth", round(t_skin + 0.2, 3))
         named.append({**o, "id": oid})
         o.pop("plug", None)
+        o.pop("part", None)
         ops.append(o)
         op_place.append({"id": oid, "inward": o["inward"], "depth": float(o["depth"])})
 
@@ -590,12 +592,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     byid = {c["id"]: c for c in comps}
 
     # an opening the exterior does not draw is the shape of the part in it (portshape.py)
-    from .portshape import follow_parts, let_plugs_in
+    from .portshape import follow_parts, let_parts_in, let_plugs_in
     from .spec import _leg_direction, drawn_aperture
     plugs = {q.get("component"): q.get("type", "usb-c") for q in _listify((b.get("loads") or {}).get("connector"))}
     said = [{"connector": plugs.get(c["id"]), **c} for c in comps]
     opened, let_in = let_plugs_in(named, said, exterior, t_skin, min_member, cad, material=b.get("material", "pa12"), process=b.get("process"))
-    if opened is not None:                          # the one change to the exterior, and only where the brief asks for it
+    wider, room = let_parts_in(named, said, exterior if opened is None else opened, cad, material=b.get("material", "pa12"), process=b.get("process"))
+    opened, let_in = opened if wider is None else wider, {**let_in, **room}
+    if opened is not None:                          # the only changes to the exterior, and only where the brief asks for them
         exterior, path = opened, os.path.join(cad, "exterior.stl")
         os.makedirs(cad, exist_ok=True)
         exterior.mesh.export(path)
@@ -1062,7 +1066,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         # not read as the plug binding in its opening
         max_shift = cn.get("maxShift")
         if max_shift is None:
-            max_shift = _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide)
+            max_shift = _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide, mouth)
         R = max(SURROUND_MM, float(np.max(ext)))
         surround = {"region": "skin", "shape": {"type": "box", "min": _r(blo - R), "max": _r(bhi + R)}}
         cc, clear = connector_cases(
@@ -1881,19 +1885,28 @@ def _landing_patch(exterior, slab: dict, pts, d, skin=None) -> dict:
     return {"type": "box", "min": _r(nlo), "max": _r(nhi)}
 
 
-def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide) -> float:
+def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide, mouth=None) -> float:
     """How far a socket may move under its plug's loads. A socket soldered to
     its board moves with the board, so its legs feel nothing of how far the
     board shifts in the shell; what binds, for it as for one the shell holds
     on its own, is the plug in the opening: the plug's shell may move as far
     as its gap to the opening's edge across each way it is pushed (a USB-C
-    plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475). SOCKET_SHIFT where
-    the opening or the plug is not known, or leaves less."""
+    plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475). The opening is the
+    one the brief names for it, else the one its `mouth` looks out of: a board
+    put in place by hand names none, and no wall held it to 0.1 mm behind a
+    12.4 x 6.7 mm port. SOCKET_SHIFT where the opening or the plug is not
+    known, or leaves less."""
     from .connectors import CONNECTORS
     plug = (CONNECTORS.get(cn.get("type", "usb-c")) or {}).get("plug")
     ids = [o for c in (cid, root(cid)) for al in [byid[c].get("alignTo") or {}]
            for o in [al.get("opening"), *(byid[c].get("through") or [])] if o]
     op = next((ops_by_id[o] for o in ids if o in ops_by_id), None)
+    if op is None and mouth is not None:
+        side = np.abs(np.asarray(out, float)) < 0.5
+        for o in ops_by_id.values():
+            a, b = (np.asarray(v, float)[side] for v in o["shape"].bounds())
+            if abs(_axis_vec(o["inward"]) @ out) > 0.9 and np.all((a < mouth[side]) & (mouth[side] < b)):
+                op = o
     if not plug or op is None:
         return SOCKET_SHIFT
     lo, hi = (np.asarray(v, float) for v in op["shape"].bounds())
@@ -2461,7 +2474,8 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     disc that cannot bend, in the middle of a floor that has to. A dev board case's base read 0.89 of 1.5 at the disc's
     edge and 4.14 without it, the same 4.1 g (#234). So nothing holds it (`inertiaRelief.balanced`, balance.py). A half that
     sits on the other one's rim stays on it: that is a part that is there, and near-DAP's cover, 2.04 in a hand on it, read 1.06 on
-    nothing. So does a study that is more than plain loads on a shell (a feel target, heat, a pressure) keep its support."""
+    nothing. So does a study that is more than plain loads on a shell (a feel target, a pressure) keep its support;
+    heat asks nothing of what holds the part, and a warm shell goes free as a cold one does."""
     from .spec import study_from_dict
     st = study_from_dict(study, base_dir=out_dir)
     lo, hi = (np.asarray(v, float) for v in st.bounds())
@@ -2617,7 +2631,9 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
     """apply_split, and where nothing drawn stops a part in the half it was put in, once more with that part (and what is mounted on
     it) carried in the other half of the same flat cut, kept if nothing is loose then and the halves still hold. The search picks a
     part's half from where most of it lies, before any stop is drawn: a board whose own components faced the cover had no bare spot
-    for the cover to press, while the cover's roof could seat it and the base press its bare back."""
+    for the cover to press, while the cover's roof could seat it and the base press its bare back. So too where a stop of its own is
+    weaker than asked, kept if none is then: a puck's board had its cell under one half of it in the base, so its side ribs stood
+    6 mm apart in slabs 12 mm deep, and the plug pulled sideways put 56 N on one; in the cover they span all of it."""
     def run(sp):
         # (it notes on each item what holds it: every run gets its own)
         own = {**mounting, "items": [dict(it) for it in mounting["items"]]} if mounting and "items" in mounting else mounting
@@ -2625,10 +2641,14 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
 
     def loose(rep):
         return {b for b, v in ((rep.get("holding") or {}).get("parts") or {}).items() if v.get("open")}
+
+    def weak(rep):
+        return {f["part"] for f in (rep.get("holding") or {}).get("features") or [] if not all(c["pass"] for c in f.get("checks") or [])}
     first = run(split)
     rep = first["report"]
     cut, where = rep.get("cut") or {}, (rep.get("assembly") or {}).get("componentsIn") or {}
-    swap = loose(rep)
+    swap = loose(rep) or weak(rep)
+    frail = not loose(rep)
     if not swap or cut.get("kind") != "plane" or cut.get("at") is None or (rep.get("seam") or {}).get("ok") is False:
         return first
     on = {p["id"]: p.get("installedOn") for p in parts}
@@ -2646,12 +2666,12 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
         second, why = None, str(e)
     if second is not None:
         r2 = second["report"]
-        if (r2.get("cut") or {}).get("ok") is not False and (r2.get("seam") or {}).get("ok") is not False and not loose(r2):
+        if (r2.get("cut") or {}).get("ok") is not False and (r2.get("seam") or {}).get("ok") is not False and not loose(r2) and not (frail and weak(r2)):
             shutil.rmtree(keep)
             r2.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: carried in the other half than the cut search chose, "
-                                                 "where nothing could stop it")
+                                                 f"where {'a stop was under its margin' if frail else 'nothing could stop it'}")
             return second
-        why = "it does not hold there either"
+        why = "a stop is under its margin there too" if frail and not loose(r2) else "it does not hold there either"
     shutil.rmtree(cad)
     os.replace(keep, cad)
     rep.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: tried in the other half too: {why}")
@@ -2889,7 +2909,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         if vr.get("keepOutIntrusion", 0.0) > 1.0:
             ok = False
     if rep is not None:
-        out["designReport"] = {k: rep[k] for k in ("passes", "best", "summary") if k in rep}
+        out["designReport"] = {k: rep[k] for k in ("passes", "best", "summary", "thinner") if k in rep}
         if "passes" in rep and any(rep.get(k) for k in ("feel", "presses", "cooling")):
             # a switch, feel or cooling design: its own targets on the
             # delivered part (press forces, feel windows, temperatures)
@@ -3108,6 +3128,8 @@ def _headline(out: dict) -> tuple[bool, str]:
     said = "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
     if out.get("surface", {}).get("ok") is False:
         said = said.replace("passes, ", "NOT FINISHED, its surface has faults; it passes, ", 1)
+    # a wall the brief made thicker than any load does (skinribs.thinner): built as asked, and what that costs is said
+    s = list(s) + [f"{k}: {q['says']}" for k, v in out["parts"].items() if (q := (v.get("designReport") or {}).get("thinner"))]
     return not bad, said + "".join(f"; {x}" for x in s)
 
 

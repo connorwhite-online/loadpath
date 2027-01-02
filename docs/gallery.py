@@ -318,7 +318,7 @@ def write_docs(rows, evals):
             fh.write(text)
     # no markers: the README keeps its own hand-picked pictures (its byte budget is small); GALLERY.md has them all
 
-    g = ["# Gallery", "", _stamp(evals), "", "**Numbers here predate later fixes** (process-aware masses, the 0.1.8 strength check); current rows are in `loadpath/evals/baselines/full.json`. "
+    g = ["# Gallery", "", _stamp(evals), "", "**Numbers here predate later fixes** (process-aware masses, the 0.1.8 strength check, and the 2027-01-02 fix for parts sized by bending); current rows are in `loadpath/evals/baselines/full.json`. "
          "Regenerate with the commands at the top of "
          "[`gallery.py`](gallery.py). Stress maps colour worst-case von Mises stress against the part's "
          "own 98th percentile, to show the load paths, on the shape bent by the worst load case, "

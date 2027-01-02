@@ -243,7 +243,9 @@ What it writes, and how it finds each part (`handoff.json` says which):
   is kept clear, 1 mm wider than the plunger.
 - **What the switch bears on** (`role: "seat"`): `switch.output.bearsOn`,
   the seat under the switch's footprint and the part held where it stands
-  (below).
+  (below). The seat is that part's own face: what stands between (the board
+  the switch is soldered to) is `bearsThrough` in the report, and air
+  between is a warning.
 - **A clearance per component** under the skin (below), 0.2 mm margin.
 - **Openings**: no skin is kept across an opening's inner end
   (`skin.openings`). The exterior solid ends there, and a skin lining it is

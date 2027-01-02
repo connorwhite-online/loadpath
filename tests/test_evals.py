@@ -198,5 +198,19 @@ def main():
     print(f"\nall {len(TESTS)} passed")
 
 
+def test_every_part_tried_is_saved():
+    # a refused part is read again from its file, found by its place in the trace
+    from types import SimpleNamespace
+
+    import trimesh
+
+    parts = [SimpleNamespace(mesh=m, report={"mass": g}) for m, g in
+             ((trimesh.creation.box((1, 2, 3)), 181.33), (None, 0.0), (trimesh.creation.box((2, 2, 3)), 327.68))]
+    with tempfile.TemporaryDirectory() as d:
+        made = ev.export_tried(parts, d, "turret")
+        assert [os.path.basename(f) for f in made] == ["turret-0-181.3g.stl", "turret-2-327.7g.stl"]
+        assert abs(trimesh.load(made[1]).volume - 12.0) < 1e-6
+
+
 if __name__ == "__main__":
     main()

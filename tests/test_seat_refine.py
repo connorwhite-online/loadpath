@@ -127,39 +127,43 @@ def test_a_part_the_coarse_mesh_took_apart_is_read_where_it_is_whole(monkeypatch
     assert calls == pytest.approx([1.0, 0.75]) and got["safetyFactor"] == 2.5 and got["convergence"]["settled"]
 
 
-def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, **more):
-    """A small beam with a goal of 2 that the voxels pass, searched with every tet reading `sf`."""
+def _beam_read_at(monkeypatch, sf, force=20.0, start=0.3, disagree=0.0, goal=None, moved=0.1, **more):
+    """A small beam with a goal of 2 that the voxels pass, searched with every tet reading `sf` (or `sf(mesh)`)."""
     from loadpath.spec import study_from_dict
 
     beam = {"designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 10, 20]}], "material": "pa12",
             "supports": [{"shape": {"type": "box", "min": [0, 0, 0], "max": [1, 10, 20]}}],
             "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [59, 0, 8], "max": [60, 10, 12]},
                                                     "force": [0, 0, -force]}]}],
-            "goal": {"safetyFactor": 2.0, "volumeFraction": start, "method": "search", "confirm": "tet"}, "maxIterations": 5,
+            "goal": {"safetyFactor": 2.0, "volumeFraction": start, "method": "search", "confirm": "tet", **(goal or {})},
+            "maxIterations": 5,
             "resolution": {"maxElements": 400, "pitchStarts": 1}}
     monkeypatch.setattr(st, "_MAX_SEARCH_RUNS", 3)
     monkeypatch.setattr(st, "_TET_EXTRA_RUNS", 1)
-    monkeypatch.setattr(st, "_TET_DISAGREE", 0.0)     # (the beam is strong: 1.8 is under half its voxel reading)
+    monkeypatch.setattr(st, "_TET_DISAGREE", disagree)   # (the beam is strong: 1.8 is under half its voxel reading)
     monkeypatch.setenv("LOADPATH_CONFIRM_CELLS", "3000")
     monkeypatch.setattr(st._TetPrefetch, "submit", lambda *a, **k: None)
     monkeypatch.setattr(st, "_settled", lambda study, o, cc, band: cc)
 
     def short(study, mesh, **k):
-        return {"safetyFactor": sf, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **more,
-                "cases": [{"name": "tip", "safetyFactor": sf, "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": 0.1,
-                           "maxDisplacement": 0.1}]}
+        got = sf(mesh) if callable(sf) else sf
+        return {"safetyFactor": got, "elementSize": 1.0, "nodes": 1, "elements": 1, "seconds": 0.0, **more,
+                "cases": [{"name": "tip", "safetyFactor": got, "peakStress": 10.0, "peakAt": [0, 0, 0], "deflection": moved,
+                           "maxDisplacement": moved}]}
 
     monkeypatch.setattr(crosscheck, "crosscheck", short)
     return st.run_study(study_from_dict(beam))
 
 
-def test_a_goal_the_solid_block_misses_on_tets_ends_the_search(monkeypatch):
+@pytest.mark.parametrize("disagree, read", [(0.0, 2), (1.0, 1)])
+def test_a_goal_the_solid_block_misses_on_tets_ends_the_search(monkeypatch, disagree, read):
     # a mount whose bolts bend it at 2.5 for 3 when it is solid: the voxels passed the block, and 147 g went out at 2.4
     # (loaded until the voxels pass it by little: with room to spare the block is not asked)
-    res = _beam_read_at(monkeypatch, 1.1, force=100.0, start=0.6)
+    # and a part read far under its voxel reading is enough to ask (corpus-bracket-4: 1.2 against 5.0)
+    res = _beam_read_at(monkeypatch, 1.1, force=100.0, start=0.6, disagree=disagree)
     *parts, block = res.outcomes
     assert block.volume_fraction == 1.0 and block.report["bound"]["outOfReach"] and res.best is None
-    assert sum((o.report.get("confirm") or {}).get("method") == "tet" for o in parts) == 2
+    assert sum((o.report.get("confirm") or {}).get("method") == "tet" for o in parts) == read
     assert any("as one solid block" in w and "reads safety factor 1.10" in w for w in res.warnings)
 
 
@@ -177,6 +181,97 @@ def test_a_part_the_tets_measure_too_weak_is_not_passed_on_voxels(monkeypatch, l
         assert row["safetyFactor"] == o.report["safetyFactor"] and row["size"] > 0
         assert row["method"] == ("voxel" if "tetCheck" in o.report else "tet")
         assert ("tets" in row) == ("tetCheck" in o.report)
+
+
+def test_a_part_the_tets_find_too_floppy_is_not_passed_on_voxels(monkeypatch):
+    # the robot upper arm: tets 0.60 and 0.541 mm for 0.54 at a safety factor of 6.5, then 175.3 g passed on voxels
+    res = _beam_read_at(monkeypatch, 6.5, goal={"maxDeflection": 50.0}, moved=51.0)
+    read = [o for o in res.outcomes if (o.report.get("confirm") or {}).get("method") == "tet"]
+    assert len(read) >= 2 and not any(o.passes for o in res.outcomes) and res.best is None
+    assert not any("tetCheck" in o.report for o in res.outcomes)
+
+
+def test_a_tet_check_that_fails_to_run_says_so_and_passes_nothing_it_refused(monkeypatch):
+    def broken(mesh):
+        raise RuntimeError("no mesh")
+
+    o = (res := _beam_read_at(monkeypatch, broken)).outcomes[res.best]
+    check = o.summary()["strengthCheck"]
+    assert o.report["confirm"]["method"] == check["method"].replace("voxel", "voxel-fine") == "voxel-fine"
+    assert check["tetsNotRun"] == "it failed: no mesh"
+    from loadpath.delivery import attention
+    assert any("not confirmed on the tetrahedral check" in w and "no mesh" in w for w in attention(o.summary(), {}))
+    # refused once, then broken: the voxels do not pass the next part at the margin the first one lost
+    reads = iter([1.0])
+
+    def once(mesh):
+        try:
+            return next(reads)
+        except StopIteration:
+            raise RuntimeError("no mesh") from None
+
+    res = _beam_read_at(monkeypatch, once)
+    weak = [q for q in res.outcomes if q.report.get("refusedShare") is not None]
+    assert len(weak) == 1 and not weak[0].passes
+    assert all(q.report["margin"] * weak[0].report["refusedShare"] >= 1.0 for q in res.outcomes if q.passes)
+
+
+@pytest.mark.parametrize("short, by", [({"safetyFactor": 1.9}, "strength"), ({"cases": [{"deflection": 0.6}]}, "bending"),
+                                       ({"bucklingFactor": 1.9}, "buckling"),
+                                       ({"cases": [{"deflection": 0.1, "clearances": [{"travel": 1.1, "maxTravel": 1.0}]}]},
+                                        "clearance"),
+                                       ({"contacts": [{"safetyFactor": 1.9}]}, "joint")])
+def test_what_the_tets_refuse_stays_refused_whatever_the_goal(short, by):
+    goal = SimpleNamespace(safety_factor=2.0, max_deflection=0.5, buckling=True, clearances=[SimpleNamespace(name="c")])
+    study = SimpleNamespace(goal=goal, vibration=None, durability=None, load_cases=[], mass_properties=None)
+    fine = {"safetyFactor": 3.0, "bucklingFactor": 9.0, "cases": [{"deflection": 0.3}]}
+    r = {**fine, **short}
+    o = SimpleNamespace(voxel_sf=3.0, tet_k=1.0, passes=False,
+                        report={**r, "voxelCases": fine["cases"], "confirm": {"safetyFactor": r["safetyFactor"]}})
+    assert st._measured_weak(study, o) and not st._measured_weak(
+        study, SimpleNamespace(report={**fine, "confirm": {"safetyFactor": 3.0}}))
+    assert 0 < st._refused_share(study, o) <= 1.0
+
+
+def test_a_part_like_one_the_tets_refused_does_not_pass_on_voxels():
+    def part(margin, **r):
+        return SimpleNamespace(passes=True, tet_k=None, volume_fraction=0.05, report={"margin": margin, "mass": 1.0, **r})
+
+    # the upper arm: 179.8 g kept 0.884 of its voxel margin on tets
+    refused = SimpleNamespace(passes=False, tet_k=0.63, report={"margin": 0.998, "refusedShare": 0.884})
+    like, far, read = part(1.047, confirm={}), part(1.3, confirm={}), part(1.01, tetCheck={})
+    assert st._hold_refusals([refused, like, far, read])
+    assert (like.passes, far.passes, read.passes) == (False, True, True) and "not confirmed" in like.report["warnings"][0]
+    assert st._repick([refused, like, far], 1) == 2 and st._repick([refused, like], 1) is None
+    assert not st._hold_refusals([part(1.01)])
+
+
+def test_one_parts_tet_ratio_does_not_fail_the_heavier_ones(monkeypatch):
+    # the turret: tets 0.22 of the voxels at 181 g, where the voxels missed the peak, and 327.7 g was read through that
+    # ratio as 2.06 where its own tets read 4.66; the parts between were never measured
+    seen = []
+
+    def sf(mesh):
+        seen.append(mesh.volume)
+        return 0.3 if len(seen) == 1 else 2.1
+
+    res = _beam_read_at(monkeypatch, sf, disagree=0.5)
+    fails, best = [o for o in res.outcomes if o.report.get("confirm", {}).get("safetyFactor") == 0.3], res.outcomes[res.best]
+    assert len(fails) == 1 and best.report["confirm"]["safetyFactor"] == 2.1
+    tried = sorted(o.volume_fraction for o in res.outcomes)
+    assert best.volume_fraction == tried[tried.index(fails[0].volume_fraction) + 1]
+
+
+def test_the_step_up_starts_from_the_part_the_tets_found_weak():
+    def part(vf, margin, tet_k=None):
+        return SimpleNamespace(volume_fraction=vf, tet_k=tet_k, report={"margin": margin})
+
+    weak = part(0.06, 0.734, 0.22)
+    # 12% closed over a hole: 8.6% is next, not 15%
+    assert st._tet_step_up([weak, part(0.12, 0.85), part(0.03, 0.4)], 0.06) == pytest.approx(0.0858, abs=1e-4)
+    # tried already, or nothing heavier tried: the search's own step from the top
+    assert st._tet_step_up([weak, part(0.12, 0.85), part(0.088, 0.9)], 0.06) is None
+    assert st._tet_step_up([weak], 0.06) is None and st._tet_step_up([part(0.1, 0.5)], None) is None
 
 
 def test_a_support_in_a_hole_that_is_filled_in_is_refused():

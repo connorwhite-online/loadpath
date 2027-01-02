@@ -265,7 +265,13 @@
                 "enum": [
                   "enters"
                 ],
-                "description": "a socket too deep for its plug's overmould to stop outside: the port the exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave `minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"
+                "description": "a socket too deep for its plug's overmould to stop outside: the port the exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave `minMember` of wall round it. With `part`, the only change `loadpath enclosure` makes to an exterior"
+              },
+              "part": {
+                "enum": [
+                  "clears"
+                ],
+                "description": "a hole drawn too tight for the part that stands in it (its `place` given): it is widened to that part's outline and its gap all round"
               }
             },
             "required": [

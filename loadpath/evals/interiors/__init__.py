@@ -160,7 +160,8 @@ def board_body(parts: list, toward: list, gap: float = 0.2, detail: float = 0.0)
 def outer(shells: list, plugs: list, pitch: float = 0.3):
     """The housing's outside alone, solid: its printed parts and a plug in each opening united and sealed
     (`envelope.seal_mesh`), so none of the maker's interior reaches the brief. An opening wider than the seal's probe and
-    left unplugged would let it run round the inside, so a hollow result is refused. Clipped to the parts' convex hull: the seal moved this set's flat backs out by up to
+    left unplugged would let it run round the inside, so a hollow result is refused. The faces are the
+    parts' own; what the seal gives fills them from 0.5 mm inside. Clipped to the parts' convex hull: the seal moved this set's flat backs out by up to
     0.26 mm (2026-12-31), and no sealed skin can lie outside the hull."""
     import trimesh
 
@@ -173,6 +174,27 @@ def outer(shells: list, plugs: list, pitch: float = 0.3):
     r = trimesh.boolean.intersection([union([trimesh.Trimesh(v, f)]), hull], engine="manifold")
     if r.volume < 0.6 * hull.volume:
         raise ValueError(f"the outside came out hollow ({r.volume:.0f} of the hull's {hull.volume:.0f} mm^3): plug every opening")
+    return sound((_manifold(u) + _manifold(_within(r, 0.5))) ^ _manifold(hull))
+
+
+def _within(m, depth: float, pitch: float = 0.3):
+    """The solid `depth` mm inside `m`, on a grid: what fills a housing while its own faces stay the outside. The skin marched over them
+    cut teeth 0.3 mm deep into every sharp edge, and a watch's strap groove had them where the maker's runs clean."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    from ...shapes import MeshShape
+    lo, hi = m.bounds
+    ax = [np.arange(lo[i] - 2 * pitch, hi[i] + 3 * pitch, pitch) for i in range(3)]
+    far = np.full([len(a) for a in ax], 1.0)
+    sh = MeshShape(m)
+    for i, x in enumerate(ax[0]):                                        # (a layer at a time: a desktop computer has 25 million points)
+        q = np.stack(np.meshgrid([x], ax[1], ax[2], indexing="ij"), -1).reshape(-1, 3)
+        far[i] = np.asarray(sh.sdf(q)).reshape(far.shape[1:])
+    v, f, _, _ = marching_cubes(far, -depth, spacing=(pitch,) * 3)
+    r = trimesh.Trimesh(v + [a[0] for a in ax], f)
+    if r.volume < 0:
+        r.invert()
     return r
 
 
@@ -215,10 +237,11 @@ def minus(a, *cuts):
 def outside_kept(out: str, built: list = (), depth: float = 0.5, off: float = 0.15, around: float = 2.0) -> dict:
     """{opening: {"shut": mm^2, "opened": mm^2}}: how far the brief's holes differ from the maker's, for a product written
     to `out`. Read `depth` under the outside within `around` of each opening: plastic the brief leaves where the maker's
-    parts are open, and a hole where the maker has plastic, both only more than `off` from the maker's edge.
+    parts are open, and a hole where the maker has plastic (read 0.1 mm under it too), both only more than `off` from the maker's edge.
 
     A finished part is judged against its brief, so a hole drawn wrong in the brief passes every reading there: the Pi 3
-    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31).
+    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31), and a room sensor's
+    light, which shines through 0.5 mm the maker leaves, got a hole right through (2027-01-02).
     `built`: the delivered parts' files, read in the brief's place: what loadpath itself did to a hole drawn right."""
     import glob
 
@@ -242,12 +265,15 @@ def outside_kept(out: str, built: list = (), depth: float = 0.5, off: float = 0.
         patch = trimesh.intersections.slice_mesh_plane(whole, ax, np.vstack([[h.bounds[0] - around] * 3, [h.bounds[1] + around] * 3]))
         n = int(patch.area / 0.04)
         P, f = trimesh.sample.sample_surface(patch, n, seed=1)
-        P = P - depth * patch.face_normals[f]
-        P = P[MeshShape(h).exact_sdf(P) < around]
-        a, m = asked.exact_sdf(P), maker.exact_sdf(P)
-        each = patch.area / n
+        each, near = patch.area / n, MeshShape(h)
+
+        def under(mm):
+            Q = P - mm * patch.face_normals[f]
+            Q = Q[near.exact_sdf(Q) < around]
+            return asked.exact_sdf(Q), maker.exact_sdf(Q)
+        (a, m), (film, kept) = under(depth), under(0.1)          # (a film over a hole is thinner than `off` is from it)
         r[k] = {"shut": round(float(((a < 0) & (m > off)).sum() * each), 2),
-                "opened": round(float(((a > 0) & (m < -off)).sum() * each), 2)}
+                "opened": round(float(max(((a > 0) & (m < -off)).sum(), ((film > 0) & (kept < -0.05)).sum()) * each), 2)}
     return r
 
 

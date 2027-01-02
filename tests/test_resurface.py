@@ -3176,6 +3176,39 @@ def test_panel_grid_assigns_repeated_seams_to_the_lower_cell():
         np.testing.assert_array_equal(normals[..., 0], -slope / np.sqrt(1. + slope**2))
 
 
+def test_panel_scattered_probes_keep_seam_owners_and_input_order():
+    from loadpath import classa, panel, surfacing as sf
+
+    chart = object.__new__(panel._PanelMap)
+    chart.lines = np.arange(3.), np.arange(4.)
+    chart.frame = np.eye(3)
+    bounds = np.array([[.25, .5], [.75, .75]])
+    chart.faces = {}
+    # Each occupied cell is z = slope*x + 2*y on a trimmed parameter range.
+    # Store faces out of order and leave the two unvisited cells unevaluable.
+    for i, j in [(1, 0), (0, 2), (0, 1), (0, 0), (1, 1), (1, 2)]:
+        slope = 3*i + j
+        poles = [[[x, y, slope*x + 2*y] for y in (j-2., j+2.)] for x in (i-.5, i+1.5)]
+        ev = None if i and j else classa._BSplineFace.from_surface(sf.Surface(poles, 1, 1))
+        chart.faces[i, j] = ev, bounds, np.array([[i, j], [i+1, j+1]], float)
+
+    xy = np.array([[1.5, 1], [1, 1], [1, 3], [1.25, .5], [1, 1], [.5, 1.25], [0, 0]])
+    expected = np.column_stack((xy, [6.5, 2., 8., 4.75, 2., 3., 0.]))
+    slope = np.array([3., 0., 2., 3., 0., 1., 0.])
+    points, normals = chart.evaluate(xy)
+    np.testing.assert_array_equal(points, expected)
+    directions = np.column_stack((-slope, -2*np.ones(len(xy)), np.ones(len(xy))))
+    np.testing.assert_allclose(normals, directions / np.sqrt(5 + slope[:, None]**2))
+
+    report, errors = chart.deviation(xy, np.zeros(len(xy)), 1.)
+    np.testing.assert_array_equal(errors, expected[:, 2])
+    assert report["maxAt"] == [1., 3., 0.] and report["stepPoint"] == [1., 3., 8.]
+
+    probes = np.array([[.1, .3], [1.25, .2]], np.float32)
+    np.testing.assert_array_equal(chart.evaluate(probes, normals=False)[0],
+                                  chart.evaluate(probes.astype(float), normals=False)[0])
+
+
 def test_panel_grid_keeps_numpy_diagnostics_at_a_collapsed_end():
     from loadpath import classa, panel, surfacing as sf
 
@@ -3946,6 +3979,51 @@ def test_panel_polish_reduces_corner_peaks_on_a_crown():
     assert 0 < polished["fit"]["leastSquaresFraction"] < 1
     assert polished["validation"]["max"] < .1
     assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
+
+
+def test_panel_polish_elevates_a_passing_crown_with_an_isolated_miss():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import classa, panel
+
+    # A single raised station prevents a uniform band. It still counts
+    # toward the peak, even though the mixed-degree fit passes p99.
+    def heights(mesh, u, v):
+        x, y = u[:, None] / 50, v[None, :] / 50
+        z = 3*(x*x + y*y) + 5*x**6 + ((x == 0) & (y == 0))
+        if shift:
+            z[1::2, ::2] += 1.
+        return z
+
+    def run(polish):
+        return panel.panel_step(sheet, Path(folder) / "crown.step", view="+z", grid=25,
+                                window=(-50, 50, -50, 50), seams=[("x", 0), ("y", 0)],
+                                tolerance=.1, polish=polish)
+
+    check = classa.check
+
+    def reject_dense(shape, **kwargs):
+        return {"pass": False} if kwargs.get("grid") == 72 else check(shape, **kwargs)
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
+        sheet = trimesh.creation.box([120, 120, 20])
+        shift = False
+        base, polished = run(False), run(True)
+        with patch.object(classa, "check", reject_dense):
+            fallback = run(True)
+        shift = True
+        missed = run(True)
+
+    assert base["ok"] and polished["ok"] and fallback["ok"]
+    assert base["fit"]["degree"] == [5, 4] and polished["fit"]["degree"] == [5, 5]
+    assert polished["fit"]["degreeElevated"] and polished["fit"]["max"] > .1
+    assert all(polished["fit"][k] < base["fit"][k] for k in ("rms", "p99", "max"))
+    assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
+    assert fallback["fit"] == base["fit"] and fallback["validation"] == base["validation"]
+    assert not missed["ok"] and missed["fit"] == polished["fit"]
+    assert not missed["validation"]["groups"]["uMidpoints"]["pass"]
 
 
 def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():

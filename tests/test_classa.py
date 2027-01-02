@@ -4987,6 +4987,31 @@ def test_regular_comb_rates_match_the_directional_frames():
     assert C._regular_comb_grid(*args) is None
 
 
+def test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order():
+    from types import SimpleNamespace
+
+    # Four U spans need 16 steps. In V the initial counts are 4, 4, 6.
+    # The widest pitch wins one step, then the first of two tied pitches.
+    knots = np.repeat([0., .25, .5, 1.], [4, 2, 3, 4])
+    surface = SU.Surface(np.zeros((7, 9, 3)), 3, 3, vknots=knots)
+    ev = C._BSplineFace.from_surface(surface)
+    panel = SimpleNamespace(evaluator=ev, bounds=(0., 1., 0., 1.))
+    u, v = C._comb_stations(panel)
+    np.testing.assert_array_equal(u, np.linspace(0., 1., 17))
+    np.testing.assert_array_equal(v, np.r_[np.linspace(0., .25, 5, endpoint=False),
+                                          np.linspace(.25, .5, 4, endpoint=False),
+                                          np.linspace(.5, 1., 8)])
+
+    # Trim to one span. The nearby knot must not replace the lower
+    # endpoint, even when the opposite axis forces a much finer grid.
+    lo = np.nextafter(.5, 0.)
+    panel.bounds = (0., 1., lo, .93)
+    u, v = C._comb_stations(panel, per_span=7)
+    expected = [np.linspace(a, a + .25, 7, endpoint=False) for a in (0., .25, .5, .75)]
+    np.testing.assert_array_equal(u, np.concatenate(expected + [[1.]]))
+    np.testing.assert_array_equal(v, np.linspace(lo, .93, 29))
+
+
 def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
     # Separate axis counts catch swapped section order. Restore the world
     # offset before comparing positions at either end of every section.
@@ -6606,6 +6631,78 @@ def test_mirrored_mesh_comb_samples_each_side_once():
         assert flip.call_count == 6  # point, tangent and offset point per direction
 
 
+def test_reference_steps_on_a_cubic_with_known_arclength():
+    # The speed of (t, t², 2t³/3) is 1 + 2t². The midpoint
+    # contribution matters even though both end speeds are exact.
+    t = np.array([0., .1, .4, .5, 1.])
+    p = np.column_stack((t, t**2, 2*t**3/3))
+    d = np.column_stack((np.ones_like(t), 2*t, 2*t**2))
+    speed = 1 + 2*t**2
+    expected = np.diff(t + 2*t**3/3)
+    for step in (1, -1):
+        points = p[None, ::step]
+        tangents = step * d[None, ::step]
+        lengths, = C._reference_steps(points, tangents, speed[None, ::step], step*t[::step])
+        np.testing.assert_allclose(lengths[:-1], expected[::step], rtol=1e-14, atol=0.)
+
+
+def test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane():
+    # The signed offset is linear in distance. Measuring each interval
+    # at its first speed alone gives 1.09° one way and 0.79° in reverse.
+    net = np.array([[[x, y, 0.] for y in np.linspace(0., 40., 4)]
+                    for x in (0., 6.25, 18.75, 100.)])
+
+    def tilted(points, tangents):
+        return np.zeros(len(points))
+
+    tilted.offset = lambda p: .004*p[:, 0]
+    for poles in (net, net[::-1]):
+        for panel in (SU.Surface(poles, 2, 3), SU.Surface(poles.swapaxes(0, 1), 3, 2)):
+            m, = C.face_metrics(panel.face(), size=110., reference=tilted)
+            assert not m["singular"] and not m["wiggle"]
+            assert m["ripple"]["deg"] < 1e-10
+
+
+def test_open_ripple_batches_keep_each_arc_fit_and_crest():
+    from unittest.mock import patch
+
+    # A strided comb with a different arc coordinate on each row.
+    rng = np.random.default_rng(234)
+    rows = rng.normal(size=(31, 7)).T
+    steps = rng.uniform(.5, 2., rows.shape)
+    steps[:, -1] = np.nan   # no outgoing interval at the last station
+    original = rows.copy()
+    for integrate in (False, True):
+        expected = []
+        for row, ds in zip(rows, steps[:, :-1]):
+            s = np.r_[0., np.cumsum(ds)]
+            A = np.column_stack((np.ones(len(s)), s, s*s))
+            d = row
+            if integrate:
+                for _ in range(2):
+                    d = np.r_[0., np.cumsum(.5*(d[1:] + d[:-1])*ds)]
+            r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
+            crest = np.empty(1, np.intp)
+            peak = C._ripple_peak(s, r, .1, 2., crest)
+            expected.append((peak, crest[0] if peak[0] else None))
+        for budget in (1, SU._BASIS_CACHE_MAX_ENTRY):
+            with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+                actual = C._ripple_rows(rows, steps, np.zeros(len(rows), bool), .1, 2., integrate=integrate)
+            for (peak, at), (want, index) in zip(actual, expected, strict=True):
+                assert at == index
+                np.testing.assert_allclose(peak, want)
+            np.testing.assert_array_equal(rows, original)
+
+
+def test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs():
+    # On this scale s² is below the nine-station singular value cutoff.
+    # A linear fit leaves the central crest. Fitting all three terms erases it.
+    d = np.arange(9.)**2 * 1e-11
+    peak, at = C._ripple(None, np.full(8, 1e-8), offset=d, locate=True)
+    assert at == 4 and peak[0] > np.radians(C.KINK_DEG)
+    np.testing.assert_allclose(peak[1:], (20/3 * 1e-11, 152/15 * 1e-8))
+
+
 def test_ripple_crossings_and_visibility_limits():
     # Orthogonal to 1, s, s² on unit steps. Only the three-sample crest
     # between 15/8 and 33/8 qualifies, despite the taller one-sample dips.
@@ -6641,6 +6738,71 @@ def test_wrapped_ripple_follows_the_original_nonuniform_steps():
     assert C._ripple(None, steps, offset=wrapped, closed=True) == peak
     wrapped[0] = wrapped[-1] = np.nan
     assert C._ripple(None, steps, offset=wrapped, closed=True) == (0., 0., 0.)
+
+
+def test_closed_ripple_follows_the_crest_through_every_seam():
+    # Trapezoidal primitives of dk, each centred on the ring, are
+    # [0,-10,4,-2,0,2,-4,10] and off. Crossings flank site 0 at ±4/3.
+    dk = np.array([-40., 20., 8., -20., 24., -20., 8., 20.])
+    off = np.array([6., 1., -2., -1., -2., -1., -2., 1.])
+    for seam in range(8):
+        def lap(x):
+            a = np.roll(x, seam)
+            return np.append(a, a[0])
+        for d, o in ((lap(dk + 2.), None), (None, lap(off + 3.))):
+            peak, at = C._ripple(d, np.ones(8), offset=o, closed=True, locate=True)
+            np.testing.assert_allclose(peak, (4*np.pi**2*6/(16/3), 6., 16/3))
+            assert at == seam
+
+    # The smallest usable ring still has three sites on its positive arc.
+    row = .002*np.array([1., 2., 1., -4., 1.])
+    peak, at = C._ripple(None, np.ones(4), offset=row, closed=True, locate=True)
+    np.testing.assert_allclose(peak, (4*np.pi**2*.004/4.8, .004, 4.8))
+    assert at == 1
+
+    # Unequal intervals, a zero at each crossing and no extra sample
+    # at the seam. Equal positive and negative areas on the two arcs.
+    row = np.array([2., 1., 0., -1., -2., -1., 0., 1., 2.])
+    ds = np.array([1., 2., 1., 1., 1., 2., 1., 1.])
+
+    def read(**kw):
+        return C._ripple(None, ds, offset=row, closed=True, **kw)
+
+    assert read(shortest=5.)[1:] == (2., 10.)
+    assert read(shortest=np.nextafter(5., np.inf)) == read(floor=2.) == (0., 0., 0.)
+    assert C._ripple(np.full(9, 0.1), ds, closed=True, locate=True) == ((0., 0., 0.), None)
+
+
+def test_closed_reference_ripple_on_a_reopened_cylinder():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_CylindricalSurface
+    from OCP.gp import gp_Ax3
+
+    h = np.pi / 4
+    g = Geom_CylindricalSurface(gp_Ax3(), 1/h)
+
+    def profile(points, values):
+        x, y, z = points.T
+        i = np.rint(np.abs(np.arctan2(y, x))/h).astype(int)
+        return .001*(1-z*z) * np.take(values, i)
+
+    def reference(points, tangents):
+        return (h + profile(points, [-40, 20, 8, -20, 24])) * (1 - tangents[:, 2]**2)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ring.step")
+        SU.write_step(BRepBuilderAPI_MakeFace(g, 0., 2*np.pi, -1., 1., 1e-7).Face(), path)
+        for direct in (False, True):
+            if direct:
+                reference.offset = lambda p: profile(p, [6, 1, -2, -1, -2])
+            report = C.check_file(path, grid=9, reference=reference, detail=True)
+            m, = report["faceMetrics"]
+            r = m["ripple"]
+            np.testing.assert_allclose([r["um"], r["mm"], r["deg"]], [6., 16/3, np.degrees(.0045*np.pi**2)])
+            assert m["simple"] and m["wiggle"] and not report["pass"]
+            assert r["closed"] and r["axis"] == "u" and r["point"] == [1.27, 0., 0.]
+            assert report["worst"]["wiggle"]["point"] == r["point"]
 
 
 def test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam():
@@ -7257,6 +7419,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
          test_regular_comb_rates_match_the_directional_frames,
+         test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_report_strips_match_full_rates_closure_and_markers,
          test_rational_report_strips_preserve_knot_limits_and_markers,
@@ -7308,7 +7471,11 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
+         test_reference_steps_on_a_cubic_with_known_arclength,
+         test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane,
+         test_open_ripple_batches_keep_each_arc_fit_and_crest, test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
+         test_closed_ripple_follows_the_crest_through_every_seam, test_closed_reference_ripple_on_a_reopened_cylinder,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,
          test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,
          test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet,
@@ -7587,6 +7754,55 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     assert C._worst_bump(*grid, h) == (h, 0, 0)
     assert C._worst_bump(*grid, small) == (small, 0, 0)
     assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
+
+
+def test_trimmed_ring_bump_keeps_intervals_and_marker_across_the_seam():
+    # Unit arc steps, with different speeds and parameter intervals.
+    # The closing leg ends at the repeated site. Neither leg at the gap
+    # has a usable speed.
+    eps = np.radians(C.KINK_DEG)
+    h = 1 / 32
+    k = np.array([0., 0., 0., -h, 2*h, -h, 0., 0., 0., np.nan])
+    speed = np.array([1., 3., 5., 3., 1., 3., 5., 3., 1., np.nan])
+    steps = 2 / (speed + np.roll(speed, -1))
+    for seam in range(len(k)):
+        idx = (np.arange(len(k) + 1) + seam) % len(k)
+        args = k[idx][None, :], speed[idx][None, :], steps[idx[:-1]], np.array([True]), eps
+        assert C._worst_bump(*args) == (h, 0, (4 - seam) % len(k))
+        assert C._worst_bump(*args, h) == (h, 0, 0)
+    # The same split on an open section really does cut the bump in two.
+    idx = (np.arange(len(k) + 1) + 4) % len(k)
+    assert C._worst_bump(k[idx][None, :], speed[idx][None, :], steps[idx[:-1]],
+                         np.array([False]), eps) == (0., 0, 0)
+
+
+def test_trimmed_bump_reports_its_open_arc_on_a_periodic_face(tmp_path):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # Slightly oval tube. A dent fades to zero at both complete rims.
+    # The slot leaves the dent on a single open arc across the U seam.
+    t = (np.arange(120) - 2) * (2*np.pi / 120)
+    t = (t + np.pi) % (2*np.pi) - np.pi
+    radius = 100 + 3*np.sin(2*t)
+    r = radius[:, None] - np.exp(-.5*(t/.1)**2)[:, None]*[0., .5, 0.]
+    poles = np.stack([np.broadcast_to([-20., 0., 20.], r.shape),
+                      r*np.cos(t[:, None]), r*np.sin(t[:, None])], axis=2)
+    g = SU.Surface(poles, udeg=5, vdeg=2, uperiodic=True).geom
+    maker = BRepBuilderAPI_MakeFace(g, *g.Bounds(), 1e-7)
+    a = .6 / (2*np.pi)
+    slot = [(a, .003), (a, .997), (1-a, .997), (1-a, .003), (a, .003)]
+    maker.Add(SU.wire_of(SU._edge_on(g, np.linspace(p, q, 4), False) for p, q in zip(slot, slot[1:])))
+    path = str(tmp_path / "dent.step")
+    SU.write_step(maker.Face(), path)
+    report = C.check_file(path, grid=121, detail=True)
+    m, = report["faceMetrics"]
+    assert m["closed"] and m["extrema"] == m["extremaLimit"] == 4
+    assert not report["pass"] and m["wiggle"]
+    failure, = report["failures"]
+    assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+    assert not failure["closed"] and failure["unit"] == "deg"
+    assert failure["value"] == m["bump"]["deg"] > C.KINK_DEG
+    assert failure["point"] == m["bump"]["point"] == [0., 99.7, .01]
 
 
 def test_bump_veto_includes_equality_without_moving_the_report_peak():

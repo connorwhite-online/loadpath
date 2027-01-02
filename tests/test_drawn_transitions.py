@@ -255,7 +255,7 @@ def test_density_shed_by_a_boss_is_not_meshed_as_grown_material():
     d = build_domain(st)
     c = d.mesh.elem_centers()
     leg = (c[:, 0] > 0) & (np.abs(c[:, 1]) < 8)
-    shed = rc._filter_shed(d, 3.0)[tuple(d.mesh.elem_ijk.T)]
+    shed = rc._filter_shed(d, 3.0, [r.shape for r in st.preserve])[tuple(d.mesh.elem_ijk.T)]
     assert shed[~d.preserve].max() > 0.5
     mesh, _ = rc.reconstruct(st, d, np.where(d.preserve | leg, 1.0, shed))
     t = np.radians(np.arange(120.0, 241.0, 2.0))
@@ -263,3 +263,21 @@ def test_density_shed_by_a_boss_is_not_meshed_as_grown_material():
     for z in (-10.0, 0.0, 10.0):
         hit, _, _ = mesh.ray.intersects_location(30 * out + [0, 0, z], -out, multiple_hits=False)
         assert len(hit) == len(t) and np.abs(np.hypot(hit[:, 0], hit[:, 1]) - 16.0).max() < 0.05
+
+
+def test_a_loaded_face_nobody_drew_stays_flat():
+    """A shelf on a drawn boss, its top pinned because a load presses it, on the grid's planes: that skin is the part, not what the
+    filter sheds round the boss. Taken for it, the wall bracket's shelf came out dished 0.6 mm, 1.6 at worst."""
+    st = study_from_dict({
+        "name": "shelf", "material": "pla", "minMember": 4.0, "designSpace": [{"type": "box", "min": [0, -15, -40], "max": [60, 15, 0]}],
+        "preserve": [{"id": "boss", "shape": {"type": "cylinder", "center": [3, 0, -20], "axis": "x", "length": 6, "r": 6}}],
+        "supports": [{"region": "boss"}],
+        "loadCases": [{"name": "s", "loads": [{"shape": {"type": "box", "min": [10, -16, -1.5], "max": [61, 16, 1]}, "force": [0, 0, -50]}]}],
+        "resolution": {"pitch": 1.6}})
+    d = build_domain(st)
+    c = d.mesh.elem_centers()
+    post = (np.abs(c[:, 1]) < 5) & (c[:, 0] < 14)
+    mesh, _ = rc.reconstruct(st, d, np.where(d.preserve | post, 1.0, 0.0))
+    x, y = (v.ravel() for v in np.meshgrid(np.linspace(16, 56, 9), np.linspace(-12, 12, 7)))
+    hit, _, _ = mesh.ray.intersects_location(np.column_stack([x, y, 0 * x + 5]), np.tile([0.0, 0, -1], (len(x), 1)), multiple_hits=False)
+    assert len(hit) == len(x) and np.abs(hit[:, 2]).max() < 0.05

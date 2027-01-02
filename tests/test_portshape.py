@@ -13,7 +13,7 @@ import manifold3d as m3d  # noqa: E402
 import trimesh  # noqa: E402
 
 from loadpath.placement import _axis_vec  # noqa: E402
-from loadpath.portshape import corners, drawn, follow_parts, grip_gap, let_plugs_in, port_gap  # noqa: E402
+from loadpath.portshape import corners, drawn, follow_parts, grip_gap, let_parts_in, let_plugs_in, port_gap  # noqa: E402
 from loadpath.shapes import Box, MeshShape, Slot, shape_from_spec, sweep, trimesh_from_manifold  # noqa: E402
 from loadpath.sharp import exact_manifold  # noqa: E402
 from loadpath.spec import skin_openings  # noqa: E402
@@ -274,3 +274,21 @@ def test_a_socket_is_known_by_its_own_outline():
     assert [socket_of(of(k, 0.4)) for k in ("usb-a", "audio-3.5", "barrel")] == [None] * 3          # anything may be a rectangle or a circle
     assert socket_of(Polygon(Slot([0, 0, 0], "y", (12.0, 3.8), 1.0).outline())) is None
     assert socket_of(of("usb-c", 1.9)) is None                                     # its overmould goes in too: no port's own outline
+
+
+def test_a_hole_too_tight_for_its_part_is_widened_where_asked(tmp_path):
+    """A room sensor's air sensor has notched corners, and the hole drawn 0.2 mm wide of it had round ones: they met."""
+    part = m3d.Manifold.cube((20, 30, 8), True) - m3d.Manifold.cube((3, 3, 9), True).translate((10, 15, 0))
+    hole = m3d.Manifold.extrude(m3d.CrossSection.square((16.2, 26.2), True).offset(2.1, m3d.JoinType.Round, circular_segments=64), 12).translate((0, 0, -6))
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube((60, 50, 2), True) - hole))
+    for name, m in (("s", part), ("hole", hole)):
+        trimesh_from_manifold(m).export(tmp_path / f"{name}.stl")
+    shape = lambda n: {"type": "mesh", "path": str(tmp_path / f"{n}.stl")}
+    comps = [{"id": "s", "shape": shape("s"), "place": "given"}]
+    ops = [{"id": "rear", "shape": shape("hole"), "inward": "+z", "depth": 1.4, "part": "clears"}]
+    new, rows = let_parts_in(ops, comps, ext, str(tmp_path), material="pa12", process="sls")
+    gap, now = rows["rear"]["follows"]["gapMm"], exact_manifold(new)
+    level = part.trim_by_plane((0, 0, 1), -1.0).trim_by_plane((0, 0, -1), -1.0)
+    assert gap > 0.1 and level.min_gap(now, 3.0) == pytest.approx(gap, abs=0.02) and "part" not in ops[0]
+    assert (now - exact_manifold(ext)).volume() < 0.01 and (exact_manifold(shape_from_spec(ops[0]["shape"])) ^ now).volume() < 0.01
+    assert let_parts_in([{"id": "rear", "shape": shape("hole"), "inward": "+z", "depth": 1.4}], comps, ext, str(tmp_path)) == (None, {})

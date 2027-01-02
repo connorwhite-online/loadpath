@@ -3777,7 +3777,9 @@ ENCLOSURE_SCHEMA = {
                                                            "shell's outline, and room is kept as far in as its plug comes. 'none': no port"},
             "plug": {"enum": ["enters"], "description": "a socket too deep for its plug's overmould to stop outside: the port the "
                      "exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave "
-                     "`minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"}},
+                     "`minMember` of wall round it. With `part`, the only change `loadpath enclosure` makes to an exterior"},
+            "part": {"enum": ["clears"], "description": "a hole drawn too tight for the part that stands in it (its `place` given): it is widened "
+                     "to that part's outline and its gap all round"}},
             "required": ["shape"], "additionalProperties": False}]},
             "description": "where the exterior opens into the interior (a port, a door): no skin across them, a "
                                           "component may reach into one (alignTo), and assembly paths come in through them. "

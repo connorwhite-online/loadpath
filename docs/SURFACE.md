@@ -237,7 +237,8 @@ off its own edges and readers could not mesh it.
 
 ## Parts it had not seen (2026-11-24)
 
-Run cold on the 35 g wrist link (genus 34) and two held-out benchmark
+Run cold on the 35 g wrist link (genus 34; a surface test only: on 2027-01-02 the
+tetrahedral check found that part too soft for its goal) and two held-out benchmark
 parts (`loadpath/evals/heldout`), one at a time beside other work:
 
 | part | cage faces | STEP faces | p99 mm | worst mm | time | |

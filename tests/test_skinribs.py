@@ -18,6 +18,7 @@ from loadpath.skinribs import (
     making,
     mirrored,
     size,
+    _corner,
     solid,
     tallest_rib,
 )
@@ -145,6 +146,22 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
     import manifold3d as mf
     share = lambda x, w: (m ^ mf.Manifold.cube((w, 8, 3)).translate((x, -4, 3.5))).volume() / (w * 24)   # noqa: E731
     assert share(-8.8, 0.6) > 0.95 and share(9.2, 2.0) < 0.05
+
+
+def test_a_rib_flush_with_a_boss_runs_on_into_it():
+    """Two faces in one plane have no corner to fillet: blended all the same, a rib as tall as the boss it meets stood 0.15 mm
+    proud of both in a lump (a case's corner bosses, the inner face of a puck's lip)."""
+    d = _tray(keepOut=[])
+    d["preserve"] = [{"id": "boss", "shape": {"type": "box", "min": [-5, -5, 0.2], "max": [5, 5, 8]}}]
+    d["loadCases"][0]["loads"][0]["region"] = "boss"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([(0, 0.0), (1, 3.0)])
+    for H in (6.8, 0.0):                            # the rib's own height, and the web's that follows the boss
+        V = solid(it, Ribs(1.2, 1.2, it.planes, [H, H]), pitch=0.36)[0].vertices
+        assert V[np.abs(V[:, :2]).max(1) < 7, 2].max() < 8.09
+    # one that meets a wall square keeps its fillet
+    assert _corner(np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))[0] == pytest.approx(1.0)
+    assert _corner(np.array([[0, 0, 1.0]]), np.array([[0, 0, 1.0]]))[0] == pytest.approx(0.0)
 
 
 def test_a_slot_at_the_parting_face_is_filled_up_to_it():
@@ -328,26 +345,47 @@ def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_
         E._ribs(str(tmp_path / "tray.study.json"), _tray(), str(tmp_path), str(design), "whole", False, None)
 
 
-def test_a_solid_too_big_for_the_machine_is_read_on_what_fits_or_not_at_all(monkeypatch):
-    """A 105 g speaker's check asked for 1.4 million elements and was stopped for memory (#291). The elements are as fine as
-    the machine takes, as long as they still fill the wall."""
+def test_shells_that_take_turns_are_each_read_once(monkeypatch):
+    """A watch's back swung between two shells, and each was solved on tetrahedra again every time it came up."""
+    from types import SimpleNamespace
+
+    import trimesh
+    turns, solved, now = iter([8.0, 12.0] * 3), [], {}
+
+    def baseline(it, **_):
+        now.update(pitch=next(turns), n=len(it.names))
+        return {"ribs": SimpleNamespace(wall=1.2), "height": 0.3, "pitch": now["pitch"], "holding": [], "floor": None, "mass": 5.0,
+                "stress": np.full(now["n"], 0.9), "gap": [0.1], "worst": 0.9}
+
+    def confirm(study, mesh, size):
+        solved.append(now["pitch"])
+        moved = 1.3 if now["pitch"] < 10.0 else 0.4          # the lighter one moves too far
+        return {"safetyFactor": 5.0, "moved": moved, "use": np.full(now["n"], max(moved, 0.6)), "cases": [{"peakAt": [0, 0, 0]}] * now["n"]}
+    for name, put in {"baseline": baseline, "_confirm": confirm, "hanging": lambda *a: [], "thinner": lambda *a, **k: None,
+                      "thinner_said": lambda *a: None, "reasons": lambda *a: {},
+                      "solid": lambda *a, **k: (trimesh.creation.box([40.0, 40.0, 1.2]), 0.0)}.items():
+        monkeypatch.setattr(skinribs, name, put)
+    monkeypatch.setattr(skinribs.Interior, "landed", lambda self, floor: self.study)
+    r = skinribs.structure(study_from_dict(_tray()), "baseline")
+    assert solved == [8.0, 12.0] and r["ok"] and r["moved"] == 0.4 and [q["moved"] for q in r["rounds"]] == [1.3, 0.4, 1.3, 0.4, 1.3]
+
+
+def test_a_solid_too_big_for_the_machine_is_said_so_before_it_is_sized(monkeypatch):
+    """A 105 g speaker's check was stopped for memory after 25 minutes of sizing, with nothing delivered, and coarser elements
+    read it wrongly (#291). Whether its tetrahedra fit is asked first, of what is drawn, and again of each solid."""
     import trimesh
 
     from loadpath import crosscheck, skinribs
-    got = {}
-    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: got.update(size=size) or
-                        {"cases": [{"name": "push", "safetyFactor": 2.0, "deflection": 0.0}], "elements": 1})
-    plate = trimesh.creation.box((40.0, 40.0, 1.2))
-    study = study_from_dict(_tray())
-    monkeypatch.setenv("LOADPATH_TET_MEMORY", "6")
-    skinribs._confirm(study, plate, 0.9)
-    assert got["size"] == 0.9
-    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.15")
-    skinribs._confirm(study, plate, 0.9)
-    assert 0.9 < got["size"] < 1.3
-    monkeypatch.setattr(skinribs, "_meshed_share", lambda mesh, size: 0.9)
-    with pytest.raises(ValueError, match="memory"):
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size: {"cases": [{"name": "push", "safetyFactor": 2.0}], "elements": size})
+    plate, study = trimesh.creation.box((40.0, 40.0, 1.2)), study_from_dict(_tray())
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.5")
+    assert skinribs._confirm(study, plate, 0.9)["elements"] == 0.9
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.2")                 # 1,920 mm3 on 0.9 mm: 37,000 elements, 0.37 GB
+    with pytest.raises(skinribs.TooBig, match="memory|room"):
         skinribs._confirm(study, plate, 0.9)
+    monkeypatch.setattr(skinribs, "Interior", lambda *a, **k: pytest.fail("sized before it was asked"))
+    with pytest.raises(skinribs.TooBig):
+        skinribs.structure(study)
 
 
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):
@@ -767,6 +805,35 @@ def test_each_zone_says_what_sets_its_thickness(tray):
         assert max(q["used"] for q in rows) == pytest.approx(r["stress"][0], abs=2e-3)
 
 
+def test_a_brief_s_wall_no_load_needs_is_weighed_at_the_least_the_process_makes():
+    """The brief's 1.2 mm is built; that 0.8 would hold, and what it would weigh, is said, and only where it holds."""
+    from loadpath.skinribs import thinner, thinner_said
+
+    st = study_from_dict(_tray(8.0))
+    m = making(st)
+    assert (m["wall"], m["thin"], m["wallFrom"]) == (1.2, 0.8, "the brief's skin")
+    it = Interior(st, 1.2, 1.2, cell=2.4, apart=m["apart"])
+    one = np.ones(1)
+    r = baseline(it, pitches=(8.0,), walls=(1.0,), apart=m["apart"] + m["width"])
+    assert not r["height"] and r["stress"][0] < 1.0
+    t = thinner(it, m, r, one)
+    # what the box's five sides weigh less, and nothing of the pad and its feet
+    sides = lambda w: (60 * 36 * 14 - (60 - 2 * w) * (36 - 2 * w) * (14 - w)) * st.material.density * 1e-3      # noqa: E731
+    asked = solid(it, r["ribs"], fillet=m["fillet"], pitch=0.36)[0].volume * st.material.density * 1e-3
+    assert asked - t["mass"] == pytest.approx(sides(1.2) - sides(0.8), rel=0.1)
+    said = thinner_said(t, m, 6.0, r["stress"], r["stress"])
+    assert said["mass"] == t["mass"] and "at 0.8 mm, the thinnest sls makes" in said["says"]
+    assert said["used"] == pytest.approx(t["stress"][0])
+    # the solid read much worse than the model: the thin one is no longer known to hold, and nothing is said
+    assert thinner_said(t, m, 6.0, 1.1 * np.array(r["stress"]) / np.array(t["stress"]), r["stress"]) is None
+    # nor where a socket already moved a third as far as it may: 1.2 mm bends 3.4 times less than 0.8
+    assert thinner_said(t, m, 6.0, r["stress"], r["stress"], moved=0.29) and not thinner_said(t, m, 6.0, r["stress"], r["stress"], moved=0.3)
+    # a wall at the process's least already, a wall with ribs, and one a load made thicker have nothing to say
+    assert thinner(it, m | {"thin": 1.2}, r, one) is None
+    assert thinner(it, m, r | {"height": 1.0}, one) is None
+    assert thinner(it, m, r | {"ribs": Ribs(1.7, 1.2, [], [])}, one) is None
+
+
 def test_no_rib_hangs_across_an_open_top(tray):
     """A rib stands off the skin that is there, not off the skin the opening took away."""
     mesh = solid(tray, Ribs(1.2, 1.2, tray.planes, [3.0] * len(tray.planes)), pitch=0.36)[0]
@@ -941,3 +1008,41 @@ def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
     block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
     got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
     assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)
+
+
+def test_a_wall_swells_round_the_mount_that_asks_for_it_and_nowhere_else():
+    """A room sensor's front wall was 2 mm all over for one board stop: 12.1 g, and 8.8 with the wall thicker round that stop alone."""
+    d = _tray(1.0)
+    block = {"type": "box", "min": [-29.0, -3, 5], "max": [-25, 3, 8]}
+    d["preserve"] = [{"id": "stop", "shape": block}, {"id": "far", "shape": {"type": "box", "min": [25, -3, 5], "max": [29.0, 3, 8]}}]
+    d["keepOut"], d["supports"] = [], [{"shape": {"type": "box", "min": [-31, -19, -1], "max": [31, 19, 0.6]}}]
+    d["loadCases"] = [{"name": "push", "loads": [{"region": "stop", "force": [-90, 0, 0]}]}]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    near = [i for i, q in enumerate(it.swell) if np.average(it.ax[0][np.nonzero(q > 0.5)[0]]) < 0]
+    assert len(it.swell) == 4 and len(near) == 2                     # two lengths at each stop
+    # the weight's slope is the step's
+    x, step = np.full(4, 0.4), np.zeros(4)
+    step[near[1]] = 2e-3
+    r, up, down = (it.read(1.2, [], it.bases, swells=x + q) for q in (0 * step, step, -step))
+    assert (up["volume"] - down["volume"]) / 4e-3 == pytest.approx(r["dvolume"][1 + near[1]], rel=0.05)
+    bare = it.read(1.2, [], it.bases, grads=False)["stress"][0]
+    thick = it.read(2.4, [], it.bases, grads=False)
+    got = size(it, wall_max=2.4, factor=[1.0 / (0.3 * bare + 0.7 * thick["stress"][0])], iterations=20)
+    swells = np.array(got["ribs"].swells)
+    assert it.swollen(swells).max() + got["ribs"].wall < 1.03 * 2.4   # two that overlap are no thicker than a wall may be
+    assert got["worst"] < 1.03 and got["ribs"].wall < 1.25 and swells[near].max() > 0.2
+    assert swells[[i for i in range(4) if i not in near]].max() == 0
+    mesh, _ = solid(it, got["ribs"], pitch=0.36)
+    assert mesh.volume == pytest.approx(got["volume"], rel=0.05)
+
+
+def test_a_slot_between_two_drawn_shapes_is_filled_flush_where_a_ribs_width_does_not_fit():
+    """Read off the grid the fill under a desk hub's snap hook ended 0.07 mm short of the hook's own edge (#270)."""
+    from loadpath.shapes import Box
+    from loadpath.skinribs import between
+    one, near, far = Box([0, 0, 0], [3, 2, 1]), Box([1, 0, 1.6], [5, 2, 2]), Box([0, 0, 3.0], [3, 2, 4])
+    got = sorted(between([one, near, far], [], 1.2), key=lambda q: q.volume)
+    assert [q.volume for q in got] == pytest.approx([2 * 2 * 0.6, 2 * 2 * 1.0], abs=1e-5)
+    np.testing.assert_allclose(got[0].bounds, [[1, 0, 1], [3, 2, 1.6]], atol=1e-5)       # its sides are theirs
+    assert not between([one, near], [Box([1.5, 0.5, 1.2], [2, 1, 1.4])], 1.2)               # a part's room between

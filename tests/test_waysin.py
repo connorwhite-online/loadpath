@@ -113,3 +113,19 @@ def test_a_front_comes_off_with_the_board_between_its_ledge_and_its_display():
     m = assembly(r, None)
     rows = {q["subject"]: q["verdict"] for q in m["rows"]}
     assert m["order"][-1] in ("back", "display") and not any(q["verdict"] == "fail" and "no way out" in q["why"] for q in m["rows"]), rows
+
+
+@pytest.mark.parametrize("over, material, out", [(0.5, "tpu88a", True), (1.0, "tpu88a", False), (0.5, "pa12", False)])
+def test_a_rigid_back_leaves_a_soft_rim_that_can_stretch_round_it(over, material, out):
+    """A 30 x 20 mm hole, 100 mm round, and a flange `over` mm past it all round: 8 x over mm to stretch. 4% is within the 5%
+    a snap of 88A is allowed, 8% is not, and a nylon rim is no rubber."""
+    from loadpath.waysin import _snap_way
+    sleeve = box((40, 30, 10), (-5, -5, 0)) - box((36, 26, 8), (-3, -3, 1)) - box((30, 20, 3), (0, 0, -1))
+    back = box((29.6, 19.6, 1.05), (0.2, 0.2, 0)) + box((30 + 2 * over, 20 + 2 * over, 0.8), (-over, -over, 1.0))
+    r = _Reading({"parts": [{"id": "sleeve", "shape": tm(sleeve), "process": "sls", "material": material}],
+                  "components": [{"id": "back", "external": True, "held": "snap", "tolerance": TOL, "shape": tm(back)}]}, None)
+    way = _snap_way(r, "back", ["sleeve"])
+    assert bool(way) == out, way
+    if out:                                    # 4 of the 5 mm that 5% of 100 is, as a round band's radius
+        assert way[0]["toward"] == "-z" and way[0]["gives"] == pytest.approx(5 / (2 * math.pi), rel=0.03)
+        assert way[0]["past"] == pytest.approx(4 / (2 * math.pi), rel=0.05)

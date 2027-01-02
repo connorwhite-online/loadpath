@@ -1239,14 +1239,17 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
 HELD = 0.5           # density beside a drawn shape from which its edge cells stay as full as analysed: the surface's level
 
 
-def _filter_shed(domain: Domain, min_member):
-    """The density the optimizer's filter leaves round the drawn cells when nothing grows beside them, on the level
-    `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge."""
+def _filter_shed(domain: Domain, min_member, preserve):
+    """The density the optimizer's filter leaves round the cells of the drawn shapes (`preserve`) when nothing grows beside them, on
+    the level `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge. The cells
+    the domain pins under a load are grown material, not drawn: counted here, a shelf's top was taken for a boss's spill and came out
+    dished 1.6 mm."""
     from .simp import GridFilter, filter_radius
 
     r = filter_radius(domain, min_member)
     h = GridFilter(domain, r)
-    f = (h @ domain.preserve.astype(float)) / h.sum()
+    drawn = domain.preserve & (_min_sdf(preserve, domain.mesh.elem_centers()) < 0.5 * domain.pitch)
+    f = (h @ drawn.astype(float)) / h.sum()
     return domain.full_grid(np.clip(0.5 + r / domain.pitch * (f - 0.5), 0.0, 1.0))
 
 
@@ -1255,7 +1258,7 @@ def _without_shed(grid, domain: Domain, preserve, min_member):
     where the design space ends at it. That is not material that grew. Meshed, it stood 1 mm proud of an arm link's
     shoulder boss and was cut flat by the design box. A cell keeps its density within a cell of more than the shapes
     account for; elsewhere it takes the shape's own level where that is less."""
-    shed = _filter_shed(domain, min_member)
+    shed = _filter_shed(domain, min_member, preserve)
     idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
     sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
     out = (sd >= 0.25 * domain.pitch) & (shed > 0)
@@ -3529,20 +3532,31 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             again = None
         if again is not None and _stl_watertight(again):
             mesh = again
+    unbroken = None
     if mesh_block.get("edgeBreak"):
         from .edgebreak import break_edges, turned_caps
 
-        mesh, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
+        cut, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
         # where a cutter runs out of a face it leaves slivers that an STL's weld tears open
-        mesh = _drop_slivers(mesh)
-        weld = trimesh_from_manifold(manifold_from_trimesh(type(mesh)(*stl_weld(mesh.vertices, mesh.faces), process=False)).simplify(1e-5))
-        weld = _drop_slivers(weld)
-        weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
-        mesh = weld if _stl_watertight(weld) else mesh
+        cut = _drop_slivers(cut)
+        try:
+            weld = trimesh_from_manifold(manifold_from_trimesh(type(cut)(*stl_weld(cut.vertices, cut.faces), process=False)).simplify(1e-5))
+            weld = _drop_slivers(weld)
+            weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
+            cut = weld if _stl_watertight(weld) else cut
+        except ValueError:                       # not one solid once welded
+            pass
+        if _stl_watertight(cut):
+            mesh, unbroken = cut, mesh
+        else:
+            info["edgeBreak"] = {"size": float(mesh_block["edgeBreak"]), "edges": 0, "length": 0.0, "removed": 0.0,
+                                 "warning": "the edges stay sharp: broken, the part was no closed solid as an STL"}
     mesh = _unfold_float32(mesh, info)
     if parting is not None:
         mesh.metadata["parting"] = parting
         info["parting"] = parting
+    if unbroken is not None:
+        mesh.metadata["unbroken"] = unbroken
     _attach_plan(mesh, study, organic_raw, repairs)
     info["triangles"] = int(len(mesh.faces))
     info["volume"] = float(mesh.volume)

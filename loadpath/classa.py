@@ -134,6 +134,9 @@ Classifying a clear grid interior from one site is checked on a hole
 between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+Adaptive comb stations assume sorted spline knots. Checked against
+span-by-span spacing on unequal, repeated and trimmed knots and the
+reopened Carrera panels.
 Open comb derivatives are checked against full grids at one-sided knots
 and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
@@ -456,6 +459,14 @@ Combined form and reference checks were tested with known ripples
 on a reopened Carrera roof cell.
 Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
+Open-arc ripple fits were checked against NumPy least squares on
+reopened Carrera panels and rank-deficient sections.
+Reference arc lengths were checked on reparameterized planes and
+against Gauss integration of STEP tangents on six Carrera windows.
+Intact rings were checked against periodic offsets and their integrated
+curvature profiles under rotations of the STEP seam.
+Bumps across a trimmed seam were checked against the same open arc
+at different seam positions and against separately sampled STEP cuts.
 Shared mirror samples were checked against separate projections on
 a notched face and reopened Carrera panels in two parameterizations.
 """
@@ -5758,21 +5769,45 @@ def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
         axes = ((np.linspace(u0, u1, e.ad.NbUIntervals(GeomAbs_CN) + 1), 1, u0, u1),
                 (np.linspace(v0, v1, e.ad.NbVIntervals(GeomAbs_CN) + 1), 1, v0, v1))
     steps = []
+    most = floor - 1
     for knots, degree, lo, hi in axes:
-        inner = np.unique(np.asarray(knots, float))
+        # Knot sequences and adaptor intervals are already sorted.
+        # Filter to the trim before merging repeats and close neighbours.
+        knots = np.asarray(knots, float)
         gap = 1e-9 * (hi - lo)
-        inner = inner[(inner > lo + gap) & (inner < hi - gap)]
-        ends = np.r_[lo, inner[np.r_[True, np.diff(inner) > gap]] if len(inner) else inner, hi]
-        least = max(per_span, int(degree)) if len(ends) > 2 else 1
-        steps.append((ends, np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)))
-    most = max(int(n.sum()) for _, n in steps)
+        inner = knots[knots.searchsorted(lo + gap, side="right"):knots.searchsorted(hi - gap)]
+        if not len(inner):
+            steps.append(((lo, hi), None))
+            continue
+        ends = np.concatenate(([lo, inner[0]], inner[1:][np.diff(inner) > gap], [hi]))
+        least = max(per_span, int(degree))
+        n = np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)
+        most = max(most, int(n.sum()))
+        steps.append((ends, n))
     out = []
     for ends, n in steps:
-        while n.sum() < most:           # the comb is square: spend the spare stations on the widest steps
-            pitch = np.diff(ends) / n
-            widest = np.argsort(-pitch, kind="stable")[:most - int(n.sum())]
-            n[widest[pitch[widest] >= 0.5 * pitch.max()]] += 1
-        t = np.concatenate([np.linspace(a, b, m, endpoint=False) for a, b, m in zip(ends[:-1], ends[1:], n)] + [ends[-1:]])
+        if n is None:
+            # A single span gets every spare step on this axis.
+            out.append(np.linspace(*ends, most + 1))
+            continue
+        widths = np.diff(ends)
+        spare = most - int(n.sum())
+        while spare:
+            pitch = widths / n
+            wide = np.flatnonzero(pitch >= 0.5 * pitch.max())
+            if spare < len(wide):
+                wide = wide[np.argsort(-pitch[wide], kind="stable")[:spare]]
+            n[wide] += 1
+            spare -= len(wide)
+        # Match linspace on each span, restarting at the exact knot.
+        # A zero step from underflow needs linspace's divide-first path.
+        pitch = widths / n
+        if (n == n[0]).all() and pitch.all():
+            runs = np.arange(n[0], dtype=float) * pitch[:, None] + ends[:-1, None]
+            t = np.append(runs, ends[-1])
+        else:
+            t = np.concatenate([np.linspace(a, b, m, endpoint=False)
+                                for a, b, m in zip(ends, ends[1:], n)] + [ends[-1:]])
         out.append(t)
     return out
 
@@ -5947,6 +5982,8 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     (`_comb_stations`, reported as "grid"). `bump`: {"deg", "point"} of the
     worst self-cancelling bump (`_bump`), graded where no form or reference
     is given; at KINK_DEG the face is a "wiggle" whatever its extrema.
+    A visible bump also records its own section's "closed" flag. The
+    curve with the most extrema can be a different one.
     `singular` flags a face with at least one such sample. `combSections`
     counts stretches with at least three usable points in each direction.
 
@@ -5997,7 +6034,9 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     normal offset the face adds, takes out the best quadratic (a constant
     curvature misfit, the deviation gate's business), and reads each
     half-wave between sign changes of what is left: amplitude a over a
-    wavelength of twice its length. A sine ripple a sin(2 pi s / L) turns
+    wavelength of twice its length. On a complete loop only a constant
+    quadratic is periodic. Centre each integral in arclength and follow
+    half-waves through the seam. A sine ripple a sin(2 pi s / L) turns
     its comb by 4 pi^2 a / L from crest to trough, so the half-wave is
     visible when that reaches the same KINK_DEG the extrema walk uses:
     no new constant, and at L = 40 mm the line sits at 18 um, between the
@@ -6488,6 +6527,19 @@ def _can_share_mesh_samples(form):
     return type(form) is MeshForm and "offset" not in vars(form)
 
 
+def _reference_steps(points, tangents, speed, along):
+    """Integrate speed on each spline interval, symmetrically in its two ends."""
+    # Simpson's rule on the cubic Hermite interpolant. The midpoint
+    # derivative times 2h/3 is the chord less h/6 times the end tangents.
+    w = np.diff(along) / 6.
+    middle = np.diff(points, axis=1)
+    middle -= w[:, None] * (tangents[:, :-1] + tangents[:, 1:])
+    lengths = np.empty_like(speed)
+    lengths[:, :-1] = w * (speed[:, :-1] + speed[:, 1:]) + np.sqrt(_dot(middle, middle))
+    lengths[:, -1] = 0.  # no outgoing interval, even at a repeated endpoint
+    return lengths
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
                   bracket_turns=False, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
     """Without a size, return only the checks needed to screen candidate faces.
@@ -6587,7 +6639,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         ripple_at = ripple_axis = ripple_closed = None
         field = offsets = None
-        bump, bump_at = 0.0, None
+        bump, bump_at, bump_closed = 0.0, None, False
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a] if D is not None else None
             ax = 0 if tag == "u" else 1
@@ -6668,12 +6720,18 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 cv = max(cv, size ** 4 * float(energy))
             # All walks and ripple tests read the same directional lengths.
             # Rebuilding this grid for each row would cost cubic work.
-            seg = SP * h
+            if reference is not None and isinstance(e, _BSplineFace):
+                # A tilt in space should not become a ripple just because
+                # the spline traverses the same line at varying speed.
+                seg = _reference_steps(points, tangents, SP, along)
+            else:
+                seg = SP * h
             if not checks_only and form is None and reference is None:
                 # Both directions compete for one marker on this face and grid.
                 value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump, np.inf)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
+                    bump_closed = bool(closed[r] and not np.isnan(K[r, :-1]).any())
             # A complete open row is one uninterrupted stretch. Use the
             # same first winning turn and inflection counts as for trims.
             if (combs is not None and not closed.any()
@@ -6714,13 +6772,9 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest,
-                                       closed=closed[r], locate=True)
-                               for r in range(len(K))]
+                    ripple_ = _ripple_rows(off, seg, closed, noise, shortest, integrate=False)
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest,
-                                       closed=closed[r], locate=True)
-                               for r in range(len(K))]
+                    ripple_ = _ripple_rows(K - KR, seg, closed, noise, shortest, integrate=True)
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
@@ -6768,7 +6822,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + allowance,
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0 or bump >= eps),
-                    "bump": {"deg": float(np.degrees(bump)), "point": None if bump_at is None else location(bump_at)},
+                    "bump": {"deg": float(np.degrees(bump)), "point": None if bump_at is None else location(bump_at),
+                             **({"closed": bump_closed} if bump >= eps else {})},
                     **({"addedExtrema": int(added)} if form is not None else {}),
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
@@ -6826,12 +6881,148 @@ def _ripple_peak(s, r, floor, shortest, crest=None):
     return best
 
 
+@njit(cache=True)
+def _ring_ripple(values, ds, integrate, floor, shortest):
+    """One lap, excluding the repeated endpoint but keeping its incoming leg."""
+    empty = (0.0, 0.0, 0.0)
+    n = len(values) - 1
+    # Three sites on one side of the mean and at least one on the other.
+    if n < 4:
+        return empty, -1
+    s = np.empty(n + 1)
+    s[0] = 0.
+    for i in range(n):
+        s[i+1] = s[i] + ds[i]
+    if s[n] <= 0:
+        return empty, -1
+
+    # A periodic primitive exists only for a zero-mean integrand. Remove
+    # the trapezoidal arc mean before each integration and from the offset.
+    # Subtract the datum first so even a large uniform bias cancels exactly.
+    r = values[:-1].astype(np.float64)
+    for order in range(2 if integrate else 0, -1, -1):
+        r -= r[0]
+        area = 0.
+        for i in range(n):
+            area += (r[i-1] + r[i]) * ds[(i-1) % n]
+        r -= area / (2 * s[n])
+        if order:
+            prev = r[0]
+            r[0] = 0.
+            for i in range(1, n):
+                step = (prev + r[i]) * ds[i-1] / 2
+                prev = r[i]
+                r[i] = r[i-1] + step
+
+    # Start after a sign change, wherever the seam is. A sampled zero
+    # between opposite signs ends the lobe exactly at that station.
+    sites = np.flatnonzero(r)
+    first = -1
+    for k in range(len(sites)):
+        if (r[sites[k-1]] < 0) != (r[sites[k]] < 0):
+            first = k
+            break
+    if first < 0:
+        return empty, -1
+
+    best, at = empty, -1
+    start = top = sites[first]
+    for k in range(first, first + len(sites)):
+        i, j = sites[k % len(sites)], sites[(k+1) % len(sites)]
+        if abs(r[i]) > abs(r[top]):
+            top = i
+        if (r[i] < 0) == (r[j] < 0):
+            continue
+        # Extend from the first and last nonzero sites to the bounding
+        # crossings. Never count a zero plateau as added crest width.
+        a, b = r[start], r[i]
+        left = ds[(start-1) % n] * a / (a - r[start-1])
+        right = ds[i] * b / (b - r[(i+1) % n])
+        width = (s[i] - s[start] if i >= start else s[n] - s[start] + s[i]) + left + right
+        amp = abs(r[top])
+        if (i-start) % n + 1 >= 3 and amp > floor and width >= shortest:
+            L = 2.0 * width
+            turn = 4.0 * np.pi ** 2 * amp / L
+            if turn > best[0]:
+                best, at = (turn, amp, L), top
+        start = top = j
+    return best, at
+
+
+@lru_cache
+def _ripple_solver(n):
+    # Each run fits [1, s, s²] to one column with n >= 5. Reuse only
+    # LAPACK's workspace sizes, never the data or the factorization.
+    from scipy.linalg.lapack import dgelsd, dgelsd_lwork
+
+    cutoff = np.finfo(float).eps * n  # match NumPy lstsq(rcond=None)
+    work, iwork, info = dgelsd_lwork(n, 3, 1, cutoff)
+    if info:
+        raise np.linalg.LinAlgError("cannot size reference ripple fit")
+    return dgelsd, int(work), iwork, cutoff
+
+
+def _open_ripples(rows, ds, integrate, floor, shortest):
+    """Fit uninterrupted sections with the same station count, each on its own arc coordinates."""
+    m, n = rows.shape
+    A = np.empty((m, n, 3))
+    A[:, :, 0] = 1.
+    s = A[:, :, 1]
+    s[:, 0] = 0.
+    np.cumsum(ds, axis=1, out=s[:, 1:])
+    np.multiply(s, s, out=A[:, :, 2])
+    if integrate:
+        # Curvature to turn, then turn to offset. Each starts at zero.
+        for _ in range(2):
+            d = np.empty((m, n))
+            d[:, 0] = 0.
+            np.cumsum(0.5 * (rows[:, 1:] + rows[:, :-1]) * ds, axis=1, out=d[:, 1:])
+            rows = d
+
+    solve, work, iwork, cutoff = _ripple_solver(n)
+    coeff = np.empty((m, 3, 1))
+    for mat, rhs, dest in zip(A, rows[:, :, None], coeff):
+        x, _, _, info = solve(mat, rhs, work, iwork, cutoff)
+        if info:
+            raise np.linalg.LinAlgError("reference ripple fit failed")
+        dest[:] = x[:3]
+    residual = rows - (A @ coeff)[:, :, 0]
+    crest = np.empty(1, np.intp)
+    peaks = []
+    for lengths, r in zip(s, residual):
+        peak = _ripple_peak(lengths, r, floor, shortest, crest)
+        peaks.append((peak, int(crest[0]) if peak[0] else None))
+    return peaks
+
+
+def _ripple_rows(values, seg, closed, floor, shortest, *, integrate):
+    """Batch complete open rows. Cuts and rings need individual station maps."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    n = values.shape[1]
+    if n < 5 or closed.any() or np.isnan(values).any():
+        arcs = zip(values, seg, closed)
+        if integrate:
+            return [_ripple(row, ds, floor, shortest=shortest, closed=loop, locate=True)
+                    for row, ds, loop in arcs]
+        return [_ripple(None, ds, floor, offset=row, shortest=shortest, closed=loop, locate=True)
+                for row, ds, loop in arcs]
+    # Bound temporary storage for three design columns, the integrations
+    # and the residual. One long section can always be read on its own.
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (7 * n * 8))
+    peaks = []
+    for i in range(0, len(values), block):
+        peaks.extend(_open_ripples(values[i:i+block], seg[i:i+block, :n-1], integrate, floor, shortest))
+    return peaks
+
+
 def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, locate=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
     unbroken run, after the best quadratic in arclength (a constant
     curvature misfit) is taken out of the offset (`face_metrics`). A
+    complete ring uses the periodic fit and integrals in `_ring_ripple`. A
     half-wave needs three samples to be read at all (two give no crest),
     and one no taller than `floor` (mm, the reference's own noise) cannot
     be told from the reference's lumps, so neither counts; nor does one
@@ -6842,9 +7033,11 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, loca
     reading and the winning crest's station in the original sample order."""
     best = (0.0, 0.0, 0.0)
     at = None
-    crest = np.empty(1, np.intp) if locate else None
     values = dk if offset is None else offset
     ok = ~np.isnan(values)
+    if closed and ok[:-1].all():
+        best, i = _ring_ripple(values, seg, offset is None, floor, shortest)
+        return (best, None if i < 0 else int(i)) if locate else best
     if ok.all():
         runs = ((values, seg[:len(values) - 1], range(len(values))),)
     elif closed:
@@ -6859,26 +7052,11 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, loca
         n = len(row)
         if n < 5:
             continue
-        # Build the same quadratic fit in place for each uninterrupted run.
-        A = np.empty((n, 3))
-        A[:, 0] = 1.0
-        s = A[:, 1]
-        s[0] = 0.0
-        np.cumsum(ds, out=s[1:])
-        np.multiply(s, s, out=A[:, 2])
-        if offset is None:
-            th, d = np.empty(n), np.empty(n)
-            th[0] = d[0] = 0.0
-            np.cumsum(0.5 * (row[1:] + row[:-1]) * ds, out=th[1:])    # the turn the face adds
-            np.cumsum(0.5 * (th[1:] + th[:-1]) * ds, out=d[1:])  # the offset it adds
-        else:
-            d = row
-        r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
-        peak = _ripple_peak(s, r, floor, shortest, crest)
+        peak, j = _open_ripples(row[None, :], ds[None, :], offset is None, floor, shortest)[0]
         if peak[0] > best[0]:
             best = peak
             if locate:
-                at = int(indices[crest[0]])
+                at = int(indices[j])
     return (best, at) if locate else best
 
 
@@ -7437,11 +7615,23 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
     # Visit every row once, alternating between the two ends.
     for scan in range(len(K)):
         r = scan // 2 if scan % 2 == 0 else len(K) - 1 - scan // 2
-        whole = closed[r] and not np.isnan(K[r]).any()
-        m = n - 1 + n // 2 if whole else n      # the last station repeats the first
+        # As in _stretches, start a cut ring just after a gap. The
+        # repeated seam station is neither a break nor an extra sample.
+        loop = closed[r]
+        shift = 0
+        m = n
+        if loop:
+            m = n - 1
+            for j in range(m):
+                if np.isnan(K[r, j]):
+                    shift = j + 1
+                    break
+            if not shift:
+                m += n // 2
+        whole = loop and not shift
         k = np.empty(m)
         for i in range(m):
-            k[i] = K[r, i % (n - 1)] if whole else K[r, i]
+            k[i] = K[r, (shift + i) % (n - 1)] if loop else K[r, i]
         start = 0
         for stop in range(m + 1):
             if stop < m and not np.isnan(k[stop]):
@@ -7450,7 +7640,9 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
                 part = np.empty(stop - start)
                 part[0] = 0.0
                 for i in range(1, len(part)):
-                    j = (start + i - 1) % (n - 1) if whole else start + i - 1
+                    # Take the original outgoing interval, including
+                    # its own speed at the far end of the closing leg.
+                    j = (shift + start + i - 1) % (n - 1) if loop else start + i - 1
                     part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
                 # An earlier row wins an exact tie. Lower the strict
                 # cutoff by one float only until that row has won, so
@@ -7458,7 +7650,7 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
                 cutoff = np.nextafter(best, -np.inf) if r < row else best
                 value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, cutoff)
                 if value > cutoff:
-                    best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
+                    best, row, at = value, r, (shift + start + i) % (n - 1) if loop else start + i
                     if stop_at != np.inf and value >= stop_at:
                         return best, row, at
             start = stop + 1
@@ -8521,6 +8713,19 @@ def _edge_failures(live, th):
     return bad
 
 
+def _face_wiggle(f):
+    """Keep excess counts first. Rank bump-only failures by their own turn."""
+    excess = f["extrema"] - f["extremaLimit"]
+    bump = f["bump"]
+    if f["wiggle"] and excess <= 0 and bump["deg"] >= KINK_DEG:
+        return (0, bump["deg"]), {
+            "face": f["face"], "point": bump["point"], "closed": bump["closed"],
+            "value": bump["deg"], "limit": KINK_DEG, "unit": "deg"}
+    return (1, excess, f["extrema"]), {
+        "face": f["face"], "point": f["turn"] or f["point"], "closed": f["closed"],
+        "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema"}
+
+
 def _reference_wiggle(f):
     """Rank visible ripples by turn, then count violations by excess.
 
@@ -8664,33 +8869,12 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
         worst[m] = reading(max(live, key=severity), m)
         for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
             failures.append(dict(reading(x, m), metric=m))
-    if fm and reference is not None:
-        ranked = sorted(map(_reference_wiggle, wig or fm), key=lambda item: item[0], reverse=True)
+    if fm:
+        grade = _reference_wiggle if reference is not None else _face_wiggle
+        ranked = sorted(map(grade, wig or fm), key=lambda item: item[0], reverse=True)
         worst["wiggle"] = ranked[0][1]
         if wig:
             failures.extend(dict(reading, metric="wiggle") for _, reading in ranked[:limit])
-    elif fm:
-        def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
-            return f["extrema"] - f["extremaLimit"], f["extrema"]
-        def bumped(f):                 # fails by its bump alone
-            return f["wiggle"] and f["extrema"] <= f["extremaLimit"] and f["bump"]["deg"] >= KINK_DEG
-
-        def bump_reading(f):
-            return {"value": f["bump"]["deg"], "limit": KINK_DEG, "unit": "deg", "closed": f["closed"],
-                    "face": f["face"], "point": f["bump"]["point"]}
-
-        w = max(fm, key=over)
-        worst["wiggle"] = {"value": w["extrema"], "limit": w["extremaLimit"], "unit": "extrema", "closed": w["closed"],
-                           "face": w["face"], "point": w["turn"] or w["point"]}
-        if wig and not w["wiggle"]:
-            w = max(wig, key=lambda f: f["bump"]["deg"])
-            worst["wiggle"] = bump_reading(w)
-        for f in sorted(wig, key=lambda f: (over(f), f["bump"]["deg"]), reverse=True)[:limit]:
-            if bumped(f):
-                failures.append(dict(bump_reading(f), metric="wiggle"))
-                continue
-            failures.append({"metric": "wiggle", "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema",
-                             "closed": f["closed"], "face": f["face"], "point": f["turn"] or f["point"]})
     worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})
     worst["G3"] = ({"value": max(r["G3"] for r in live), "unit": "1/mm^2"} if live else {})
     ok = not any(bad.values())

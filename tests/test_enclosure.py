@@ -909,6 +909,10 @@ def test_a_socket_on_its_own_may_shift_as_far_as_its_plug_clears_the_port():
     cn = {"type": "usb-c"}
     assert abs(_socket_shift_limit(cn, "usbc", root, byid, {"p": op}, out, wide) - 0.475) < 1e-6
     assert _socket_shift_limit(cn, "s2", root, byid, {"p": op}, out, wide) == 0.1
+    # on a board put in place by hand nothing names the opening: it is the one the mouth looks out of, whatever else there is
+    ops = {"pins": {"inward": "-z", "shape": shape_from_spec({"type": "box", "min": [-9, -4, 1], "max": [9, 4, 3]})}, "p": {**op, "inward": "+x"}}
+    assert abs(_socket_shift_limit(cn, "s2", root, byid, ops, out, wide, np.array([-0.5, 0.2, 0])) - 0.475) < 1e-6
+    assert _socket_shift_limit(cn, "s2", root, byid, ops, out, wide, np.array([-0.5, 6.0, 0])) == 0.1
 
 
 def test_a_brief_keep_out_needs_its_shape_and_fails_up_front():

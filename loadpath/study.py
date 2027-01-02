@@ -504,7 +504,7 @@ def strength_check(r: dict) -> dict:
     """Which check the safety factor in an outcome's report `r` comes from: {method: "tet" or "voxel", safetyFactor,
     size (mm: the finest tetrahedra or the voxels it was read on)}, `settled` and `read` (its reading before anything
     was taken off) where the tets were read on several meshes, and `tets`, the tetrahedral reading the voxel one was
-    taken over, if it was. Kept with every result and saved baseline: the turret baselines passed on voxels over a tet
+    taken over, if it was, or `tetsNotRun`, why there is none (tets_not_run). Kept with every result and saved baseline: the turret baselines passed on voxels over a tet
     1.58 for 2, and their rows could not show it. (A record without a safety factor of its own says None: raising here
     lost the part's line in out/partial without a word, and `loadpath status` kept offering the unchecked one.)"""
     def tets(c):
@@ -520,7 +520,21 @@ def strength_check(r: dict) -> dict:
     fine = c.get("safetyFactor") is not None and c["safetyFactor"] <= r["safetyFactor"]
     return {"method": "voxel", "safetyFactor": r["safetyFactor"],
             "size": c.get("analysisPitch") if fine else r.get("analysisPitch"),
-            **({"tets": tets(r["tetCheck"])} if r.get("tetCheck") else {})}
+            **({"tets": tets(r["tetCheck"])} if r.get("tetCheck") else
+               {"tetsNotRun": r["tetsNotRun"]} if r.get("tetsNotRun") else {})}
+
+
+def tets_not_run(study: Study) -> str | None:
+    """Why no part of this study's safety factor is read on the tetrahedral mesh, or None where it is or there is no
+    safety factor to hold."""
+    if study.goal.safety_factor is None:
+        return None
+    if study.goal.confirm == "voxel":
+        return 'goal.confirm is "voxel"'
+    from .crosscheck import unsupported
+
+    why = unsupported(study)
+    return f"it does not cover {why}" if why else None
 
 
 def _settled(study: Study, o, cc: dict, band: float) -> dict:
@@ -539,16 +553,103 @@ def _settled(study: Study, o, cc: dict, band: float) -> dict:
 
 
 def _measured_weak(study: Study, o) -> bool:
-    """Whether the tets measured `o` under the goal's safety factor, on their finest mesh and before anything is taken
-    off for not having settled.
+    """Whether the tets measured `o` short of the goal, on their finest mesh and before anything is taken off its safety
+    factor for not having settled: in strength, or in anything else the goal limits (_margin).
 
     Such a part is not handed to the voxel grid. The robot turret's coarse case went out at 145.6 g on a voxel 2.11
     (2.07 mm cells) for a goal of 2 with the tets at 1.59: on finer grids the voxels read that part 1.58 (1.88 mm) and
     1.57 (1.26 mm), the tets 1.54 and 1.58. The printed hook is the other kind: tets 2.55 for 2.5 on the finest mesh, counted
-    as 2.39 because unsettled, where the voxels settle at 2.72 (0.58 mm)."""
+    as 2.39 because unsettled, where the voxels settle at 2.72 (0.58 mm). The robot upper arm bends too far instead: tets
+    0.60 mm and 0.541 mm for 0.54 at a safety factor of 6.5, read as not weak, and 175.3 g, between the two, went out on
+    the voxels' 0.516 mm."""
     c = o.report["confirm"]
     read = (c.get("convergence") or {}).get("read", c["safetyFactor"])
-    return read < study.goal.safety_factor
+    return _margin(study, {**o.report, "safetyFactor": read}) < 1.0
+
+
+def tet_margin(study: Study, mesh, report: dict, band: float) -> dict:
+    """A part outside the search (rebuild.py's keep check), read on voxels as `report`, read on the tets too: {"margin":
+    the lower of the two, "refused": the tets measured it short, "notRun": why they did not read it, or None}."""
+    from .crosscheck import crosscheck, settle
+
+    vox = _margin(study, report)
+    why = tets_not_run(study)
+    if why or study.goal.safety_factor is None:
+        return {"margin": vox, "refused": False, "notRun": why}
+    try:
+        cc = settle(study, mesh, crosscheck(study, mesh, contact_band=band), contact_band=band)
+    except Exception as exc:  # noqa: BLE001 - as the search's own confirm
+        return {"margin": vox, "refused": False, "notRun": f"it failed: {exc}"}
+    read = (cc.get("convergence") or {}).get("read", cc["safetyFactor"])
+    tet = _margin(study, {**report, "safetyFactor": read, "cases": _travel_on_both(report["cases"], cc["cases"])})
+    # (the tets lift a voxel safety factor as often as not: theirs is the one that stands, as in the search)
+    return {"margin": tet, "refused": bool(tet < 1.0), "notRun": None}
+
+
+def _refused_share(study: Study, o) -> float | None:
+    """The share of its voxel margin the tets left part `o`, when they measured it short of the goal; else None."""
+    if not _measured_weak(study, o):
+        return None
+    r = o.report
+    c = r["confirm"]
+    read = (c.get("convergence") or {}).get("read", c["safetyFactor"])
+    vox = _margin(study, {**r, "safetyFactor": o.voxel_sf, "cases": r.get("voxelCases") or r["cases"]}) if o.voxel_sf else None
+    return min(_margin(study, {**r, "safetyFactor": read}) / vox, 1.0) if vox else 0.0
+
+
+def _refusal(outcomes: list) -> float:
+    """The least any part the tets refused kept of its voxel margin (_refused_share); 1 where they refused none."""
+    return min((q.report["refusedShare"] for q in outcomes if q.report.get("refusedShare") is not None), default=1.0)
+
+
+def _hold_refusals(outcomes: list, among: list | None = None) -> bool:
+    """A part the tets never read does not pass on voxels in the place of one they refused: its voxel margin has to hold
+    at the share they left the refused one (`among`: where the refused parts are, the same outcomes by default). Marks
+    those that do not as failed; True when any was. A part the tets read keeps its own verdict, and so does one they
+    left open (`tetCheck`: at the goal, not settled).
+
+    The robot upper arm: tets 0.998 and 0.899 of its bending limit at 179.8 and 170.3 g, and 175.3 g passed on voxels at
+    1.047. At the share the tets left those two (0.88, 0.89) it reads 0.93; its own tets read 0.95."""
+    share, hit = _refusal(outcomes if among is None else among), False
+    if share >= 1.0:
+        return False
+    for q in outcomes:
+        r = q.report
+        if not q.passes or getattr(q, "tet_k", None) or "tetCheck" in r or r.get("margin") is None \
+                or r["margin"] * share >= 1.0:
+            continue
+        q.passes, hit = False, True
+        r.setdefault("warnings", []).append(
+            f"not confirmed: it meets the goal on the voxel grid (margin {r['margin']:.2f}), and the tetrahedral check, which "
+            f"did not read it, refused a part like it at {share:.2f} of its voxel margin")
+    return hit
+
+
+def _repick(outcomes: list, best):
+    """`best`, or where it no longer passes the lightest confirmed part that does (None without one)."""
+    if best is None or outcomes[best].passes is not False:
+        return best
+    ok = [i for i, q in enumerate(outcomes) if q.passes and ("confirm" in q.report or "tetCheck" in q.report)]
+    return min(ok, key=lambda i: _weigh(outcomes[i].report)) if ok else None
+
+
+def _tet_step_up(outcomes: list, tet_fail: float | None) -> float | None:
+    """The volume fraction the heaviest part the tets read too weak asks for (`tet_fail`, its fraction), when it lies
+    under a heavier part already tried and none was tried near it; otherwise None.
+
+    The heavier parts may have failed for something else. The robot turret was weak at 6% and closed over a hole at 12%,
+    and the search went on up from 12%, to 328 g, with 8.6% never tried."""
+    low = next((q for q in outcomes if q.volume_fraction == tet_fail and getattr(q, "tet_k", None)), None)
+    if low is None:
+        return None
+    vf = low.volume_fraction
+    # (never more than double: the linear model stops holding)
+    to = max(vf * min(1.05 / max(low.report["margin"], 1e-9), 2.0), vf + 0.01)
+    above = [q.volume_fraction for q in outcomes if q.volume_fraction > vf]
+    # the gap the search's own bracket closes to, 10%
+    if not above or to >= max(above) or any(abs(v - to) < max(0.005, 0.1 * to) for v in above):
+        return None
+    return to
 
 
 def _margin(study: Study, report: dict) -> float | None:
@@ -1574,7 +1675,11 @@ def _run_pitches(study: Study, starts: int, on_progress, should_stop, first: Stu
         results = [first, *results]
         t0 -= first.seconds
     rows = []
+    refused = [q for r in results for q in r.outcomes]
     for st, r in zip(studies, results):
+        # (a part refused on one grid is not passed on another's voxels)
+        if _hold_refusals(r.outcomes, refused):
+            r.best = _repick(r.outcomes, r.best)
         o = r.outcomes[r.best] if r.best is not None else None
         rows.append({"pitch": st.pitch, "mass": _weigh(o.report) if o is not None else None,
                      "passes": bool(o is not None and o.passes), "outcomes": len(r.outcomes)})
@@ -1799,6 +1904,7 @@ def _run_restarts(study: Study, on_progress=None, should_stop=None) -> StudyResu
         outcomes.extend(r.outcomes)
         warnings.extend(w for w in r.warnings if w not in warnings)
         domain = domain or r.domain
+    _hold_refusals(outcomes)
     ok = [i for i in picks if outcomes[i].passes]
     pool = ok or picks
     best = min(pool, key=lambda i: _weigh(outcomes[i].report)) if pool else None
@@ -2526,6 +2632,8 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
         r.choice = choice
         return r
     mc = None
+    if _hold_refusals(rc.outcomes, r.outcomes + rc.outcomes):
+        rc.best = _repick(rc.outcomes, rc.best)
     if rc.best is not None and rc.outcomes[rc.best].passes:
         mc = _weigh(rc.outcomes[rc.best].report)
     unmade = None
@@ -3345,9 +3453,20 @@ def _run_single(study: Study, on_progress=None, should_stop=None, fallback: bool
         return _run_auto(study, on_progress, should_stop)
     prefetch = _TetPrefetch()
     try:
-        return _search(study, on_progress, should_stop, fallback, prefetch)
+        result = _search(study, on_progress, should_stop, fallback, prefetch)
     finally:
         prefetch.close()
+    why = tets_not_run(study)
+    for o in result.outcomes:
+        # the mesher or the solver failed on one part: the run went on without it
+        why = why or next((w for w in [o.report.get("tetsNotRun")] if w and w.startswith("it failed")), None)
+    if why:
+        for o in result.outcomes:
+            if not getattr(o, "tet_k", None) and "tetCheck" not in o.report:
+                o.report.setdefault("tetsNotRun", why)
+    _hold_refusals(result.outcomes)
+    result.best = _repick(result.outcomes, result.best)
+    return result
 
 
 def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _TetPrefetch,
@@ -3769,7 +3888,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             if memory is not None:
                 memory.confirmed(o.volume_fraction, rep)
         mc = _margin(study, rep)
-        o.report["confirm"] = {"safetyFactor": rep["safetyFactor"], "margin": mc,
+        o.report["confirm"] = {"method": "voxel-fine", "safetyFactor": rep["safetyFactor"], "margin": mc,
                                # the design grid's own reading: how far the finer grid moved it
                                # (delivery.confirmation calls a gap over CONVERGED unconverged)
                                "designGridMargin": o.report.get("margin"),
@@ -3793,6 +3912,14 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             for k in ("thermal", "durability"):
                 if k in rep:
                     o.report[k] = rep[k]
+        if "tetCheck" not in o.report and getattr(o, "tet_k", None) is None:
+            # what the tets refused, this grid does not pass in another part (_hold_refusals); the search steps on from
+            # the margin that leaves
+            share = _refusal(outcomes)
+            if mc * share < 1.0 <= mc:
+                o.report["confirm"]["refusedShare"] = share
+                _hold_refusals([o], outcomes)
+            mc *= share
         if mc < 1.0:
             o.passes = False     # (as every caller does)
         _save_partial(o, domain.pitch)
@@ -3820,6 +3947,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 cc = crosscheck(study, o.mesh, contact_band=band)
         except Exception as exc:  # noqa: BLE001 - a mesher or solver failure means: confirm on voxels instead
             o.report.setdefault("warnings", []).append(f"tetrahedral confirmation failed: {exc}")
+            o.report["tetsNotRun"] = f"it failed: {exc}"
             return None
         cc = _settled(study, o, cc, band)
         r = o.report
@@ -3840,6 +3968,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                                      "clearances") if k in c}
                                   for c in cc["cases"]]}
         o.passes = bool(mt >= 1.0) and _whole(r)
+        share = _refused_share(study, o)
+        if share is not None:
+            r["refusedShare"] = share
         emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mt, "method": "tet"})
         _save_partial(o, domain.pitch)
         return mt
@@ -4712,12 +4843,34 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                            and (tet_fail is None or q.volume_fraction > tet_fail)]
                 best = min(passing, key=lambda i: _weigh(outcomes[i].report)) if passing else None
                 if best is None:
-                    # nothing passes: step up from the largest fraction tried
+                    # Nothing passes. A heavier part that only the scaled reading fails is read on the tets itself:
+                    # one part's ratio is not the next one's. The robot turret's coarse case read 0.22 at 181 g, where
+                    # the voxels (3.4 mm) missed the peak at the hub, and that failed every heavier part: 327.7 g was
+                    # taken for 2.06 where its own tets read 4.66 (3 mm).
+                    unread = [q for q in outcomes if tet_fail is not None and q.volume_fraction > tet_fail
+                              and getattr(q, "tet_k", None) is None and q.voxel_sf and _whole(q.report)
+                              and _margin(study, {**q.report, "safetyFactor": q.voxel_sf}) >= 1.0]
+                    if unread and confirms < _TET_CONFIRMS:
+                        q = min(unread, key=lambda q: q.volume_fraction)
+                        confirms += 1
+                        mq = tet_confirm(q)
+                        if mq is None:
+                            voxel_confirm = True
+                            break
+                        if mq < 1.0:
+                            tet_fail = q.volume_fraction
+                        continue
+                    # step up from the heaviest part the tets read, if what it asks for has not been tried, else from the
+                    # largest fraction tried
                     top = max(outcomes, key=lambda q: q.volume_fraction)
-                    if extra >= _TET_EXTRA_RUNS or top.volume_fraction >= _VF_MAX or no_room():
+                    if extra >= _TET_EXTRA_RUNS or no_room():
                         break
-                    vf = float(np.clip(top.volume_fraction * 1.05 / max(top.report["margin"], 1e-9),
-                                       top.volume_fraction + 0.01, _VF_MAX))
+                    vf = _tet_step_up(outcomes, tet_fail)
+                    if vf is None and top.volume_fraction >= _VF_MAX:
+                        break
+                    if vf is None:
+                        vf = float(np.clip(top.volume_fraction * 1.05 / max(top.report["margin"], 1e-9),
+                                           top.volume_fraction + 0.01, _VF_MAX))
                     outcomes.append(run_one(vf))
                     calibrate(outcomes[-1], k)
                     extra += 1
@@ -4765,6 +4918,12 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                 break
                             # both measured too weak: the search goes on from the heavier, on tets
                             o, mt = up, mu
+                    elif mt < 1.0 and confirms == 1 and block_on_tets():
+                        # So far under the voxels that no step up mends it, unless the block itself holds. A bracket
+                        # on two bolts (corpus-bracket-4: tets 1.2, voxels 5.0) was searched to 70% full on three
+                        # grids for 24 minutes, each part turned down by the first one's ratio, and refused with no
+                        # reason; its 269 g part reads 1.7 for 3 beside a bolt.
+                        break
                     k = o.tet_k
                     for q in outcomes:
                         calibrate(q, k)
@@ -4827,6 +4986,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         "the run stopped at its time limit before the tet re-check: this outcome is "
                         "verified on voxels only (they read 10-40% high near sharp corners); "
                         "`loadpath verify` it, or give the run more time")
+                    if getattr(q, "tet_k", None) is None:
+                        q.report["tetsNotRun"] = "the run stopped at its time limit before it"
                 voxel_confirm = True
             if should_stop is not None and should_stop() and goal.safety_factor:
                 # a search cut off by --time-limit has not found the lightest
@@ -4861,6 +5022,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 for q in outcomes:
                     if getattr(q, "tet_k", None) is None:
                         calibrate(q, 1.0)
+                _hold_refusals(outcomes)
                 passing = [i for i, q in enumerate(outcomes) if q.passes]
                 best = min(passing, key=lambda i: _weigh(outcomes[i].report)) if passing else None
         # Confirm the pick on a finer grid; if it fails there, it no longer
@@ -4877,7 +5039,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             if best not in confirmed:
                 emit({"stage": "confirm", "volumeFraction": o.volume_fraction})
                 mc = _confirm(o)
-                emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mc})
+                emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mc, "method": "voxel-fine"})
                 if mc < 1.0:
                     o.passes = False
                     conf_fail = max(conf_fail or 0.0, o.volume_fraction)
@@ -4930,7 +5092,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             def _confirm_one(q):
                 emit({"stage": "confirm", "volumeFraction": q.volume_fraction})
                 m = _confirm(q)
-                emit({"stage": "confirmed", "volumeFraction": q.volume_fraction, "margin": m})
+                emit({"stage": "confirmed", "volumeFraction": q.volume_fraction, "margin": m, "method": "voxel-fine"})
                 return m
             if not (should_stop is not None and should_stop()):
                 mc = _confirm_one(o)
@@ -4999,7 +5161,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 break   # fresh fails too: the fractions below it would not do better
             emit({"stage": "confirm", "volumeFraction": q.volume_fraction})
             mc = _confirm(q)
-            emit({"stage": "confirmed", "volumeFraction": q.volume_fraction, "margin": mc})
+            emit({"stage": "confirmed", "volumeFraction": q.volume_fraction, "margin": mc, "method": "voxel-fine"})
             if mc < 1.0:
                 q.passes = False
                 break

@@ -241,3 +241,32 @@ a 132 mm plate that warps; and the Pi was read as shut in behind the two clips t
 opened again: now they slope. The base's wall was
 0.15 mm thinner in a band round its window, which read as lumpy (23% of its face, the maker's ring 1%): a cut that ends 0.02 mm behind the
 wall was read 0.2 mm off, and the wall stepped back from it. Fixed too.
+
+**That 69 of 74 does not count** (found 2027-01-02, on the run after it). The boards sat 6.9 mm forward of the maker's place: the USB sockets
+half behind the wall beside their holes, and the front board outside the case, so the base could not have gone on. The score has no row for a
+part that names its openings with `through` (#165), and the look by eye above compared the holes with the maker's and not what stands behind
+them. The layout had traded the sockets for a screen 5 mm nearer its window; 75b33c77 puts the boards 0.8 mm from the maker's place. To judge
+again from a new run. What a look by eye has to include from now on: the parts drawn in the closed case, seen through each hole.
+
+**The Raspberry Pi computer again, boards in place, 73 of 76** (2027-01-02, a92cbb23): base 19.3 g and cover 37.4 g, holding at 12.1 and 11.5
+on the sizing's tetrahedra (the machine restarted during the cover's closing check of its load cases, so that one is not done). By eye: every
+socket behind its hole, four posts tied to the walls and two plates where there was a row of six posts, one even wall, every hole like the
+maker's. The boards lift straight out of the base and, closed, move no more than 0.3 mm any way. Left: the two plates that stop the Pi run on
+past it and end flush on the side board beside it, 0.01 mm of play where 0.36 is needed, so about half would jam (#166); a 4 mm rib edge in
+the base that hangs as it is made; and the cover's 117 mm panel, 1.9 mm thick, which may bow.
+
+**The pendant again, its motor glued, 104 of 105** (2027-01-02, 6960a964): base 0.66 g and cover 0.79 g, holding at 8.3 and 15.8; 1.43 cm3 in
+two parts where the maker's three have 2.34. By eye: round cups for the magnets, four posts for the board, the motor on edge against a face
+on the wall, every hole like the maker's, and nothing inside meets plastic where it should not. The miss is ours: the board has no play up
+and down between the base's ledges and the contact glued in the cover, where the maker's own case, scored the same way, has 0.23 mm (#166).
+The maker's scores 106 of 110.
+
+**The watch a third time, 88 of 95, not ready** (2027-01-02, 31b88f08): back 5.24 g at 5.48, front 1.94 g at 2.56. By eye the back is a clean
+ribbed tray. The front is an even wall with its button clips standing free, but its window frame is cut back 0.46 mm beside the USB socket, to
+an edge 0.4 mm thick on the face that is looked at. The cut lets the board in: it slides 0.3 mm aside and goes out through the window, which
+is the maker's way too, and the maker's frame is whole there. At the worst sizes that way is still 0.5 mm short, so the score says it does not
+go together (#166). Also left: 0.11 mm of play at the two left buttons where 0.36 is needed, which the exterior sets; the USB socket 1.9 mm in,
+as the maker's is; and 6.5 mm2 of support in the back that no tool reaches. The seventh miss was the brief's: the strap groove's edge had teeth,
+traced on a grid where the maker's runs clean. The maker's own faces are kept since 0de801f0; not yet run again.
+
+![the watch's front: from inside, the window's cut edge, and the clips](images/interiors/watch-2jan-front.png)

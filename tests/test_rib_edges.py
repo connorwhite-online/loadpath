@@ -81,3 +81,25 @@ def test_ribs_come_out_true():
     # (the tray's own walls are not ribs: where the chamfer in their corner ends at the opening's rim is a step of 0.06 mm)
     r = [q for q in trued(mesh) if abs(q["at"][0]) < 14 and abs(q["at"][1]) < 10]
     assert len(r) > 5 and _worst(r, "line") < TRUE and _worst(r, "face") < TRUE
+
+
+def _trough(*drawn):
+    """A half pipe along x, 15 mm in radius, with a seat on its bottom and `drawn`."""
+    half = {"type": "intersect", "shapes": [{"type": "cylinder", "center": [0, 0, 15], "axis": "x", "length": 30, "r": 15},
+                                            {"type": "box", "min": [-20, -20, -1], "max": [20, 20, 15]}]}
+    d = {"name": "trough", "material": "pa12", "process": "sls", "minMember": 1.2, "goal": {"safetyFactor": 1.5}, "designSpace": half,
+         "skin": {"thickness": 1.2, "openings": [{"shape": {"type": "box", "min": [-13.8, -13.8, 13.8], "max": [13.8, 13.8, 16]},
+                                                  "inward": "-z", "depth": 0.1}]},
+         "preserve": [{"id": "seat", "shape": {"type": "box", "min": [-4, -4, 0.2], "max": [4, 4, 4]}}, *drawn], "supports": [{"region": "seat"}],
+         "loadCases": [{"name": "push", "loads": [{"region": "seat", "force": [0, 0, -10]}]}], "resolution": {"pitch": 0.6}}
+    return Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+
+
+def test_a_post_with_a_rib_flush_in_it_keeps_an_even_foot():
+    """The fillet at its foot goes by the wall and the rib as they are joined: by the nearer of the two it jumped in the middle of
+    theirs, and the foot came out scalloped by 0.06 mm."""
+    it = _trough({"id": "post", "shape": {"type": "box", "min": [-0.6, 7, 3], "max": [0.6, 14, 12]}})
+    it.prepare([(0, 0.0)])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, it.planes, [1.5]), pitch=0.36)
+    r = [q for q in trued(mesh) if abs(q["at"][0]) < 1.2 and q["wide"] == pytest.approx(1.2, abs=0.02) and q["long"] > 10]
+    assert len(r) == 2 and _worst(r, "line") < 0.8 * TRUE

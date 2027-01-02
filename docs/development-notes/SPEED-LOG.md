@@ -242,6 +242,8 @@ never trusted (the margin jumps with layout), aim 1.05.
 Coarse tier on GitHub runners, model off (run 51130473433) against on (51130468550), same commit. Every case passes
 both ways. Mass is the same or lighter in all but motor-mount (+0.5%): hook 36.7 to 30.0 g, upper arm 215.8 to 204.3 g,
 arm link 53.3 to 52.7 g, bell crank 20.6 to 20.2 g. Only the wrist yoke changed method.
+(2027-01-02: a 52.7 g arm link saved on 31 December bends 0.511 mm for 0.5 on the tetrahedral check, which was then
+overruled by the voxel grid. Masses here show speed and repeatability, not that the lightest part passes.)
 
 Runner noise: the turret (search mass identical to seven digits, so the same trajectory) read 915 s then 1033 s, the
 wall bracket (same) 294 then 361 s, arm-link-driven (same mass and outcomes) 932 then 1237 s. A single GitHub time moves

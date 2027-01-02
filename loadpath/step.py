@@ -2145,6 +2145,8 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
 
     t0 = time.time()
     plan = part if isinstance(part, (Op, Exact, Organic)) else plan_of(part)
+    # a file keeps its edges sharp; broken (mesh.edgeBreak), no seam of the patches lies on a drawn face's edge any more
+    part = (getattr(part, "metadata", None) or {}).get("unbroken", part) if surface == "smooth" else part
     mesh_volume = None if isinstance(part, (Op, Exact, Organic)) else float(abs(part.volume))
     notes = []
     drawn = drawn_cylinders(study) if study is not None and mesh_volume is not None else ()

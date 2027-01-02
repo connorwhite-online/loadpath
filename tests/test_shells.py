@@ -332,6 +332,33 @@ def test_a_bar_round_a_corner_keeps_its_post():
         assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
 
 
+def test_a_bar_hangs_from_a_whole_wall(tmp_path):
+    """A window in the wall just past the cut, where the bar's root stands: the wall's inner face was read behind the hole, the bar stood
+    in with it and the hole's edge cut its post (a remote's, under its IR window: 91 of 155 mm3, hung by 0.1 mm2, and the grid had no
+    tooth to load). Every bar is as large as the next, the one in the wall with the window too."""
+    import manifold3d
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import trimesh_from_manifold
+    size, low = (8, 10, 4.0), (36, -4, 13.6)
+    solid = manifold3d.Manifold.cube((80, 40, 20)).translate((-40, -20, 0)) - manifold3d.Manifold.cube(size).translate(low)
+    trimesh_from_manifold(solid).export(str(tmp_path / "e.stl"))
+    window = {"type": "box", "min": list(low), "max": [a + b for a, b in zip(low, size)]}
+    study = {"name": "p", "designSpace": {"type": "mesh", "path": "e.stl"}, "skin": {"thickness": 1.2, "openings": [{"shape": window, "inward": "-x"}]},
+             "material": "pa12", "process": "mjf", "minMember": 1.0, "goal": {"safetyFactor": 1.5},
+             "supports": [{"shape": {"type": "box", "min": [-41, -21, -1], "max": [41, 21, 0.5]}}],
+             "loadCases": [{"name": "a", "loads": [{"region": "skin", "shape": {"type": "sphere", "center": [0, 0, 20], "r": 5}, "force": [0, 0, -10]}]}]}
+    seam, shells._seam_load = shells._seam_load, lambda *a: {"force": 84.0, "at": [0.0, 0.0, 18.0], "basis": "given"}
+    try:
+        r = apply_split(study, {"normal": "+z", "at": 12.0, "snaps": {"form": "lip", "count": 6}}, out_dir=str(tmp_path), base_dir=str(tmp_path))
+    finally:
+        shells._seam_load = seam
+    n = r["report"]["snaps"]["count"]
+    size = [trimesh.load(str(tmp_path / "cad" / f"snap-{i + 1}-hook.stl")).volume for i in range(n)]
+    assert n >= 4 and min(size) > 0.97 * max(size), size
+
+
 def test_a_strap_over_a_window_has_straight_edges():
     """Traced on the grid with its outline, a pendant's strap had a scalloped top and corners cut by up to 0.15 mm."""
     from loadpath import shells
@@ -546,6 +573,20 @@ def test_a_snap_stands_where_a_rim_s_bead_came_off():
     finally:
         shells._seam_load = drop
     assert forms[0] == "lip" and forms[1] != "lip", forms
+
+
+@pytest.mark.parametrize("front", [True, False])
+def test_no_catch_stands_where_an_open_front_leaves_no_wall(front):
+    """A desktop case's front is one big opening for its panel, and two of its eight ledges hung in the air behind it: the wall
+    there was looked for in the outside alone (2027-01-02)."""
+    hole = {"shape": {"type": "box", "min": [-27, -21, 3], "max": [27, -18.6, 33]}, "inward": "+y", "depth": 1.4}
+    st = {"name": "case", "designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 36]}, "material": "pa12",
+          "skin": {"thickness": 1.2, "openings": [hole] if front else []},
+          "loadCases": [{"name": "press", "loads": [{"region": "skin", "force": [0, 0, -5.0]}]}]}
+    got = apply_split(st, {"normal": "+z", "at": 18.0, "snaps": {"form": "hook", "count": 8}}, out_dir=tempfile.mkdtemp())
+    assert got["report"]["snaps"]["count"] >= 4
+    at = np.array([p["shape"]["center"] for p in got["studies"]["base"]["preserve"] + got["studies"]["cover"]["preserve"] if p["id"].endswith("-ledge")])
+    assert (at[:, 1] < -18).any() != front
 
 
 def test_snaps_at_corners_may_point_either_way():

@@ -49,6 +49,11 @@ def attention(o: dict, study: dict) -> list[str]:
                    (": strengthen what the study draws, nothing here is the optimizer's"
                     if (o.get("optimizer") or {}).get("asDrawn")
                     else ": raise the volume fraction or the material, or check the loads"))
+    sc = o.get("strengthCheck") or {}
+    if sc.get("tetsNotRun"):
+        out.append("not confirmed on the tetrahedral check, which did not run: " + sc["tetsNotRun"]
+                   + ". Its strength and bending were read on the voxel grid only"
+                   + (f" ({sc['size']:.2g} mm cells)" if sc.get("size") else ""))
     if (o.get("bodies") or 1) > 1:
         out.append(f"{o['bodies']} separate bodies: something is not connected to a support")
     if (o.get("keepOutIntrusion") or 0) > 1.0:

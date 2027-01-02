@@ -587,7 +587,8 @@ def test_search_confirms_on_tets():
     # goal.confirm "tet": the delivered pick is the tet mesh's reading, at
     # or above the target, and the rest of the search is read through it
     from loadpath.crosscheck import unsupported
-    assert "gravity" in unsupported(study_from_dict({**LUG, "gravity": [0, 0, -9.81]}))
+    assert "heat" in unsupported(study_from_dict({**LUG, "thermal": {"ambient": 60}}))
+    assert unsupported(study_from_dict({**LUG, "gravity": [0, 0, -9.81]})) is None   # its weight (test_crosscheck_loads.py)
     if unsupported(study_from_dict(LUG)):
         print("  (skipped: pip install loadpath[crosscheck])")
         return

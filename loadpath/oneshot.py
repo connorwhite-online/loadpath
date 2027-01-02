@@ -257,7 +257,8 @@ def _onto(wanted, by, load, t, brief):
             continue                                         # it looks out through it from further in: the picture's reading stands
         at = np.vstack(near)
         move = (at.min(0) + at.max(0))[flat] / 2 + t[flat] - here
-        m["moved"] = {"by": move.round(2).tolist(), "onto": k["id"], "ok": bool((np.abs(move) <= 3 * m["sigma"]).all())}
+        # a told opening has no reading error, and a mesh's vertices still miss its middle by rounding: two of a watch's button holes, 0.00 mm off, failed
+        m["moved"] = {"by": move.round(2).tolist(), "onto": k["id"], "ok": bool((np.abs(move) <= max(3 * m["sigma"], 0.005)).all())}
         if m["moved"]["ok"]:
             for q, v in zip(flat, move):
                 m["centre"][q] += float(v)
@@ -799,9 +800,9 @@ def score(out, brief, clock=None, base="."):
                        + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
     cad = [os.path.join(prod, "cad", c["id"] + ".stl") for c in brief["components"]]
     lines = missing([shown] + [trimesh.load(p, force="mesh") for p in cad if os.path.exists(p)], os.path.join(base, brief["picture"]), cam,
-                    out=os.path.join(out, "missing-lines.png"))
+                    out=os.path.join(out, "missing-lines.png"), grilles={m["id"]: m["corners"] for m in brief.get("marks", []) if m.get("holes")})
     rows["detail"] = {"ok": lines["ok"], "value": f"{lines['missingMm']:.0f} mm of the picture's lines are not on the result, longest {lines['longestMm']:.0f}"
-                      if "missingMm" in lines else lines["error"]}
+                      + "".join(f"; a hole in {k} is not the picture's" for k in lines["wrongHoles"]) if "missingMm" in lines else lines["error"]}
     q = classa.check(read_step(os.path.join(out, "exterior.step")))
     rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
     ports = ext.get("openings", [])
@@ -830,7 +831,7 @@ def score(out, brief, clock=None, base="."):
     stuck = [r["subject"] for m in inside.get("measures", []) if m["id"] == "assembly" for r in m["rows"] if r["verdict"] == "fail"]
     rows["closure"] = {"ok": any(joints.values()) and not any(str(k).startswith("shell-") for k in stuck),
                        "value": (", ".join(f"{v} {k}" for k, v in joints.items()) or "nothing joins the halves")
-                       + (f"; no way found to assemble {', '.join(map(str, stuck))}" if stuck else "")}
+                       + (f"; the way in fails for {', '.join(map(str, stuck))} (see interior)" if stuck else "")}
     goal = (brief.get("goal") or {}).get("safetyFactor", 1.0)
     sf = {k: (h.get("verify") or {}).get("safetyFactor") for k, h in halves.items()}
     rows["strength"] = {"ok": bool(sf) and all(v is not None and v >= 0.98 * goal for v in sf.values()),

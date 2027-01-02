@@ -101,6 +101,18 @@ def test_zebra_indices_widen_before_a_vertex_offset_overflows():
         np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
+def test_zebra_owners_allow_the_last_global_triangle_and_background():
+    # One stored layout can stand for many more triangles in draw order.
+    faces = np.array([[0, 1, 2]])
+    limit = int(np.iinfo(np.int32).max)
+    for last, dtype in [(0, np.int32), (limit, np.int32), (limit + 1, np.int64)]:
+        mapping = None if not last else (np.array([last, last + 1]), np.array([0, last]), np.array([0, 3]))
+        owner = Q._zebra_owners((1, 2), faces, mapping)
+        assert owner.dtype == dtype
+        owner[0, 1] = last
+        np.testing.assert_array_equal(owner, [[-1, last]])
+
+
 def test_zebra_reuses_sampling_grids_only_for_matching_native_knots():
     from unittest.mock import patch
 
@@ -152,6 +164,7 @@ def test_zebra_repeated_layout_keeps_global_triangle_owners_and_interpolation():
         ends = packed.kwargs["face_map"][0]
         assert len(packed.kwargs["faces"]) == ends[1] < ends[-1]
         owner = packed.args[4]
+        assert owner.dtype == packed_edge.args[4].dtype == packed_edge.args[7].dtype == np.int32
         assert set(np.searchsorted(ends, owner[owner >= 0], side="right")) == {0, 1, 2}
         for before, after in ((full, packed), (full_edge, packed_edge)):
             np.testing.assert_array_equal(before.args[3], after.args[3])
@@ -2261,6 +2274,77 @@ def test_mesh_zebra_reflects_packed_blocks_at_the_original_sensor_pixels():
         assert actual.tobytes() == expected.tobytes()
 
 
+def test_mesh_zebra_reuses_private_normals_only_after_reflecting_each_block():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A strided mask with gaps and a lone final sample after four blocks.
+    mask = np.zeros((22, 18), bool).T
+    mask[::2, 1::3] = True
+    mask[-1, :2] = True
+    assert mask.sum() == 65
+    normals = np.random.default_rng(381).normal(size=(65, 3))
+    normals[15:18] = [[0., -0., 0.], [0., 0., 1e-13], [1., 0., -0.]]
+    normals[-1] = [0., 0., 1.]
+    for lens in (dict(ortho=4.), dict(fov=47.)):
+        cam = Camera(position=(0., 0., 3.), direction="top", width=11, height=9, **lens)
+        sensor = Q._zebra_sensor(cam, 2)
+        offsets = Q._zebra_offsets(cam, 2, "rotated")
+        rays = Q._reflected_rays(normals, mask, sensor, normalize=True, offsets=offsets)
+        axis = cam.right + .25*cam.up
+        up, side = Q._stripe_axes(sensor, axis)
+        expected = np.arctan2(rays @ up, rays @ side)
+        samples = normals.copy()
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 16*4*rays.itemsize), \
+                patch.object(Q, "_mesh_zebra_normals", return_value=(samples, mask, sensor, offsets)), \
+                patch.object(Q, "_stripe_frame") as frame:
+            Q.zebra_image(None, cam, axis=axis, supersample=2, sample_pattern="rotated")
+            actual = frame.call_args.args[0]
+            assert np.shares_memory(actual, samples)
+            assert actual.tobytes() == expected.tobytes()
+            samples[:] = normals
+            view = Q.ZebraView.from_mesh(None, cam, supersample=2, sample_pattern="rotated")
+            assert np.shares_memory(view._rays, samples)
+            assert view._rays.tobytes() == rays.tobytes()
+            # A caller supplying normals to the angle helper keeps its input.
+            samples[:] = normals
+            borrowed = Q._reflection_angles(samples, mask, sensor, axis, offsets=offsets)
+            assert samples.tobytes() == normals.tobytes()
+            assert borrowed.tobytes() == expected.tobytes()
+
+
+def test_mesh_zebra_streams_perspective_rays_only_with_matching_rounding():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # An einsum build that adds X and Y first must retain the NumPy path.
+    def xyz(expr, n, d):
+        x, y, z = (n*d).T
+        return x + y + z
+
+    with patch.object(np, "einsum", xyz):
+        assert Q._mesh_ray_kernel.__wrapped__() is None
+
+    cam = Camera(position=(3., 1., 2.), look_at=(0., 0., 0.), width=13, height=17, fov=39.)
+    mask = np.zeros((cam.height, cam.width), bool)
+    mask[::3, 1::2] = True
+    mask[-1, -1] = True
+    n = np.random.default_rng(27).normal(size=(mask.sum(), 3))
+    n[:3] = [[0., -0., 0.], [0., -1e-13, 0.], [-1., 0., 0.]]
+    axes = Q._stripe_axes(cam, cam.up + .125*cam.right)
+    kernel = Q._mesh_ray_kernel()
+    for offsets in (None, Q._zebra_offsets(cam, 4, "hammersley")):
+        expected = Q._reflected_rays(n, mask, cam, normalize=True, offsets=offsets)
+        angles = np.arctan2(expected @ axes[0], expected @ axes[1])
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 12*4*n.itemsize), \
+                patch.object(np, "flatnonzero", wraps=np.flatnonzero) as indices:
+            rays = Q._mesh_reflections(n.copy(), mask, cam, offsets=offsets, overwrite=True)
+            actual = Q._mesh_reflections(n.copy(), mask, cam, axes, offsets=offsets, overwrite=True)
+            assert indices.called == (kernel is None)
+        assert rays.tobytes() == expected.tobytes()
+        assert actual.tobytes() == angles.tobytes()
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.
@@ -2536,6 +2620,35 @@ def test_zebra_supersample_strips_keep_packed_order_across_empty_rows():
             assert max(len(call.args[0]) for call in totals.call_args_list) <= 2*k
             with np.testing.assert_raises_regex(ValueError, "visible sample"):
                 render(gray[:-1])
+
+
+def test_zebra_still_blends_colored_coverage_only_in_mixed_strips():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Empty, full and mixed strips, followed by a short mixed tail.
+    h, w = 7, 11
+    for k in (2, 3, 16, 17):
+        mask = np.zeros((h*k, w*k), bool)[:, ::-1]
+        mask[2*k:4*k] = True
+        mask[4*k:, 1::k] = True
+        gray = np.arange(mask.sum(), dtype=np.uint8)[::-1]
+        color = np.arange(h*w*3).reshape(h, w, 3) + 47
+        area = k*k
+        budget = 2*w*(area + (k + 4)*Q._stripe_sum_dtype(area).itemsize)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(Q, "_stripe_totals", wraps=Q._stripe_totals) as totals:
+            render = Q._stripe_renderer(mask, color, k)
+            totals.assert_not_called()
+            for values in (gray, np.full_like(gray, 255)):
+                totals.reset_mock()
+                actual = render(values)
+                covered = [len(a.args[0]) for a in totals.call_args_list if a.args[0].dtype == np.bool_]
+                assert covered == [2*k, k]
+                full = color.clip(0, 255).repeat(k, axis=0).repeat(k, axis=1)
+                full[mask] = values[:, None]
+                sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
+                np.testing.assert_array_equal(actual, (sums + area//2) // area)
 
 
 def test_zebra_sweep_spans_follow_each_sensor_row_and_restart_each_frame():

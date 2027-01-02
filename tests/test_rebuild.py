@@ -492,6 +492,25 @@ def test_a_part_that_no_longer_fits_is_not_kept():
         assert rec["policy"]["tier"] == "keep", rec["policy"]
 
 
+def test_a_part_the_tets_refuse_is_not_kept(monkeypatch):
+    """The previous part passes on the voxel grid; the tets read it short in bending, and only then it is not kept."""
+    from loadpath import crosscheck
+    with tempfile.TemporaryDirectory() as t:
+        prev, raw = _plate_prev(t), _plate()
+        raw["goal"] = {"safetyFactor": 1.05, "maxDeflection": 50.0, "buckling": False}
+
+        def read(study, mesh, **k):
+            return {"safetyFactor": 2.0, "size": 2.0, "tets": 1, "cases": [{"name": "tip", "safetyFactor": 2.0,
+                    "peakStress": 1.0, "peakAt": [0, 0, 0], "deflection": bend, "maxDisplacement": bend}]}
+
+        monkeypatch.setattr(crosscheck, "crosscheck", read)
+        for bend, passes in ((1.0, True), (60.0, False)):
+            got = rb.verify_under(raw, str(prev / "part.stl"), t, tets=True)
+            assert got["passes"] is passes and got["tets"]["refused"] is not passes, got["tets"]
+        assert got["margin"] == 50.0 / 60.0
+        assert rb.verify_under(raw, str(prev / "part.stl"), t)["passes"]   # a what-if reads the grid alone
+
+
 def test_a_part_is_not_kept_on_a_margin_that_does_not_read_the_edit():
     with tempfile.TemporaryDirectory() as t:
         prev = _plate_prev(t)

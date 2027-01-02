@@ -54,16 +54,20 @@ def steps(rgb, sigma=2.0):
     return ndi.maximum_filter((near > STEP) & (wide < np.sqrt(2) * near), 3)
 
 
-def missing(meshes, image, camera, tolerance: float = 1.0, out=None) -> dict:
+def missing(meshes, image, camera, tolerance: float = 1.0, out=None, grilles=None) -> dict:
     """The picture's lines that `meshes` (the halves and the parts that show) do not draw through `camera`.
-    Returns {"missingMm", "longestMm", "outlineMm", "share", "ok", "image"}."""
+    `grilles`, {id: corners in pixels}: areas of small holes. One missing line in there is a wrong hole, however short it is beside the
+    outline: two of a room sensor's 56 slots came out as stubs and were 2% of it.
+    Returns {"missingMm", "longestMm", "outlineMm", "share", "ok", "image", "wrongHoles": {id: mm missing}}."""
     from scipy import ndimage as ndi
 
     from . import reference
     from .raster import Camera, render
 
     cam = camera if isinstance(camera, Camera) else Camera.from_spec(camera)
-    rgb, alpha = reference._resize(*reference._load_image(image), cam.width, cam.height)
+    rgb, alpha = reference._load_image(image)
+    whole = np.shape(rgb)[:2]
+    rgb, alpha = reference._resize(rgb, alpha, cam.width, cam.height)
     edges, mask, _ = reference._reference(rgb, alpha, "render")
     r = render(meshes, cam)
     if not r["mask"].any():
@@ -80,7 +84,14 @@ def missing(meshes, image, camera, tolerance: float = 1.0, out=None) -> dict:
     round_ = float(reference.outline(r["mask"]).sum() * px)
     res = {"missingMm": float(size.sum() * px), "longestMm": float(size.max() * px), "outlineMm": round_, "mmPerPixel": px}
     res["share"] = res["missingMm"] / max(round_, 1e-9)
-    res["ok"] = bool(res["share"] <= SHARE)
+    res["wrongHoles"] = {}
+    for k, corners in (grilles or {}).items():
+        from skimage.draw import polygon2mask
+        area = polygon2mask(r["mask"].shape, np.asarray(corners, float)[:, ::-1] * np.divide(r["mask"].shape, whole))
+        mine = size * (np.bincount(lab.ravel(), area.ravel(), len(size)) > 0)
+        if mine.any():
+            res["wrongHoles"][k] = float(mine.sum() * px)
+    res["ok"] = bool(res["share"] <= SHARE) and not res["wrongHoles"]
     if out is not None:
         from PIL import Image
         shown = np.clip(rgb[..., :3], 0, 255).astype(np.uint8).copy()
@@ -115,6 +126,53 @@ def _even(v, tol):
     return out
 
 
+def _walls(fit, found, left):
+    """Grows each hole to its far rim. Seen at a slant, a hole shows the wall of the skin beside the dark, often as bright as the face, and a
+    line that ends open shuts it off: `left`, the edges no closed region has. Such a line is the rim of the hole it is next to when it lies
+    within the hole's width, spans at least half of it, and is no further off than the hole is narrow. Checked on a room sensor whose
+    slots are 8.6 and 3.66 mm tall: read 8.1 and 3.2 where the line stayed open and 8.8 and 3.8 where it happened to close."""
+    from scipy import ndimage as ndi
+
+    lab, _ = ndi.label(left, np.ones((3, 3)))
+    grown = {}
+    for i, box in enumerate(ndi.find_objects(lab), 1):
+        uv = np.argwhere(lab[box] == i)[:, ::-1] + [box[1].start + 0.5, box[0].start + 0.5]
+        try:
+            P, _ = fit.on_skin(uv)
+        except ValueError:
+            continue
+        lo, hi, best = P.min(0), P.max(0), None
+        for j, h in enumerate(found):
+            ax, tol = "xyz".index(h["face"][1]), h["sigma"]
+            flat = [k for k in range(3) if k != ax]
+            if abs(P[:, ax].mean() - h["centre"][ax]) > tol:
+                continue
+            for a, b in ((0, 1), (1, 0)):                        # across the hole, and the way it is grown
+                c, s = h["centre"][flat], np.asarray(h["size"]) / 2
+                inside = lo[flat[a]] > c[a] - s[a] - tol and hi[flat[a]] < c[a] + s[a] + tol and hi[flat[a]] - lo[flat[a]] > s[a]
+                for side in (-1, 1):
+                    far = max(side * lo[flat[b]], side * hi[flat[b]]) - side * c[b] - s[b]
+                    near = min(side * lo[flat[b]], side * hi[flat[b]]) - side * c[b]
+                    if inside and near > 0 and 0 < far < 2 * s.min() and (best is None or far < best[0]):
+                        best = far, j, b, side
+        if best:
+            far, j, b, side = best
+            grown[j, b, side] = max(far, grown.get((j, b, side), 0.0))
+    # one skin seen from one side: where most holes of a row grow, one whose line was broken grows as its neighbours do
+    for i, h in enumerate(found):
+        flat = [k for k in range(3) if k != "xyz".index(h["face"][1])]
+        for b in (0, 1):
+            row = [j for j, o in enumerate(found) if o["face"] == h["face"] and abs(o["centre"][flat[b]] - h["centre"][flat[b]]) <= h["sigma"]
+                   and np.all(np.abs(np.subtract(o["size"], h["size"])) <= 2 * h["sigma"])]
+            for side in (-1, 1):
+                had = [grown[j, b, side] for j in row if (j, b, side) in grown]
+                h.setdefault("grow", []).append((b, side, grown.get((i, b, side), float(np.median(had)) if 2 * len(had) > len(row) else 0.0)))
+    for h in found:
+        for b, side, far in h.pop("grow"):
+            h["size"][b] += far
+            h["centre"][[k for k in range(3) if k != "xyz".index(h["face"][1])][b]] += side * far / 2
+
+
 def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
     """The small openings a picture shows in the body of `fit` (a `oneview.PictureFit`): regions closed by a line where the brightness
     steps, laid on the face they are on. `within`, `skip`: boolean pixel masks, only there, not there. Holes of one size on one
@@ -130,15 +188,23 @@ def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
     H, W = rgb.shape[:2]
     rise = ndi.maximum_filter(_rise(rgb, sigma)[0], 3)
     edge = reference.reference_edges(rgb[..., :3], sigma) & (rise > STEP + (HOLE - STEP) / 2)
-    if within is not None:
-        edge &= within
     ring, largest = np.ones((3, 3), bool), max(H, W) / 8            # a window or the outline itself is no hole: windows are marked by hand
-    line, _ = ndi.label(ndi.binary_dilation(edge, ring), ring)
-    full = np.zeros((H, W), bool)
-    for i, box in enumerate(ndi.find_objects(line), 1):
-        if max(q.stop - q.start for q in box) <= largest:
-            whole = ndi.binary_fill_holes(np.pad(line[box] == i, 1))
-            full[box] |= ndi.binary_opening(ndi.binary_erosion(whole, ring), ring)[1:-1, 1:-1]
+
+    def closed(edge):
+        full, line = np.zeros((H, W), bool), ndi.label(ndi.binary_dilation(edge, ring), ring)[0]
+        for i, box in enumerate(ndi.find_objects(line), 1):
+            if max(q.stop - q.start for q in box) <= largest:
+                whole = ndi.binary_fill_holes(np.pad(line[box] == i, 1))
+                full[box] |= ndi.binary_opening(ndi.binary_erosion(whole, ring), ring)[1:-1, 1:-1]
+        return full
+
+    full = closed(edge)
+    if within is not None:
+        # A mark drawn by hand runs through the rim of the slots at its end: cut there, a slot was left a stub at its top. So a hole
+        # mostly inside is read whole, and the edges cut at the mark serve where a hole's rim runs on into a line outside it.
+        lab, n = ndi.label(full)
+        inside = np.append(False, ndi.mean(within, lab, np.arange(1, n + 1)) > 0.5) if n else np.zeros(1, bool)
+        full = inside[lab] | closed(edge & within)
     lab, n = ndi.label(full)
     found = []
     for i, box in enumerate(ndi.find_objects(lab), 1):
@@ -166,6 +232,7 @@ def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
         centre = P.mean(0)
         centre[flat] = c
         found.append({"face": "+-"[int(m[ax] < 0)] + "xyz"[ax], "centre": centre, "size": size, "round": round_, "sigma": 2 * px})
+    _walls(fit, found, edge & ~ndi.binary_dilation(full, ring, 2))
     for face in {h["face"] for h in found}:
         some = [h for h in found if h["face"] == face]
         flat = [k for k in range(3) if k != "xyz".index(face[1])]

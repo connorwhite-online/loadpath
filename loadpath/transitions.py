@@ -112,10 +112,14 @@ def _edges(study, kept, face, part):
     Q, N, D, F, W = (np.concatenate(x) for x in zip(*rows))
     ok = _room(study, Q + 0.8 * D + 1.0 * N)
     Q, N, D, F, W = Q[ok], N[ok], D[ok], F[ok], W[ok]
-    land, todo = np.full(len(Q), REACH + 0.1), np.arange(len(Q))
+    drawn, land, todo = _Rays(kept), np.full(len(Q), REACH + 0.1), np.arange(len(Q))
     for w in np.arange(0.1, REACH + 0.01, 0.1):
-        _, inside = part(Q[todo] + w * D[todo] + OFF * N[todo], N[todo])
-        land[todo[inside]] = w
+        p = Q[todo] + w * D[todo] + OFF * N[todo]
+        _, inside = part(p, N[todo])
+        # (what stands there is drawn too, a wall or the next rib: no edge of the body, and its own slope is no wander. A pod's mounts
+        # with nothing grown anywhere read 184 mm ragged, where wings drawn aslant run down to its floor)
+        own = inside & drawn(p, N[todo])[1]
+        land[todo[inside & ~own]] = w
         todo = todo[~inside]
     land[land < 0.15] = 0.0
     ragged = np.zeros(len(Q), bool)

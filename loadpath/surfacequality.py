@@ -27,6 +27,8 @@ catch a phantom ridge or a lump before anyone looks:
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
   Checked light and density changes with both idle and paused sweeps.
+  Checked strip-local RGB averaging for stills against dense sums on
+  empty, opaque and partially covered strips through 17x17 sampling.
   Compared supersampled RGB spans with wide integer sums on mixed
   coverage and on the six reopened panels.
   Compared one-off RGB shading with and without a warm scan kernel
@@ -123,10 +125,16 @@ catch a phantom ridge or a lump before anyone looks:
   mesh and six STEP windows, including rotated samples and silhouettes.
   Checked indexed mesh visibility against expanded triangles on the
   Carrera, overlapping faces and meshes with unused vertices.
+  Checked compact sample owners against 64-bit IDs on the Carrera
+  mesh and six reopened STEP panels, including silhouette tiles.
   Compared zebra smoothing with the unique-edge graph on the Carrera
   and on duplicate, collapsed and non-manifold triangles.
   Checked blocked mesh reflection angles against full-frame reflection
   on the Carrera, sparse masks and oblique perspective views.
+  Checked reuse of the private normal buffer for orthographic rays and
+  packed still angles against separate full-frame arrays on the Carrera.
+  Checked compiled perspective reflections against NumPy rays and
+  angles for grid, rotated and Hammersley samples on the Carrera.
   Compared ZebraView.from_mesh stills and crossing light sweeps with
   separate zebra_image calls on the Carrera and its six source windows.
   Checked grid and rotated mesh samples against selected rays from dense
@@ -960,9 +968,21 @@ def _zebra_faces(nu, nv, factor):
     return faces
 
 
+def _zebra_index_dtype(count):
+    # The last index is count - 1. Keep -1 for uncovered samples.
+    return np.int32 if count <= 1 + np.iinfo(np.int32).max else np.int64
+
+
+def _zebra_owners(shape, faces, face_map=None):
+    # A shared triangle table may cover many instances of each layout.
+    # The rasterizer writes global triangle IDs, even in sparse tiles.
+    count = len(faces) if face_map is None else face_map[0][-1]
+    return np.full(shape, -1, _zebra_index_dtype(count))
+
+
 def _zebra_indices(blocks, vertex_count):
     """Offset each local layout directly into the shared raster index array."""
-    dtype = np.int32 if vertex_count - 1 <= np.iinfo(np.int32).max else np.int64
+    dtype = _zebra_index_dtype(vertex_count)
     faces = np.empty((sum(len(block) for _, block in blocks), 3), dtype=dtype)
     start = 0
     for offset, block in blocks:
@@ -2504,7 +2524,7 @@ class ZebraView:
         or background. For one still use zebra_image.
         """
         normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
-        rays = _mesh_reflections(normals, mask, sensor, offsets=offsets)
+        rays = _mesh_reflections(normals, mask, sensor, offsets=offsets, overwrite=True)
         del normals
         render = _stripe_renderer(mask, np.array(background, copy=True), supersample, sweep=True)
         view = cls.__new__(cls)
@@ -2923,11 +2943,14 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
     if edge is not None:
         # One k × k tile per selected output pixel, in mask order.
         y, x = edge
-        tiles = np.full((camera.height // k, camera.width // k), -1, np.int64)
-        tiles[y, x] = np.arange(len(y))
+        # Without JIT, tile*k - y can use the tile scalar's own dtype.
+        # Allow for both the packed and the original sensor rows.
+        dtype = _zebra_index_dtype(max(len(y)*k, camera.height))
+        tiles = np.full((camera.height // k, camera.width // k), -1, dtype)
+        tiles[y, x] = np.arange(len(y), dtype=dtype)
         shape = len(y)*k, k
     depth = np.full(shape, np.inf)
-    owner = np.full(shape, -1, np.int64)
+    owner = _zebra_owners(shape, F, face_map)
     # Each grid vertex participates in several triangles. Keep both the
     # full view and the sparse silhouette pass on the shared vertex array.
     _raster(S, camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles,
@@ -3044,7 +3067,7 @@ def _mesh_zebra_samples(mesh, camera, normals, *, k=1, offsets=None):
     del points
     height, width = camera.height*k, camera.width*k
     depth = np.full((height, width), np.inf)
-    owner = np.full((height, width), -1, np.int64)
+    owner = _zebra_owners((height, width), faces)
     if shared:
         _raster(screen, width, height, depth, owner, camera.perspective, offsets, faces=faces)
     else:
@@ -3079,8 +3102,9 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     k² distinct rows and columns.
     For repeated stills or sweeps at this camera use ZebraView.from_mesh."""
     normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
-    return _zebra_pixels(normals, mask, sensor, stripes, axis, background, phase,
-                         supersample=supersample, offsets=offsets)
+    angles = _mesh_reflections(normals, mask, sensor, _stripe_axes(sensor, axis),
+                               offsets=offsets, overwrite=True)
+    return _stripe_frame(angles, mask, background, phase, stripes=stripes, supersample=supersample)
 
 
 def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0., *, supersample=1, offsets=None):
@@ -3092,23 +3116,92 @@ def _reflection_angles(n, m, camera, axis, *, offsets=None):
     return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis), offsets=offsets)
 
 
-def _mesh_reflections(n, m, camera, axes=None, *, offsets=None):
-    """Project a still to angles or consume the private normal buffer for a view."""
+@lru_cache(maxsize=1)
+def _mesh_ray_kernel():
+    """Reflect packed normals at visible perspective samples, in mask order."""
+    from .raster import Camera, _sample_xy_jit, njit
+
+    @njit(cache=True, boundscheck=True, error_model="numpy")
+    def reflect(n, mask, forward, right, up, focal, offsets):
+        h, w = mask.shape
+        k = 0
+        for j in range(h):
+            for i in range(w):
+                if not mask[j, i]:
+                    continue
+                if offsets.size:
+                    sx, sy = _sample_xy_jit(i, j, offsets)
+                else:
+                    sx, sy = _sample_xy_jit(i, j, None)
+                u = (sx - w / 2) / focal
+                v = (h / 2 - sy) / focal
+                a = forward[0] + u*right[0] + v*up[0]
+                b = forward[1] + u*right[1] + v*up[1]
+                c = forward[2] + u*right[2] + v*up[2]
+                x, y, z = n[k, 0], n[k, 1], n[k, 2]
+                length = max(np.sqrt(x*x + y*y + z*z), 1e-12)
+                x /= length
+                y /= length
+                z /= length
+                # Packed einsum reduces X and Z first and adds to +0.
+                scale = 2. * (x*a + z*c + y*b + 0.)
+                n[k, 0] = a - scale*x
+                n[k, 1] = b - scale*y
+                n[k, 2] = c - scale*z
+                k += 1
+        if k != len(n):
+            raise ValueError("expected one normal per covered sample")
+
+    if not hasattr(reflect, "py_func"):
+        return None
+    # A different einsum reduction can move a grazing stripe. Check the
+    # compiled arithmetic against NumPy before using it on this build.
+    cam = Camera(position=(1., 2., 3.), look_at=(0., 0., 0.), width=13, height=9)
+    mask = np.ones((cam.height, cam.width), bool)
+    n = np.arange(3*mask.size, dtype=float).reshape(-1, 3) - mask.size
+    offsets = _zebra_offsets(cam, 2, "rotated")
+    expected = _reflected_rays(n, mask, cam, normalize=True, offsets=offsets)
+    reflect(n, mask, cam.forward, cam.right, cam.up, cam.focal, offsets)
+    return reflect if n.tobytes() == expected.tobytes() else None
+
+
+def _mesh_reflections(n, m, camera, axes=None, *, offsets=None, overwrite=False):
+    """Project still angles or reflect view rays. Only overwrite private XYZ samples."""
+    from .raster import Camera
     from .surfacing import _probe_blocks
 
     step = _stripe_block_size(np.dtype(float).itemsize)
-    # Orthographic views already share a single incident direction.
-    if not camera.perspective or len(n) <= step:
+    # Borrowed orthographic normals share a single incident direction.
+    # Private mesh draws can instead reuse storage one block at a time.
+    if len(n) <= step or (not camera.perspective and not overwrite):
         rays = _reflected_rays(n, m, camera, normalize=True, offsets=offsets)
         return rays if axes is None else _stripe_angles(rays, axes)
 
+    # Only the native projection guarantees a matching mask and sensor.
+    # Read it once instead of retaining an index per visible ray.
+    if camera.perspective and overwrite and type(camera) is Camera and n.shape[1:] == (3,):
+        kernel = _mesh_ray_kernel()
+        if kernel is not None:
+            kernel(n, m, camera.forward, camera.right, camera.up, camera.focal,
+                   np.empty(0) if offsets is None else offsets)
+            if axes is None:
+                return n
+            out = n.reshape(-1)[:len(n)]
+            for block in _probe_blocks(len(n), step):
+                # Finish both projections before overwriting any rays.
+                out[block] = _stripe_angles(n[block], axes)
+            return out
+
     # Recover sensor coordinates in mask order, even across row gaps.
-    # The interpolated normals are private to this draw. A view replaces
-    # each finished block with its rays, while a still keeps only angles.
-    pixels = np.flatnonzero(m)
-    out = n if axes is None else np.empty(len(n))
+    pixels = np.flatnonzero(m) if camera.perspective else None
+    if axes is None:
+        out = n if overwrite else np.empty_like(n, dtype=float)
+    else:
+        # Reflect a whole block before writing. Its angles take just one
+        # slot per XYZ triple, so they cannot reach unread normals.
+        out = n.reshape(-1)[:len(n)] if overwrite else np.empty(len(n))
     for block in _probe_blocks(len(n), step):
-        sensor = np.divmod(pixels[block], m.shape[1])
+        sensor = None if pixels is None else np.divmod(pixels[block], m.shape[1])
         rays = _reflected_rays(n[block], None, camera, normalize=True, offsets=offsets, sensor=sensor)
         if axes is None:
             out[block] = rays
@@ -3752,40 +3845,58 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     color = color.astype(np.uint8)
     bg = np.broadcast_to(color, (h, w, 3)).transpose(2, 0, 1)
     # A constant gray background can go straight into uncovered samples.
-    # Otherwise cache the rounded background contribution for each channel.
+    # Cache the three rounded background sums only for a sweep. A still
+    # needs just the color until it resolves each strip.
     neutral = color.size and color.min() == color.max()
     fill = color.flat[0] if neutral else 0
-    base = None if neutral else np.empty((3, h, w), dtype)
     strips = []
     n = 0
     for y in range(0, h, step):
         part = slice(y, y + step)
         visible = mask[y*k:(y + step)*k]
-        if neutral:
-            count = np.count_nonzero(visible)
-        else:
+        count = np.count_nonzero(visible)
+        back = None if neutral or count == visible.size else bg[:, part]
+        if sweep and count and back is not None:
             covered = _stripe_totals(visible, k, dtype)
-            count = int(covered.sum())
-            base[:, part] = (area - covered) * bg[:, part] + area // 2
-        strips.append((part, visible, slice(n, n + count)))
+            back = (area - covered) * back + area // 2
+        strips.append((part, visible, slice(n, n + count), back))
         n += count
 
     def render(gray):
         if gray.shape != (n,):
             raise ValueError("expected one stripe value per visible sample")
         image = np.empty((h, w, 3), np.uint8)
-        buffer = np.empty((min(h, step)*k, w*k), np.uint8)
-        for part, visible, rays in strips:
-            samples = buffer[:len(visible)]
-            samples.fill(fill)
-            samples[visible] = gray[rays]
+        buffer = None
+        for part, visible, rays, back in strips:
+            count = rays.stop - rays.start
+            if not count:
+                if back is None:
+                    image[part].fill(fill)
+                else:
+                    for channel in range(3):
+                        image[part, :, channel] = back[channel]
+                continue
+            if count == visible.size:
+                samples = np.asarray(gray[rays], np.uint8).reshape(visible.shape)
+            else:
+                if buffer is None:
+                    # Only the final strip can be shorter than the others.
+                    buffer = np.empty(visible.shape, np.uint8)
+                samples = buffer[:len(visible)]
+                samples.fill(fill)
+                samples[visible] = gray[rays]
             sums = _stripe_totals(samples, k, dtype)
-            if neutral:
+            if back is None:
                 sums += area // 2
                 sums //= area
                 rgb = (sums, sums, sums)
             else:
-                rgb = base[:, part] + sums
+                if sweep:
+                    rgb = back + sums
+                else:
+                    rgb = (area - _stripe_totals(visible, k, dtype)) * back
+                    sums += area // 2
+                    rgb += sums
                 rgb //= area
             for channel in range(3):
                 image[part, :, channel] = rgb[channel]

@@ -101,6 +101,10 @@ def test_openings_go_where_the_part_that_stands_out_of_them_puts_them(tmp_path):
     oneshot._follow(brief, str(tmp_path), marks)
     assert np.allclose(marks[1]["centre"][:2], [-10, 0], atol=1e-6) and np.allclose(marks[2]["centre"][:2], [12, 0], atol=1e-6)
     assert marks[3]["centre"][0] == 2 and "moved" not in marks[3]
+    # a told one has no reading error: where the part is, give or take rounding, it is right, and a tenth off it is wrong
+    marks = [at("port", "+x", [20.5, 0, 4.75]), {**at("l", "+z", [-10 + 1e-7, 0, 9.5], 0.0), "told": True}, {**at("r", "+z", [12.1, 0, 9.5], 0.0), "told": True}]
+    oneshot._follow(brief, str(tmp_path), marks)
+    assert marks[1]["moved"]["ok"] and not marks[2]["moved"]["ok"] and marks[2]["centre"][0] == 12.1
 
 
 def test_a_hole_no_picture_shows_opens_to_the_fit_the_process_can_hold(tmp_path):

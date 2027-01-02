@@ -6,7 +6,7 @@ side and its back is a round whose curvature starts and ends at nothing, so it r
 of them off, so the mesh stays closed.
 
 What is an edge: two faces that turn outward by more than TURN. Inside corners stay. Where the chain of edges is shorter than a few times `size` it
-is the mesh's, not the part's, and stays. An edge that ends at a corner is cut right through it; one that grows blunt, or runs into a wall,
+is the mesh's, not the part's, and stays. An edge that turns a corner is two edges. One that ends at a corner is cut right through it; one that grows blunt, or runs into a wall,
 has its round fade out over FADE, so neither a step nor a nick in the wall is left. The drawn regions then lack their corners, and `verify` counts nothing missing that lies within
 `size` of the surface. The STEP keeps its sharp edges: there the drawing note does this.
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 TURN = 35.0         # degrees
+CORNER = 60.0       # degrees an edge turns in its own length: about where its radius is under the size
 SECTION = 11        # points across the round
 FADE = 8.0          # times the size: the length over which the round dies out where the edge does
 
@@ -48,6 +49,38 @@ def _chains(edges):
     while left:
         out.append(walk(*next(iter(left))))
     return out
+
+
+def _corners(path, V, size):
+    """The path cut where it turns by more than CORNER within `size` to either side: swept round such a corner, a section laps over the one
+    before it, and the cut leaves two sheets on each other."""
+    p, n = V[path], len(path)
+    closed = path[0] == path[-1]
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
+
+    def at(x):
+        x = np.mod(x, s[-1]) if closed else np.clip(x, 0.0, s[-1])
+        return np.stack([np.interp(x, s, p[:, i]) for i in range(3)], 1)
+
+    a, b = _unit(p - at(s - size)), _unit(at(s + size) - p)
+    turn = np.degrees(np.arccos(np.clip((a * b).sum(1), -1.0, 1.0)))
+    if not closed:
+        turn[[0, -1]] = 0.0
+    cuts = []
+    for i in np.argsort(-turn[:n - closed]):
+        if turn[i] <= CORNER:
+            break
+        if all(min(abs(s[i] - s[j]), s[-1] - abs(s[i] - s[j]) if closed else np.inf) > size for j in cuts):
+            cuts.append(int(i))
+    if not cuts:
+        return [path]
+    cuts.sort()
+    if closed:
+        path = path[cuts[0]:-1] + path[:cuts[0] + 1]
+        cuts = [c - cuts[0] for c in cuts] + [n - 1]
+    else:
+        cuts = [0, *cuts, n - 1]
+    return [path[i:j + 1] for i, j in zip(cuts[:-1], cuts[1:])]
 
 
 def _resample(p, closed, gap, *fields):
@@ -130,7 +163,7 @@ def break_edges(mesh, size):
     E = mesh.face_adjacency_edges[sharp]
     beside = {tuple(sorted(e)): f for e, f in zip(E.tolist(), pair[sharp].tolist())}
     cutters, length = [], 0.0
-    for path in _chains(E.tolist()):
+    for path in [q for c in _chains(E.tolist()) for q in _corners(c, np.asarray(mesh.vertices), size)]:
         closed = path[0] == path[-1]
         p = np.asarray(mesh.vertices)[path]
         run = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()

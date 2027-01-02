@@ -288,19 +288,39 @@ def fit_size(volume: float, size: float, budget: float | None = None) -> float:
 def unsupported(study: Study) -> str | None:
     """Why the cross-check cannot stand in for verify.py on this study, or
     None when it can: it solves linear elasticity under the study's
-    supports, forces, moments and bearing loads, and nothing else. A layered
+    supports, forces, moments, bearing loads and the part's own weight, and nothing else. A layered
     process is covered: the stiffness is the voxel verify's (study.elastic:
     transversely isotropic about the build direction) and the safety factor
-    takes the same across-layer bond check (process.interlayer)."""
+    takes the same across-layer bond check (process.interlayer).
+
+    Every load a study can carry is either solved here or named here. Heat and impacts were neither: the cross-check
+    solved such a study without them, and its reading took the place of the voxel one that had them."""
     if not study.supports and not study.balanced:
         return "no supports (a self-equilibrated part)"
-    if study.gravity is not None:
-        return "gravity loads"
+    if study.thermal is not None:
+        return "heat (the part's temperature, its expansion and its softening)"
+    if any(c.impact is not None for c in study.load_cases):
+        return "impact cases (the force comes from the part's own give, which the voxel check solves)"
     if getattr(study, "stock", None):
         return "bought stock members (the tet mesh is the printed part alone)"
+    if study.multi_material is not None:
+        return "several materials in one part"
     if any(ld.pressure for c in study.load_cases for ld in c.loads):
         return "pressure loads"
     return mesher_missing()
+
+
+def _weight(study, pts, tets) -> np.ndarray | None:
+    """The part's own weight as forces on the vertices, N (n, 3), or None without gravity: a quarter of each
+    tetrahedron's on each of its corners, which keeps its resultant and its centre. (The mid-edge nodes take none, as
+    with every load here: what that leaves out balances itself within one element.) Held against the closed form of a
+    beam sagging under its own weight, tests/test_crosscheck_loads.py."""
+    if study.gravity is None:
+        return None
+    from .balance import tet_mass
+
+    # g/cm^3 -> kg/mm^3 is 1e-6; times m/s^2 gives N per mm^3 (domain.boundary_conditions)
+    return tet_mass(pts, tets)[:, None] * (study.material.density * 1e-6 * np.asarray(study.gravity, float))[None]
 
 
 def mesher_missing() -> str | None:
@@ -2083,6 +2103,9 @@ def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher,
         from .balance import at_rest, own_shape, tet_mass
         mass = tet_mass(pts, tets)
         loads = [(n, at_rest(n, f, pts, mass), *rest) for n, f, *rest in loads]
+    weight = _weight(study, pts, tets)
+    if weight is not None:
+        loads = [(n, f + weight, *rest) for n, f, *rest in loads]
     contact = np.unique(np.concatenate([fixed_nodes] + banded))
     # Left out of the peak: within `band` of a region a load or a support is
     # applied over, measured to the region as drawn. (It was measured to the

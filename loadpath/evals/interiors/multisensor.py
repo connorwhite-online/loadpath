@@ -89,16 +89,16 @@ def build():
     board = board_body([m for m in pcb if not is_usb(m) and m.convex_hull.volume > 2.0], [0, 0, 1])     # parts under 2 mm^3 left out
     for m in (usb, board):
         m.apply_transform(place)
-    round_ = lambda r, x, y: trimesh.creation.cylinder(r, segment=[[x, y, 58.5], [x, y, 61.0]], sections=96)
-    eye, pipe = round_(10.46, 0.0, 18.9), round_(2.75, 21.0, 55.7)
+    round_ = lambda r, x, y, lo, hi: trimesh.creation.cylinder(r, segment=[[x, y, lo], [x, y, hi]], sections=96)
+    eye, pipe = round_(10.46, 0.0, 18.9, 58.5, 61.0), round_(2.75, 21.0, 55.7, 57.5, 59.2)      # the light's hole stops 0.5 mm short of the face
     air = union([box([-12.8, 6.5, 18.6], [12.8, 55.7, 39.8]), box([-9.8, 3.5, 18.6], [9.8, 58.7, 39.8])])    # corners cleared
     case = union([front, back])
     port = mouth(case, "y", 0.5, (-5.2, 42.4), (5.2, 47.0), -1.0, 1.1)
     rear = mouth(back, "z", 19.5, (-13.5, 2.8), (13.5, 59.4), 18.0, 20.6)
     sides = {"vent-left": (0, -1), "vent-right": (0, 1), "vent-bottom": (1, -1), "vent-top": (1, 1)}
     vents = {k: slots(case, *at) for k, at in sides.items()}
-    cuts = [port, eye, pipe, rear, *vents.values()]
-    ext = minus(case.convex_hull, *cuts)     # a convex case; every hole in it is one of these
+    cuts = [port, eye, rear, *vents.values()]
+    ext = minus(case.convex_hull, *cuts)     # a convex case; every hole through it is one of these, the light's is from inside
     meshes = {"exterior": ext, **vents, "port": port, "eye": eye, "pipe": pipe, "rear": rear, "board": board, "usbc": usb, "speaker": speaker, "air-sensor": air}
     j1 = board_file(place, usb, eye)
     brief = {

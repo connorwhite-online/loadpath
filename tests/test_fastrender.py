@@ -108,3 +108,36 @@ def test_a_square_edge_stays_square_where_a_round_joins_its_two_faces_elsewhere(
     fn /= np.linalg.norm(fn, axis=1, keepdims=True)
     lean = np.degrees(np.arccos(np.clip((N[F] * fn[:, None]).sum(2), -1, 1)))
     assert lean.max() < 12 and lean.max() > 2                                   # smooth round the round, and no further
+
+
+def test_a_rounded_edge_seen_from_above_has_no_dark_dots():
+    """Where a smoothed normal leans over the edge of sight it was turned round, and a puck's round rib got a line of black dots (2027-01-02)."""
+    import trimesh
+
+    if not available():
+        return
+    ball = trimesh.creation.icosphere(subdivisions=2, radius=10)
+    im = _img(ball, ground=False, background=(1, 1, 1), camera=((0, -60, 40), (0, 0, 0), (0, 0, 1))).mean(2)
+    rim = [im[np.flatnonzero(im[:, x] < 250)[0], x] for x in range(130, 190)]       # the top pixel of the ball in each column: 44 at the dots, 228 and up without
+    assert min(rim) > 200
+
+
+def test_a_flat_side_that_runs_into_a_round_foot_is_drawn_flat():
+    """A post's side met its fillet through two long triangles, which shaded it as two slopes: a straight post read as a wedge (2027-01-02)."""
+    from loadpath.fastrender import _creased
+
+    a = np.radians(30)
+    V = np.array([[0, 0, 0], [0, 1, 0], [0, 1, 10], [0, 0, 10], [np.sin(a) * .3, 0, -np.cos(a) * .3], [np.sin(a) * .3, 1, -np.cos(a) * .3]], float)
+    F = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 1], [4, 1, 0]])
+    v, f, n = _creased(V, F)
+    side = np.cross(V[1] - V[0], V[2] - V[0])
+    assert (n[f[:2]] @ (side / np.linalg.norm(side))).min() > np.cos(np.radians(2))
+
+
+def test_a_part_is_drawn_from_below_its_ground():
+    import trimesh
+
+    if not available():
+        return
+    im = _img(trimesh.creation.box((10, 10, 10)), camera=((0, -30, -40), (0, 0, 0), (0, 0, 1)))       # crashed: the ground has no face of the mesh to read
+    assert np.isfinite(im).all() and im.std() >= 0

@@ -2025,7 +2025,11 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 continue
             P = P[good]
             T = pts(teeth, np.linspace(-0.3 * np.ones(len(u0)), u0, 3, axis=1), [B["from"], B["from"] + B["toothHeight"]])
-            good = clear(holes, np.concatenate([T, P], axis=1), 0.5)
+            # the wall it hangs from is whole, its root's stretch past the cut too: with a window there the wall's inner face was
+            # read behind the hole, and the bar stood in with its post cut off by the hole's edge (a remote's, under its IR window:
+            # 91 of 155 mm3, hung by 0.1 mm2)
+            wall = pts(sub, np.linspace(np.full(len(u0), -t), u0, 4, axis=1), np.linspace(-root, B["top"] + c, 6))
+            good = clear(holes, np.concatenate([T, P], axis=1), 0.5) & clear(holes, wall, max(0.5, t - root))
             i, u0 = keep(good)
             if not len(i):
                 continue
@@ -3102,6 +3106,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
                  "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
             g0 = _snap_geometry(S)
+            # (a rim's bead taken off leaves the wall whole)
+            holes_ = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir)
+                      for q in (skin.get("openings") or [] if isinstance(skin, dict) else []) if not q.get("rim")]
 
             def feasible(fr, max_shift):
                 feas = np.zeros(len(fr), bool)
@@ -3154,6 +3161,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                         g = _snap_geometry(S, wall)
                         if not all(anchored(g, nm, 0.5) for nm in ("ledge", "root")):
                             continue
+                    # and on a wall that is there: behind an open front the outside alone said yes, and a desktop case had two
+                    # ledges in the air, 1 mm behind its front (2027-01-02)
+                    foot = np.vstack([f.box_points((-0.5 * t, -0.5 * t), *g[nm][1:3], k=5) for nm in ("ledge", "root")])
+                    if any((np.asarray(h_.sdf(foot)) < 0.5).any() for h_ in holes_):
+                        continue
                     pts = np.vstack([f.box_points(*g[k], k=4) for k in ("beam", "barb", "roomAbove", "roomBeside",
                                                                       "roomBelow")])
                     # and out of every part's way: the hook meets what lies
@@ -3467,7 +3479,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             sn["deep"] = float(((got["room"].vertices - f.o) @ f.u).max())
             half = 0.5 * bar["tooth"]
             sn["pulls"] = f.box((-t, 3.0 + bar["width"] + c_fit), (-half, half), (-bar["top"] - 0.1, -bar["under"] + 0.05))
-    lip = None
+    lip = lip_by = None
     if lip_v is not False and lip_v is not None:
         lv = dict(lip_v) if isinstance(lip_v, dict) else {}
         # it does not stand across an opening, where nothing goes in and the light or the air is shut out
@@ -3553,7 +3565,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if mounting:
         _seam_on_boards(study, mounting, screws, J.get("seam"), C.n)
         held_in, holding, w_ = _draw_mounts(study, mounting, C, where, cut.get("paths") or {}, halves, ext, t, c_fit,
-                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir)
+                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by)
         warnings += w_
 
     # the faces that hold each connector's socket (capture.py): a slab on
@@ -4523,13 +4535,22 @@ def _pad_breaks(pads, n, clear):
 
 
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
-                 out_dir, base_dir):
+                 out_dir, base_dir, lip_by=None):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
     Neither half's features stand where a joint is, or past the cut into
     where the other half's wall comes down."""
+    import trimesh
+
     from . import mounts as mt
     from .motion import legs_from_spec
-    from .shapes import MeshShape, Offset, closed_in_file, shape_from_spec, trimesh_from_manifold
+    from .shapes import (
+        MeshShape,
+        Offset,
+        closed_in_file,
+        manifold_from_trimesh,
+        shape_from_spec,
+        trimesh_from_manifold,
+    )
     from .spec import study_from_dict
 
     probe = {k: v for k, v in study.items() if k in ("name", "designSpace", "skin", "material", "minMember")}
@@ -4590,7 +4611,10 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
             **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
                if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
     if lip:
-        shells[0].lip = shape_from_spec({"type": "mesh", "path": os.path.join(out_dir, "cad", "lip.stl")}).to_manifold()
+        files = [os.path.join(out_dir, "cad", f"{k}.stl") for k in ("lip", "lip-room")]
+        shells[0].lip = shape_from_spec({"type": "mesh", "path": files[0]}).to_manifold()
+        made = _lip_read(*(trimesh.load(p) for p in files), lip["width"], lip["height"], **lip_by)[0][0]
+        shells[0].lip_ends = manifold_from_trimesh(made) if made is not None else shells[0].lip - shells[0].lip
     inner = Offset(ext, -(t + c_fit)).to_manifold()
     trim = {sd: (halves[sd].to_manifold() ^ ext_m) + inner for sd in halves}
     for sd in trim:

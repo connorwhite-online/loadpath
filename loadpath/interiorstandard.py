@@ -1283,7 +1283,8 @@ def ribs(r) -> dict:
     ext = None if r.p.get("exterior") is None else _mesh_of(r.p["exterior"], r.base)
     for b in r.parts:
         got = trued(b.mesh, ext)
-        if not got:
+        if not got:                                        # a round pendant's holders are short blocks and rings
+            rows.append(_row(b.id, None, "info", "no rib, web or boss long enough to run off true"))
             continue
         w = max(got, key=lambda q: max(q["line"], q["face"]))
         off, bad = max(w["line"], w["face"]), [q for q in got if max(q["line"], q["face"]) > TRUE]
@@ -1293,6 +1294,13 @@ def ribs(r) -> dict:
                          limit={"max": TRUE}, at=w["at"], ribs=sorted(bad, key=lambda q: -max(q["line"], q["face"]))[:10],
                          fix="draw the rib's outline and its faces; these are the steps of the grid it was made on"))
     return _measure("ribs", "Ribs run true", rows, ("process",))
+
+
+def snap_arms(r) -> list:
+    """Where the product's snaps catch, as the closing reading finds them on the solids; [] where it cannot tell."""
+    from .closing import closing_rows
+    closing_rows(r)
+    return [c["at"] for cs in (getattr(r, "_catches", None) or {}).values() for c in cs]
 
 
 def posts(r) -> dict:
@@ -1327,18 +1335,24 @@ def posts(r) -> dict:
         n3[k] = 1.0
         strong = 1.0 / _utilization(np.outer(n3, n3), _strengths(m, _of(b, "process", "type")), None if build in (None, "auto") else build_vector(parse_build_direction(build)))
         found = [dict(t, use=PRESS * t["bend"] / strong) for t in standing(b.mesh, k, side)]
-        arms = (b.d.get("held") or {}).get("at") if isinstance(b.d.get("held"), dict) else None
         weak = sorted((t for t in found if t["use"] > 1.0 and t["height"] > STAND * t["thick"]), key=lambda t: -t["use"])
-        if arms:
-            weak = [t for t in weak if min(np.linalg.norm(np.delete(np.subtract(t["at"], a), k)) for a in arms) > 4.0]
-        flex = "snap" in (_held(b), _held(base)) and not arms
-        w = weak[0] if weak else max(found, key=lambda t: t["use"], default=None)
+        told = (b.d.get("held") or {}).get("at") if isinstance(b.d.get("held"), dict) else None
+        snaps = "snap" in (_held(b), _held(base)) and not told
+        arms, near = told or (snap_arms(r) if snaps or any(_held(o) == "snap" for o in r.parts) else []), lambda t: min(np.linalg.norm(np.delete(np.subtract(t["at"], a), k)) for a in arms) <= 4.0     # noqa: E731
+        bent = [t for t in weak if near(t)] if arms else []
+        weak = [t for t in weak if not any(t is q for q in bent)]
+        flex = snaps and not arms                          # its snaps could not be read, so any of these may be one
+        if bent and not told:                              # made thin to bend: what holds it in the closed product is its catch, and only an open one meets a finger
+            rows.append(_row(f"{b.id}: snap arms", bent[0]["use"], "warn", f"{len(bent)} snap arms would each break at {PRESS / bent[0]['use']:.1f} N on the tip while the product is open; the "
+                             f"worst is {bent[0]['height']:.1f} mm tall and {bent[0]['thick']:.1f} thick", unit="stress over strength", limit={"max": 1.0}, at=bent[0]["at"],
+                             fix="a wider arm takes more and bends as far"))
+        w = weak[0] if weak else max((t for t in found if not any(t is q for q in bent)), key=lambda t: t["use"], default=None)
         if w is None:
             continue
         rows.append(_row(b.id, w["use"], ("warn" if flex else "fail") if weak else "pass",
                          f"{len(weak)} of {len(found)} would break off at {PRESS:g} N; the worst is {w['height']:.1f} mm tall and "
                          f"{w['thick']:.1f} thick" + (" (a snap's own arm may be one)" if flex else "") if weak else
-                         f"{len(found)} stand free, and none taller than {STAND:g} of its thickness breaks at {PRESS:g} N", unit="stress over strength",
+                         f"{len(found) - len(bent)} stand free, and none taller than {STAND:g} of its thickness breaks at {PRESS:g} N", unit="stress over strength",
                          limit={"max": 1.0}, at=w["at"], posts=[{k_: t[k_] for k_ in ("at", "height", "thick", "use")} for t in weak],
                          fix="make it thicker, give it a second leg (a tee), or run it into the wall or rib beside it"))
     return _measure("posts", title, rows, ("press",))

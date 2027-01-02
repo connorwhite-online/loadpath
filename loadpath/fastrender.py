@@ -70,13 +70,15 @@ def _parts(meshes):
 
 def _creased(V, F, angle=40.0):
     """(vertices, faces, vertex normals), a vertex once for each normal it has. A face's corner is smoothed with the faces round it that lie within `angle` of
-    that face, each by its corner's angle. Grouping faces by any path of gentle steps between them instead put a top face and the wall
+    that face, each by its corner's angle and its area. Grouping faces by any path of gentle steps between them instead put a top face and the wall
     under it in one group, because they join through a round somewhere else: their square edge was drawn as a wavy round one."""
     e = [V[F[:, (k + 1) % 3]] - V[F[:, k]] for k in range(3)]
     fn = np.cross(e[0], -e[2])
-    fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-30
+    area = np.linalg.norm(fn, axis=1)
+    fn /= area[:, None] + 1e-30
     unit = [x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-30) for x in e]
     wide = np.stack([np.arccos(np.clip(-(unit[k] * unit[k - 1]).sum(1), -1, 1)) for k in range(3)], 1).ravel()
+    wide *= np.repeat(area, 3)                                   # by area too, or a flat side turns with the sliver of a round it runs into
     at, face = F.ravel(), np.repeat(np.arange(len(F)), 3)
     order = np.argsort(at, kind="stable")
     count = np.bincount(at, minlength=len(V))
@@ -170,7 +172,7 @@ def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="f
     tfar, pid, uu, vv, gid = (np.concatenate([x[k] for x in res]) for k in range(5))
     N = np.empty((W * H, 3), np.float32)
     alb = np.empty((W * H, 3), np.float32)
-    _gbuffer(pid, uu, vv, gid, tfar, F, VN.astype(np.float32), C.astype(np.float32), W, H, eye32, nd32, r32, u32,
+    _gbuffer(pid, uu, vv, gid, tfar, V.astype(np.float32), F, VN.astype(np.float32), C.astype(np.float32), W, H, eye32, nd32, r32, u32,
              np.float32(t * asp), np.float32(t), N, alb)
     hit = pid >= 0
     stride = stride or (q_stride if W * H > 2_000_000 else max(1, q_stride - 1))
@@ -237,7 +239,7 @@ def _njit(f):
     return numba.njit(parallel=True, cache=True, fastmath=True)(f)
 
 
-def _gbuffer_py(pid, uu, vv, gid, tfar, F, VN, C, W, H, eye, nd, r, u, tx_, ty_, N, alb):
+def _gbuffer_py(pid, uu, vv, gid, tfar, V, F, VN, C, W, H, eye, nd, r, u, tx_, ty_, N, alb):
     for i in prange(W * H):
         if pid[i] < 0:
             N[i, 0] = N[i, 1] = N[i, 2] = 0.0
@@ -265,8 +267,19 @@ def _gbuffer_py(pid, uu, vv, gid, tfar, F, VN, C, W, H, eye, nd, r, u, tx_, ty_,
             a2 = C[f[0], 2] * w0 + C[f[1], 2] * uu[i] + C[f[2], 2] * vv[i]
         ln = (nx * nx + ny * ny + nz * nz) ** 0.5 + 1e-30
         nx, ny, nz = nx / ln, ny / ln, nz / ln
-        if nx * dx + ny * dy + nz * dz > 0:          # face the viewer (open or flipped meshes)
-            nx, ny, nz = -nx, -ny, -nz
+        s = nx * dx + ny * dy + nz * dz
+        if s > 0 and gid[i] == 1:                    # the ground from below
+            nz = -nz
+        elif s > 0:
+            p, q = V[f[0]], V[f[1]]
+            e0, e1, e2, g0, g1, g2 = q[0] - p[0], q[1] - p[1], q[2] - p[2], V[f[2], 0] - p[0], V[f[2], 1] - p[1], V[f[2], 2] - p[2]
+            h0, h1, h2 = e1 * g2 - e2 * g1, e2 * g0 - e0 * g2, e0 * g1 - e1 * g0
+            if (h0 * nx + h1 * ny + h2 * nz) * (h0 * dx + h1 * dy + h2 * dz) > 0:          # seen from behind: face the viewer (open or flipped meshes)
+                nx, ny, nz = -nx, -ny, -nz
+            else:                                    # the smoothed normal leans over the edge of sight, its face does not. Turned round it drew a line of black
+                nx, ny, nz = nx - s * dx, ny - s * dy, nz - s * dz                         # dots along a puck's rounded rib, read as a saw-tooth edge
+                ln = (nx * nx + ny * ny + nz * nz) ** 0.5 + 1e-30
+                nx, ny, nz = nx / ln, ny / ln, nz / ln
         N[i, 0], N[i, 1], N[i, 2] = nx, ny, nz
         alb[i, 0], alb[i, 1], alb[i, 2] = a0, a1, a2
 
