@@ -835,7 +835,8 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
             # hangs 0.9 mm under its lid's edge: with no seat below it the board lay on its plug's end alone, 44 mm long)
             got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="seat")
             got = got if got and got["seat"] else None
-    if not low and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
+    # (a stop alone, for a way nothing else closes: as a first rib round a speaker's cell it took the room its arms need)
+    if not low and not seat and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
         got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="under")
     return (got, None) if got is not None else (None, why)
 
