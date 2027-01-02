@@ -9,20 +9,26 @@ from scipy.ndimage import map_coordinates, gaussian_filter
 from PIL import Image
 from meshio_bin import save
 
-src, fields, out = sys.argv[1:4]
+import os
+CFG = json.load(open(os.environ.get("HX_CONFIG", "hx-config.json")))
+src = fields = CFG["solveDir"]; out = CFG["cutDir"]
+SPEC = json.load(open(CFG["spec"])); os.makedirs(out, exist_ok=True)
 import os
 FALL = float(os.environ.get("FALL", "0"))   # see the plenum fade below
 PHASES = 8                                 # frames in one loop of the moving streaks
 Z = 0.0                                    # the saw plane, in the object frame below
 PX = 0.08                                  # mm per pixel of the section picture
-LO, HI = np.array([-44.0, -56.0]), np.array([44.0, 56.0])
-AX_C = np.array([20.0, 14.0, 32.0])        # the part's centre in hx.json coordinates (core axis z, ports +-x and +-z)
-R_CORE, HALF_L = 19.0, 32.0
+CORE = SPEC["core"]                        # cylinder, axis z: the frame below is centred on it, the saw plane passes through its axis
+AX_C = np.array(CORE["center"], float)
+R_CORE, HALF_L = float(CORE["r"]), float(CORE["length"]) / 2
 rng = np.random.default_rng(5)
 
 m = trimesh.load(f"{src}/hx-part.stl")
 # object frame: centred on the part, the core axis along y, and the saw's plane (hx.json y = 14) at z = 0 with the kept half below it
 mv = np.asarray(m.vertices, float) - AX_C
+EX, EZ = np.abs(mv[:, 0]).max(), np.abs(mv[:, 2]).max()            # half extents across (x) and along (z) the core axis
+LO, HI = np.array([-EX - 2, -EZ - 2]), np.array([EX + 2, EZ + 2])
+FAX = CFG["fluidAxes"]                                              # which of the two in-plane axes each fluid runs along
 m = trimesh.Trimesh(np.stack([mv[:, 0], mv[:, 2], -mv[:, 1]], 1), np.asarray(m.faces), process=False)
 man = mf.Manifold(mf.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
 half = man.trim_by_plane((0.0, 0.0, -1.0), -Z).to_mesh()
@@ -64,7 +70,7 @@ print("lattice", (cap & lat).sum(), "section tris,", (~lat).sum(), "shell tris")
 nx, ny = ((HI - LO) / PX).astype(int)
 X, Y = np.meshgrid(LO[0] + (np.arange(nx) + 0.5) * PX, LO[1] + (np.arange(ny) + 0.5) * PX)
 DEPTHS = (0.25, 1.1, 2.2)                  # three slices of the solved field below the sawn face: the fluid has depth
-for fluid, ax, c0, c1 in (("hot", 1, (1.0, 0.20, 0.10), (0.20, 0.50, 1.0)), ("cold", 0, (0.02, 0.50, 0.85), (0.10, 0.95, 0.45))):    # hot runs along the core axis (image y), cold across it (image x)
+for fluid, ax, c0, c1 in (("hot", 1 if FAX["hot"] == "z" else 0, (1.0, 0.20, 0.10), (0.20, 0.50, 1.0)), ("cold", 1 if FAX["cold"] == "z" else 0, (0.02, 0.50, 0.85), (0.10, 0.95, 0.45))):
     z = np.load(f"{fields}/hx-flow-{fluid}.npz")
     U0, wet0, o, h = z["velocity"], z["fluid"].astype(np.float32), z["origin"], float(z["h"])
     W = gaussian_filter(wet0, 1.0)                         # smoothed over the fluid only: slow corners stay clean
@@ -84,7 +90,7 @@ for fluid, ax, c0, c1 in (("hot", 1, (1.0, 0.20, 0.10), (0.20, 0.50, 1.0)), ("co
         rel = np.clip(speed / top, 0, 1)
         fall = np.ones_like(X, np.float32)
         # colour runs from where this fluid comes in to where it leaves (the heat changing hands: drawn, not solved)
-        along = np.clip(((X + 42.0) / 84.0) if ax == 0 else ((Y + 54.0) / 108.0), 0, 1)
+        along = np.clip(((X + EX) / (2 * EX)) if ax == 0 else ((Y + EZ) / (2 * EZ)), 0, 1)
         if np.mean((ux if ax == 0 else uy)[inside]) < 0:
             along = 1 - along
         col = np.array(c0) * (1 - along[..., None]) + np.array(c1) * along[..., None]
@@ -119,4 +125,7 @@ for fluid, ax, c0, c1 in (("hot", 1, (1.0, 0.20, 0.10), (0.20, 0.50, 1.0)), ("co
             img = np.zeros((ny, nx, 4)); img[..., :3] = rgb * fall[..., None]; img[..., 3] = inside * fall
             Image.fromarray((255 * img[::-1]).astype(np.uint8), "RGBA").save(f"{out}/{fluid}-{L}-{p}.png", compress_level=3)
         print(fluid, "layer", L, "section share", inside.mean().round(3), "top speed m/s", float(top), flush=True)
-json.dump({"lo": LO.tolist(), "hi": HI.tolist(), "z": Z, "depths": DEPTHS}, open(f"{out}/cut.json", "w"))
+json.dump({"lo": LO.tolist(), "hi": HI.tolist(), "z": Z, "depths": DEPTHS, "fluids": ["cold", "hot"],
+           "axes": {"cold": 0 if FAX["cold"] == "x" else 1, "hot": 0 if FAX["hot"] == "x" else 1},
+           "width": 2 * EX, "height": 2 * EZ, "halfDepth": float(-mv[:, 1].min() if False else np.abs(mv[:, 1]).max()),
+           "fillRange": {"x": [-EX - 4, EX + 4], "y": [-EZ - 4, EZ + 4]}}, open(f"{out}/cut.json", "w"))

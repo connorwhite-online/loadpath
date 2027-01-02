@@ -1,0 +1,12 @@
+{
+  "note": "Exchanger swap point: change these, run `bash py/hx_run.sh`. Scene and Blender read web/data/cut2/cut.json, derived from the mesh.",
+  "loadpath": "out/lp-pr246",
+  "spec": "out/hx-v2/launch-video-assets/hx-v2/hx.json",
+  "duty": {"fluid": "water", "lPerMin": 3.0},
+  "pitch": 0.5,
+  "maxSteps": 60000,
+  "solveDir": "out/v35/hx2full",
+  "cutDir": "web/data/cut2",
+  "fluidAxes": {"hot": "z", "cold": "x"},
+  "assumptions": "Cylinder core (axis z, centre from spec), cut plane through the core axis at the core centre's y, two fluids on perpendicular axes z and x. Duty is illustrative."
+}
