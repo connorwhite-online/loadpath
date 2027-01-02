@@ -45,6 +45,123 @@ def test_crossing_ribs_are_one_valid_room():
             assert abs(np.linalg.det([b - a, c - a])) < 1e-9
 
 
+def test_a_room_of_square_flats_has_corners_with_no_jump_in_curvature():
+    """The exact offset of a plain round is a plain round: its stripes broke at 48 edges. The room's own corners break nowhere, and the wall
+    is no thinner for it."""
+    from loadpath.classa import check
+    from loadpath.surfacing import mesh
+    plain = halfcad.convex(_rounded((70, 34, 18), 3.0)).moved(1.2)
+    room = halfcad.Room.of(plain)
+    s = room.solid()
+    assert check(plain.solid(), faces=False)["counts"]["fail"]["kink"] == 48
+    got = check(s)
+    assert got["pass"] and got["counts"]["graded"] == 48
+    out = np.array([plain.out(p)[0] for p in mesh(s, 0.02, 0.2).vertices])
+    assert out.max() < 1e-4 and out.min() > -0.05                       # within the offset everywhere, and close to it
+    assert room.on(np.array([0.0, 15.8, 0.0])) and not room.on(np.array([0.0, 15.8 - 0.01, 0.0]))
+    d = room.leg * 0.25                                                 # (the curve's middle)
+    assert room.on(np.array([0.0, 15.8 - d, 7.8 - d])) and not room.on(np.array([0.0, 15.8 - d, 7.8 - 0.9 * d]))
+    # one with a slanted side, or rounds of two sizes, keeps the offset it had
+    assert halfcad.Room.of(halfcad.Poly(room.N, room.D, {k: 1.0 + (k == (0, 1)) for k in plain.rounds})) is None
+
+
+def test_a_rib_from_floor_to_side_wall_has_one_smooth_foot_round_the_rooms_corner():
+    """Its foot runs along the floor, round the corner and up the wall: three blends that meet with no break, on both its sides."""
+    from loadpath.classa import check
+    plain = halfcad.convex(_rounded((70, 34, 18), 3.0)).moved(1.2)
+    room = halfcad.Room.of(plain)
+    wall = halfcad._bool("cut", halfcad.convex(_rounded((70, 34, 18), 3.0)).solid(), [room.solid()])
+    s = halfcad._bool("fuse", halfcad._bool("common", wall, [halfcad._box((-10, 5, -9), (10, 17, 0))]), [halfcad._box((-0.6, 10, -8.4), (0.6, 16.4, -2))])
+    feet = halfcad.read_feet(s, lambda p: 2 if room.on(p) else 0, 0.6, room)
+    assert sum(f.bend is not None for f in feet) == 2
+    add, left = halfcad.blends(feet)
+    assert not left
+    whole = halfcad._added(s, add, left)
+    assert not left
+    got = check(whole, limit=100)
+    off = [f for f in got["failures"] if f["metric"] in ("G0", "G1", "kink") and min(17 - abs(f["point"][1]), 9 - abs(f["point"][2])) > 1.1]
+    assert not off
+
+
+def _stood(post, clip):
+    """A wall with the room's own corners, cut to the box `clip`, and a post on it, with its feet: (the solid, its findings within the box)."""
+    from loadpath.classa import check
+    ext = _rounded((70, 34, 18), 3.0)
+    room = halfcad.room_of(ext, 1.2)
+    wall, box = halfcad._bool("cut", halfcad.convex(ext).solid(), [room.solid()]), halfcad._box(*clip)
+    s = halfcad._bool("fuse", halfcad._bool("common", wall, [box]), [halfcad._bool("common", halfcad._box(*post), [box])])
+    s = halfcad._all(halfcad._unify(s), "solid")[0]
+    feet = halfcad.read_feet(s, lambda p: 2 if room.on(p) else 0, 0.6, room)
+    add, left = halfcad.blends(feet)
+    whole = halfcad._added(s, add, left)
+    assert not left
+    lo, hi = np.array(clip, float)
+    inside = [f for f in check(whole, limit=200, faces=False)["failures"] if f["metric"] in ("G0", "G1", "kink")
+              and np.abs(np.r_[f["point"] - lo, hi - f["point"]]).min() > 0.01 and room.inside(np.array([f["point"]]))[0] > -0.3]
+    return feet, inside
+
+
+def test_a_mount_that_ends_within_the_rooms_corner_keeps_every_foot():
+    """A post whose end face stands in the curve from floor to wall, a lip that begins 0.25 mm within the one between two walls: the feet
+    along the curve, as far as they go, and the one across it meet in a mitre, with no notch and no break beside it."""
+    for post, clip, over in ((((-34.3, 5, -8.4), (-32.21, 6.2, 1)), ((-36, 2, -10), (-28, 9, 0)), (0.165, 1.0)),
+                             (((-34.3, 9.9, -0.78), (-32.9, 13.91, 2)), ((-36, 7, -4), (-29, 18, 1)), (0.923, 1.0))):
+        feet, off = _stood(post, clip)
+        assert not off, off
+        bends = [f for f in feet if f.bend]
+        assert bends and all(np.allclose(f.bend[4:], over, atol=2e-3) for f in bends)
+        assert sum(f.ends[0] is not None for f in feet) == 1 and min(min(f.legs) for f in feet) > 0.5
+
+
+def test_the_stl_and_the_step_have_one_inner_wall():
+    """What `skinribs.solid` reads the inner wall by is zero on every face of the CAD room, and the wall is nowhere thinner than the offset."""
+    from loadpath.surfacing import mesh
+    ext = _rounded((70, 34, 18), 3.0)
+    room, plain = halfcad.room_of(ext, 1.2), halfcad.convex(ext).moved(1.2)
+    P = np.asarray(mesh(room.solid(), 0.02, 0.15).vertices)
+    assert np.abs(room.inside(P)).max() < 2e-4
+    Q = np.array([[33.8, 15.8, 0.0], [33.3, 15.3, 0.0], [0.0, 0.0, 7.0], [33.2, 15.2, 7.2]])      # a corner's line, in it, the open, by three
+    assert room.inside(Q)[0] < -0.5 and room.inside(Q)[1] < 0.05 and room.inside(Q)[2] == pytest.approx(0.8)
+    assert all(room.inside(Q[3:]) < -plain.out(Q[3])[0] + 1e-6)
+    assert halfcad.room_of(ext, 1.2, ribs=True) is None
+
+
+def test_a_plain_round_in_a_mounts_corner_becomes_a_curve_with_no_jump():
+    from loadpath.classa import check
+    L = halfcad._bool("cut", halfcad._box((0, 0, 0), (10, 2, 10)), [halfcad._box((4, -1, -1), (11, 3, 6))])
+    c = np.array([4 + 1.8, 0, 6 - 1.8])                       # the window's corner: a round of 1.8 mm between its side and its top
+    fill = halfcad._bool("cut", halfcad._box((4, 0, 4.2), (5.8, 2, 6)), [halfcad._revolved(halfcad._flat4(c, np.array([1.8, 0, 0]), np.array([0, 2.0, 0])), c, [0, 1, 0], 2 * np.pi)])
+    s = halfcad._all(halfcad._unify(halfcad._bool("fuse", L, [fill])), "solid")[0]
+    got = halfcad._eased(s)
+    assert check(s, faces=False)["counts"]["fail"]["kink"] == 2 and check(got, faces=False)["pass"]
+    assert 0 < halfcad.volume(got) - halfcad.volume(s) < 0.05 * 1.8 ** 2 * 2
+    sharp = halfcad._box((0, 0, 0), (1, 1, 1))
+    assert halfcad._eased(sharp) is sharp
+
+
+def test_the_wedge_behind_a_back_that_leans_off_the_wall_is_filled():
+    room = halfcad._box((-10, 0, -10), (10, 20, 10))         # its wall at y = 0
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    w = BRepBuilderAPI_MakePolygon(*(halfcad._p(q) for q in ((-0.6, 0, 0), (-0.6, 4, 0), (-0.6, 4, 8), (-0.6, 0.45, 8))), True).Wire()
+    post = halfcad._slab(BRepBuilderAPI_MakeFace(w, True).Face(), np.array([1.2, 0, 0]))
+    (got,) = halfcad._bridges([post], room, 1.2, 0.3, 1.2)
+    assert halfcad._inside(got)(np.array([0.0, 0.2, 7.5]))
+    far = halfcad._slab(halfcad._moved(halfcad._flat4(np.array([-0.6, 2.0, 0]), np.array([0, 3.0, 0]), np.array([0, 0, 8.0])), np.zeros(3)), np.array([1.2, 0, 0]))
+    assert not halfcad._bridges([far], room, 1.2, 0.3, 1.2)   # (2 mm off it: powder leaves that)
+
+
+def test_a_foot_stays_out_of_the_room_of_the_part_beside_it():
+    import trimesh
+    f = halfcad.Foot()
+    f.a, f.b, f.tw, f.tm = np.zeros(3), np.array([0, 0, 5.0]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
+    f.circle, f.ends, f.legs = None, (None, None), [0.6, 0.6]
+    far, near = (trimesh.creation.box(bounds=[[x, 0, 1], [3, 3, 2]]) for x in (0.7, 0.3))
+    halfcad._clear([f], [far])
+    assert f.legs == [0.6, 0.6]
+    halfcad._clear([f], [near])
+    assert 0.3 < f.legs[0] == f.legs[1] < 0.55
+
+
 def test_an_outline_of_facets_has_its_arcs_tangent_to_its_lines():
     t = np.linspace(0, np.pi, 25)
     ends = [np.c_[3 + 2 * np.sin(t), -2 * np.cos(t)], np.c_[-3 - 2 * np.sin(t), 2 * np.cos(t)]]
@@ -70,7 +187,7 @@ def test_a_blend_follows_the_wall_round_its_corner_with_its_curvature():
     f = halfcad.Foot()
     f.a, f.b, f.tw, f.tm, f.legs, f.circle, f.ends, f.room = p, p + [0, 0, 2.0], np.array([0.0, 1, 0]), np.array([-1.0, 0, 0]), [0.6, 0.6], None, (end, None), room
     from loadpath.step import shape_valid
-    s = halfcad._run(f)
+    (s,) = halfcad._run(f)
     assert shape_valid(s) and 0.05 < halfcad.volume(s) < 0.25
 
 
