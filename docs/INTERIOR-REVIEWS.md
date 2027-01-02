@@ -254,3 +254,9 @@ socket behind its hole, four posts tied to the walls and two plates where there 
 maker's. The boards lift straight out of the base and, closed, move no more than 0.3 mm any way. Left: the two plates that stop the Pi run on
 past it and end flush on the side board beside it, 0.01 mm of play where 0.36 is needed, so about half would jam (#166); a 4 mm rib edge in
 the base that hangs as it is made; and the cover's 117 mm panel, 1.9 mm thick, which may bow.
+
+**The pendant again, its motor glued, 104 of 105** (2027-01-02, 6960a964): base 0.66 g and cover 0.79 g, holding at 8.3 and 15.8; 1.43 cm3 in
+two parts where the maker's three have 2.34. By eye: round cups for the magnets, four posts for the board, the motor on edge against a face
+on the wall, every hole like the maker's, and nothing inside meets plastic where it should not. The miss is ours: the board has no play up
+and down between the base's ledges and the contact glued in the cover, where the maker's own case, scored the same way, has 0.23 mm (#166).
+The maker's scores 106 of 110.
