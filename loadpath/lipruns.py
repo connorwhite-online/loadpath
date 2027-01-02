@@ -32,7 +32,7 @@ import math
 
 import numpy as np
 
-__all__ = ["HELD", "Line", "around", "ends", "finish", "lines", "read", "shortest"]
+__all__ = ["HELD", "Line", "around", "ends", "finish", "lines", "read", "shortest", "straight"]
 
 HELD = 0.509           # the root's bending, mm N per mm, for 1 N on the free edge of a long plate (see above)
 STEP = 0.1             # mm between the places the lip is looked at
@@ -220,11 +220,127 @@ def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None,
     # (a square end within a hundredth of the cut that made the break left the corner in slivers, the lip's whole height: a desk hub's.
     # They go only at the precision its file has, where corners a rounding apart are one)
     from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    left, drawn = straight(left, cut)
     mesh = trimesh_from_manifold(sum(left[1:], left[0]))
     mesh.vertices = np.asarray(mesh.vertices, np.float32).astype(float)
     mesh.merge_vertices()
-    lip = manifold_from_trimesh(mesh).simplify(5e-3)
+    lip, n = manifold_from_trimesh(mesh), 0
+    while lip.num_tri() != n:                                # (one pass leaves some it could take)
+        n, lip = lip.num_tri(), lip.simplify(1e-3 if drawn else 5e-3)
     return lip, others, stands
+
+
+CHIP = 0.3              # mm: what a grid of 0.15 cuts off a corner, and two cuts that nearly meet leave of one
+ROW = 0.006             # mm the ends of a side may be off the line it is meant on (halfcad's `SNAP`)
+SAG = 0.008             # mm a round's chords may be off it: under half of what its grid's mesh is thinned by
+TILT = 0.02             # mm a side may be out of its line, all the way up: a grid's mesh has its faces that true
+
+
+def _sides(P, like=()):
+    """A closed outline (n, 2) as it was meant: its long sides each on one line, those that meet near square square to each other, what is
+    bitten off a corner between two put back; a round keeps its points. `like`: lines (point, way) of the storey under it, which a side
+    on one of them takes over. Returns (the points, its lines)."""
+    from shapely.geometry import LineString
+    d = np.roll(P, -1, 0) - P
+    a = np.arctan2(d[:, 1], d[:, 0])
+    P = np.roll(P, -int(np.argmax(np.abs(np.angle(np.exp(1j * (a - np.roll(a, 1))))))), 0)
+    Q = np.asarray(LineString(np.r_[P, P[:1]]).simplify(SAG).coords)[:-1]
+    for i in range(len(Q) - 1, -1, -1):                       # (one side in two lengths is one; not a round's, whose points stand further off it)
+        a, b = Q[i - 1], Q[(i + 1) % len(Q)]
+        t = (b - a) / max(np.linalg.norm(b - a), 1e-9)
+        if len(Q) > 3 and min(np.linalg.norm(Q[i] - a), np.linalg.norm(Q[i] - b)) > CHIP and abs((Q[i] - a) @ np.array([-t[1], t[0]])) < ROW:
+            Q = np.delete(Q, i, 0)
+    n = len(Q)
+    L = np.linalg.norm(np.roll(Q, -1, 0) - Q, axis=1)
+    long_ = [i for i in range(n) if L[i] > 2 * CHIP]
+    if len(long_) < 2:
+        return Q, []
+    rows = {}
+    for i in long_:
+        a, b = Q[i], Q[(i + 1) % n]
+        t = (b - a) / L[i]
+        s, off = (P - a) @ t, (P - a) @ np.array([-t[1], t[0]])
+        on = (s > -1e-9) & (s < L[i] + 1e-9) & (np.abs(off) < SAG)
+        if on.sum() > 4:                                     # (through all its points; they stand nearer than the ends alone)
+            k, c = np.polyfit(s[on], off[on], 1)
+            a, t = a + c * np.array([-t[1], t[0]]), np.array([t[0] - k * t[1], t[1] + k * t[0]]) / math.hypot(1.0, k)
+        k = int(np.argmax(np.abs(t)))
+        if 0.5 * L[i] * abs(t[1 - k]) < ROW:                 # (as good as along an axis of the cut)
+            t = np.where(np.arange(2) == k, np.sign(t[k]), 0.0)
+        rows[i] = [a + ((0.5 * (Q[i] + b)) - a) @ t * t, t]
+    for i in long_:
+        for p, t in like:
+            if abs(rows[i][1] @ t) > math.cos(math.radians(0.6)) and abs((rows[i][0] - p) @ np.array([-t[1], t[0]])) < 0.6 * TILT:
+                rows[i] = [p + ((rows[i][0] - p) @ t) * t, t if t @ rows[i][1] > 0 else -t]
+                break
+    after = {i: long_[(k + 1) % len(long_)] for k, i in enumerate(long_)}
+    for i in sorted(long_, key=lambda i: L[i]):              # the short ones square to the long
+        for j in sorted((after[i], next(k for k in long_ if after[k] == i)), key=lambda j: -L[j]):
+            (p, t), u = rows[i], rows[j][1]
+            if L[j] >= L[i] and abs(t @ u) < math.sin(math.radians(3.0)):
+                v = np.array([-u[1], u[0]])
+                rows[i] = [p, v if v @ t > 0 else -v]
+                break
+    out = []
+    for i in long_:
+        j = after[i]
+        (p, t), (q, u) = rows[i], rows[j]
+        end, start, turn = Q[(i + 1) % n], Q[j], t[0] * u[1] - t[1] * u[0]
+        between = [Q[k % n] for k in range(i + 1, (j if j > i else j + n) + 1)]
+        if abs(turn) > math.sin(math.radians(3.0)):
+            x = p + ((q - p)[0] * u[1] - (q - p)[1] * u[0]) / turn * t
+            # (and the nicks that two cuts left of an end: as deep as half a chip at most, and no round, which turns one way)
+            e = np.diff([p, *between, q], axis=0)
+            e = e[np.linalg.norm(e, axis=1) > 1e-6]
+            turns = np.sign(turn) * (e[:-1, 0] * e[1:, 1] - e[:-1, 1] * e[1:, 0])
+            nicked = (turns < -1e-6).any() and all(min(abs((z - p) @ [-t[1], t[0]]), abs((z - q) @ [-u[1], u[0]])) < 0.5 * CHIP for z in between)
+            if nicked or max(np.linalg.norm(x - end), np.linalg.norm(x - start)) < CHIP:
+                out.append(x)
+                continue
+        between[0], between[-1] = p + ((end - p) @ t) * t, q + ((start - q) @ u) * u
+        out += between if len(between) > 1 else [between[0]]
+    return np.array(out), list(rows.values())
+
+
+def straight(pieces, cut):
+    """The `pieces` of a lip (manifolds), each that is two outlines carried straight along the lift, over a flat cut and under it, drawn as
+    those (`_sides`). Off a grid and through a dozen cuts a desk hub's stood with its faces up to 0.02 mm out of plane, its foot 0.3 mm
+    from its head at the corners, and slivers up its ends: 20 creases in the base's STEP. Any other stays as it is.
+    Returns (pieces, whether all are so drawn)."""
+    import manifold3d as m3d
+    if not cut.planar:
+        return pieces, False
+    M = np.column_stack([np.array([cut.e1, cut.e2, cut.n]), np.zeros(3)])
+    back = np.column_stack([np.linalg.inv(M[:, :3]), np.zeros(3)])
+    out = []
+    for piece in pieces:
+        flat = piece.transform(M).translate((0.0, 0.0, -cut.h0))
+        lo, hi = flat.bounding_box()[2], flat.bounding_box()[5]
+        made, like, foot = None, [], None
+        for a, b in ((lo, min(0.0, hi)), (max(lo, 0.0), hi)):
+            if b - a < 0.05:
+                continue
+            at = [flat.slice(a + k * (b - a)) for k in (0.1, 0.5, 0.9)]
+            rings = at[1].to_polygons()
+            if not rings or any((s - q).area() + (q - s).area() > TILT * sum(np.linalg.norm(np.roll(r, -1, 0) - r, axis=1).sum() for r in rings)
+                                for s, q in ((at[0], at[1]), (at[2], at[1]))):
+                made = None
+                break
+            new = []
+            for r in rings:
+                got, lines_ = _sides(np.asarray(r, float), like)
+                new.append(got)
+                like = like + lines_
+            plan = m3d.CrossSection(new, m3d.FillRule.Positive if len(new) > 1 else m3d.FillRule.NonZero)
+            # (one that stands on the foot all over goes down through it: no face between the two)
+            low = lo if foot is not None and (plan - foot).area() < 1e-4 else a
+            s = plan.extrude(b - low).translate((0.0, 0.0, low))
+            made, foot = s if made is None else made + s, plan
+        if made is None or len(made.decompose()) != 1 or (made - flat).volume() + (flat - made).volume() > TILT * flat.surface_area():
+            out.append(piece)
+        else:
+            out.append(made.translate((0.0, 0.0, cut.h0)).transform(back))
+    return out, all(p is not q for p, q in zip(pieces, out))
 
 
 def read(rows, stands, cut, w: float, h: float, load=None, at=None, strength=None) -> dict:

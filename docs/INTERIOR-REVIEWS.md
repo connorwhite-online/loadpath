@@ -229,4 +229,14 @@ pockets between them, a lumpy front wall (17.5% of it, limit 15), the lower butt
 26.5. By eye the cleanest inside so far: a thin even wall, plain ribs that stop where nothing needs them, four small crosses under the
 board's corners and two webs behind it, every slot open and every hole like the maker's. Two of its fails were the score's own: the blunt
 crease inside its chamfer read as a lumpy wall (18%, now 11.7%), and one clamp nobody could measure read as "does not go together"
-(0cdb5b2a). Its full score on the corrected reading is still to come.
+(0cdb5b2a). Its full score on the corrected reading is 80 of 82: its USB socket sits 1.3 mm inside its
+hole, and pulled toward -z at its worst size it is short.
+
+**The Raspberry Pi computer, in full for the first time** (2027-01-02, MJF nylon): base 10.6 g and cover 48.1 g, 58 cm3 of plastic where the
+maker's three parts have 80, both holding (safety 9.5 and 12.8; the thinnest walls the process makes already carry it). By eye: clean posts and
+crosses under the board, every port hole like the maker's, and a row of six posts closer together than they need be. The score is 69 of 74.
+Of what it failed for, three were loadpath's to fix and are fixed on main, not yet run again: 11 mm of the seam's lip was drawn 0.4 mm thick,
+because a panel the cover carries went past it as the halves closed and only the base's parts were asked about; the base, a ring, was read as
+a 132 mm plate that warps; and the Pi was read as shut in behind the two clips that hold it. The brief had square-backed hooks, so it never
+opened again: now they slope. Left: the base's wall is 0.15 mm thinner in a band beside the side board, which reads as lumpy (23% of its face,
+the maker's ring 1%).

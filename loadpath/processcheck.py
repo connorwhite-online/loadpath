@@ -391,8 +391,9 @@ def _panels(solid, pitch, origin, rot, t_warp, span_warn):
         proj = (pts - c) @ vt.T
         ext = np.ptp(proj, axis=0) + pitch
         span, width, depth = float(ext[0]), float(ext[1]), float(ext[2])
-        # a ridge sheet is a cell or two thick: area ~ ridge cells x pitch^2
-        area = float(len(pts) * pitch * pitch)
+        # how much of it is filled, seen square on: a case's ring of four walls 12 mm tall has the span and the depth of a
+        # plate and nothing in the middle
+        area = float(len(np.unique(np.floor(proj[:, :2] / pitch), axis=0)) * pitch * pitch)
         if width < 4 * t_warp or depth > max(2.0 * t_warp, 0.15 * width) or area < 0.3 * span * width:
             continue
         panels.append({"span": round(span, 1), "width": round(width, 1), "area": round(min(area, span * width), 0),

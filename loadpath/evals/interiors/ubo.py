@@ -86,7 +86,8 @@ def build():
              "through": [*PORTS, "front"]},          # the stack's nine jacks each at its own hole, not one centred on it
             {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.1, "joint": "plug"},
             {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.1, "joint": "plug"}],
-        "split": {"normal": "z", "search": "flat"},
+        # (it opens again, as the maker's does by its screws: to change the Pi or its card)
+        "split": {"normal": "z", "search": "flat", "snaps": {"returnAngle": 45}},
         "rest": "+z",
         "loads": {"use": {"place": "table"}},
         "material": "pa12", "process": "mjf", "minMember": 1.2, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 1.0}}

@@ -153,6 +153,36 @@ def test_bound_note_says_what_the_envelope_can_do():
     assert out and "2 separate pieces" in note and "meets the goal" not in note, note
 
 
+def _held_by(holes, force, moments, at, short, **more):
+    """remedies for a 120 x 80 x 8 mm pa12 plate on `holes` [(x, y)], each row of `moments` (force, moment)."""
+    from loadpath.remedy import remedies
+
+    s = study_from_dict({
+        "designSpace": [{"type": "box", "min": [0, -40, 0], "max": [120, 40, 8]}], "material": "pa12", "process": "sls",
+        "keepOut": [{"id": f"b{i}", "shape": {"type": "cylinder", "center": [x, y, 4], "axis": "z", "length": 20, "r": 2.5}}
+                    for i, (x, y) in enumerate(holes)],
+        "supports": [{"region": f"b{i}"} for i in range(len(holes))],
+        "loads": [{"shape": {"type": "box", "min": [116, -10, 0], "max": [120, 10, 8]}, "force": force}], **more})
+    rows = [{"support": f"b{i}", "cases": [{"name": "load", "force": f, "moment": m}]} for i, (f, m) in enumerate(moments)]
+    return remedies(s, {"reactions": rows}, {"name": "load", "peakAt": at}, short)
+
+
+def test_a_refusal_says_what_would_carry_the_load():
+    # pushed across the plate 99 mm from two bolts 16 mm apart: nearly all each bolt carries is their couple
+    far = _held_by([(14, -8), (14, 8)], [0, -250, 0], [([-1151, -125, 0], [0, 0, -3500]), ([1151, -125, 0], [0, 0, -3500])],
+                   [15, 11, 1], 1.25)
+    assert far[0].startswith("the two bolts at least 20 mm apart instead of 16"), far
+    assert "none of the library's for sls" in far[1]
+    # pushed down there: both bolts are bent about the line between them, 12.4 N m each, and no distance mends that
+    bent = _held_by([(14, -8), (14, 8)], [0, 0, -250], [([0, 0, -125], [0, 12375, 0])] * 2, [15, 11, 1], 1.05)
+    assert bent[0].startswith("one more bolt: the bolts are in one line, so they have to hold 24.8 N m"), bent
+    assert "a bolt 99 mm off that line" in bent[0] and "a 249 N pull" in bent[0] and "pa11" in bent[1], bent
+    one = _held_by([(14, 0)], [0, 0, -250], [([0, 0, -250], [0, 24750, 0])], [15, 3, 1], 1.1)
+    assert "'b0' has to hold 24.8 N m" in one[0], one
+    # the peak is elsewhere: the bolts are not what is short
+    assert len(_held_by([(14, 0)], [0, 0, -250], [([0, 0, -250], [0, 24750, 0])], [80, 3, 1], 1.1)) == 1
+
+
 def test_bound_note_holds_each_case_to_its_own_safety_factor():
     """A crash case that asks 0.5 reads 0.52: that is meeting its own factor,
     not 26% of the goal's (SO-ARM102 gripper, 2026-12-04)."""

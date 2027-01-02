@@ -652,6 +652,27 @@ def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one(tmp_path):
         assert drawn.contains(lo + (hi - lo) * np.random.default_rng(0).random((400, 3))).mean() > 0.05, q      # (a corner of it, and 0.3 mm into the floor)
 
 
+def test_a_part_in_a_hole_of_the_wall_gets_a_collar_for_its_foam():
+    """An air sensor that looks out of the back: nothing printed can stop it there, so a foam strip squeezed all round it does."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-20, -15, 0], [20, 15, 20]))
+    skin = lambda p: np.maximum(ext.sdf(p), np.maximum(-1.2 - ext.sdf(p), -_inside(p, [-8.2, -6.2, -1], [8.2, 6.2, 3])))
+    _inside = lambda p, lo, hi: np.max(np.maximum(np.subtract(lo, p), np.subtract(p, hi)), axis=-1)
+    body = trimesh.boolean.union([_box([-8, -5, -0.5], [8, 5, 12]), _box([-7, -6, -0.5], [7, 6, 12])])    # notched corners, over a hole that is not
+    part = mounts.Part("sensor", body, mass=0.036, held="foam", held_as={"by": "foam"}, com=np.array([0, 0, 5.75]))
+    got = mounts.hold(ext, [part], [mounts.Shell("whole", np.array([0, 0, 1.0]), skin, [], {"sensor"})], 1.2, "pa12", "sls")
+    f, = got["features"]
+    strip = f["foam"]
+    assert strip["holdsN"] >= strip["needsN"] and strip["width"] >= 2 * strip["thickness"] and 0 < strip["least"] < strip["most"] == 0.5
+    lo, hi = np.reshape(f["solid"].bounding_box(), (2, 3))
+    assert hi[2] == pytest.approx(1.2 + strip["width"], abs=0.1) and hi[0] == pytest.approx(8 + strip["gap"] + f["t"], abs=0.05)
+    assert f["solid"].trim_by_plane((0, 0, 1), 1.3).genus() == 1                              # whole all the way round
+    assert got["parts"]["sensor"]["foam"] == strip and not got["parts"]["sensor"]["open"]
+    assert got["parts"]["sensor"]["minSafety"] > 1.5                                           # the squeezed strip's push bends it
+
+
 def test_a_glued_part_over_a_slope_sits_in_one_cup():
     """A magnet that meets the round of the wall at one corner only: one rim, filled under it up to the glue."""
     import manifold3d as m3d
@@ -1078,6 +1099,29 @@ def test_a_board_slid_into_its_port_cannot_slide_back():
         sigma = 6 * N * f["arm"] / (f["t"] * f["width"] ** 2)
         push = next(c for c in f["checks"] if c["id"] == "push")
         assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
+
+
+def test_a_board_is_stopped_beside_its_socket_not_through_the_wall_between_air_slots():
+    """A cable pushed a room sensor's socket sideways. The board's side stops stood 12 mm from it and more, so the push turned
+    the board against stops on the 2 mm of wall between two slots (#290). One stands level with the socket."""
+    from loadpath.shapes import Box, MeshShape
+    ext, cavity = MeshShape(_box([-33, -25, -8], [33, 25, 20])), MeshShape(_box([-31.5, -23.5, -6.5], [31.5, 23.5, 30]))
+    slots = [Box([x - 2, y, -3], [x + 2, y + 2, 14]) for x in (-32.3, 32.3) for y in np.arange(-20, 20, 4.0)]
+    taken = [Box([-31, min(16 * s, 24 * s), -8], [-2, max(16 * s, 24 * s), 15]) for s in (1, -1)]
+    up = np.array([0.0, 0.0, 1.0])
+    board = mounts.Part("board", _box([-30, -21, 0], [30, 21, 1.6]), mass=0.012, legs=[(up, None)], kind="board")
+    board.loads = [{"name": f"plug{s:+d}", "force": [0, 20.0 * s, 0], "at": [30, 0, 3.0]} for s in (1, -1)]
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(np.maximum(ext.sdf(p), -cavity.sdf(p)), -np.min([b.sdf(p) for b in slots], axis=0)),
+                         home={"board"}, ports=slots, avoid=taken)
+    drop = {f: 40.0 for f in ("-x", "+x", "-y", "+y", "-z")}
+    r = mounts.hold(ext, [board], [shell], 1.5, "petg", "fdm", up, 1.2, 1.5, drop)
+    job = r["job"]
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    for side in (1, -1):
+        assert max(f["p"][0] for f in ribs if f["n"][1] * side > 0.7) > 28.0
+    apart, *_ = mounts._rounds(job, job.views["whole"], board, drop)[2:]
+    was, now = (mounts._on_walls(job, job.views["whole"], board, fs, drop) for fs in (apart, ribs))
+    assert now < 0.6 * was and now < 6.0
 
 
 def test_a_finger_in_the_boards_way_in_is_in_the_finished_part(tmp_path):

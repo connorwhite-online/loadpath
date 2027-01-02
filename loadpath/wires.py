@@ -1045,11 +1045,12 @@ def channel_mesh(wires_or_points, radius: float | None = None, clearance: float 
     width along the rod's d1), not a tube of its half width, which kept
     clear a channel as tall as the cable is wide (an 8 mm FFC 0.3 mm thick
     got an 8 mm round bore). For the interior's keep-out, and for a shroud
-    to hide."""
+    to hide. Still closed once written to an STL and read back (`shapes.sound`):
+    the steps of a swept lead touch, and a reader joins what touches."""
     import manifold3d as m3d
-    import trimesh
 
     from .rods import quat_matrix
+    from .shapes import sound
     lines = []
     for w in wires_or_points if isinstance(wires_or_points, (list, tuple)) else [wires_or_points]:
         if isinstance(w, Laid):
@@ -1082,11 +1083,7 @@ def channel_mesh(wires_or_points, radius: float | None = None, clearance: float 
             u = a * d1[e] / max(np.linalg.norm(d1[e]), 1e-12)
             parts.append(m3d.Manifold.batch_hull([ball.translate(tuple(p + sg * u))
                                                   for p in (pts[e], pts[e + 1]) for sg in (1.0, -1.0)]))
-    man = m3d.Manifold.batch_boolean(parts, m3d.OpType.Add)
-    m = man.to_mesh()
-    # as the boolean left it: merging vertices by position (trimesh's default) can weld two sheets
-    # that only touch, where consecutive tubes share a ball, and open a closed solid
-    return trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
+    return sound(m3d.Manifold.batch_boolean(parts, m3d.OpType.Add))
 
 
 def _simplify_index(pts, tol):

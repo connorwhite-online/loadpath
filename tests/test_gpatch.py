@@ -94,6 +94,59 @@ def test_bending_a_curves_ends_keeps_its_middle_on_the_surface():
     assert off[1] < 0.002 and off[1] < off[0] / 2, off
 
 
+def test_every_triangle_that_can_have_a_partner_gets_one():
+    # taking the best pair that is left strands 0 and 5 at the ends of a strip, and a search that forgets a ring of
+    # five can be turned round misses the last pair of the second
+    from loadpath.brep import _matched
+
+    strip = [(1, 2), (3, 4), (0, 1), (2, 3), (4, 5)]
+    assert sorted(_matched(strip)) == [(0, 1), (2, 3), (4, 5)]
+    ring = [(1, 2), (3, 4), (0, 1), (0, 4), (2, 3), (2, 5), (0, 6), (6, 7)]
+    assert len(_matched(ring)) == 4
+    sphere = trimesh.creation.icosphere(3)
+    got = _matched([tuple(e) for e in sphere.face_adjacency.tolist()])
+    assert len(got) == len(sphere.faces) / 2 == len({x for p in got for x in p}) / 2
+
+
+def test_a_triangles_sheet_takes_after_its_sides_not_the_facets():
+    # a triangle 1 mm across on a round of 5 mm, its inside read off by 0.005 mm as facets are
+    rng = np.random.default_rng(0)
+    ball = lambda p: 5 * gpatch.unit(p)
+    c = ball(np.array([[0.5, 0, 5], [-0.4, 0.5, 5], [-0.3, -0.5, 5.0]]))
+    t = np.linspace(0, 1, 13)[:, None]
+    P = np.stack([ball(c[i] * (1 - t) + c[i - 1] * t) for i in range(3)])
+    inside = ball(rng.dirichlet(np.ones(3), 39) @ c)
+    sheet = gpatch.Sheet(P, gpatch.unit(P[:, ::3]), inside * (1 + 0.001 * rng.uniform(-1, 1, (39, 1))), np.array([0, 0, 1.0]), 0.03)
+    assert sheet.ok
+    q = sheet.onto(inside)
+    assert np.abs(np.linalg.norm(q, axis=1) - 5).max() < 0.001
+    assert np.degrees(np.arccos((sheet.normal(q) * gpatch.unit(q)).sum(axis=1))).max() < 0.3
+    P[0, 6] *= 1.02                                     # a side with a 0.1 mm spike in it is on no such sheet
+    assert not gpatch.Sheet(P, gpatch.unit(P[:, ::3]), inside, np.array([0, 0, 1.0]), 0.03).ok
+
+
+def test_short_edges_that_may_not_go_do_not_hold_up_the_rest():
+    # a disc's rounded-off rim: a 0.2 mm strip beside each flat, whose edges are the shortest and mostly stay
+    from loadpath import brep
+
+    prof = [(0, 2), (2, 2), (5, 2), (8, 2), (11, 2), (11.8, 2), *[(12, z) for z in np.arange(2, -2.01, -0.25)], (11.8, -2), (11, -2), (8, -2), (5, -2), (2, -2), (0, -2)]
+    m = trimesh.creation.revolve(np.array(prof[::-1], float), sections=400)
+    c = m.triangles_center
+    lab = np.where((abs(c[:, 2]) > 1.999) & (np.hypot(c[:, 0], c[:, 1]) < 11.8), np.where(c[:, 2] > 0, 0, 1), 2)
+    *_, lb = brep.coarsen(m, lab, 100, O=2)
+    assert (lb == 2).sum() < 1500                       # 2,130 while they did
+
+
+def test_a_triangle_reaching_over_the_next_region_is_counted():
+    from loadpath import brep
+
+    m = trimesh.creation.box((10, 10, 2)).subdivide_to_size(0.5)
+    c = m.triangles_center
+    lab = np.where((c[:, 2] > 0.99) & (c[:, 1] < 4), 0, 1)           # the last mm along one side is the strip
+    T = np.array([[[-4, 4.1, 1], [4, 4.1, 1], [0, 4.9, 1]], [[-4, 4.1, 1], [4, 4.1, 1], [0, 2, 1.0]]])
+    assert brep._beside(m, lab, T, np.ones(2, int)).tolist() == [0, 4]
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 

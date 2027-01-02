@@ -3127,6 +3127,45 @@ def test_panel_joins_track_the_requested_axes_on_readback():
                 panel_step(sheet, path, view="+y", seams=seams, **args)
 
 
+def test_panel_grid_assigns_repeated_seams_to_the_lower_cell():
+    from loadpath import classa, panel, surfacing as sf
+
+    # Deliberately different planes make the owner of each seam observable.
+    chart = object.__new__(panel._PanelMap)
+    chart.lines = [np.array([0., 1., 2.])] * 2
+    chart.faces = {}
+    for i, j in np.ndindex(2, 2):
+        slope = 2*i + j
+        patch = sf.Surface([[[x, y, slope*x] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+        bounds = np.array([[0., 0.], [1., 1.]])
+        chart.faces[i, j] = classa._BSplineFace.from_surface(patch), bounds, bounds + [i, j]
+
+    x = np.array([0., 1., 1., 1.5, 2.])
+    y = np.array([2., 1., 1., 0.])
+    for a in (x, x[[0, 4, 1, 3, 2]], x[1:3]):
+        points, normals = chart.evaluate_grid(a, y)
+        slope = 2*(a[:, None] > 1.) + (y > 1.)
+        np.testing.assert_array_equal(points[..., 2], slope * (a[:, None] - (a[:, None] > 1.)))
+        np.testing.assert_array_equal(normals[..., 0], -slope / np.sqrt(1. + slope**2))
+
+
+def test_panel_grid_keeps_numpy_diagnostics_at_a_collapsed_end():
+    from loadpath import classa, panel, surfacing as sf
+
+    # At x=1 the second tangent vanishes after regular rows were written.
+    chart = object.__new__(panel._PanelMap)
+    bounds = np.array([[0., 0.], [1., 1.]])
+    chart.lines = bounds.T
+    patch = sf.Surface([[[x, (1-x)*y, 0.] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    chart.faces = {(0, 0): (classa._BSplineFace.from_surface(patch), bounds, bounds)}
+    with np.errstate(invalid="ignore"):
+        _, normals = chart.evaluate_grid(*chart.lines)
+    np.testing.assert_array_equal(normals[0], [[0., 0., 1.]] * 2)
+    assert np.isnan(normals[1]).all()
+    with np.errstate(invalid="raise"), np.testing.assert_raises(FloatingPointError):
+        chart.evaluate_grid(*chart.lines)
+
+
 def test_panel_inspection_reuses_faces_but_resamples_each_grade():
     from unittest.mock import patch
     from loadpath import classa, panel, surfacing as sf

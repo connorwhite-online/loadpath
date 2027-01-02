@@ -119,6 +119,8 @@ products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
 Edge maxima use the first tied site in probe order. Checked against
 per-edge NumPy reductions on uneven runs and reopened Carrera joins.
+Grid normal writes use XYZ summation order, checked against NumPy
+on the reopened Carrera windows and at singular tangents.
 Reusing span boundaries and side probes assumes unchanged oriented joins.
 Checked against fresh sampling on a multi-span quintic and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
@@ -1167,6 +1169,22 @@ def _dot3(a, b):
 @njit(cache=True, inline="always")
 def _cross3(a, b):
     return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+
+@njit(cache=True)
+def _grid_unit_normals(du, dv, out):
+    """Write a rectangular patch directly into a possibly strided XYZ grid."""
+    k = 0
+    for i in range(out.shape[0]):
+        for j in range(out.shape[1]):
+            area = _cross3(du[k], dv[k])
+            length = np.sqrt(_dot3(area, area))
+            if not 0. < length < np.inf:
+                return False  # Let NumPy diagnose the whole patch.
+            for axis in range(3):
+                out[i, j, axis] = area[axis] / length
+            k += 1
+    return True
 
 
 @njit(cache=True, error_model="numpy")
@@ -5984,9 +6002,13 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     visible when that reaches the same KINK_DEG the extrema walk uses:
     no new constant, and at L = 40 mm the line sits at 18 um, between the
     10 um ripple that passes the flat rule and the 50 um that fails it.
-    "ripple" reports the worst half-wave {um, mm, deg}. "wiggle" is then
-    the reference verdict. With both inputs, "addedExtrema" describes
-    the form difference on the reported curve without changing that
+    "ripple" reports the worst half-wave {um, mm, deg}, its sampled crest
+    on the face ("point"), varying parameter ("axis") and section closure
+    ("closed"). These last three are None without a wave. Checked on a
+    trimmed cylinder across its seam and six reopened Carrera windows.
+    "wiggle" is then the reference verdict. With both inputs,
+    "addedExtrema" describes the form difference on the reported
+    curve without changing that
     verdict. "simple" keeps the flat-limit verdict (a
     designer-simple score: at most one bump and one dip per open curve)."""
     if info is not None:
@@ -6563,6 +6585,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         rep = (-EXTREMA_OPEN, 0, False, None, 0)       # the iso-curve furthest over its limit: (excess, extrema, closed, turn, added)
         simple = False                                 # an iso-curve over the flat limit (`reference` mode)
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
+        ripple_at = ripple_axis = ripple_closed = None
         field = offsets = None
         bump, bump_at = 0.0, None
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
@@ -6691,10 +6714,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest,
+                                       closed=closed[r], locate=True)
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest,
+                                       closed=closed[r], locate=True)
                                for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
@@ -6705,9 +6730,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 if ref_ is not None:
                     simple |= count > lim
                     ref_count = len(next(ref_)[2])
-                    rip = ripple_[r]
+                    rip, crest = ripple_[r]
                     if rip[0] > worst_ripple[0]:
                         worst_ripple = rip
+                        ripple_at = r * g + crest if tag == "v" else crest * g + r
+                        ripple_axis, ripple_closed = tag, bool(loop)
                     lim = max(lim, ref_count)
                     if rip[0] >= eps:
                         lim = min(lim, count - 1)      # a visible ripple fails the curve whatever its count
@@ -6745,7 +6772,9 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     **({"addedExtrema": int(added)} if form is not None else {}),
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
-                                   "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
+                                   "deg": float(np.degrees(worst_ripple[0])),
+                                   "axis": ripple_axis, "closed": ripple_closed,
+                                   "point": None if ripple_at is None else location(ripple_at)}} if reference is not None else {}),
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
         if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
@@ -6768,10 +6797,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
 
 
 @njit(cache=True)
-def _ripple_peak(s, r, floor, shortest):
-    """Read the detrended half-waves in order, keeping the first worst turn."""
+def _ripple_peak(s, r, floor, shortest, crest=None):
+    """Keep the first worst turn and optionally write its first crest index."""
     best = (0.0, 0.0, 0.0)
     start, left, amp = 0, s[0], abs(r[0])
+    top = 0
     for j in range(1, len(r) + 1):
         if j == len(r):
             right = s[-1]
@@ -6780,19 +6810,23 @@ def _ripple_peak(s, r, floor, shortest):
             # half-wave isn't shortened by a sample at every crossing.
             right = s[j - 1] + (s[j] - s[j - 1]) * r[j - 1] / (r[j - 1] - r[j])
         else:
-            amp = max(amp, abs(r[j]))
+            if abs(r[j]) > amp:
+                amp, top = abs(r[j]), j
             continue
         if j - start >= 3 and not (amp <= floor or right - left < shortest):
             L = 2.0 * float(right - left)
             turn = 4.0 * np.pi ** 2 * float(amp) / L
             if turn > best[0]:
                 best = (turn, float(amp), L)
+                if crest is not None:
+                    crest[0] = top
         if j < len(r):
             start, left, amp = j, right, abs(r[j])
+            top = j
     return best
 
 
-def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
+def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, locate=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
@@ -6804,21 +6838,24 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
     shorter than `shortest` (mm: two edges of a reference mesh, the least
     that carries a crest), which the reference cannot show. With `offset`
     (mm at the samples) the face's distance off the reference is read
-    directly in place of the twice-integrated dk."""
+    directly in place of the twice-integrated dk. With locate, return the
+    reading and the winning crest's station in the original sample order."""
     best = (0.0, 0.0, 0.0)
+    at = None
+    crest = np.empty(1, np.intp) if locate else None
     values = dk if offset is None else offset
     ok = ~np.isnan(values)
     if ok.all():
-        runs = ((values, seg[:len(values) - 1]),)
+        runs = ((values, seg[:len(values) - 1], range(len(values))),)
     elif closed:
         # A gap cuts the ring, the parameter seam does not. Follow the
         # comb's sample order, dropping the duplicate endpoint. Each
         # interval uses the outgoing length at its original start site.
-        runs = ((values[idx], seg[idx[:-1]]) for idx, _ in _stretches(ok, True))
+        runs = ((values[idx], seg[idx[:-1]], idx) for idx, _ in _stretches(ok, True))
     else:
         edges = np.flatnonzero(np.diff(ok, prepend=False, append=False))
-        runs = ((values[a:b], seg[a:b - 1]) for a, b in zip(edges[::2], edges[1::2]))
-    for row, ds in runs:
+        runs = ((values[a:b], seg[a:b - 1], range(a, b)) for a, b in zip(edges[::2], edges[1::2]))
+    for row, ds, indices in runs:
         n = len(row)
         if n < 5:
             continue
@@ -6837,10 +6874,12 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
         else:
             d = row
         r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
-        peak = _ripple_peak(s, r, floor, shortest)
+        peak = _ripple_peak(s, r, floor, shortest, crest)
         if peak[0] > best[0]:
             best = peak
-    return best
+            if locate:
+                at = int(indices[crest[0]])
+    return (best, at) if locate else best
 
 
 class MirrorForm:
@@ -8482,6 +8521,24 @@ def _edge_failures(live, th):
     return bad
 
 
+def _reference_wiggle(f):
+    """Rank visible ripples by turn, then count violations by excess.
+
+    The largest half-wave can be on a different section from the most
+    extrema. A curvature-rate maximum need not be on either section.
+    """
+    ripple = f["ripple"]
+    if ripple["deg"] >= KINK_DEG:
+        return (1, ripple["deg"]), {
+            "face": f["face"], "point": ripple["point"], "closed": ripple["closed"],
+            "value": ripple["deg"], "limit": KINK_DEG, "unit": "deg",
+            "axis": ripple["axis"], "amplitudeUm": ripple["um"], "wavelengthMm": ripple["mm"]}
+    limit = max(f["extremaLimit"], f["referenceExtrema"])
+    return (0, f["extrema"] - limit, f["extrema"]), {
+        "face": f["face"], "point": f["turn"] or f["point"], "closed": f["closed"],
+        "value": f["extrema"], "limit": limit, "unit": "extrema"}
+
+
 def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=None, scale_g0=True, detail=False,
           faces=True, limit=8, refine_grid=None, form=None, reference=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
@@ -8502,7 +8559,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     the faces were made to follow (`MeshForm`), against which the wiggle
     count is judged (`face_metrics`); `reference`: the surface the faces
     are judged against extremum for extremum, plus visible ripple
-    (`face_metrics`)."""
+    (`face_metrics`). Visible reference ripples come first in the wiggle
+    failures, largest angle first, with amplitude in microns and wavelength
+    in mm. The reported point is the crest on the inspected face."""
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
     from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
@@ -8605,7 +8664,12 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
         worst[m] = reading(max(live, key=severity), m)
         for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
             failures.append(dict(reading(x, m), metric=m))
-    if fm:
+    if fm and reference is not None:
+        ranked = sorted(map(_reference_wiggle, wig or fm), key=lambda item: item[0], reverse=True)
+        worst["wiggle"] = ranked[0][1]
+        if wig:
+            failures.extend(dict(reading, metric="wiggle") for _, reading in ranked[:limit])
+    elif fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
         def bumped(f):                 # fails by its bump alone
@@ -8709,6 +8773,9 @@ def failure_sheet(shape, rep, path, limit=12, stripes=16):
         # locates the jump and the angular kink can be below its limit.
         if f["unit"] == "stripes":
             why = f"stripe jump {f['stripeJump']:.3g} > 1 pitch"
+        elif "amplitudeUm" in f:
+            where += f"  ·  {f['axis'].upper()} ripple {f['value']:.3g}° (limit {f['limit']:.3g}°)"
+            why = f"{f['amplitudeUm']:.3g} µm amplitude, {f['wavelengthMm']:.3g} mm wavelength"
         else:
             why = f"{f['metric']} {f['value']:.3g} {f['unit']} > {f['limit']:.3g}"
         items.append({"centre": f["point"], "radius": max(part_size(feature) / 2, 0.01 * rep["size"])})

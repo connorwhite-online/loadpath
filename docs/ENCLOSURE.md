@@ -41,7 +41,11 @@ round button gets a round hole. An opening given its own shape keeps it, and the
 short way to give one is a slot:
 `{"type": "slot", "center": [0, -28, 1.5], "axis": "y", "size": [9.9, 4.1], "length": 4}`.
 `openings` in `enclosure.json` says for each what was asked, what was cut, which
-part it followed and why; a square port drawn for a round plug, and a hole cut
+part it followed and why. A USB-C port too deep behind a small drawn hole stops the cable's
+grip at the wall: that is a warning, and `"plug": "enters"` on the opening lets it in. The hole
+becomes the largest grip's slot and the sizes' room, and the holes beside it are cut back or
+closed so that `minMember` of wall stays round it. It is the only change made to an exterior.
+A square port drawn for a round plug, and a hole cut
 wider than asked, are warnings.
 
 A board can be its KiCad file instead of an STL and a mass:
@@ -257,7 +261,8 @@ says why each feature did not fit: give the part's fastening (`held: "tape"`,
 `"screw"`, `"glue"`) or change the way it goes in. Two things are bought rather
 than drawn, and listed with what they must carry in a drop: tape for a
 cell under a board and for a motor that no hook or rib can keep in place
-(`tape`), and a foam pad where nothing printed reaches a part (`pad:`). `mount: "holes"` puts a
+(`tape`), a collar for a foam strip squeezed all round a part that stands in a hole of the wall
+(`held: "foam"`, an air sensor in the back: the strip's hold and what it needs are in `foam`), and a foam pad where nothing printed reaches a part (`pad:`). `mount: "holes"` puts a
 board on its own screw holes. `mount: "cradle"` asks for the older mount, a
 preserved tray under one face (`mount.side`) that carries the part's weight
 but does not stop it sideways.

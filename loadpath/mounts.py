@@ -48,6 +48,9 @@ What sets each number:
 - *Glued and taped parts* sit in one rim round their outline (`_pocket`), not
   among ribs. A pouch cell with a board over it is taped to its floor, raised
   under it where it stands clear (`_land`), and nothing presses on it.
+- *A part in a hole of the wall*, `held: "foam"` (an air sensor that breathes through the back): a collar stands round it on the wall, and a
+  foam strip squeezed between the two holds it by friction, lets no air by and takes up the sizes (`_collar`). Assumed: 0.2 of friction, the
+  least quoted for polyurethane.
 - *A side stop* stands where the wall behind it is whole (`_firm`), not on the
   bar between two air slots; one with no such place is left out where the
   others hold the part. A side cut by a notch is tried on every piece.
@@ -139,6 +142,7 @@ class Part:
     taped: bool = False                 # nothing drawn keeps it in: `_place` puts it on tape
     loads: list = field(default_factory=list)
     holds: bool = True                  # False: only an obstacle
+    held_as: dict | str | None = None   # the same as given, with its figures
     held: str | None = None             # what else holds it (tape, a screw), as the brief says
     growth: float | None = None         # mm a cell swells through its thickness (default SWELL of it)
     pulls: list = field(default_factory=list)   # where screws pull on it: a ledge goes by each
@@ -1282,14 +1286,43 @@ def _vec(name):
 
 
 def _home_ribs(job, view, part, drop_g):
-    """Ribs round one part in the shell it goes into: two on an edge, more
+    """Ribs round one part in the shell it goes into (`_rounds`). A part pushed sideways at its edge, as a cable pushes its
+    socket, gets them a second time with a stop beside each such push. Of the two, where the second leaves no more loads
+    uncarried and is no weaker than asked, the one whose stops push less on the weakest wall behind them (`_on_walls`): stops a
+    way off take the push as a couple, and that came out on the 2 mm lands between a room sensor's air slots (#290)."""
+    got = _rounds(job, view, part, drop_g)
+    if not part.loads or not got[2]:
+        return got[2], got[3]
+    near = _rounds(job, view, part, drop_g, beside=True)
+    walls = [_on_walls(job, view, part, g[2], drop_g) for g in (got, near)]
+    if near[2] and near[0] <= got[0] and near[1] >= min(1.0, got[1]) and walls[1] < 0.9 * walls[0]:
+        got = near
+    return got[2], got[3]
+
+
+def _on_walls(job, view, part, feats, drop_g) -> float:
+    """N: the most any load puts through one stop into the side wall, on a wall with an opening beside the stop if there is one
+    (`_firm`), else on any."""
+    cs = [(f, c) for f in feats for c in _rib_contacts(view, f) if c["what"] == "stop"]
+    rest = [c for f in feats for c in _rib_contacts(view, f) if c["what"] != "stop"] + _screwed(view, part) + _pressed(job, view, part)
+    weak = [not _firm(view, f) for f, _c in cs]
+    top = [0.0, 0.0]
+    for _n, F, at in _loads_of(job, part, drop_g):
+        r = reactions([c for _f, c in cs] + rest, F, at, mu=FRICTION)
+        for x, w in zip(r["f"], weak):
+            top[w] = max(top[w], float(x))
+    return top[1] if any(weak) else top[0]
+
+
+def _rounds(job, view, part, drop_g, beside=False):
+    """(loads left uncarried, least margin, ribs, why none): two on an edge, more
     on an edge whose ribs cannot be made strong enough where they stand. Of
     the rounds, the one that leaves the fewest loads uncarried, and among
     those the strongest."""
     more, best = {}, None
     loads = _loads_of(job, part, drop_g)
     for _ in range(5):
-        feats, whys = _ribs_round(job, view, part, drop_g, more)
+        feats, whys = _ribs_round(job, view, part, drop_g, more, beside)
         low = {}
         for f in feats:
             for r in f["checks"]:
@@ -1304,7 +1337,7 @@ def _home_ribs(job, view, part, drop_g):
             break
         for e in weak:
             more[e] = more.get(e, 0) + 1
-    return best[2], best[3]
+    return best
 
 
 def _pressed(job, view, part) -> list:
@@ -1312,7 +1345,19 @@ def _pressed(job, view, part) -> list:
     return [{"p": np.asarray(part.com, float), "d": view.up}] if len(job.views) > 1 else []
 
 
-def _ribs_round(job, view, part, drop_g, more):
+def _beside_pushes(view, part, ed) -> list:
+    """Where along a straight edge the stops of each sideways push on the part that this edge can take belong: level with it."""
+    n, at = np.append(ed["n"], 0.0), np.arange(0.0, ed["L"] + 1e-9, 0.25)
+    P = np.array([_on(ed, x)[0] for x in at])
+    out = []
+    for ld in part.loads:
+        F = view.R @ np.asarray(ld["force"], float)
+        if float(F @ n) > 0.7 * float(np.linalg.norm(F)) > 0:
+            out.append(float(at[int(np.argmin(np.linalg.norm(P - view.local(np.asarray(ld["at"], float))[:2], axis=1)))]))
+    return out
+
+
+def _ribs_round(job, view, part, drop_g, more, beside=False):
     edges = _edges(_outline(part.mesh, view.R, part.kind == "motor"))
     feats, whys = [], []
     loads = _loads_of(job, part, drop_g)
@@ -1329,6 +1374,11 @@ def _ribs_round(job, view, part, drop_g, more):
             P = np.array([_on(ed, x)[0] for x in at])
             by = [np.linalg.norm(P - view.local(q)[:2], axis=1) for q in part.pulls]
             S = [float(at[int(np.argmin(d))]) for d in by if d.min() < 8.0] + list(S)
+        if beside and ed["kind"] == "edge":
+            for x in _beside_pushes(view, part, ed):
+                S = list(S)
+                if all(abs(x - y) > job.t for y in S):
+                    S[int(np.argmin([abs(x - y) for y in S]))] = x
         taken = []
         for s in S:
             # sized for an even share first; the reactions settle it below
@@ -2671,6 +2721,75 @@ def _side_pad(job, view, part) -> dict | None:
             "solid": man.transform(np.hstack([R.T, np.zeros((3, 1))]))}
 
 
+FOAM = {"thickness": 1.57, "cfd": 0.076, "set": 0.10,     # mm, MPa at a quarter squeezed, the share it does not spring back of it
+        "what": "PORON 4701-40, 320 kg/m3: 76 kPa at 25%, compression set 10% at most",
+        "from": "https://rogerscorp.com/elastomeric-material-solutions/poron-industrial-polyurethanes/poron-4701-40 (search extract)", "read": "2027-01-02"}
+SQUEEZED = 0.5                      # the most a strip is squeezed, at the worst sizes: where the maker's curve of it ends
+
+
+def foam_strip(held, a: float, tol: float) -> dict:
+    """What a foam strip round a part does: {"gap": mm a side as made, "least", "most": squeezed at the worst sizes, "pressure": MPa it keeps at the
+    least, its set taken off}. a, tol: +- mm of the seat's width and the part's; a strip each side halves what they add up to. Its push is
+    read straight up to a quarter squeezed and on along that line, which a foam's own curve only ever rises above."""
+    said = held if isinstance(held, dict) else {}
+    T, cfd = float(said.get("thickness", FOAM["thickness"])), float(said.get("cfd", FOAM["cfd"]))
+    e = 0.5 * math.hypot(a, tol)
+    gap = T * (1.0 - SQUEEZED) + e
+    least = (T - gap - e) / T
+    return {"thickness": T, "cfd": cfd, "gap": gap, "least": least, "most": SQUEEZED, "pressure": cfd * max(least, 0.0) / 0.25 * (1.0 - FOAM["set"])}
+
+
+def _collar(job, view, part, drop) -> dict | None:
+    """The collar a part's foam strip is squeezed against, standing round it on the wall it goes in toward: a wall thick, and as tall as the strip
+    needs to hold the part's weight in a knock, no lower than twice the strip's thickness (assumed: a narrower one rolls as the part goes in). None
+    where it cannot go all the way round."""
+    import manifold3d as m3d
+    import shapely.geometry as sg
+
+    from .joints import _row
+
+    V = part.mesh.vertices @ view.R.T
+    lo, hi = V[:, 2].min(), V[:, 2].max()
+    size = float(np.ptp(V[:, :2], axis=0).max())
+    g = job.gap(part, view.world(np.array([1.0, 0.0, 0.0])), size)
+    strip = foam_strip(part.held_as, g["printed"], g["part"])
+    if strip["pressure"] <= 0:
+        return None
+    off = strip["gap"] + g["drawn"] - g["built"]
+    drawn = sg.Polygon(_outline(part.mesh, view.R))
+    whole = drawn.convex_hull                           # a strip pulled round it goes straight past a notch, and presses only where it lies on
+    on = whole.exterior.intersection(drawn.exterior.buffer(0.02)).length
+    ring = whole.buffer(off + 0.5 * job.t, join_style=2).exterior
+    n = max(int(ring.length / 0.4), 12)
+    P = np.array([ring.interpolate(q).coords[0] for q in np.arange(n) * ring.length / n])
+    f, there = view.floor(P, np.full(n, 0.5 * (lo + hi)))
+    need = part.mass * 9.81 * max([_KNOCK_G, *drop.values()]) * job.sf
+    tall = max(need / (FRICTION * strip["pressure"] * on), 2 * strip["thickness"])
+    foot = float(np.median(f))
+    top = foot + tall
+    if not there.all() or top > hi:
+        return None
+    z = np.linspace(foot + 0.1, top, 4)
+    pts = np.column_stack([np.repeat(P, len(z), axis=0), np.tile(z, n)])
+    if (view.read(view.others(part.id), pts) < CLEAR).any() or view.shell.loses(view.world(pts)).any():
+        return None
+    hole, out = (sg.polygon.orient(whole.buffer(off + q, join_style=2), 1.0) for q in (0.0, job.t))
+    base = float(f.min()) - 0.3
+    flat = m3d.CrossSection([np.asarray(q.exterior.coords)[:-1] for q in (out, hole)], m3d.FillRule.EvenOdd)
+    man = m3d.Manifold.extrude(flat, top - base).translate((0.0, 0.0, base))
+    a, b, c, d = out.bounds
+    r = 0.5 * (c - a)
+    # the strip at its tightest pushes the collar out: a straight side of it stands like a wall, with no help from its ends
+    push = _row("foot-bending", 3 * strip["cfd"] / 0.25 * SQUEEZED * tall ** 2 / job.t ** 2, job.allow(view.up) * job.sf,
+                basis="cantilever from the wall, the squeezed strip's push", target=job.sf)
+    strip = {**{k: round(v, 4) for k, v in strip.items()}, "gap": round(off, 3), "width": round(tall, 2), "length": round(whole.length, 1),
+             "holdsN": round(FRICTION * strip["pressure"] * on * tall, 2), "needsN": round(need, 2), "source": FOAM["from"]}
+    return {"part": part.id, "shell": view.shell.id, "kind": "pocket", "p": np.array([0.5 * (a + c), 0.5 * (b + d)]), "n": np.array([1.0, 0.0]),
+            "poly": np.array([[-r, base], [r, base], [r, top], [-r, top]]), "width": d - b, "t": job.t, "w": round(tall, 2),
+            "gap": {**g, "drawn": off}, "pts": view.world(pts), "contacts": [], "checks": [push], "bond": None, "foam": strip,
+            "solid": man.transform(np.hstack([view.R.T, np.zeros((3, 1))]))}
+
+
 THIN_TAPE = (0.3, 0.69)             # mm, MPa: 3M VHB 5909, foam tape for small electronics: overlap shear and straight pull, both 690 kPa
 #                                     https://multimedia.3m.com/mws/media/2366672O/3m-vhb-tape-5909.pdf (read 2026-12-31)
 
@@ -2996,7 +3115,10 @@ def _place(job, parts, shells, drop):
                 caught[p.id] = {**r, "caught": True, "note": "held by its own opening and the parts beside it: nothing is drawn for it"}
                 continue
         view = job.views[home_of[p.id].id]
-        rim = _pocket(job, view, p, _bond(job, p, home_of[p.id])) if p.held in GLUED else None
+        rim = _pocket(job, view, p, _bond(job, p, home_of[p.id])) if p.held in GLUED else \
+            _collar(job, view, p, drop) if p.held == "foam" else None
+        if p.held == "foam" and not rim:
+            warnings.append(f"{p.id}: no collar goes round it on the wall for its foam strip")
         if rim:
             feats.append(rim)
             job.fixed_pts[view.shell.id] = np.vstack([job.fixed_pts.get(view.shell.id, np.zeros((0, 3))), rim["pts"]])
@@ -3463,6 +3585,7 @@ def _report(job, part, feats, drop, why, home, warnings):
     return {"kind": part.kind, "shell": _half(home.id), "massKg": round(part.mass, 5), "stops": ways, "open": open_,
             "unbalanced": {k: v for k, v in left.items() if v > 0.05}, **({"note": note} if note else {}),
             **({"tape": tape} if tape else {}),
+            **next(({"foam": f["foam"]} for f in feats if f.get("foam")), {}),
             "minSafety": min([r["sf"] for f in feats for r in f.get("checks", []) if r["unit"] == "MPa"] or [None],
                              key=lambda x: x if x is not None else 1e9)}
 
@@ -3477,7 +3600,7 @@ def rows(result: dict) -> list:
                     "faces": _r(v.world(np.array([f["n"][0], f["n"][1], 0.0])), 3),
                     "stops": sorted({_axis_name(c["d"]) for c in f["contacts"]}),
                     "thickness": round(f["t"], 2), "depth": round(f["w"], 2), "gap": f["gap"], "loadN": f.get("load"),
-                    **({"length": round(f["L"], 2), "bends": round(f["y"], 2), "pushN": None if f.get("push") is None
+                    **({"length": round(f["L"], 2), "width": round(f["width"], 2), "bends": round(f["y"], 2), "pushN": None if f.get("push") is None
                         else round(float(f["push"]), 1)} if f["kind"] in ("clip", "latch") else {}),
                     **({"arms": f["arms"]} if f.get("arms") else {}),
                     "checks": f.get("checks", []) + ([f["side"]] if f.get("side") else [])})
@@ -3763,7 +3886,7 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
     g = _loads_from(study.get("loadCases"), items)
     parts = [Part(it["id"], it["meshes"][0], list(it["meshes"][1:]), it["mass"], np.asarray(it["com"], float),
                   it.get("legs"), it["kind"], bool(it.get("external")), i, float(it.get("tol") or PART_TOL),
-                  loads=it.get("loads") or [], holds=bool(it.get("holds", True)), held=it.get("held"), growth=it.get("growth"), fit=it.get("fit"),
+                  loads=it.get("loads") or [], holds=bool(it.get("holds", True)), held=it.get("held"), held_as=it.get("heldAs"), growth=it.get("growth"), fit=it.get("fit"),
                   pulls=it.get("pulls") or [], through=bool(it.get("through")))
              for i, it in enumerate(list(items) + list(extra or []))]
     goal = study.get("goal") or {}

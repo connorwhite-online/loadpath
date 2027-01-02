@@ -8,11 +8,17 @@ What is never changed:
 
 - an opening the exterior already draws, square included (`drawn`): it is the designer's. A round connector behind a square one is said;
 - an opening given its own shape (a slot, a cylinder, a mesh that is no box);
+  A drawn port too small for a deep socket's plug is said too, and `plug: "enters"` on the opening lets the plug in (`let_plugs_in`);
 - one that several parts share, or a door or cover closes, or that stands in front of the part and not round it (a display's window).
 
 The outline is the part's own section where it goes through the wall. A connector whose model is a plain block gets the shell its standard draws
 (portopenings.outline); a part that carries its outline (`mouth`, partrecord.Mouth) gives that. A socket too
 far in for its plug's overmould to stop outside gets the overmould's slot instead (interior.PLUGS again, the rule `loadpath interior` reads by).
+
+That slot is the largest overmould and what the wall's edge and the socket's place on its board are off by, both at their limits (`grip_gap`).
+The board's play is no part of it: the overmould reaches the wall when its tip is already in the socket (6.65 mm of tip, less the recess), so
+the plug carries the board back by that play. Assumed: the overmould's ends are as round as its thickness allows, as on the plugs sold; the standard
+limits its two sizes and draws no corner.
 
 The gap is what the parts are off by, never a chosen number. A part in a seat of its own needs interiorfits.side_gap. A socket sits on a
 board that sits in a seat, so its opening adds up the wall's error, the board's play and the socket's place on the board (`port_gap`), the
@@ -29,7 +35,7 @@ import os
 
 import numpy as np
 
-__all__ = ["connector_of", "corners", "drawn", "follow_parts", "part_outline", "port_gap", "shape_spec"]
+__all__ = ["connector_of", "corners", "drawn", "follow_parts", "grip_gap", "let_plugs_in", "part_outline", "port_gap", "shape_spec"]
 
 QUAD = 32                                    # segments a quarter turn of an outline's round ends: under 3 degrees each
 READ = 0.05                                  # mm a recess read off a mesh's wall may be out by
@@ -140,6 +146,148 @@ def port_gap(c: dict, size, board: dict | None = None, board_size=None, material
         {"id": "the socket on its board", "nominal": 0.0, "tol": on}]})
     return float(rep["moveNominal"]["rss"]), (f"by RSS: the opening's edge {src}, closed in {shut:.3g} mm by the process; "
                                               f"{board.get('id', 'its board')}'s play +-{play:.2f} mm; the part on it +-{on:g} mm")
+
+
+def grip_gap(c: dict, size, material=None, process=None, axis=None) -> tuple[float, str]:
+    """(mm to draw all round a plug's overmould where the wall lets it in, why): the wall's edge and the socket's place on its board, both at
+    their limits. `c`: the socket, `size`: the overmould's."""
+    from .interiorfits import TOLERANCES, wall_accuracy
+
+    a, src = wall_accuracy(material, process)
+    a = a or 0.0
+    shut = _closing(material, process, _EYE[2] if axis is None else axis, float(np.max(size))) if a else 0.0
+    on = float(c["tolerance"]) if c.get("tolerance") is not None else TOLERANCES["board"]["across"]
+    return float(shut + a + on), f"the opening's edge {src}, closed in {shut:.3g} mm by the process, and the socket on its board +-{on:g} mm"
+
+
+def _clear_of(hole, land):
+    """What is left of a slot in a wall that has to stay clear of `land`: cut across its length with an end like its own (square, or as round),
+    and nothing where no piece is as long as it is wide."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+
+    hit = hole.intersection(land)
+    if hit.area < 1e-6:
+        return hole
+    q = np.asarray(hole.minimum_rotated_rectangle.exterior.coords)[:3]
+    a, b = sorted((q[1] - q[0], q[2] - q[1]), key=np.linalg.norm, reverse=True)
+    long, wide, mid = np.linalg.norm(a), np.linalg.norm(b), (q[0] + q[2]) / 2
+    a = a / long
+    along = (np.asarray(hit.convex_hull.exterior.coords) - mid) @ a
+    slab = lambda u, v: LineString([mid + u * a, mid + v * a]).buffer(wide, cap_style=2)
+    r = 0.499 * wide * np.sqrt(np.clip((long * wide - hole.area) / ((1.0 - np.pi / 4.0) * wide ** 2), 0.0, 1.0))
+    kept = []
+    for u, v, whole in ((-long / 2, along.min(), 1), (along.max(), long / 2, 0)):
+        if v - u >= wide - 1e-6:
+            piece = hole.intersection(slab(u, v))
+            far = slab(u, v - wide / 2) if whole else slab(u + wide / 2, v)            # its own end stays as drawn
+            kept.append(piece.intersection(far).union(piece.buffer(-r, join_style=2).buffer(r, quad_segs=QUAD).intersection(piece)))
+    return unary_union(kept)
+
+
+def let_plugs_in(ops: list, comps: list, exterior, skin: float, bar: float, cad: str, *, base_dir=None, material=None, process=None):
+    """The exterior with its drawn ports opened for the plug's overmould, where an opening asks for it (`plug: "enters"`), or None where none
+    does. `ops` as `follow_parts` has them, changed in place: `shape` is the new hole. The hole is the largest overmould's slot and `grip_gap`, on
+    the drawn port's middle. Other holes of the wall keep `bar` mm clear of it: one that would not is cut back, or closed where less than
+    its own width of it is left. Returns (MeshShape or None, {id: {"follows", "asked", "cut", "closed", "cutBack"}})."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    from .interior import PLUGS
+    from .placement import _axis_name, _axis_vec
+    from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
+    from .sharp import exact_manifold
+    from .spec import _polygons, drawn_aperture
+
+    import manifold3d as m3d
+
+    solid, rows = None, {}
+    for o in ops:
+        said = o.pop("plug", None)
+        if said != "enters":
+            continue
+        c = next((c for c in comps if (c.get("alignTo") or {}).get("opening") == o["id"]), None)
+        kind = connector_of(c) if c else None
+        if kind not in PLUGS:
+            raise ValueError(f"opening {o['id']}: plug \"enters\" needs a part lined up with it (alignTo) whose plug is known ({', '.join(PLUGS)})")
+        out = -_axis_vec(o["inward"])
+        face = _axis_name(out)
+        k, sg = "xyz".index(face[1]), 1.0 if face[0] == "+" else -1.0
+        flat = [(k + 1) % 3, (k + 2) % 3]
+        now = exterior if solid is None else MeshShape(trimesh_from_manifold(solid))
+        solid = exact_manifold(now) if solid is None else solid
+        asked = shape_from_spec(o["shape"], base_dir)
+        port = drawn_aperture(now, asked, -out, float(o["depth"])) or asked
+        lo, hi = (np.asarray(v, float)[flat] for v in port.bounds())
+        ends = [float(v[k]) for v in asked.bounds()]
+        mould = np.array(PLUGS[kind]["overmould"])[::1 if hi[0] - lo[0] >= hi[1] - lo[1] else -1]
+        gap, why = grip_gap(c, mould, material, process, _EYE[k])
+        slot = _slot((lo + hi) / 2, mould + 2 * gap)
+        plane = _plane(type("R", (), {"ext": now}), asked, o["inward"], out)            # along `out`
+
+        def prism(poly, deep, proud=0.0):
+            """A prism through the wall, from `deep` mm inside its surface to `proud` mm outside."""
+            part = m3d.Manifold()
+            for g in getattr(poly, "geoms", [poly]):
+                if g.area > 1e-9:
+                    rings = [np.asarray(r.coords)[:-1] for r in (g.exterior, *g.interiors)]
+                    part += m3d.CrossSection(rings, m3d.FillRule.EvenOdd).extrude(deep + proud)
+            part = part.translate((0, 0, sg * plane - deep if sg > 0 else sg * plane - proud))
+            T = np.zeros((3, 4))
+            T[flat[0], 0] = T[flat[1], 1] = T[k, 2] = 1.0
+            return part.transform(T)
+
+        def depth(poly):
+            air = prism(poly, 3 * skin) - solid
+            b = np.reshape(air.bounding_box(), (2, 3))[:, k]
+            return float(sg * (sg * plane - (b[0] if sg > 0 else b[1])))
+
+        # the wall's other holes, just under its surface
+        wall = _polygons(_turned(solid, k).slice(sg * (plane - 0.5 * skin)))
+        holes = [Polygon(r) for g in getattr(wall, "geoms", [wall]) for r in g.interiors]
+        land = slot.buffer(bar, quad_segs=QUAD)
+        closed = cut = 0
+        fill = []
+        for h in holes:
+            if h.intersection(_slot((lo + hi) / 2, hi - lo)).area > 0.5 * min(h.area, np.prod(hi - lo)):
+                continue                                                                  # the port itself
+            keep = _clear_of(h, land)
+            if keep is h:
+                continue
+            ring = h.buffer(0.3, join_style=2).difference(h)
+            if (prism(ring, 0.0, 0.05) ^ solid).volume() + (prism(ring, 0.05) - solid).volume() > 0.05 * ring.area * 0.05:
+                raise ValueError(f"opening {o['id']}: the plug's overmould needs a {mould[0] + 2 * gap:.1f} x {mould[1] + 2 * gap:.1f} mm hole, which "
+                                 "runs into another hole of a curved wall: redraw that one clear of it")
+            closed, cut = closed + keep.is_empty, cut + (not keep.is_empty)
+            gone = h.difference(keep.buffer(0.01, join_style=2)).buffer(0.01, join_style=2)          # (no hair left along what stays)
+            fill.append((gone, depth(h)))
+        # as deep as the port was drawn, and the opening no deeper than the hole: its cut walls are told from the exterior's own by it (placement._Rim)
+        # (a hair deeper, or the drawn port's own outline stays as a line across the new floor)
+        deep = max(depth(_slot((lo + hi) / 2, hi - lo)), skin) + 0.01
+        for poly, d in fill:
+            solid += prism(poly, d + 0.01)
+        for q in ops:
+            # an opening of several holes no longer has the ones that were closed
+            if not fill or q is o or np.abs(_axis_vec(q["inward"]) + out).max() > 1e-6:
+                continue
+            was = exact_manifold(shape_from_spec(q["shape"], base_dir))
+            left = was - prism(unary_union([poly for poly, _ in fill]), 3 * skin, 3 * skin)
+            if was.volume() - left.volume() < 1e-3:
+                continue
+            bodies = was.decompose()                                     # (the hairs where two drawings of one hole differ are not holes)
+            left = m3d.Manifold.batch_boolean([b for b in left.decompose() if b.volume() > 0.01 * was.volume() / len(bodies)], m3d.OpType.Add)
+            path = os.path.join(cad, f"opening-{q['id']}.stl")
+            os.makedirs(cad, exist_ok=True)
+            trimesh_from_manifold(left.simplify(0.005)).export(path)
+            q["shape"] = {"type": "mesh", "path": os.path.abspath(path)}
+        solid -= prism(slot, deep, 1.0)
+        ends = sg * (plane - deep), sg * max(sg * v for v in ends)
+        o["shape"] = shape_spec(slot, k, flat, min(ends), max(ends), os.path.join(cad, f"opening-{o['id']}.stl"))
+        name = lambda v: {"xyz"[q]: round(float(x), 2) for q, x in sorted(zip(flat, v))}
+        rows[o["id"]] = {"follows": {"part": c["id"], "connector": kind, "from": "its plug's largest overmould, let into the wall as asked",
+                                     "gapMm": round(gap, 3), "gapFrom": why},
+                         "asked": name(hi - lo), "cut": name(mould + 2 * gap), "closed": closed, "cutBack": cut}
+    return None if solid is None else MeshShape(trimesh_from_manifold(solid.simplify(0.002))), rows
 
 
 def shape_spec(rim, k: int, flat, lo: float, hi: float, path: str) -> dict:
@@ -358,6 +506,15 @@ def _follow(r: _Openings, o: dict, shapes: dict, path: str):
     if how is not None:
         row["shape"] = "drawn"
         shape = section if how != "port" else _polygons(_turned(exact_manifold(port), k).slice(float(centre[k])))
+        if kind in PLUGS and how != "open" and shape.geom_type == "Polygon":
+            al = c.get("alignTo") or {}
+            short = float(al.get("recess", 0.3)) if al.get("opening") == o["id"] and not r.given(one) else None
+            need = sorted(np.array(PLUGS[kind]["overmould"]) + 2 * grip_gap(c, PLUGS[kind]["overmould"], r.material, r.process, _EYE[k])[0])
+            have = sorted(np.subtract(shape.bounds[2:], shape.bounds[:2]))
+            if short is not None and short > PLUGS[kind]["recess"][1] + READ and (np.array(have) < np.array(need) - 0.05).any():
+                return left("the exterior draws it", f"{one} stands {short:.2g} mm in and the exterior draws a {have[1]:.1f} x {have[0]:.1f} mm port: the "
+                            f"largest overmould stops at the wall before the plug is home. Bring it within {PLUGS[kind]['recess'][0]:g} mm of the surface, or give the "
+                            f"opening `plug: \"enters\"` to have it cut {need[1]:.1f} x {need[0]:.1f}")
         square = how != "open" and shape.geom_type == "Polygon" and corners(shape) < 0.5
         if square and kind in PLUGS:
             return left("the exterior draws it", f"{one} is a {kind}, which is round-ended, and the exterior draws a square port for it: left as "
@@ -425,14 +582,15 @@ def _follow(r: _Openings, o: dict, shapes: dict, path: str):
     warn = []
     if kind in PLUGS and recess > PLUGS[kind]["recess"][0] + READ:
         # the overmould stops at the wall before the plug is home, unless the wall lets it in
-        acc = wall_accuracy(r.material, r.process)[0] or 0.0
         a, b = shape.bounds[2] - shape.bounds[0], shape.bounds[3] - shape.bounds[1]
-        mould = np.array(PLUGS[kind]["overmould"])[::1 if a >= b else -1] + acc
+        mould = np.array(PLUGS[kind]["overmould"])[::1 if a >= b else -1]
+        grip, grip_why = grip_gap(c, mould, r.material, r.process, _EYE[k])
+        mould = mould + 2 * grip
         if recess > PLUGS[kind]["recess"][1] + READ or (mould <= (hi - lo)[flat] + 1e-6).all():
             m = 0.5 * (np.array(shape.bounds[:2]) + np.array(shape.bounds[2:]))
-            shape, gap = _slot(m, mould), acc / 2
+            shape, gap = _slot(m, mould), grip
             row["follows"]["from"] = f"its plug's largest overmould: the socket stands {recess:.2g} mm in, too deep for that to stay outside"
-            why = "the wall's accuracy (interior.PLUGS)"
+            why = grip_why
         else:
             warn.append(f"{one} stands {recess:.2g} mm in, past the {PLUGS[kind]['recess'][0]:g} mm a {kind} plug with the largest overmould is "
                         "tested to; bring it nearer the surface, or ask for an opening the overmould goes into")

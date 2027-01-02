@@ -3560,6 +3560,11 @@
                   "type": "number",
                   "exclusiveMinimum": 0
                 },
+                "rootRadius": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "mm round the corner at a hook's root, on the side that stretches (default 0.6 of its thickness, no more than the undercut); its notch counts in the strain"
+                },
                 "leadAngle": {
                   "type": "number",
                   "exclusiveMinimum": 0,

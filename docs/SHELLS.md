@@ -103,7 +103,10 @@ lift directions and their two best flat levels, `loadpath/parting.py`
 proposes:
 
 - **tilted planes** through those levels, leaning 8 and 15 degrees about
-  each axis across the lift;
+  each axis across the lift. One is looked at only where fewer than four
+  level cuts work or none of them holds in a drop, and taken where it holds
+  better than they do: a shorter seam is no reason, since a tilted plane gets one by
+  running out through a flat tray's floor (#295);
 - **stepped lines**: the flat level climbing over, or dipping under, each
   component it would cut through and each `avoid` region it would cross,
   so the part sits whole in one half;
@@ -132,6 +135,8 @@ A cut given by hand gets the full 12 mm.
 | handheld (soft box, no creases) | z = 7.75, 288 mm of seam seen, 6 snaps, 51 s | same cut: the 40 non-flat ones (tilted, stepped over the board) score worse, 59 s |
 | handheld with a reveal (upper body 0.8 mm in, the line level at 11 mm along the front, sweeping up to 15 over the back) | z = 7.9: 289 mm of seam seen, below the reveal, so the product shows two lines; 6 snaps; 51 s | the reveal itself (picked from 43 non-flat cuts): 283 of 289 mm of seam hidden in it, score 147 against 349; 1 of 6 snaps fits (below); 265 s |
 | sensor puck (`loadpath enclosure`, 84 x 56 x 24 mm pebble, USB-C port, battery door) | z = 2.57, 6 snaps, 137 s | same cut: 37 non-flat cuts tried, none better, 172 s |
+
+![a flat tray cut at 15 degrees, as it was, and level](images/interiors/tray-cut-2jan.png)
 
 On the reveal the hooks are the limit: where the seam runs in a step, the
 inner wall steps by the reveal's depth across the seam, and a hook's root

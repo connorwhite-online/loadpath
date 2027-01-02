@@ -2576,6 +2576,37 @@ def test_zebra_sweep_spans_follow_each_sensor_row_and_restart_each_frame():
             np.testing.assert_array_equal(image[..., 0], mask[::k, ::k] * 255)
 
 
+def test_zebra_sweep_spans_use_one_missing_count_and_preserve_rgb_rounding():
+    from unittest.mock import patch
+
+    if Q._sweep_kernels()[1] is None:
+        return
+    # A single 2x2 span needs one end, two row starts, two counts, a
+    # uint16 missing count and three color bytes. With the change mask
+    # it fits by one byte. Three uint16 biases would fill the budget.
+    width = 3*np.dtype(np.intp).itemsize + 8
+    with patch.object(Q, "_stripe_subrow_kernel", wraps=Q._stripe_subrow_kernel) as spans:
+        render = Q._stripe_renderer(np.ones((2, 2*width), bool), (0, 0, 0), 2, sweep=True)
+        spans.assert_called_once_with()
+        assert np.all(render(np.full(4*width, 255, np.uint8)) == 255)
+
+    # Alternate background, partial and opaque spans within one row.
+    # At k=16 an empty pixel has 256 missing samples.
+    for k in (2, 3, 16):
+        area = k*k
+        visible = np.repeat([0, 1, area, 0, area-1, area//2, 0], 67)
+        mask = (np.arange(area) < visible[:, None]).reshape(-1, k, k)
+        mask = mask.transpose(1, 0, 2).reshape(k, -1)
+        for color in ((-2., 73.5, 300.), (127., 127., 127.)):
+            full = np.empty((*mask.shape, 3), np.uint8)
+            full[:] = np.clip(color, 0, 255)
+            render = Q._stripe_renderer(mask, color, k, sweep=True)
+            for values in (np.arange(mask.sum(), dtype=np.uint8), np.full(mask.sum(), 255, np.uint8)):
+                full[mask] = values[:, None]
+                sums = full.reshape(k, -1, k, 3).sum(axis=(0, 2), dtype=np.int64)
+                np.testing.assert_array_equal(render(values)[0], (sums + area//2) // area)
+
+
 def test_zebra_sweep_packs_odd_and_even_grids_at_every_rounding_boundary():
     from unittest.mock import patch
 

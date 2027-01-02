@@ -316,3 +316,22 @@ def test_what_stands_close_behind_an_opening_is_read():
     assert good["ok"] and bad["ok"] is False and bad["kind"] == "behind" and "behind it over 100%" in fs.said(bad)
     from loadpath.drawncheck import drawn_failures
     assert drawn_failures({"drawn": {"features": [good, bad]}})[0].startswith("'opening-0' is covered from behind: open as drawn, but")
+
+
+def test_a_bead_taken_off_round_a_port_is_no_hole_of_its_own():
+    """Its cutter reaches past the skin into the cavity, where a wall may stand, and a rib may stand in the bead's own place."""
+    from loadpath.verify import keep_out_intrusion
+    from loadpath.sharp import exact_manifold as exact
+    bead = {"type": "box", "min": [-7, -8, 8], "max": [7, -3, 9.5]}
+    st = _cells(_case([{"shape": _PORT, "inward": "+y", "depth": 2.0}, {"shape": bead, "rim": True}]))[0]
+    skin = exact(st.preserve[0].shape)
+    part = skin + box((-9, -5.5, 8.5), (9, -4, 10))                                    # grown, a millimetre behind the skin
+    rows = fs.of_study(st, part, skin)
+    assert [(r["id"], r["ok"]) for r in rows] == [("opening-0", True)]
+    room = exact(next(k.shape for k in st.keep_out if k.id == "skin-opening-1"))
+    assert (part ^ room).volume() == pytest.approx(0, abs=1e-6) and room.volume() == pytest.approx(14 * 1.5 * 1.5, rel=1e-3)
+    # what the ribs leave in a bead's place, and a film along a port's edge, are no intrusion; a wall across the port fails its outline
+    rib, film = box((-6, -8, 8), (-5, -3, 9.5)) - skin, box((-5, -8, 4), (5, -6.5, 4.01))
+    assert keep_out_intrusion(st, rib + film) == 0 and fs.of_study(st, skin + rib + film, skin)[0]["ok"]
+    across = box((-5, -7, 4), (5, -6.5, 8))
+    assert keep_out_intrusion(st, across) == 0 and fs.of_study(st, skin + across, skin)[0]["ok"] is False

@@ -46,15 +46,26 @@ def _seat_of(way: dict, seams: list):
     return {**way, "case": "worst", "verdict": min((r["verdict"] for r in got), key=order.index)} if got and all(got) else None
 
 
+def _hole_of(row: dict, seats: list):
+    """The answer of a part that stands out of its own opening (a button), which is its seat: what `clearance` read at the worst sizes
+    along the two axes across it. None where either was not read: then the hole is known only as drawn."""
+    got = [next((r for r in seats if r["part"] == row["part"] and r["subject"] == f"{row['part']} along {a}"), None) for a in row["across"]]
+    return {**row, "case": "worst", "verdict": "fail" if any(r["verdict"] == "fail" for r in got) else
+            "warn" if any(r["verdict"] == "warn" for r in got) else "pass"} if all(got) else None
+
+
 def block(measures, printed, groups, components) -> dict:
     """The `fit` block, from tagged rows. `groups`: the components that move on their own; `components`: id -> its product entry."""
     rows: dict = {}
     seams = [r for m in measures for r in m["rows"] if r.get("fit") == "closes" and r.get("along") and r.get("case") == "worst"]
+    seats = [r for m in measures for r in m["rows"] if r.get("fit") == "seats" and r.get("case") == "worst" and r["verdict"] != "unmeasured"]
     for m in measures:
         for r in m["rows"]:
             if r.get("fit"):
                 if r["fit"] == "in" and r.get("case") == "drawn" and r["verdict"] == "pass":
                     r = _seat_of(r, seams) or r
+                if r.get("across") and r["verdict"] == "pass":
+                    r = _hole_of(r, seats) or r
                 for i in {r["part"], r.get("with", r["part"])}:             # two parts that close on each other: both have the answer
                     rows.setdefault((i, r["fit"]), []).append(r)
     parts, needs = {}, []

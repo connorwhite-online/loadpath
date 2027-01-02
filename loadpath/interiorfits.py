@@ -590,6 +590,14 @@ def _joint_play(r, holder, other, at, ax, side) -> tuple[float | None, str]:
     return best
 
 
+def grip_room(r, k, b) -> float:
+    """mm a side a plug's overmould needs in the hole round port `b`, which faces along axis k: portshape.grip_gap, on the finished parts."""
+    near = (_round_port(r, k, b.mesh.bounds) or [p.id for p in r.parts])[0]
+    t = b.d.get("tolerance")
+    return 0.5 * _closes(r, near, float(np.ptp(b.mesh.bounds, axis=0).max()), hole=k) + (_wall(r, near)[0] or 0.0) + \
+        (float(t) if t is not None else TOLERANCES["board"]["across"])
+
+
 def port_rows(r, travel, i, op, k, room) -> list:
     """A port against the edges of its opening, both ways across its axis
     `k`: `room` is {"+y": mm drawn, ...}. The board first goes as far that way

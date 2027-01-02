@@ -125,7 +125,7 @@ def test_split_given_cut_with_snaps():
         hook = shape_from_spec(g["hook"])
         lo, hi = hook.bounds()
         # a foot the hook's own width slopes into the wall over its root
-        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["hull"], g["id"]
+        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["subtract", "hull"], g["id"]   # the round corner at its root, the foot
         assert lo[0] > -30 + 1.5 - 1.0 - 1e-6 and hi[0] < 30 - 1.5 + 1.0 + 1e-6
     # a study still carrying its split block is refused by run
     try:
@@ -204,6 +204,18 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     at = [[17.95, 0, 0.8], [17.5, 0, 0.8], [17.5, 10, 0.8], [-17.5, 0, 0.8]]
     assert whole.contains(at).tolist() == [True] * 4
     assert cleared.contains(at).tolist() == [False, False, True, True]
+
+
+def test_a_part_takes_only_the_lip_it_passes():
+    """A Raspberry Pi hangs in its cover: a panel under it goes down past the lip as the halves close, its board over the lip never does."""
+    import trimesh
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    lip = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    part = trimesh.util.concatenate([trimesh.creation.box(bounds=b) for b in ([[-18, -12, 4], [18, 12, 6]], [[5, -5, -8], [17.7, 5, 4]])])
+    got = shells._off_parts(lip, [(MeshShape(part), True)], [0, 0, 1], 1.2, (0.0, 1.5))
+    assert got.contains([[17.5, 0, 0.8], [17.95, 0, 0.8], [-17.5, 0, 0.8], [0, 12.5, 0.8]]).tolist() == [False, False, True, True]
 
 
 def test_a_lip_ends_before_a_corner_shaves_it():
@@ -339,6 +351,18 @@ def test_a_strap_over_a_window_has_straight_edges():
     post = [hook.slice(5.0 + z).area() for z in (0.2, 0.5 * B["under"])]
     assert abs(post[0] / post[1] - 1.0) < 0.01 and abs(post[1] / (2.0 * B["height"] * B["width"]) - 1.0) < 0.15, post
     assert all(m.is_watertight for m in got.values())
+    # its round corners have every facet they are drawn with, the first half a turn off the straight (thinned after they were cut, they
+    # lost the corner where the round begins: 7.5 degrees in a desk hub's STEP)
+    m = got["hook"]
+    N, A = m.face_normals, m.area_faces
+    on = (np.abs(N @ f.u) < 1e-3) & (A > 1e-3) & (N[:, 2] < -0.01) & (N[:, 2] > -0.9995)
+    turn = np.degrees(np.arcsin(-N[on, 2]))
+    # and the tooth's face has its bends where they are drawn, none cut off (two strips of 0.15 mm on each of that hub's four)
+    M, Z = got["ledge"].area_faces, got["ledge"].face_normals[:, 2]
+    lean = (np.abs(got["ledge"].face_normals @ f.w) < 0.3) & (Z < -0.05) & (Z > -0.95)
+    slope = -B["catch"] / np.hypot(B["catch"], B["toothHeight"] - 0.4)
+    assert M[lean & (np.abs(Z - slope) < 0.08)].sum() > 0.98 * M[lean].sum() > 0.1
+    assert turn.min() == pytest.approx(3.75, abs=0.2) and turn.max() == pytest.approx(86.25, abs=0.2), sorted(set(turn.round(1)))
 
 
 def test_a_strap_under_a_slot_whose_bead_comes_off_is_as_thick_as_sized(tmp_path):
@@ -462,6 +486,18 @@ def test_a_searched_cut_holds_in_a_drop_where_one_does():
         json.dump(brief, fh)
     rep = run_enclosure(os.path.join(out, "brief.json"), os.path.join(out, "o"))["report"]
     assert rep["split"]["seam"]["ok"] and rep["split"]["cut"]["ok"], rep["split"]["seam"]
+    # and it is level: 15 degrees over, a cut ran out through this tray's floor and "won" by its 149 mm of seam over the level one's 200 (#295)
+    assert rep["split"]["cut"]["kind"] == "plane" and abs(rep["split"]["cut"]["seam"] - 200.0) < 1.0, rep["split"]["cut"]
+
+
+def test_a_tilted_cut_wins_only_where_no_level_one_does_as_well():
+    from loadpath.shells import _no_better_tilted, _rank
+    row = lambda kind, score, held=True: {"kind": kind, "score": score, "captureOk": held}
+    got = lambda *rows: (_no_better_tilted(rows), min(rows, key=_rank)["kind"])[1]
+    assert got(row("tilted", 149.0), row("plane", 200.0)) == "plane"
+    assert got(row("tilted", 149.0), row("plane", 120.0, held=False)) == "tilted"              # it alone holds the plug's force
+    assert got(row("tilted", 149.0)) == "tilted"                                               # no level cut goes together
+    assert got(row("tilted", 149.0), row("crease", 147.0), row("plane", 200.0)) == "crease"    # a line that hides still wins by its score
 
 
 def test_a_bars_post_is_sized_across_the_layers():

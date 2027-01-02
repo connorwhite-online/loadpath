@@ -249,6 +249,11 @@ def test_a_part_that_stands_out_of_its_opening_is_read_where_the_wall_closes_rou
     p["components"][1] = {"id": "button", "shape": tm(cap(0.0)), "mass": 0.0002, "alignTo": {"opening": "usb"}}
     alone = row(read(), "openings", "stands out of it")          # by itself: the hole is its seat
     assert alone["verdict"] == "pass" and alone["value"] == pytest.approx(2.0, abs=0.01)
+    from loadpath.fitreport import block
+    told = lambda *v: block([{"rows": [{**alone, "part": "button"}, *({"subject": f"button along {a}", "part": "button", "fit": "seats", "case": "worst",
+                                                                      "verdict": q, "why": ""} for a, q in zip("yz", v))]}],
+                            [], {"button": ["button"]}, {"button": p["components"][1]})["parts"]["button"]["linesUp"]
+    assert [told(*v) for v in (("pass", "pass"), ("pass", "warn"), ("fail", "pass"), ("pass",))] == ["pass", "marginal", "fail", "undecided"]
     p["components"][1]["shape"] = tm(cap(1.5))                       # 1.1 mm into the wall
     assert any(q["verdict"] == "fail" for q in m(read(), "openings")["rows"])
 
@@ -258,6 +263,17 @@ def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
     p["components"][1]["connector"] = "usb-c"            # its face 2 mm inside, an 11 x 5 mm opening
     r = row(grade(p), "openings", "plug reach")
     assert r["verdict"] == "fail" and r["value"] == pytest.approx(2.0, abs=0.01)
+
+
+@pytest.mark.parametrize("more, verdict", [(0.8, "pass"), (0.2, "warn"), (-0.3, "fail")])
+def test_a_deep_port_takes_its_plug_where_the_overmould_has_room(more, verdict):
+    """`more` mm a side round the largest overmould, in a hole in front of a port 2 mm inside."""
+    p = tray()
+    p["components"][1]["connector"] = "usb-c"
+    wall = p["parts"][0]["shape"]
+    hole = box((3.0, 12.35 + 2 * more, 6.5 + 2 * more), (-1, 20 - 6.175 - more, 9.1 - 3.25 - more))
+    p["parts"][0]["shape"] = tm(m3d.Manifold(m3d.Mesh(np.asarray(wall.vertices, np.float32), np.asarray(wall.faces, np.uint32))) - hole)
+    assert row(grade(p), "openings", "plug reach")["verdict"] == verdict
 
 
 def hooked(tongue=2.0, held="screw", thick=1.2):
@@ -434,6 +450,21 @@ def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
                          "insertFrom": [{"turn": turn, "about": "-y", "at": [0, 0, 0]}, {"toward": [np.cos(a), 0, np.sin(a)]}]}]}
     way = _written_way(_Reading(p, None), "board", ["tray"])
     assert (way is not None) == clear and (not clear or way[0]["turn"] == 15.0)
+
+
+@pytest.mark.parametrize("gives, ledge, past", [(1.5, False, True), (0.3, False, False), (1.5, True, False)])
+def test_a_component_comes_out_past_the_clips_planned_for_it(gives, ledge, past):
+    # a 30 x 20 x 2 board in a tray, a 5 mm wide barb 0.8 mm over its edge: out when the clip gives that and nothing else is over it
+    from loadpath.interior import _Reading
+    from loadpath.waysin import _snap_way
+    solid = box((34, 24, 2), (-2, -12, -2.1)) + box((1.6, 5, 5), (-2, -2.5, -2)) + box((2.4, 5, 1), (-1.6, -2.5, 2.3))
+    if ledge:
+        solid += box((1.6, 5, 5), (30.4, -2.5, -2)) + box((2.4, 5, 1), (29.2, -2.5, 2.3))
+    p = {"parts": [{"id": "tray", "shape": tm(solid), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "board", "mass": 0.003, "shape": tm(box((30, 20, 2), (0, -10, 0))),
+                         "clips": [{"in": "base", "at": [0.0, 0.0, 2.3], "faces": [-1.0, 0.0, 0.0], "width": 5.0, "gives": gives}]}]}
+    way = _snap_way(_Reading(p, None), "board", ["tray"])
+    assert (way is not None) == past and (not past or (way[0]["toward"] == "+z" and 0.5 < way[0]["past"] < 1.3))
 
 
 @pytest.mark.parametrize("kind, free, verdict", [("coin-cell", 0.7, "warn"), ("coin-cell", 0.4, "fail"), ("coin-cell", 2.0, "fail"),

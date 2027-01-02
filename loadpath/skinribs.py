@@ -1459,7 +1459,12 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         P = np.array(np.meshgrid(*np.c_[lo, hi])).reshape(3, -1).T
         P = P[-np.asarray(ext.sdf(P)) > it.drawn]
         return len(P) and any((_near(k.shape, P, 9.0) < 0.1).all() for k in exact)
-    filleted = [sh for sh in mounts if not inside(sh)]
+
+    # nor does one that lies whole within the wall: nothing of it meets the wall's inner face, and blended into it from 0.08 mm
+    # behind, a pendant's pads for its charging contact raised a ridge 0.05 mm high on that face all round
+    def buried(sh):
+        return bool((-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(sh)).vertices))) < wall).all())
+    filleted = [sh for sh in mounts if not inside(sh) and not buried(sh)]
 
     def nearest(shapes, P, reach, faces=False):
         return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach, faces) for sh in shapes])
@@ -1630,8 +1635,9 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
     mesh = closed_in_file(mesh) or mesh
     # what a cut and a simplifying leave along a straight side is joined end to end with no care for its slope: on a puck's side a
-    # triangle 48 mm long and 0.01 high stood 40 degrees to the face it lies in, and drew a dotted line across it in every picture
-    even = trimesh.Trimesh(mesh.vertices, straightened(np.asarray(mesh.vertices, float), mesh.faces), process=False)
+    # triangle 48 mm long and 0.01 high stood 40 degrees to the face it lies in, and drew a dotted line across it in every picture.
+    # No corner moves, and the face no further than 0.05 mm: no process here holds a wall closer
+    even = trimesh.Trimesh(mesh.vertices, straightened(np.asarray(mesh.vertices, float), mesh.faces, move=0.05), process=False)
     return even if closed_in_file(even) is even else mesh, lost
 
 
@@ -1827,13 +1833,32 @@ def hanging(study, mesh, least: float) -> list:
     return out
 
 
+# the least share of a solid's volume its tetrahedra may fill: less, and a wall has holes in it (a 1.2 mm plate is filled
+# 0.975 to 1.0 by elements of 0.6 to 1.6 mm, a 105 g speaker 0.990 by 1.2 mm)
+FILLED = 0.95
+
+
+def _meshed_share(mesh, size: float) -> float:
+    """The share of the solid's volume that its elements fill."""
+    from .crosscheck import _tet_mesh
+
+    p, t = _tet_mesh(mesh, size)
+    a = p[t]
+    return float(np.abs(np.einsum("ij,ij->i", np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), a[:, 3] - a[:, 0])).sum() / 6.0 / abs(mesh.volume))
+
+
 def _confirm(study, mesh, size: float) -> dict:
     """Each case's load over what the delivered solid may carry, read on tetrahedra (crosscheck). Elements
     as long as the wall is thick leave holes in it: at 1.2 mm on a 1.2 mm wall the sensor puck moved 12 mm
     in a side drop and read 0.35; at 0.9 mm, 1.8 mm and 2.24."""
-    from .crosscheck import crosscheck
+    from .crosscheck import crosscheck, fit_size
 
-    r = crosscheck(study, mesh, size=size)
+    # no larger than fills the machine: a speaker of 105 g is 1.4 million elements at 0.9 mm, and its run was killed at
+    # 13.9 GB on a 15 GB machine with nothing delivered (#291)
+    fits = fit_size(float(mesh.volume), size)
+    if fits > size and _meshed_share(mesh, fits) < FILLED:
+        raise ValueError(f"its solid takes elements of {size:.2g} mm to read and {fits:.2g} mm is the finest this machine has the memory for")
+    r = crosscheck(study, mesh, size=fits)
     goal = study.goal.safety_factor
     use = [goal / max(min(c["safetyFactor"], c.get("interlayerSafetyFactor") or 1e9), 1e-6) for c in r["cases"]]
     # how far things move, where the study limits it: a share of its limit as the stress is of its own

@@ -155,3 +155,11 @@ def test_a_ways_length_and_bend_are_what_the_stroll_says():
     area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
     R = np.linalg.norm(b - a, axis=1) * np.linalg.norm(c - b, axis=1) * np.linalg.norm(c - a, axis=1) / np.maximum(2 * area, 1e-9)
     assert R.min() > 0.75 * q.cab.rmin_static, R                # through three points off a grid
+
+
+def test_what_a_brief_says_of_a_joint_reaches_the_reading():
+    """A puck's pads had their widths in the brief, and its leads still came back "how wide its pad is was not said"."""
+    from loadpath.interior import _wire_end
+    port = {"id": "batt", "at": [1, 0, 0], "direction": "+x", "joint": "solder", "pad": 2.0, "maxPull": 3.0, "maxSide": 1.0}
+    for end in (_wire_end("board.batt", {"board": {"id": "board", "ports": [port]}}, {}), _wire_end({"component": "board", **port}, {}, {})):
+        assert {k: end[k] for k in ("joint", "pad", "maxPull", "maxSide")} == {"joint": "solder", "pad": 2.0, "maxPull": 3.0, "maxSide": 1.0}

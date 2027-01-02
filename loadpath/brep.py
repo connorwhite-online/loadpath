@@ -773,6 +773,12 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
         if len(i):
             c = _across(mesh, Tnew[i])
             organic[i] = (c < 1.0) | (c <= _across(mesh, Told[i]))
+            # nor one reaching over the region beside it: on a strip narrower than its curved seam's chord rises, such
+            # patches fold over the flat face next to them, and splitting them made more
+            i = i[organic[i]]
+            c = _beside(mesh, lab, Tnew[i], lb[i])
+            k = np.flatnonzero(c)
+            organic[i[k]] = c[k] <= _beside(mesh, lab, Told[i[k]], lb[i[k]])
         bend = (l1 > LEAN) | (l1 >= l0)             # a bore's triangle: under ~60 degrees of arc
         return np.where(lb >= O, organic, np.where(curved[np.minimum(lb, len(curved) - 1)], bend, True))
 
@@ -780,13 +786,18 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
 
     org = trimesh.Trimesh(V, F[lab >= O], process=False) if (lab >= O).any() else None
     W, Fc, lb = V, F, np.asarray(lab)
+    passes = 6
     for _ in range(60):
         before = len(Fc)
-        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=6, min_gain=0.0, progress=progress,
+        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=passes, min_gain=0.0, progress=progress,
                                    place=place, turn=TURN, labels=lb, allow=allow, max_reject=40, quality=quality)
         lb = stats["labels"]
-        if (lb >= O).sum() <= patches or len(Fc) > 0.995 * before:
+        if (lb >= O).sum() <= patches or (len(Fc) > 0.995 * before and passes >= 40):
             break
+        if len(Fc) > 0.95 * before:
+            # the shortest edges go first, and here they are ones that may not: each has to fail a few times before
+            # the longer ones round it get their turn (a motor mount stuck at 7,000 triangles of 1 mm that way)
+            passes *= 2
         W = _relax(W, Fc, lb, org, surfs or {}, O)
         Fc = round_out(mesh, W, Fc, lb, O)
     Fc = round_out(mesh, W, Fc, lb, O)
@@ -809,6 +820,16 @@ def _across(mesh, T):
     lean = np.einsum("kcj,kj->kc", m.reshape(-1, 4, 3), n).min(axis=1)
     long = np.linalg.norm(T - np.roll(T, -1, axis=1), axis=2).max(axis=1)
     return np.maximum((1.0 - lean) / (1.0 - LEAN), d / np.maximum(BULGE * long, 1e-300))
+
+
+def _beside(mesh, lab, T, lb):
+    """How many of four points inside each triangle have a face of some other
+    region than its own nearest to them."""
+    if not len(T):
+        return np.zeros(0, int)
+    P = np.einsum("pc,kcj->kpj", np.array([[1, 1, 1], [3, 1, 1], [1, 3, 1], [1, 1, 3]]) / np.array([3, 5, 5, 5])[:, None], T)
+    _, _, f = _closest(mesh, P.reshape(-1, 3), index=True)
+    return (np.asarray(lab)[f].reshape(-1, 4) != np.asarray(lb)[:, None]).sum(axis=1)
 
 
 def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
@@ -1131,13 +1152,32 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 along[es[i]] = x
         poles.update(zip(es, C))
 
-    def spoke_net(lines, odd, poles, along):
+    def sheet(o, lines, poles, along):
+        """The one smooth surface an odd triangle's three patches are laid on
+        (None where its sides are not on one): each is small enough to take
+        after the facets instead, and rippled."""
+        none = np.full((2 * gpatch.K - 1, 3), np.nan)
+        P = np.stack([gpatch.bern(np.linspace(0, 1, 13)) @ poles[e] for e in o[3]])
+        sh = gpatch.Sheet(P, np.stack([along.get(e, none) for e in o[3]]), lines.reshape(-1, 3), cfn_of(o[1]), 0.5 * REFINE)
+        return sh if sh.ok else None
+
+    def cfn_of(f):
+        return gpatch.unit(np.cross(CV[f[1]] - CV[f[0]], CV[f[2]] - CV[f[0]]))
+
+    def spoke_net(lines, odd, poles, along, sheets):
         """The three curves from the middle of an odd triangle to its
         sides' midpoints, centre to side, and the normals along them."""
         n = 2 * gpatch.K - 1
         P = evenly(lines, n)
-        n0 = np.repeat(normal_at(P[::3, 0]), 3, axis=0)
-        n1 = normal_at(P[:, -1] + 0.02 * (P[:, 0] - P[:, -1]))
+        def normals(Q):
+            S = normal_at(Q.reshape(-1, 3)).reshape(Q.shape)
+            for q, sh in enumerate(sheets):
+                if sh:
+                    S[3 * q:3 * q + 3] = sh.normal(Q[3 * q:3 * q + 3].reshape(-1, 3)).reshape(3, -1, 3)
+            return S
+
+        n0 = np.repeat(normals(P[:, :1])[::3, 0], 3, axis=0)
+        n1 = normals(P[:, -1:] + 0.02 * (P[:, :1] - P[:, -1:]))[:, 0]
         mid = gpatch.slope([0.5])[0]
         for i, e in enumerate(e for o in odd for e in o[3]):
             if e in along:
@@ -1152,7 +1192,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         node = np.stack([np.arange(m) // 3, m // 3 + np.arange(m)], axis=1)
         nn = np.concatenate([n0[::3], n1])
         Q = np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, n)), C)
-        S = normal_at(Q.reshape(-1, 3)).reshape(len(P), n, 3)
+        S = normals(Q)
         S[:, 0], S[:, -1] = n0, n1
         halves, hn, hnode = [], [], []
         for i, e in enumerate(e for o in odd for e in o[3]):
@@ -1437,7 +1477,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             lines = np.stack([Gc[q] * (1 - t) + M * t for q, o in enumerate(odd) for M in o[3].values()])
             lines = drape(lines, np.repeat(cfn[[o[0] for o in odd]], 3, axis=0))
             if G1:
-                spokes, spoke_n = spoke_net(lines, odd, poles, along)
+                sheets = [sheet(o, lines[3 * q:3 * q + 3], poles, along) for q, o in enumerate(odd)]
+                for q, sh in enumerate(sheets):
+                    if sh:
+                        lines[3 * q:3 * q + 3, :-1] = sh.onto(lines[3 * q:3 * q + 3, :-1].reshape(-1, 3)).reshape(3, -1, 3)
+                spokes, spoke_n = spoke_net(lines, odd, poles, along, sheets)
         for q, (i, f, H, Mid, _) in enumerate(odd):
             n = cfn[i]
             spoke = {e: spokes[3 * q + r] if G1 else Bi @ resample(lines[3 * q + r], N) for r, e in enumerate(Mid)}
@@ -1461,6 +1505,10 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             reach = np.repeat(0.5 * size, (M - 2) ** 2)
             X[:, 1:-1, 1:-1] = pull(inner, nrm, reach).reshape(len(todo), M - 2, M - 2, 3)
             if G1:
+                for q, sh in enumerate(sheets if odd else []):
+                    if sh:
+                        k = slice(len(pair) + 3 * q, len(pair) + 3 * q + 3)
+                        X[k, 1:-1, 1:-1] = sh.onto(X[k, 1:-1, 1:-1].reshape(-1, 3)).reshape(3, M - 2, M - 2, 3)
                 off = np.full((gpatch.K, 3), np.nan)
                 Cs, ang = gpatch.fill(np.array([sd for sd, _ in todo]),
                                       np.array([[off if h is None else h for h in hs] for hs in held]), X, 0.5 * REFINE)
@@ -1890,7 +1938,9 @@ def _forward(solid, tries=20):
 
 def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     """Organic triangles matched in pairs across an edge inside one region,
-    best-shaped quads first: [(i, j)]. A pair must be convex, with corner
+    as many as will go, best-shaped quads first: [(i, j)]: one left over is
+    cut in three, and its patches, a sixth of a pair's, take after the
+    facets and ripple. A pair must be convex, with corner
     angles under `angle_max` degrees and the two normals within ~60 degrees.
     `leave`: the direction each edge's curve leaves its first vertex in, for
     those that are curves (else the chord's)."""
@@ -1917,14 +1967,78 @@ def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     good = ((np.einsum("ij,ij->i", n[f0], n[f1]) > cos_min) & (ang.max(axis=1) < angle_max)
             & ((turn > 0).all(axis=1) | (turn < 0).all(axis=1)))
     score = np.abs(ang - 90.0).max(axis=1)
-    used = np.zeros(len(F), bool)
-    out = []
-    for k in np.flatnonzero(good)[np.argsort(score[good], kind="stable")]:
-        i, j = int(f0[k]), int(f1[k])
-        if not used[i] and not used[j]:
-            used[i] = used[j] = True
-            out.append((i, j))
-    return out
+    k = np.flatnonzero(good)[np.argsort(score[good], kind="stable")]
+    return _matched(list(zip(f0[k].tolist(), f1[k].tolist())))
+
+
+def _matched(E):
+    """As many of the pairs E [(i, j)], best first, as can be had with
+    nothing in two of them. Taking the best that is left over and over strands
+    a quarter of a layout's triangles between pairs; each of those then looks for
+    a chain of pairs to shift along (Edmonds' blossom search, nearest first,
+    so the rest stay as they were)."""
+    to, mate = {}, {}
+    for i, j in E:
+        to.setdefault(i, []).append(j)
+        to.setdefault(j, []).append(i)
+        if i not in mate and j not in mate:
+            mate[i], mate[j] = j, i
+    dead = set()                                    # a search that failed: no later one gets through it either
+    for root in [i for i in to if i not in mate]:
+        if root in mate:
+            continue
+        up, base, outer, queue = {}, {}, {root}, [root]
+        at = lambda v: base.get(v, v)
+
+        def meet(a, b):
+            seen = set()
+            while True:
+                a = at(a)
+                seen.add(a)
+                if a == root:
+                    break
+                a = up[mate[a]]
+            while at(b) not in seen:
+                b = up[mate[at(b)]]
+            return at(b)
+
+        def round_to(v, top, child, loop):
+            while at(v) != top:
+                loop |= {at(v), at(mate[v])}
+                up[v] = child
+                child = mate[v]
+                v = up[child]
+
+        end = None
+        for v in queue:                             # (grows as it goes)
+            for w in to[v]:
+                if w in dead or at(v) == at(w) or mate.get(v) == w:
+                    continue
+                if w == root or (w in mate and mate[w] in up):
+                    top, loop = meet(v, w), set()
+                    round_to(v, top, w, loop)
+                    round_to(w, top, v, loop)
+                    for x in {*up, *outer, *(mate[y] for y in up if y in mate)}:
+                        if at(x) in loop:
+                            base[x] = top
+                            if x not in outer:
+                                outer.add(x)
+                                queue.append(x)
+                elif w not in up:
+                    up[w] = v
+                    if w not in mate:
+                        end = w
+                        break
+                    outer.add(mate[w])
+                    queue.append(mate[w])
+            if end is not None:
+                break
+        if end is None:
+            dead |= outer | set(up)
+        while end is not None:
+            v = up[end]
+            mate[end], mate[v], end = v, end, mate.get(v)
+    return [(i, j) for i, j in E if mate.get(i) == j]
 
 
 def _uv(s, P, ref=None):

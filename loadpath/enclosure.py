@@ -44,7 +44,7 @@ on the part as delivered, not the optimizer's grid:
   screw, glue, snap, press-fit, ...). A way in says a part gets there;
   this says it stays.
 
-Nothing here edits the exterior. A component with no place, or no way in,
+Nothing here edits the exterior, but for a port the brief asks to open for its plug (an opening's `plug: "enters"`). A component with no place, or no way in,
 is reported, with where it came closest, for the designer to resolve.
 """
 from __future__ import annotations
@@ -542,7 +542,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     # openings: where the exterior opens into the interior (a port, an
     # underside a flap closes). No skin across their inner ends; a part may
     # reach into one (a connector's mouth).
-    ops, op_place = [], []
+    ops, op_place, named = [], [], []
     for j, o in enumerate(b.get("openings") or []):
         o = {"shape": o} if not isinstance(o, dict) else dict(o)
         oid = o.pop("id", None) or f"opening-{j}"
@@ -553,6 +553,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             v = centre - 0.5 * (np.asarray(olo) + np.asarray(ohi))
             o["inward"] = _axis_name(v)
         o.setdefault("depth", round(t_skin + 0.2, 3))
+        named.append({**o, "id": oid})
+        o.pop("plug", None)
         ops.append(o)
         op_place.append({"id": oid, "inward": o["inward"], "depth": float(o["depth"])})
 
@@ -593,12 +595,20 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     byid = {c["id"]: c for c in comps}
 
     # an opening the exterior does not draw is the shape of the part in it (portshape.py)
-    from .portshape import follow_parts
+    from .portshape import follow_parts, let_plugs_in
     from .spec import _leg_direction, drawn_aperture
-    named = [{**o, "id": p["id"]} for o, p in zip(ops, op_place)]
     plugs = {q.get("component"): q.get("type", "usb-c") for q in _listify((b.get("loads") or {}).get("connector"))}
-    open_rows, open_warn = follow_parts(named, [{"connector": plugs.get(c["id"]), **c} for c in comps], exterior, t_skin, cad,
+    said = [{"connector": plugs.get(c["id"]), **c} for c in comps]
+    opened, let_in = let_plugs_in(named, said, exterior, t_skin, min_member, cad, material=b.get("material", "pa12"), process=b.get("process"))
+    if opened is not None:                          # the one change to the exterior, and only where the brief asks for it
+        exterior, path = opened, os.path.join(cad, "exterior.stl")
+        os.makedirs(cad, exist_ok=True)
+        exterior.mesh.export(path)
+        ext_spec = {"type": "mesh", "path": os.path.abspath(path)}
+        b = {**b, "exterior": ext_spec}
+    open_rows, open_warn = follow_parts(named, said, exterior, t_skin, cad,
                                         fixed=fixed, split=b.get("split"), material=b.get("material", "pa12"), process=b.get("process"))
+    open_rows = [{**q, **let_in.get(q["id"], {})} for q in open_rows]
     b = {**b, "openings": named} if named else b
     for j, (o, p, n) in enumerate(zip(ops, op_place, named)):
         o["shape"], osh = n["shape"], shape_from_spec(n["shape"])
@@ -1299,7 +1309,7 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
         it = {"id": cid, "members": mem, "meshes": [lay["meshes"][m] for m in mem],
               "mass": float((mounts.get(cid) or {}).get("mass", w.sum())), "com": com, "kind": part_kind(c),
               "tol": float(c.get("tolerance") or PART_TOL), "growth": c.get("growth"),
-              "held": held.get("by") if isinstance(held, dict) else held,
+              "held": held.get("by") if isinstance(held, dict) else held, "heldAs": held,
               "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
               "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process, room=room),
               "external": bool(c.get("external")), "holds": cid in todo,
@@ -1978,7 +1988,7 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
     at = {k["id"]: k["shape"] for k in study["keepOut"] if k["id"] in comps}
     inside = [c for c in asm["order"] if c in paths and not comps[c].get("external")]
     out, fitted = [], {"base": [], "cover": []}
-    held = {"glue": "glued", "tape": "held by its tape", "screw": "screwed down"}
+    held = {"glue": "glued", "tape": "held by its tape", "foam": "pushed in against its foam strip", "screw": "screwed down"}
     tapes = {b: v["tape"] for b, v in ((sp.get("holding") or {}).get("parts") or {}).items() if v.get("tape")}
     for half in ("base", "cover"):
         mine = [c for c in inside if where.get(c) == half]
@@ -1993,8 +2003,10 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
             out.append({**st, "half": half, "text": f"In the {half}: " + st["text"]})
         for c in mine:
             fitted[half].append(c)
-            if comps[c].get("held") in held and out:
-                out.append({"component": c, "half": half, "text": f"In the {half}: {c} is {held[comps[c]['held']]}."})
+            by = comps[c].get("held")
+            by = by.get("by") if isinstance(by, dict) else by
+            if by in held and out:
+                out.append({"component": c, "half": half, "text": f"In the {half}: {c} is {held[by]}."})
     snaps, screws = sp.get("snaps") or {}, sp.get("screws") or []
     n_snap = int(snaps.get("count") or 0)
     way = str(sp["cut"].get("normal"))
@@ -3153,8 +3165,10 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches=None) -> s
                 return None
             if (why := _fresh("heat", sp, design, pitches=pitches, on_progress=on_progress)) is None:
                 return None
-        except _Killed:
-            raise
+        except _Killed as exc:
+            if not raw.get("cooling"):
+                raise
+            why = f"the {exc}"                        # (a cooling design's own grid is coarse: a speaker's took 4 GB of the 14 that stopped its ribs)
         except (ValueError, RuntimeError) as exc:
             why = str(exc)
     if on_progress is not None:

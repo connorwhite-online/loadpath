@@ -91,7 +91,7 @@ under the same `format`.
 | `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; play that printing closes to under that warns (`closes`, mm); less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
 | `clearance`, made parts | for every two: least gap and shared volume of the solids (`shared`, mm^3), and the ways one lies on the other, which is a seat and not a rub; for every two or three that stop one another along an axis, the room in all, what screws and snaps leave included | no shared volume over a meshing error (0.03 mm thick); the room at least what the parts' accuracies and printing take, with the share that is too tight; a stack a screw or a snap draws shut warns and never fails |
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
-| `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
+| `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould goes into with the wall's edge and the socket's place on its board at their limits; a warning where it goes in only as drawn |
 | `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |
 | `openings` | shape: the outline of each hole in the delivered parts, cut every 0.2 mm through the wall, against the one drawn: material standing in it, or wall missing beside it (`featureshape.py`); what lies behind a part that fills the hole (a display in its window) is not read | a tenth of the process's accuracy zone (0.06 mm for SLS), at least 0.05 mm |
 | `openings` | square opening: a rectangle in front of a part that ends round (USB-C); a warning where the exterior draws it so | the same |
@@ -247,7 +247,7 @@ found faults in this check too: a hooked cover, a snap, caps eased by hand, a
 board drawn 0.01 mm into its ledge, a port behind the wall, and a 0.5 mm
 glowing skin printed flat on the bed were each failed wrongly, and each was
 fixed by reading more of the geometry, with a test. The deep USB sockets stay
-fails: a plug with the largest allowed overmould stops at the wall.
+fails: a plug with the largest allowed overmould stops at the wall (`plug: "enters"` in a brief lets it in, ENCLOSURE.md).
 
 ## Not read yet
 

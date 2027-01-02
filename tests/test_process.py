@@ -59,6 +59,9 @@ def test_powder_warp_panels():
     assert check_process(_box((0, 0, 0), (140, 40, 4)), "mjf")["warp"]["maxSpan"] == 0.0
     assert check_process(_box((0, 0, 0), (60, 40, 1.5)), "mjf")["warp"]["ok"] is True
     assert check_process(_box((0, 0, 0), (40, 40, 40)), "sls")["warp"]["panels"] == []
+    # a case's ring, 130 x 100 and 12 tall, was read as a 132 mm plate: there is nothing in its middle
+    ring = _box((0, 0, 0), (130, 100, 12)).difference(_box((1.6, 1.6, -1), (128.4, 98.4, 13)))
+    assert check_process(ring, "mjf")["warp"]["panels"] == []
 
 
 def test_thin_walls():

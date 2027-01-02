@@ -77,6 +77,21 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_grid_unit_normals_write_only_the_selected_rectangle():
+    rng = np.random.default_rng(87)
+    du, dv = rng.standard_normal((2, 15, 3))
+    expected = np.cross(du, dv)
+    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+    grid = np.zeros((6, 9, 3))
+    block = grid[1:4, 2:7]
+    assert C._grid_unit_normals(du, dv, block)
+    np.testing.assert_array_equal(block.reshape(-1, 3), expected)
+    block.fill(0.)
+    assert not grid.any()
+    dv[-1] = du[-1]
+    assert not C._grid_unit_normals(du, dv, block)
+
+
 def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
     rng = np.random.default_rng(175)
     n = 37
@@ -6607,8 +6622,10 @@ def test_ripple_crossings_and_visibility_limits():
     assert C._ripple(None, seg, offset=off, shortest=np.nextafter(L/2, np.inf)) == (0., 0., 0.)
     split = np.r_[off, np.nan, 2 * off]
     np.testing.assert_allclose(C._ripple(None, np.ones(14), offset=split), (2 * peak[0], 2 * amp, L))
+    assert C._ripple(None, np.ones(14), offset=split, locate=True)[1] == 11
     split[3::8] = np.nan
     assert C._ripple(None, np.ones(14), offset=split) == (0., 0., 0.)
+    assert C._ripple(None, np.ones(14), offset=split, locate=True)[1] is None
 
 
 def test_wrapped_ripple_follows_the_original_nonuniform_steps():
@@ -6661,6 +6678,39 @@ def test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam():
             r = m["ripple"]
             np.testing.assert_allclose([r["um"], r["mm"], r["deg"]], [6., 4.5, np.degrees(.016*np.pi**2/3)])
             assert m["simple"] and m["wiggle"] and not report["pass"], m
+            assert r["axis"] == "u" and not r["closed"] and r["point"] == [1.91, 0., 0.]
+            failure, = report["failures"]
+            assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+            assert failure["point"] == r["point"] and failure["value"] == r["deg"]
+            assert failure["unit"] == "deg" and failure["limit"] == C.KINK_DEG
+
+
+def test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet():
+    from unittest.mock import patch
+
+    # Two planes with no curvature extrema. The V profile has a 6 um
+    # crest at x=3 and a 12 um crest at x=9, both at y=3.
+    shape = _shell([_graph(lambda x, y: 0., x, x+6, 0, 6).face() for x in (0, 6)])
+
+    def reference(points, tangents):
+        return np.zeros(len(points))
+
+    def offset(points):
+        x, y, _ = points.T
+        width = np.where(x < 6, 1 - ((x-3)/3)**2, 2 * (1 - ((x-9)/3)**2))
+        return .001 * width * np.take([3., -7., 1., 6., 1., -7., 3.], np.rint(y).astype(int))
+
+    reference.offset = offset
+    report = C.check(shape, grid=7, reference=reference, limit=1)
+    assert report["counts"]["wiggleFaces"] == 2
+    failure, = report["failures"]
+    assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+    assert failure["axis"] == "v" and failure["point"] == [9., 3., 0.]
+    np.testing.assert_allclose([failure["amplitudeUm"], failure["wavelengthMm"]], [12., 4.5])
+    with patch.object(Q, "_closeups") as draw:
+        C.failure_sheet(shape, report, "sheet.png")
+        _, items, titles, *_ = draw.call_args.args
+        assert items[0]["centre"] == failure["point"] and "V ripple" in titles[0]
 
 
 def test_ripple_keeps_the_first_tied_half_wave():
@@ -6670,6 +6720,9 @@ def test_ripple_keeps_the_first_tied_half_wave():
     r = np.array([1., 0., 1., -2., -2., -2.])
     assert C._ripple_peak(s, r, 0., 0.)[1:] == (1., 6.)
     assert C._ripple_peak(s[-1] - s[::-1], r[::-1], 0., 0.)[1:] == (2., 12.)
+    crest = np.empty(1, np.intp)
+    C._ripple_peak(s, r, 0., 0., crest)
+    assert crest[0] == 0
 
 
 def test_ripple_reuses_the_directional_section_lengths():
@@ -7031,6 +7084,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_grid_unit_normals_write_only_the_selected_rectangle,
          test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
          test_edge_peak_sites_keep_first_ties_and_diagnostic_order,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
@@ -7257,6 +7311,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,
          test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,
+         test_reference_ripple_ranks_the_visible_crest_before_limiting_the_sheet,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,

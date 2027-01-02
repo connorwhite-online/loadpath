@@ -119,6 +119,9 @@ def cap(bead=0.6, up=0.0, skirt=0.3, round_=False) -> dict:
     o = skirt + 1.0
     top = box((40 + 2 * o, 30 + 2 * o, 22 - z), (-o, -o, z)) - box((40 + 2 * skirt, 30 + 2 * skirt, 17), (-skirt, -skirt, 3.2))
     top += box((6, 6, 20.6 - 7.6), (17, 12, 7.6))
+    r = 0.25                                                                           # its skirt meets its roof round, as a part that bends there should
+    for y0, c in ((-skirt, r - skirt), (30 + skirt - r, 30 + skirt - r)):
+        top += box((40 + 2 * skirt, r, r), (-skirt, y0, 20.2 - r)) - rod(2 * r, 60, (0, 0, 0)).rotate((0, 90, 0)).translate((-10, c, 20.2 - r))
     if bead and round_:
         top += box((41, 31, 1.2), (-.5, -.5, z + 1.4 + up)) - box((40 - 2 * bead, 30 - 2 * bead, 2), (bead, bead, z + 1 + up))
     elif bead:

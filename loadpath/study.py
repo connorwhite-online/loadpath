@@ -636,6 +636,12 @@ def _nearest_region(study: Study, at) -> str | None:
     return f"{best[1]!r}" + (f" ({best[0]:.1f} mm away)" if best[0] >= 0.5 else "")
 
 
+def _remedies(study: Study, report: dict, case: dict, short: float) -> list[str]:
+    from .remedy import remedies
+
+    return remedies(study, report, case, short)
+
+
 def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[str, bool]:
     """What the whole design space reads as one solid block, in words, and
     whether the goal is out of reach inside it.
@@ -703,7 +709,8 @@ def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[
                       # 1 / area where it is pulled or sheared, so the two bracket what it needs
                       f"For the section there to carry it as it stands it needs {(need / sf) ** 0.5:.2g}x "
                       f"the depth along the load if it bends, {need / sf:.2g}x the area if it is "
-                      "pulled or sheared")
+                      "pulled or sheared. What would carry it instead: "
+                    + "; or ".join(_remedies(study, report, w, need / sf)))
                    if hard else ", inside what two readings of one part differ by"))
     if not parts:
         m = report.get("margin")
@@ -3828,13 +3835,51 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         "elementSize": cc["elementSize"], "contactBand": band, "nodes": cc["nodes"], "elements": cc["elements"],
                         **{k: cc[k] for k in ("stressReading", "convergence") if k in cc},
                         "seconds": cc["seconds"],
-                        "cases": [{k: c[k] for k in ("name", "peakStress", "peakAt", "deflection", "maxDisplacement",
+                        "cases": [{k: c[k] for k in ("name", "safetyFactor", "peakStress", "peakAt", "deflection", "maxDisplacement",
                                                      "clearances") if k in c}
                                   for c in cc["cases"]]}
         o.passes = bool(mt >= 1.0) and _whole(r)
         emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mt, "method": "tet"})
         _save_partial(o, domain.pitch)
         return mt
+
+    def block_on_tets() -> bool:
+        """Whether the whole design space as one solid block is out of reach of the goal on the tet mesh too
+        (bound_note); then it joins the outcomes, for what it reads, and the run ends without a part.
+
+        Asked when the tets measured two parts too weak that the voxels passed. The voxel reading of the block cannot
+        settle it: a generated mount on two bolts that take 26 N m between them (corpus-tri-mount-5) bends beside the
+        bolt at 16 to 17 MPa however full it is, in cells of 3.6 mm round a 9 mm hole the voxels passed it, and the
+        search went to 70% full in 44 minutes and delivered 147 g at 2.4 for 3. The solid 239 g settles at 2.5."""
+        q = solid["o"]
+        try:
+            if q is None:
+                ones = np.ones(domain.n_elem)
+                q = attempt(1.0, None, 1.0, replay=(ones, ones))
+                q.report["start"] = "bound: the whole design space, solid"
+            if q.report.get("bodies", 1) > 1 or q.report["margin"] * min(p.tet_k for p in outcomes
+                                                                         if getattr(p, "tet_k", None)) >= 1.0:
+                # with room to spare even if the tets read it as far under the voxels as the worst part so far (the
+                # robot turret's block, 14.9 for 2): a tet solve of 2.9 million unknowns to say what is known
+                return False
+            emit({"stage": "bound", "what": "the whole design space, solid, on the tet mesh"})
+            if tet_confirm(q) is None:
+                return False
+        except Exception as exc:  # noqa: BLE001 - a bound that cannot be read is no bound; the search goes on
+            emit({"stage": "bound", "error": str(exc)})
+            return False
+        # its strength as the tets read it, its travel as the larger of the two (_travel_on_both)
+        tet = {c["name"]: c for c in q.report["confirm"]["cases"]}
+        cases = [{**c, **{k: tet[c["name"]][k] for k in ("safetyFactor", "peakStress", "peakAt")
+                          if k in tet.get(c["name"], {})}} for c in q.report["cases"]]
+        note, out = bound_note(study, {**q.report, "cases": cases}, domain.pitch)
+        emit({"stage": "bound", "outOfReach": out, **q.summary()})
+        if out:
+            q.report["bound"] = {"note": note, "outOfReach": True}
+            q.passes = False
+            run_notes.append(note)
+            outcomes.append(q)
+        return out
 
     def untet(o: Outcome):
         """Put `o` back on its voxel reading, keeping the tet one as a
@@ -4714,6 +4759,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                 untet(q)
                             if still or mu is None:
                                 voxel_confirm = True
+                                break
+                            if block_on_tets():
                                 break
                             # both measured too weak: the search goes on from the heavier, on tets
                             o, mt = up, mu

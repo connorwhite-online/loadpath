@@ -774,6 +774,13 @@ on development parts (a rod holder, a shelf bracket, a reducer duct):
      set a little inside, removed only deep inside the drawn shape, and a
      drawn flat face no member lands on is cleared so it comes out as
      drawn (`_clear_free_faces`). Bores and mating faces stay exact.
+   - *A pad on a boss's bare side* (2027-01-02, arm link's shoulder boss,
+     1 mm proud and cut flat). The density filter leaves a cell beside a
+     drawn shape part full with nothing grown there, 0.57 where the design
+     box ends at it; that share is taken off where no more than it is there
+     (`_without_shed`). And the field was carried on past the design box
+     beside every drawn shape, so a part can seat there; past a
+     cylinder's round side it no longer is, nothing seats on it.
    - *A pin bearing on air.* A pin's load region runs the length of its
      keep-out, past the end of a short boss, and the clearance past the
      boss was pinned solid as if loaded: a dome grew over the boss top.

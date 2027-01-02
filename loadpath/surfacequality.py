@@ -27,6 +27,8 @@ catch a phantom ridge or a lump before anyone looks:
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
   Checked light and density changes with both idle and paused sweeps.
+  Compared supersampled RGB spans with wide integer sums on mixed
+  coverage and on the six reopened panels.
   Compared one-off RGB shading with and without a warm scan kernel
   against direct shading at byte transitions and on those six panels.
   Compared fixed-camera patch rejection with full tessellation on
@@ -3589,7 +3591,7 @@ def _stripe_subrow_kernel():
     from .raster import njit
 
     @njit(cache=True)
-    def resolve(gray, ends, counts, starts, base, w, rgb):
+    def resolve(gray, ends, counts, starts, missing, color, w, rgb):
         # Each sensor row has its own cursor into the packed samples.
         # Keep these local so simultaneous sweeps can share the view.
         pos = starts.copy()
@@ -3597,10 +3599,22 @@ def _stripe_subrow_kernel():
         k = counts.shape[1]
         area = k*k
         scale = ((1 << 32) + area - 1) // area  # exact as in _sweep_kernels
+        r, g, b = color
+        half = area // 2
         lo = 0
         for t, hi in enumerate(ends):
             row = (lo // w)*k
             width = hi - lo
+            pixels = rgb[3*lo:3*hi]
+            lo = hi
+            uncovered = missing[t]
+            if uncovered == area:
+                # No sample cursor moves across a background span.
+                for i in range(width):
+                    pixels[3*i] = r
+                    pixels[3*i+1] = g
+                    pixels[3*i+2] = b
+                continue
             sums[:width] = 0
             for j in range(k):
                 size = counts[t, j]
@@ -3610,7 +3624,10 @@ def _stripe_subrow_kernel():
                 pos[row+j] += width * size
                 # Constant strides let the compiler sum adjacent pixels
                 # together on the common 2x2, 3x3 and 4x4 grids.
-                if size == 2:
+                if size == 1:
+                    for i in range(width):
+                        sums[i] += values[i]
+                elif size == 2:
                     for i in range(width):
                         sums[i] += values[2*i] + values[2*i+1]
                 elif size == 3:
@@ -3625,13 +3642,20 @@ def _stripe_subrow_kernel():
                         for a in range(size):
                             total += values[size*i+a]
                         sums[i] += total
-            r, g, b = base[t]
-            pixels = rgb[3*lo:3*hi]
-            for i in range(width):
-                pixels[3*i] = ((sums[i] + r) * scale) >> 32
-                pixels[3*i+1] = ((sums[i] + g) * scale) >> 32
-                pixels[3*i+2] = ((sums[i] + b) * scale) >> 32
-            lo = hi
+            if uncovered == 0 or r == g == b:
+                # All channels share a single rounded gray level.
+                bias = uncovered*r + half
+                for i in range(width):
+                    v = ((sums[i] + bias) * scale) >> 32
+                    pixels[3*i] = v
+                    pixels[3*i+1] = v
+                    pixels[3*i+2] = v
+            else:
+                red, green, blue = uncovered*r + half, uncovered*g + half, uncovered*b + half
+                for i in range(width):
+                    pixels[3*i] = ((sums[i] + red) * scale) >> 32
+                    pixels[3*i+1] = ((sums[i] + green) * scale) >> 32
+                    pixels[3*i+2] = ((sums[i] + blue) * scale) >> 32
 
     return resolve
 
@@ -3648,9 +3672,10 @@ def _stripe_subrow_spans(runs, color, k):
     changes[:, -1] = True  # a span cannot cross an output row
     # Short spans cost more to decode. Require the change bitmap and
     # span table together to fit in the space used by the dense counts.
+    color = color.astype(np.uint8)
     index_bytes = np.dtype(np.intp).itemsize
-    per_span = index_bytes + k + 3*np.dtype(np.uint16).itemsize
-    table_bytes = np.count_nonzero(changes)*per_span + h*k*index_bytes
+    per_span = index_bytes + k + np.dtype(np.uint16).itemsize
+    table_bytes = np.count_nonzero(changes)*per_span + h*k*index_bytes + color.nbytes
     if changes.nbytes + table_bytes >= runs.nbytes:
         return None
 
@@ -3658,8 +3683,8 @@ def _stripe_subrow_spans(runs, color, k):
     y, x = np.divmod(ends, w)
     counts = runs.reshape(h, k, w)[y, :, x]
     ends += 1
-    covered = counts.sum(axis=1, dtype=np.uint16)
-    base = (k*k - covered[:, None]) * color.astype(np.uint8) + k*k//2
+    # A 16x16 background pixel has 256 missing samples.
+    missing = k*k - counts.sum(axis=1, dtype=np.uint16)
     totals = runs.sum(axis=1, dtype=np.intp)
     starts = totals.cumsum() - totals
     size = int(totals.sum())
@@ -3669,7 +3694,7 @@ def _stripe_subrow_spans(runs, color, k):
         if gray.shape != (size,):
             raise ValueError("expected one stripe value per visible sample")
         image = np.empty((h, w, 3), np.uint8)
-        resolve(gray, ends, counts, starts, base, w, image.ravel())
+        resolve(gray, ends, counts, starts, missing, color, w, image.ravel())
         return image
 
     return render

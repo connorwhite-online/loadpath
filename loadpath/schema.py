@@ -1815,6 +1815,8 @@ _SPLIT_PROPS = {
                                 "(default): the first of them, in that order, that holds the seam in a drop"},
         "on": {"enum": ["auto", "cover", "base"], "description": "the half the hooks hang from"},
         "width": _POS, "thickness": _POS, "length": _POS, "undercut": _POS,
+        "rootRadius": {**_POS, "description": "mm round the corner at a hook's root, on the side that stretches (default 0.6 of its thickness, "
+                                              "no more than the undercut); its notch counts in the strain"},
         "leadAngle": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 90},
         "returnAngle": {"type": "number", "exclusiveMinimum": 0, "maximum": 90,
                         "description": "90 (default): holds until it breaks; lower: comes apart at `pull` N"},
@@ -3753,7 +3755,10 @@ ENCLOSURE_SCHEMA = {
         "skin": {"anyOf": [_POS, {"type": "object"}], "description": "the skin kept of the exterior (default 1.0 "
                                                                      "mm; as a study's skin)"},
         "openings": {"type": "array", "items": {"anyOf": [_HANDOFF_SHAPE, {"type": "object", "properties": {
-            "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS},
+            "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS,
+            "plug": {"enum": ["enters"], "description": "a socket too deep for its plug's overmould to stop outside: the port the "
+                     "exterior draws is opened to the largest overmould, and the holes beside it are cut back or closed to leave "
+                     "`minMember` of wall round it. The only change `loadpath enclosure` makes to an exterior"}},
             "required": ["shape"], "additionalProperties": False}]},
             "description": "where the exterior opens into the interior (a port, a door): no skin across them, a "
                                           "component may reach into one (alignTo), and assembly paths come in through them. "
@@ -3818,8 +3823,11 @@ ENCLOSURE_SCHEMA = {
             "growth": {**_POS, "description": "mm a cell may swell through its thickness over its life, from its maker (default for a "
                                                "pouch-cell 10% of its thickness, reserved by placement)"},
             "held": {"anyOf": [{"enum": ["screw", "bolt", "rivet", "pin", "glue", "tape", "snap", "press-fit", "weld",
-                                         "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable"]},
-                               {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"}},
+                                         "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable", "foam"]},
+                               {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"},
+                                                                 "thickness": {**_POS, "description": "foam: mm of its strip, free (default 1.57)"},
+                                                                 "cfd": {**_POS, "description": "foam: MPa that squeeze it by a quarter (default 0.076, "
+                                                                                                "a soft microcellular urethane)"}},
                                 "required": ["by"], "additionalProperties": False}],
                      "description": "what holds it once the product is closed, if geometry alone does not "
                                     "(retention.py nudges every component 2 mm every way; a free one with "

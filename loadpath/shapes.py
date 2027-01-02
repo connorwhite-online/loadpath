@@ -1941,6 +1941,27 @@ def trimesh_from_manifold(man):
     return trimesh.Trimesh(verts, faces, process=False)
 
 
+def sound(k):
+    """A manifold as a mesh still closed after a round trip through STL. Its slivers under 0.005 mm are collapsed, and
+    where two sheets touch the copies are moved 0.002 mm apart: the file's welding would join them and tear
+    the mesh open (`loadpath enclosure` then wraps the whole mesh again, for minutes)."""
+    import trimesh
+    r = k.simplify(0.005).to_mesh()
+    V, F, rng = np.array(r.vert_properties[:, :3], np.float32), r.tri_verts, np.random.default_rng(0)
+    for _ in range(20):
+        # one place as the reader has it: to 1e-8 mm (trimesh's merge), so a corner at 0 and one at 1e-9 are twins
+        _, first, inv = np.unique(np.round(V.astype(float), 8), axis=0, return_index=True, return_inverse=True)
+        twin = first[inv.ravel()] != np.arange(len(V))
+        if not twin.any():
+            break
+        V[twin] += rng.uniform(-0.002, 0.002, (twin.sum(), 3)).astype(np.float32)
+    t = trimesh.load(trimesh.util.wrap_as_stream(trimesh.Trimesh(V, F, process=False).export(file_type="stl")), file_type="stl")
+    if not t.is_watertight:
+        raise ValueError("a mesh does not survive a round trip through STL")
+    specks = t.split(only_watertight=False)                     # a flat speck of no volume counts as a body, and wraps too
+    return trimesh.util.concatenate([q for q in specks if abs(q.volume) > 1e-3]) if len(specks) > 1 else t
+
+
 def unfolded(mesh, reach: float = 0.05):
     """A closed `mesh` whose surface passes through itself, made one that does not; any other comes back as it is.
 
