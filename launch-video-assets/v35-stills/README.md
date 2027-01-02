@@ -10,3 +10,6 @@ Update (2027-01-02):
 - grid-v2.jpg: bottom-right tile (bare stubs) is now the conrod; left-middle tile (lumpy end) is now the upright, mounts visible. Turret and the cast parts are not used. Still eight tiles plus the old exchanger; four back tiles wait on wrist link, beam, wall bracket, rocker.
 - handoff.jpg: stress shot at 15.6, 16, 17, 17.6 s. The grain is a shader roughness hash (scene.js line 213), not mesh noise; the ragged open end at about 15 s is the dither dissolve of the arm growing in with load-path lines still fading out.
 - upright.png (246 g), conrod.png (197.9 g): new parts; both pass. Mounts look clean.
+
+Update 2 (2027-01-02):
+- stress-shot-v2.jpg: stress shot at 15.8, 16.6, 17.4, 18.0 s. Roughness grain removed (satin metal, no hash). The shoulder boss's boxed step and chord cut are real geometry in every outcome of the study (arm-link-30 and arm-link-32 both have it), so nothing to swap; instead the camera orbit now targets the wrist end (target x 62, azimuth 215, closer), so the shoulder end is out of frame from about 17 s on and is seen only small and uncoloured at 15.8-16.6 s. Wrist boss is clean.
