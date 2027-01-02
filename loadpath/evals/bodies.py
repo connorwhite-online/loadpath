@@ -14,6 +14,10 @@ what to fix, whatever comes after it:
    round a kept region (`enclosure.delivered_surface`: `rimcheck`, `transitions`)
 2. joints: no bare plate past what it can carry (`transitions`)
 3. surface: the delivered STEP against Class A, flat faces and G2 (`surfaceread`, with what `loadpath surface-check` runs)
+   Every finding counts, not the worst eight of a kind. An edge where the exterior, as it was given, has a plain round run from arc to flat is
+   the designer's own: it is counted under the table and fails nothing (`surfaceread.as_given`, read from the given form; decided by the
+   project's owner, 2027-01-02). That is all it covers. Every surface loadpath makes has to be smooth, the inner wall's corners included,
+   also where they are the exact offset of those rounds; a gap or a break in tangent fails wherever it is
 4. drawn: the exterior (`enclosure.exterior_check`, as the run recorded it), every kept region (`drawncheck`), and how far each
    delivered opening's outline is from the one meant, in mm (`outline`, here)
 5. inside: `interior.grade`, what must pass first, and `retention` as the run recorded it. The process limits are in it (`processcheck`),
@@ -203,7 +207,7 @@ def _cost(d):
                 text = fh.read()
             rss = re.search(r"(?:Maximum resident set size|Tree peak RSS) \(kbytes\): (\d+)", text)
             if rss:
-                wall = re.search(r"Elapsed .*?: ([\d:.]+)\s*$", text, re.M)
+                wall = re.search(r"Elapsed .*?: ([\d:.]+)\s*$", text, re.MULTILINE)
                 s = 0.0
                 for q in wall.group(1).split(":") if wall else []:
                     s = 60 * s + float(q)
@@ -347,7 +351,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     parts = {h: trimesh.load(p, force="mesh") for h, p in stl.items()}
     want = ["base", "cover"] if brief.get("split") else ["whole"]
     name = min((os.path.basename(f) for f in glob.glob(os.path.join(glob.escape(d), "*.study.json"))), key=len)[: -len(".study.json")]
-    path = lambda h: os.path.join(d, f"{name}{'' if h == 'whole' else '-' + h}.study.json")                      # noqa: E731
+    path = lambda h: os.path.join(d, f"{name}{'' if h == 'whole' else '-' + h}.study.json")
     raw = {h: _json(path(h)) for h in ("whole", *parts)}
     study = {h: study_from_dict(raw[h], base_dir=d) for h in parts}
     exterior, both = interior._mesh_of(product["exterior"], d), trimesh.util.concatenate(list(parts.values()))
@@ -367,7 +371,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         [(m.body_count == 1, f"{h}: {m.body_count} bodies") for h, m in parts.items()]
 
     top = delivered_surface({h: path(h) for h in parts}, path("whole"), d)
-    say = lambda f: (False, f"{f.get('part', '') + ' ' if f.get('part') else ''}{f['where']}: {f['what']}, {f['why']}")          # noqa: E731
+    say = lambda f: (False, f"{f.get('part', '') + ' ' if f.get('part') else ''}{f['where']}: {f['what']}, {f['why']}")
     bare, torn = ([say(f) for f in top["findings"] if (f["what"] == "bare plate") is k] for k in (True, False))
     unread = missing + [f"{k} ({v})" for k, v in top["checks"].items() if v.startswith("not read")]
     g["ragged"] = _gate(pieces + torn, unread)
@@ -376,20 +380,23 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     seen["surface"] = {k: top[k] for k in ("checks", "findings")}
 
     steps, rows, unread = {h: glob.glob(os.path.join(glob.escape(os.path.dirname(p)), "*.st*p")) for h, p in stl.items()}, [], list(missing)
+    own = {}
     for h, found in steps.items():
         if not found:
             unread.append(f"no STEP of the {h} was delivered" + (f": {halves[h]['step'].get('why')}" if halves.get(h, {}).get("step") else ""))
             continue
         try:
-            found, some = _step(found[0])
+            found, some = _step(found[0], exterior)
         except ValueError as exc:                            # (one face of 5,000 with no curvature to read ended the whole row)
             unread.append(f"the {h}'s STEP cannot be graded: {exc}")
             continue
+        own[h], found = [f for f in found if f.get("asGiven")], [f for f in found if not f.get("asGiven")]
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
             unread.append(f"the {h}'s STEP: {facets(halves[h]['step'])}" if halves.get(h, {}).get("step") else
                           f"the {h}'s STEP is facets, with no face to grade")
     g["surface"] = _gate(rows, unread)
+    g["surface"]["asGiven"] = {h: [{k: f[k] for k in ("where", "at", "why")} for f in fs] for h, fs in own.items() if fs}
 
     rows, unread, seen["outlines"] = [], list(missing), []
     for h in parts:
@@ -530,6 +537,11 @@ def table(rows) -> str:
     lines += _fits(rows)
     lines += [""] * any(x.get("says") for r in rows for x in r["gates"].values())
     lines += [f"{r['product']}: {k}: {x['says']}." for r in rows for k, x in r["gates"].items() if x.get("says")]
+    for r in rows:
+        n = sum(map(len, (r["gates"].get("surface") or {}).get("asGiven", {}).values()))
+        if n:
+            lines += ["", (f"{r['product']}: surface: {n} edges where the exterior, as it was given, has a round run from arc to flat: "
+                           "the designer's own, told and not failed.")]
     for r in rows:
         if not r["finished"]:
             lines += ["", f"{r['product']}:" + (f" {r['first']}: {r['why']}" if not r["gates"] else "")]
