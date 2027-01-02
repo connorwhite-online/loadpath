@@ -217,7 +217,13 @@ class Interior:
 
         ops = raw.get("openings")
         self.openings = skin_openings(ops, ext, study.base_dir) if ops else []
-        self.outside = self._filled(ops)
+        # what stands at an opening's side and is no wall ("rim": "wall") ends where the wall does, however thick that comes out:
+        # no cut at the study's own skin, but the opening's sides left out of what the wall is measured from
+        bare = [sh.bounds() for o, sh in zip(ops or [], self.openings) if o.get("rim") == "wall"]
+        kept = [(o, sh) for o, sh in zip(ops or [], self.openings) if o.get("rim") != "wall"]
+        ops, self.openings = [o for o, _ in kept], [sh for _, sh in kept]
+        self.ops = ops
+        self.outside = self._filled(ops, bare)
         for q in [self.outside] * (self.outside is not ext) + [whole for whole, *_ in self.lined]:
             _exact(q, wall + self.most + 2.0)
         for _, port, *_ in self.lined:
@@ -425,25 +431,33 @@ class Interior:
         deep = mid.min() - np.median(mouth)
         return (ax, sign, start + sign * float(mid.max())) if np.isfinite(deep) and deep > skin + 0.5 else None
 
-    def _filled(self, ops):
+    def _filled(self, ops, bare=()):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
         round the slots cut through it and the web on it (a room sensor's cover). One that a part stands in over half its
         mouth is no slot but a pocket, whose sides are the outside's and have their wall (round a watch's display they were
         left out, and the room broke into the pocket). The exterior itself where it is drawn whole. `lined` keeps, of each opening whose
-        sides are drawn faces, the exterior with that one filled as well, the opening, and its floor (axis, sign, where): for `under`."""
+        sides are drawn faces, the exterior with that one filled as well, the opening, and its floor (axis, sign, where): for `under`.
+        `bare`: the bounds of what comes off round an opening whose sides have no wall, whatever stands in it."""
         from .shapes import MeshShape, main_piece, trimesh_from_manifold
         from .sharp import exact_manifold
         from .spec import _leg_direction
         import manifold3d as m3d
         cut, lined = [], []
+
+        def round_it(o, q):
+            """Whether one of `bare` goes all the way round this opening."""
+            (lo, hi), ax = np.asarray(q.bounds(), float), np.argmax(np.abs(_leg_direction(o.get("inward", "+z"), "inward")))
+            over, out = np.array([[np.minimum(b1, hi) - np.maximum(b0, lo), np.maximum(b0 - lo, hi - b1)] for b0, b1 in bare]
+                                 or np.zeros((0, 2, 3))).transpose(1, 0, 2)
+            return bool(((over > 0).all(1) & (np.delete(out, ax, 1) < 0.1).all(1)).any())
         for o, q in zip(ops or [], self.openings):
             if o.get("depth") is None:
                 continue
             floor = self._lined(o, q)
             if floor:
                 lined.append((o, q, floor))
-            elif not self._filling(o, q)[0]:
+            elif round_it(o, q) or not self._filling(o, q)[0]:
                 cut.append((o, q))
         self.lined = []
         if not cut and not lined:
@@ -519,7 +533,7 @@ class Interior:
         from .spec import _leg_direction
         go = 0.5 * skin * np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
         drawn, ext = exact_manifold(drawn), exact_manifold(self.ext)
-        for q, other in zip(self.openings, (self.study.raw.get("skin") or {}).get("openings") or []):
+        for q, other in zip(self.openings, self.ops):
             ext = ext - exact_manifold(q) if other.get("depth") is not None else ext
         # in the way of the opening, and out in the open half a skin further on. What of it is air is cut too, so that no
         # face of the cut lies in the face it opens
