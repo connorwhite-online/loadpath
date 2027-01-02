@@ -576,6 +576,8 @@ def test_each_zone_says_what_sets_its_thickness(tray):
         rows = reasons(tray, m, r | {"ribs": Ribs(wall, 1.2, [], [])}, np.array(r["stress"]))
         walls = [q for q in rows if q["zone"].startswith("wall")]
         assert len(walls) >= 5 and any(q["setBy"] == by for q in walls) and all(by in q["setBy"] for q in walls)
+        assert all(len(at) == 3 and room > 0 and g == pytest.approx(moves / room, abs=0.01)
+                   for (at, moves, room), g in zip(r["gapAt"], r["gap"]))
         # the worst zone reads what the case reads
         assert max(q["used"] for q in rows) == pytest.approx(r["stress"][0], abs=2e-3)
 

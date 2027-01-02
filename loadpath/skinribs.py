@@ -1134,10 +1134,13 @@ class Interior:
             rides = np.vstack([carried @ uc.reshape(-1, 3), np.zeros(3)])[owner]
             into = np.einsum("esk,esk->es", m.N @ uc.reshape(-1, 3)[m.conn] - rides, inward)
             use = np.where(wallpt, into / level, 0.0)
-            return float(r.ravel()[k]), pts[k].round(1).tolist(), float(use.max()), sig if grads else None, use, energy
+            g = int(np.argmax(use))
+            return (float(r.ravel()[k]), pts[k].round(1).tolist(), float(use.max()), sig if grads else None, use, energy,
+                    [pts[g].round(1).tolist(), round(float(into.ravel()[g]), 3), round(float(level.ravel()[g]), 3)])
         with ThreadPoolExecutor(_WORKERS) as pool:
             adj = list(pool.map(state, range(self.F.shape[1])))
         res["stress"], res["at"], res["gap"] = [a[0] for a in adj], [a[1] for a in adj], [a[2] for a in adj]
+        res["gapAt"] = [a[6] for a in adj]                  # where, mm the wall moves against the part, mm of room there
         res["u"], res["energy"], res["zones"] = u, [a[5] for a in adj], zones
         if not grads:
             return res
@@ -1145,7 +1148,7 @@ class Interior:
         wt = (phi * counted).ravel()
 
         def norms(c):
-            peak, _, _, sig, use, _ = adj[c]
+            peak, _, _, sig, use, _, _ = adj[c]
             s = sig.reshape(-1, 6)
             dev = s.copy()
             dev[:, :3] -= s[:, :3].mean(1, keepdims=True)
@@ -1285,7 +1288,7 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     r = it.read(wall_k, high, basis, grads=False)                     # as it is built, less the ripples
     v = r["volume"]
     return {"ribs": Ribs(wall_k, it.width, planes, high),
-            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
@@ -1574,7 +1577,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 it.laid = key[:2]
             r = it.read(wall, [min(height, it.cap(p)) for p in it.planes], it.bases, grads=False)
-            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor", "energy", "zones")} | {
+            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "gapAt", "floor", "energy", "zones")} | {
                 "planes": it.planes, "holding": it.holding,
                 "caps": [it.cap(p) for p in it.planes]}
         r = known[key]
@@ -1586,7 +1589,10 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         if strongest is None or worst < strongest[0]:
             strongest = (worst, r, wall, height, pitch)
         if on_progress:
-            on_progress(tried[-1])
+            c, g = int(np.argmax(r["stress"])), int(np.argmax(r["gap"]))
+            by = {"case": it.names[c], "by": "stress"} if r["stress"][c] >= r["gap"][g] else {
+                "case": it.names[g], "by": "room", "at": r["gapAt"][g][0], "moves": r["gapAt"][g][1], "room": r["gapAt"][g][2]}
+            on_progress({**tried[-1], **by})
         return worst, mass, r
 
     def weighs(wall, height=0.0):
@@ -1639,7 +1645,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                         hi, worst, mass, r = mid, w2, m2, r2
             if best is None or mass < best["mass"]:
                 best = {"mass": mass, "volume": r["volume"], "pitch": pitch, "height": hi or 0.0, "holding": r["holding"],
-                        "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+                        "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
                         "ribs": Ribs(wall, it.width, list(r["planes"]), [min(float(hi or 0.0), h) for h in r["caps"]])}
     if best is None:
@@ -1647,7 +1653,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         # solid itself to say
         worst, r, wall, height, pitch = strongest
         best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
-                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
                 "zones": r["zones"], "energy": r["energy"], "short": worst,
                 "ribs": Ribs(wall, it.width, list(r["planes"]), [min(height, h) for h in r["caps"]])}
     return best | {"tried": tried}
@@ -1783,7 +1789,7 @@ def reasons(it: Interior, make: dict, r: dict, use) -> list:
     c = int(np.argmax(r["gap"]))
     if r["gap"][c] > 0:
         rows.append({"zone": "room to the parts", "setBy": "what the wall may bend before it meets one", "worstCase": it.names[c],
-                     "used": round(float(r["gap"][c]), 3)})
+                     "used": round(float(r["gap"][c]), 3), "at": r["gapAt"][c][0], "moves": r["gapAt"][c][1], "room": r["gapAt"][c][2]})
     return rows
 
 
@@ -1970,7 +1976,8 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
         done = (f"round {e['round'] + 1}: {e['mass']:.2f} g, safety factor {e['safetyFactor']:.2f} on tetrahedra at {worst}"
                 + (f", moves {e['moved']:.2f} times what it may" if e.get("moved", 0.0) > 1.0 else "")
                 if "safetyFactor" in e else e["message"] if "message" in e else "sizing ribs: " + ", ".join(
-                    f"{k} {v:.3g}" for k, v in e.items() if isinstance(v, (int, float)) and k != "round"))
+                    f"{k} {v:.3g}" for k, v in e.items() if isinstance(v, (int, float)) and k != "round")
+                + (f" ({e['case']}, {'the wall against the part inside' if e['by'] == 'room' else 'stress'})" if "by" in e else ""))
         on_progress(dict(e, stage="design", message=done), None)
 
     made, why = {}, []
