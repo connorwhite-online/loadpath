@@ -4,3 +4,9 @@ v35 stills, 2027-01-01. No video rendered. Main 6eefc8a3 (includes b628f533).
 - crank.png, crank-boss.png: crank-arm on main (143 g, SF 2.56). The big boss has a planar cut across its top, a lumpy outer wall and striped bore (sliver triangles); check it in the path-traced frame.
 - upper-arm.png: robot-upper-arm on main (194.7 g, SF 7.43).
 - grid-interim.jpg: closing grid, path-traced as the film renders it, eight of twelve tiles: arm, crank-arm, brake-pedal, robot-upper-arm, arm-link-driven, motor-mount (all run on main today, untouched, flats shaded flat) plus the title-shot hook and bracket10 (trial boss-edge mesh). Exchanger tile is still the old one. Four more studies are running.
+
+Update (2027-01-02):
+- crank-boss-split.png: same crop as crank-boss.png with normals split at sharp edges. Measured on the mesh: the crank bore is a cylinder to 0.00 mm (R 12.05 vs drawn 12), the boss cap is planar to 0.001 mm. The stripes were shading only (long thin triangles, aspect about 6, averaged normals). The film renders with auto-smooth 38 degrees, which splits those edges; py/grid35.py also gives flats their own vertices.
+- grid-v2.jpg: bottom-right tile (bare stubs) is now the conrod; left-middle tile (lumpy end) is now the upright, mounts visible. Turret and the cast parts are not used. Still eight tiles plus the old exchanger; four back tiles wait on wrist link, beam, wall bracket, rocker.
+- handoff.jpg: stress shot at 15.6, 16, 17, 17.6 s. The grain is a shader roughness hash (scene.js line 213), not mesh noise; the ragged open end at about 15 s is the dither dissolve of the arm growing in with load-path lines still fading out.
+- upright.png (246 g), conrod.png (197.9 g): new parts; both pass. Mounts look clean.
