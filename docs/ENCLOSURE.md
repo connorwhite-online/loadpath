@@ -149,7 +149,9 @@ the layout is run: no wall, rib or strength.
 | desk hub | 70 x 34 x 18 | 61 x 33 x 11 | 40.2 to 19.6 (49%) | the board's way in, then the wall's curve |
 | smart button | 56 x 56 x 17 | as drawn | 33.3 | round and domed: no straight length to take out |
 
-(2027-01-01, to 1 mm, each axis alone and then together.)
+(2027-01-01, to 1 mm, each axis alone and then together. Read with boxes drawn
+where the parts go, before the products below got makers' parts: the remote,
+the band pod and the smart button do not compare with a run now.)
 
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
@@ -597,7 +599,15 @@ faces, debris) that the intake wraps first.
 | smart button | TPU over a rigid back | a tactile switch that fires between 150 and 400 gf from 5 points on the dome |
 | desk hub | PA12 SLS, one piece | a board 5 mm longer than the service door, its connector out through a port: in only at a tilt; a 200 g drop, an 80 N squeeze |
 
-The coarse tier (1.0 to 1.5 mm cells, short design runs, 2026-11-08):
+What goes in them, in every product that `MAKERS` in `products.py` lists, is
+parts that can be bought, at their makers' dimensions and with their screw
+holes, each figure's source beside it. Three boards are drawn, because nothing sold
+fits what the product is about: the remote's, the smart button's and the
+desk hub's.
+
+The coarse tier (1.0 to 1.5 mm cells, short design runs, 2026-11-08). **These
+were run with boxes drawn where the parts go** (until 2027-01-01) and do not
+compare with a run now:
 
 | product | pass | checks | mass | notes |
 |---|---|---|---|---|

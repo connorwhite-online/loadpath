@@ -68,3 +68,7 @@ def test_tool_grip_parts_measure_what_their_sheets_say_and_can_be_screwed_down()
     for q in (at, -at):
         hit = m.ray.intersects_location([[30.0, *q]], [[-1.0, 0, 0]], multiple_hits=False)[0]
         assert abs(hit[0][0] + 4.0) < 0.01
+
+
+def test_smart_button_parts_measure_what_their_sheets_say():
+    _measures(P._coin_holder()[0], [23.2, 20.0, 4.1])

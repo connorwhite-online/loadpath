@@ -291,6 +291,22 @@ def _motor_board():
     return b.translate((-12.7, -8.89, 0)).rotate((90, 0, 0))
 
 
+def _coin_holder():
+    """A CR2032 in its retainer, Keystone 3034, the cell's underside at z = 0 and the solder tabs along x: 0.25 mm phosphor bronze, 21.2
+    across, 16.1 along and 4.1 tall, 23.2 over its tabs, which are 5.1 wide with their middle 7.4 from one edge: farnell.com/cad/1703961.pdf.
+    The sheet gives no size for its cut corners: 4.0 mm is taken, which is what stops a 20 mm cell in its middle. Its springs are one block.
+    The cell is partlib.py's (Panasonic), and stands 2 mm out of the retainer on both sides. Returns (solid, the retainer's mm3)."""
+    import manifold3d as m3d
+    x, y, c, t = 10.6, 8.05, 4.0, 0.25
+    shape = lambda d: m3d.CrossSection([np.asarray([(x - d, -y + c), (x - d, y - c), (x - c, y - d), (c - x, y - d), (d - x, y - c), (d - x, c - y),
+                                                    (c - x, d - y), (x - c, d - y)], float)])
+    shell = m3d.Manifold.extrude(shape(0.0), 4.1) - m3d.Manifold.extrude(shape(t), 4.1 - t)
+    shell -= _box((c - x + 0.1, -9, -1), (x - c - 0.1, 9, 4.1 - t))               # open between its corners, where the cell stands out
+    shell += _box((-11.6, 7.4 - y - 2.55, 0), (-x + 0.1, 7.4 - y + 2.55, t)) + _box((x - 0.1, 7.4 - y - 2.55, 0), (11.6, 7.4 - y + 2.55, t))
+    cell = _man(_listed("CR2032").solid).translate((0, 0, 1.6))
+    return shell + cell + _box((-6.0, -2.0, 3.1), (6.0, 2.0, 4.0)), shell.volume()
+
+
 # ---------------------------------------------------------------- products
 
 def remote(out):
@@ -539,17 +555,19 @@ def smart_button(out):
     back = m3d.Manifold.cylinder(2.0, 21.8, 21.8, 96)
     f = {"exterior": _stl(dome - win, out, "exterior.stl"), "window": _stl(win, out, "back-opening.stl"),
          "back": _stl(back, out, "back.stl")}
-    # the switch sits on the back plate (a 6 x 6 mm tactile switch, 3.5 mm
-    # tall with its stem), the coin cell beside it
-    sw = _box((-3.0, -3.0, 2.0), (3.0, 3.0, 5.5)) + _cyl((0, 0, 5.5), "+z", 1.5, 1.7)
-    f["switch"] = _stl(sw, out, "switch.stl")
+    # the board, drawn, on the back plate; the switch soldered on it: C&K's
+    # PTS645SM43SMTR92, 1.6 N (163 gf) and 4.3 mm over the board
+    # (partlib.py); the coin cell beside it in a retainer of its own, wired by its tabs
     board = _box((-12.0, -12.0, 2.0), (12.0, 12.0, 3.2))
+    f["switch"] = _stl(_man(_listed("PTS645SM43SMTR92").solid).translate((0, 0, 3.2)), out, "switch.stl")
+    holder, metal = _coin_holder()
+    f["cell"] = _stl(holder, out, "cr2032-retainer.stl")
     f["board"] = _stl(board, out, "board.stl")
     return {
         "name": "smart-button",
         "description": "A smart-home button, one piece of SLS TPU 88A over a rigid back plate. Parts: a 6 x 6 mm "
-                       "tactile switch on the back plate under the middle of the dome, a 24 mm board, a CR2032 "
-                       "cell. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
+                       "tactile switch under the middle of the dome, on a 24 mm board on the back plate, a CR2032 "
+                       "cell in its retainer. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
         "exterior": f["exterior"], "skin": 1.0,
         "openings": [{"id": "back-opening", "shape": f["window"], "inward": "+z"}],
         "components": [
@@ -558,8 +576,9 @@ def smart_button(out):
             {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back",
              "joint": {"by": "solder", "to": "board"}},
             {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back"},
-            {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 10.0},
-             "mass": 0.003, "against": "-z", "rotate": "none", "joint": "spring"}],        # a clip on the board, not drawn
+            {"id": "cell", "shape": f["cell"], "mass": round(0.0028 + metal * 8.8e-6, 4), "against": "-z", "rotate": "z",
+             # a short link from its tab; the cell's other pole is a pad under it on Keystone's drawing, and is not drawn here
+             "joint": {"by": "solder", "to": "board", "lead": 5.0}}],
         "assembly": ["cell", "back"],
         "rest": "-z",
         "switch": {"unit": "gf", "trigger": 160, "travel": 0.25, "gap": 0.4,
@@ -656,7 +675,8 @@ PRODUCTS = {"remote": remote, "band-pod": band_pod, "speaker": speaker, "tool-gr
 MAKERS = {
     "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"},
     "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F"},
-    "tool-grip": {"motor": "Mabuchi RS-380SH", "cell": "Samsung INR18650-35E", "trigger": "Omron D2F", "board": "Adafruit 5648"}}
+    "tool-grip": {"motor": "Mabuchi RS-380SH", "cell": "Samsung INR18650-35E", "trigger": "Omron D2F", "board": "Adafruit 5648"},
+    "smart-button": {"switch": "C&K PTS645SM43SMTR92", "board": None, "cell": "Panasonic CR2032 in a Keystone 3034"}}
 
 
 def write(name: str, out: str) -> str:
