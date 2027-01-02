@@ -1594,14 +1594,18 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def field(P, whole=False):
         """> 0 in the part, < 0 in the room. What is drawn is left out where it gets no fillet, unless `whole`."""
         skin, g, m, D, room = faces(P)
-        # the fillet in a corner is as large as the two faces' angle there leaves room for (read where a face can come of it)
-        at, k = np.minimum(skin, g), np.ones((2, len(P)))
-        low = np.minimum(at, m)
-        q = np.nonzero(((np.abs(skin - g) < 2 * r) | (np.abs(at - m) < 2 * r)) & (low > -2 * pitch) & (low < 2 * r))[0]
+        # the fillet in a corner is as large as the two faces' angle there leaves room for (read where a face can come of it). What
+        # is drawn meets the wall and the rib as they are joined: by the nearer of the two alone, which changes at once in the
+        # middle of their own fillet, the foot of a puck's post came out scalloped
+        k = np.full((2, len(P)), 2 * r)
+        low = np.minimum(np.minimum(skin, g), m)
+        q = np.nonzero(((np.abs(skin - g) < 2 * r) | (np.abs(np.minimum(skin, g) - m) < 2.5 * r)) & (low > -2 * pitch) & (low < 2 * r))[0]
         if len(q):
-            d = np.stack([np.stack(faces(P[q] + 0.05 * e)[:3], -1) - np.stack([skin[q], g[q], m[q]], -1) for e in np.eye(3)], -1)
-            k[0, q] = _corner(d[:, 0], d[:, 1])
-            k[1, q] = _corner(np.where((skin[q] < g[q])[:, None], d[:, 0], d[:, 1]), d[:, 2])
+            by = [faces(P[q] + 0.05 * e)[:3] for e in np.eye(3)]
+            k[0, q] *= _corner(np.stack([s for s, *_ in by], -1) - skin[q, None], np.stack([h for _, h, _ in by], -1) - g[q, None])
+            k = np.maximum(k, 1e-3)
+            one = np.stack([_blend(s, h, k[0, q]) for s, h, _ in by], -1) - _blend(skin[q], g[q], k[0, q])[:, None]
+            k[1, q] *= _corner(one, np.stack([h for *_, h in by], -1) - m[q, None])
         # the drawn shapes go in themselves, below; here they stop 0.01 mm short, or their faces and the field's lie
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room, or the room cuts it off in sharp tips. At the parting face it is
@@ -1621,7 +1625,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 deep = np.minimum(-m[q], 3 * pitch)
                 t[q] = np.clip(clear(P[q], nearest(rooms, P[q], 3 * pitch + r), 3 * pitch + r) - deep, 0.0, r) / r
             m = m + (2 * pitch - np.minimum(m, 0.0)) * (1.0 - t * t * (3.0 - 2.0 * t))
-        out = _blend(_blend(skin, g, np.maximum(2 * r * k[0], 1e-3)), m, np.maximum(fade * k[1], 1e-3))
+        out = _blend(_blend(skin, g, k[0]), m, np.maximum(fade * k[1] / (2 * r), 1e-3))
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
         out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
