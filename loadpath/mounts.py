@@ -265,9 +265,10 @@ def _rest_of_side(P, edges, off=0.05, least=3.0):
     return out
 
 
-def _short_pieces(P, edges, least=3.0):
-    """The straights from 3 mm that face as an edge does but stand off its line: what a socket set 0.2 mm proud of a watch
-    board's side leaves of it at the corners, where a plug takes the middle."""
+def _short_pieces(P, edges, least=2.0):
+    """The straights from 2 mm that face as an edge does but stand off its line: what a socket set 0.2 mm proud of a watch
+    board's side leaves of it at the corners, where a plug takes the middle. A dev board's shoulders beside its socket, 1.5 mm
+    back from the socket's nose, are 2.6 and 2.8 mm: nothing else stops it where the nose stands in its port (#250)."""
     out = []
     for p, q in zip(P, np.roll(P, -1, axis=0)):
         L = float(np.linalg.norm(q - p))

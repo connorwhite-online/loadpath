@@ -1334,6 +1334,38 @@ def test_a_curved_arms_section_is_a_ring_sectors():
     assert I == pytest.approx(np.pi / 8 * (10 ** 4 - 9 ** 4) - A * c ** 2) and inner == pytest.approx(c) and outer == pytest.approx(10 - c)
 
 
+def _in_its_port(*behind):
+    """What `mounts.hold` takes for a 17.8 x 21 mm dev board, its four corners round, 11 mm up in a box, its socket 1.5 mm past
+    its edge and 0.5 mm into a port, the plug's 20 N in and out. The wall round the port is the cover's. behind: boxes past its far edge."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+
+    def cube(lo, hi):
+        return m3d.Manifold.cube([b - a for a, b in zip(lo, hi)]).translate(lo)
+    up = np.array([0.0, 0.0, 1.0])
+    flat = m3d.CrossSection.square([13.8, 17.0], True).offset(2.0, m3d.JoinType.Round, circular_segments=32).extrude(1.6)
+    board = mounts.Part("board", trimesh_from_manifold(flat.translate([0, 0, 10]) + cube([-4.5, -12, 11.6], [4.5, -4.6, 14.8])),
+                        mass=0.004, legs=[(up, None)], kind="board", com=np.array([0.0, -1.0, 11.5]))
+    board.loads = [{"name": n, "force": [0.0, N, 0.0], "at": [0.0, -12.0, 13.2]} for n, N in (("insert", 20.0), ("withdraw", -20.0))]
+    parts = [board, *(mounts.Part(f"motor-{i}", _box(lo, hi), mass=0.002, holds=False) for i, (lo, hi) in enumerate(behind))]
+    ext, port = MeshShape(_box([-20, -12.3, 0], [20, 30, 20])), MeshShape(_box([-5, -15, 11], [5, -8, 15.4]))
+
+    def wall(s):
+        return lambda p: np.maximum.reduce([ext.sdf(p), -1.0 - ext.sdf(p), s * (np.asarray(p, float).reshape(-1, 3)[:, 2] - 8.0), -port.sdf(p)])
+    return ext, parts, [mounts.Shell("base", up, wall(1.0), home={"board"}), mounts.Shell("cover", -up, wall(-1.0))], 1.0, "pa12", "mjf", None, 1.0, 2.0
+
+
+def test_a_dev_board_is_stopped_by_its_shoulders_beside_its_socket():
+    """Its socket's nose, the only long straight of that side, stands in the port with no wall behind it; the board's own edge
+    each side of it is 2.5 mm long and 1.5 mm further back. A puck's XIAO had nothing there (#250), this one two fingers 10 mm
+    tall at its corners that broke at 0.17 of their margin."""
+    r = mounts.hold(*_in_its_port())
+    got = [f for f in r["features"] if f["n"] @ [0, 1] > 0.9 and f["shell"] == "cover"]                 # (the cover looks at it from above)
+    assert sorted(np.sign(f["p"][0]) for f in got) == [-1, 1] and all(5.0 < abs(f["p"][0]) < 7.0 for f in got)
+    assert not r["warnings"] and not r["parts"]["board"]["unbalanced"] and all(c["pass"] for f in r["features"] for c in f["checks"])
+
+
 def test_round_corners_take_a_stop_and_sharp_ones_do_not():
     a = np.radians(np.arange(0, 91, 15))
     arc = 4 * np.column_stack([np.cos(a), np.sin(a)])
