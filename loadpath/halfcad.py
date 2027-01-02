@@ -473,3 +473,161 @@ def _on(solid, tol=1e-4):
         d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(_p(p)).Vertex(), shell)
         return d.IsDone() and d.Value() < tol
     return at
+
+
+def _span(shape_at, p, t, n, most, step=0.01):
+    """How far from p along `t` the surface with outward normal `n` goes on, `most` at most."""
+    eps = 2e-3
+    x = step
+    while x <= most + 1e-9 and shape_at(p + x * t - eps * n) and not shape_at(p + x * t + eps * n):
+        x += step
+    return min(x - step, most)
+
+
+class Foot:
+    """One edge where something stands on the wall: points a, b, its tangent at `p` (the middle), the outward normals of wall and mount there,
+    the circle it is on (centre, axis, angle) or None, and the legs of its blend."""
+
+
+def read_feet(shape, wall_at, r):
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
+    at, out = _inside(shape), []
+    for e, F in _by_edge(shape):
+        if len(F) != 2:
+            continue
+        p, N = _normals(e, F)
+        a, b = _ends(e)
+        if N[0] @ N[1] > 0.995 or np.linalg.norm(a - b) < 1e-3 or not wall_at(p):
+            continue
+        if sum(at(p + 0.02 * (i * N[0] + j * N[1])) for i in (-1, 1) for j in (-1, 1)) < 3:
+            continue
+        f = Foot()
+        # (the wall's face is the one still on the wall a little way off the edge)
+        c = BRepAdaptor_Curve(e)
+        u = 0.5 * (c.FirstParameter() + c.LastParameter())
+        from OCP.gp import gp_Pnt, gp_Vec
+        q, v = gp_Pnt(), gp_Vec()
+        c.D1(u, q, v)
+        T = np.array([v.X(), v.Y(), v.Z()])
+        f.T = T / np.linalg.norm(T)
+        side = []
+        for i in (0, 1):
+            t = np.cross(N[i], f.T)
+            t *= np.sign(t @ N[1 - i])
+            side.append(t / np.linalg.norm(t))
+        on = [wall_at(p + 0.03 * t) for t in side]
+        if all(on):                                          # (the wall's own corner: it has no fillet)
+            continue
+        w = 0 if on[0] else 1
+        f.a, f.b, f.p, f.w, f.m, f.tw, f.tm, f.e = a, b, p, N[w], N[1 - w], side[w], side[1 - w], e
+        f.circle = None
+        if c.GetType() == GeomAbs_Circle:
+            k = c.Circle()
+            o, x = k.Location(), k.Axis().Direction()
+            o, x = np.array([o.X(), o.Y(), o.Z()]), np.array([x.X(), x.Y(), x.Z()])
+            f.circle = (o, x, float(c.LastParameter() - c.FirstParameter()))
+            f.a = np.array([(z := c.Value(c.FirstParameter())).X(), z.Y(), z.Z()])
+        elif c.GetType() != GeomAbs_Line:
+            f.circle = "free"
+        f.legs = [min(_span(at, x, t, n, r) for x in ([p] if f.circle else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]))
+                  for t, n in ((f.tw, f.w), (f.tm, f.m))]
+        out.append(f)
+    return out
+
+
+LEAST = 0.12       # mm: a blend with a shorter leg than this is left out: the step there is no higher than the wall's own tolerance
+
+
+def _blade(v, tw, tm, legs):
+    """The section of a blend: a face between the corner `v` and a curve with no curvature at its ends, where it lies on the wall and on the
+    mount. Its middle is where the parabola `skinribs._blend` draws has it."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.Geom import Geom_BezierCurve
+    from OCP.OCP.collections import Array1_gp_Pnt
+    A, B = legs[0] * tw, legs[1] * tm
+    P = [v + A, v + 0.7 * A, v + 0.35 * A, v + 0.35 * B, v + 0.7 * B, v + B]
+    c = Array1_gp_Pnt(1, 6)
+    for i, q in enumerate(P):
+        c.SetValue(i + 1, _p(q))
+    w = BRepBuilderAPI_MakeWire()
+    w.Add(BRepBuilderAPI_MakeEdge(Geom_BezierCurve(c)).Edge())
+    w.Add(BRepBuilderAPI_MakeEdge(_p(P[5]), _p(v)).Edge())
+    w.Add(BRepBuilderAPI_MakeEdge(_p(v), _p(P[0])).Edge())
+    return BRepBuilderAPI_MakeFace(w.Wire(), True).Face()
+
+
+def _solidify(s):
+    from OCP.BRepLib import BRepLib
+    s = _all(s, "solid")[0]
+    BRepLib.OrientClosedSolid_s(s)
+    return s
+
+
+def _revolved(face, o, x, angle):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+    from OCP.gp import gp_Ax1
+    return _solidify(BRepPrimAPI_MakeRevol(face, gp_Ax1(_p(o), _d(x)), float(angle)).Shape())
+
+
+def _turn(v, x, angle):
+    import trimesh
+    return trimesh.transformations.rotation_matrix(angle, x)[:3, :3] @ v
+
+
+def blends(feet_):
+    """([solids], [the feet left without]): a blend along each foot, and round each outer corner between two."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Vec
+    good = [f for f in feet_ if f.circle != "free" and min(f.legs) >= LEAST]
+    left = [f for f in feet_ if f not in good]
+
+    def meet(f, g):
+        return next((p for p in (f.a, f.b) for q in (g.a, g.b) if np.linalg.norm(p - q) < 1e-3), None)
+    for _ in range(3):                                       # one line, one blend: no step where a vertex cuts it in two
+        for f in good:
+            for g in good:
+                if f is not g and f.w @ g.w > 0.999 and f.m @ g.m > 0.999 and meet(f, g) is not None:
+                    f.legs = g.legs = [min(a, b) for a, b in zip(f.legs, g.legs)]
+    out = []
+    for f in good:
+        if f.circle:
+            o, x, angle = f.circle
+            # (the normals are the middle's: turned back to where the arc starts)
+            tw, tm = (_turn(t, x, -0.5 * angle) for t in (f.tw, f.tm))
+            out.append(_revolved(_blade(f.a, tw, tm, f.legs), o, x, angle))
+        else:
+            out.append(_solidify(BRepPrimAPI_MakePrism(_blade(f.a, f.tw, f.tm, f.legs), gp_Vec(*(float(q) for q in f.b - f.a))).Shape()))
+    for i, f in enumerate(good):
+        for g in good[i + 1:]:
+            p = meet(f, g)
+            if p is None or f.circle or g.circle or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999:
+                continue
+            away = f.a + f.b - 2 * p                         # an outer corner: one foot runs off behind the other's face
+            if away @ g.m > 0:
+                continue
+            x = np.cross(f.tw, g.tw)
+            angle = float(np.arctan2(np.linalg.norm(x), f.tw @ g.tw))
+            out.append(_revolved(_blade(p, f.tw, f.tm, [min(a, b) for a, b in zip(f.legs, g.legs)]), p, x / np.linalg.norm(x), angle))
+    return out, left
+
+
+def half(study, report, notes=None):
+    """The half as a solid, blended, cut, and what was left without a blend."""
+    from .step import shape_valid
+    b = build(study, report, notes)
+    s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
+    add, left = blends(read_feet(s, _on(b["room"]), 0.5 * b["wall"]))
+    add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
+    add = [q for qs in add for q in qs]
+    whole = _bool("fuse", s, add)
+    if not (shape_valid(whole) and len(_all(whole, "solid")) == 1):
+        whole = s
+        for q in add:
+            t = _bool("fuse", whole, [q])
+            if shape_valid(t) and len(_all(t, "solid")) == 1 and -1e-4 < volume(t) - volume(whole) < volume(q) + 1e-3:
+                whole = t
+            else:
+                left.append(q)
+    out = _unify(_bool("cut", whole, b["cuts"]))
+    return out, left, b
