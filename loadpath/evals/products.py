@@ -36,9 +36,20 @@ of thing a designer hands over:
 
 Every exterior is the designer's: nothing here or downstream edits it.
 
-Wiring: each has every connection its parts need (`wires`, `joint`; wiringneeds.py). No maker stands behind these, so a
-lead's gauge, insulation and ends are assumed, in the sizes such parts are sold with (`sources` beside each), and its
-length, where none is given, is left to the layout: what it is laid at is what it is cut to. The tool's charge socket is on no list and is not wired.
+**What goes in them**, in the products MAKERS lists, is parts that can be
+bought, drawn in code at their maker's dimensions and with what holds them: the holes of a flange, the
+threads of a motor's face, the round edge of a cell. The functions under
+"makers' parts" say which sheet each number was read in; the rest come
+from partlib.py and devboards.py, which do the same. Three boards are
+drawn and marked so, because no part sold fits what the product is about:
+the remote's (a remote's board is made for its buttons), the smart
+button's (its switch stands in the middle) and the hub's (longer than its
+door; the hub boards found are shorter).
+
+Wiring: each has every connection its parts need (`wires`, `joint`; wiringneeds.py). A lead leaves its part where the maker puts the pad,
+the hole, the lug or the socket; its gauge and insulation are assumed where the maker sells the part without one, in the sizes such
+parts are sold with (`sources` beside each), and its length, where none is given, is left to the layout: what it is laid at is what it
+is cut to. The tool's charge socket is on no list and is not wired.
 """
 from __future__ import annotations
 
@@ -47,7 +58,7 @@ import os
 
 import numpy as np
 
-__all__ = ["PRODUCTS", "write"]
+__all__ = ["MAKERS", "PRODUCTS", "write"]
 
 
 # ---------------------------------------------------------------- helpers
@@ -159,11 +170,11 @@ def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     return name, L
 
 
-def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads", length=None):
+def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads", length=None, given=None):
     """A lead between two `component.port`s. With no length it is cut to the layout; one is given where the shortest way turns too
-    sharply and a longer lead does not."""
+    sharply and a longer lead does not. given: what the maker says of the lead, where the part is sold with it."""
     return {"id": wire_id, "from": a, "to": b, "cable": cable, "current": current, **({"length": length} if length else {}),
-            "sources": {"cable": f"assumed: {cable_from}", "ends": "assumed", **({"length": "assumed"} if length else {})}}
+            "sources": {"cable": given or f"assumed: {cable_from}", "ends": "assumed", **({"length": "assumed"} if length else {})}}
 
 
 def _pair(awg, across=None):
@@ -173,6 +184,52 @@ def _pair(awg, across=None):
 
 def _port(port_id, at, direction, joint="solder", **more):
     return {"id": port_id, "at": at, "direction": direction, "joint": joint, **more}
+
+
+# ---------------------------------------------------------------- makers' parts
+# Each in its own frame, mm; a figure marked "scaled" was measured off the drawing's own scale because it gives no number.
+# Sheets read on 2027-01-01.
+
+def _listed(name):
+    """A part partlib.py or devboards.py knows by name: its Part, with a source for every figure."""
+    from types import SimpleNamespace
+    from ..devboards import find as board
+    from ..partlib import find as part
+    line = SimpleNamespace(n=1, name=name, text="", refs=[], mpn="", maker="", size=None, mass=None, file=None)
+    p = board(line) or part(line)
+    if p is None or p.solid is None:
+        raise ValueError(f"{name}: no such part")
+    return p
+
+
+def _man(mesh):
+    """A Part's solid, to move and join with the ones drawn here."""
+    import manifold3d as m3d
+    return m3d.Manifold(m3d.Mesh(np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces, np.uint32)))
+
+
+def _ir_led():
+    """Vishay TSAL6200, 5 mm infrared emitter, looking out along +x, its back at x = 0. Its leads are cut and bent to the board and not drawn.
+    Diameter 5, flange 5.8, 8.7 long, 7.7 of it past the flange, a 2.49 mm ball at its end: vishay.com/docs/81010/tsal6200.pdf, drawing
+    6.544-5259.06-4."""
+    import manifold3d as m3d
+    return (_cyl((0, 0, 0), "+x", 1.0, 2.9) + _cyl((0, 0, 0), "+x", 8.7 - 2.49, 2.5)
+            + (m3d.Manifold.sphere(2.49, 48).translate((8.7 - 2.49, 0, 0)) - _box((-9, -9, -9), (8.7 - 2.49 - 0.1, 9, 9))))
+
+
+def _aaa_holder():
+    """Eagle Plastic Devices 12BHC421A-GR, an open tray for two AAA side by side, its floor at z = 0 and its cells toward -z; its two AWG 26
+    leads leave the +x end. 51.8 x 25.0 x 13.0, ends 1.5 thick, side walls 11.5 tall and 6.5 in the middle 15.5, three 3.0 mm holes
+    through the floor, 30.0 and 4.7 between the outer two: drawing EPD-200938, mouser.com/catalog/specsheets/eagleplasticdevices_07062015_EPD-200938.pdf. The
+    drawing does not say how thick its floor and sides are: taken as 1.5, its ends'. Its cells are Panasonic's LR03 (partlib.py)."""
+    import manifold3d as m3d
+    L, W, H, t = 51.8, 25.0, 13.0, 1.5
+    tray = _box((-L / 2, -W / 2, 0), (L / 2, W / 2, H)) - _box((-L / 2 + t, -W / 2 + t, t), (L / 2 - t, W / 2 - t, H + 1))
+    tray -= _box((-L / 2 + t, -W, 11.5), (L / 2 - t, W, H + 1)) + _box((-15.5 / 2, -W, 6.5), (15.5 / 2, W, H + 1))
+    tray -= m3d.Manifold.batch_boolean([_cyl((x, y, -1), "+z", 3, 1.5) for x, y in ((-15.0, 2.35), (0.0, 0.0), (15.0, -2.35))], m3d.OpType.Add)
+    aaa = _man(_listed("LR03").solid).rotate((0, 90, 0))
+    cells = m3d.Manifold.batch_boolean([aaa.translate((0, y, t + 5.25 - 0.02)) for y in (-5.75, 5.75)], m3d.OpType.Add)
+    return (tray + cells).rotate((180, 0, 0)), tray.volume()
 
 
 # ---------------------------------------------------------------- products
@@ -188,16 +245,22 @@ def remote(out):
     f = {"exterior": _stl(ext - win - door, out, "exterior.stl"),
          "window": _stl(win, out, "ir-window.stl"), "door": _stl(door, out, "battery-door.stl"),
          "lid": _stl(_box((-61.8, -13.8, -H / 2), (-6.2, 13.8, -H / 2 + 1.2)), out, "door.stl")}
-    # the board with its IR LED at one end and the button domes on top
+    # the board, drawn: a remote's is made for its buttons. Its IR LED is a
+    # part (_ir_led) at its end, a lead each side of it, and domes on top.
+    # The leads are 0.5 thick and 2.54 apart (the same sheet), so they have
+    # 0.44 to spare on a 1.6 board: the LED sits 0.2 up, its lower lead on
+    # the board, and the domes get that much more room under the top
     board = _box((-55.0, -17.0, -0.8), (55.0, 17.0, 0.8)) + _box((-20.0, -14.0, 0.8), (40.0, 14.0, 2.4))
-    led = _cyl((55.0, 0.0, 1.6), "+x", 6.0, 2.5)
+    led = _ir_led().translate((55.0, 0.0, 0.2))
+    holder, plastic = _aaa_holder()
     f["board"] = _stl(board, out, "board.stl")
     f["led"] = _stl(led, out, "ir-led.stl")
+    f["batteries"] = _stl(holder, out, "two-aaa-holder.stl")
     return {
         "name": "remote",
         "description": "A TV-style remote in rigid PA12 (SLS): an IR window in the nose, a battery door "
                        "underneath, a clamshell split. Parts: a 110 x 34 mm board with button domes and an IR LED "
-                       "at its end (looking out the window), a two-AAA battery holder over the door. Drops on "
+                       "at its end (looking out the window), a holder with its two AAA cells over the door. Drops on "
                        "every face, a hard squeeze, a thumb on the buttons.",
         "exterior": f["exterior"], "skin": 1.4,
         "openings": [{"id": "ir-window", "shape": f["window"], "inward": "-x"},
@@ -208,12 +271,13 @@ def remote(out):
             {"id": "led", "shape": f["led"], "installedOn": "board", "mass": 0.0005,
              "alignTo": {"opening": "ir-window", "face": "+x", "recess": 0.5}},
             # over the door (its face 1.7 mm in: the door's 1.2 mm and a gap)
-            {"id": "batteries", "size": [50.0, 22.0, 10.5], "mass": 0.024, "rotate": "z",
+            # two cells of 11 g and the tray's polypropylene at 0.9 g/cm3
+            {"id": "batteries", "shape": f["batteries"], "mass": round(0.022 + plastic * 0.9e-6, 4), "rotate": "z",
              "alignTo": {"opening": "battery-door", "face": "-z", "recess": 1.7},
-             "ports": [_port("leads", [25.0, 6.0, 2.0], "+x")]},
+             # out of the end, as the drawing has them; how high on it is not given
+             "ports": [_port("leads", [25.9, 6.0, -3.0], "+x")]},
             {"id": "door", "shape": f["lid"], "place": "given", "external": True, "mount": False}],
-        # two AAA cells in an open holder come with wire leads (Keystone 2469), or with pins
-        "wires": [_lead("battery-leads", "batteries.leads", "board.batt", _pair(26), 0.2, "an open holder's two wire leads")],
+        "wires": [_lead("battery-leads", "batteries.leads", "board.batt", _pair(26), 0.2, given="the holder's own two AWG 26 leads, drawing EPD-200938")],
         "assembly": ["board", "batteries", "door"],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
@@ -513,6 +577,10 @@ def desk_hub(out):
 
 PRODUCTS = {"remote": remote, "band-pod": band_pod, "speaker": speaker, "tool-grip": tool_grip,
             "smart-button": smart_button, "desk-hub": desk_hub, "hub-door": hub_door}
+
+# whose each component is; None for one that is drawn, because nothing sold fits it. A door, back or cover belongs to the product and is not here
+MAKERS = {
+    "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"}}
 
 
 def write(name: str, out: str) -> str:
