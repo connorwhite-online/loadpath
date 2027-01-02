@@ -343,10 +343,12 @@ def straight(pieces, cut):
     return out, all(p is not q for p, q in zip(pieces, out))
 
 
-def read(rows, stands, cut, w: float, h: float, load=None, at=None, strength=None) -> dict:
+def read(rows, stands, cut, w: float, h: float, load=None, at=None, strength=None, straps=()) -> dict:
     """What is left of the lip: {pieces, runs (mm each), cover (share of the line), shortest, shortestUseful}, and under
     `load` N thrown sideways through `at`: {safetyFactor, toward, pushMm (N/mm there), open: [ways nothing of the lip
-    stands in]}."""
+    stands in]}. `straps`: what hangs from the other half inside this one's wall, as thick as the lip, [(its two ends, the way in)] in
+    space: it meets that wall where the lip stands off the other's. (Taken to carry what as much lip would: its wall bears on it from its
+    root on.)"""
     runs = [n * L.ds for L, on in zip(rows, stands) for _i, n in L.runs(on)]
     total = sum(L.length for L in rows)
     out = {"pieces": len(runs), "runs": sorted(round(float(r), 1) for r in runs), "cover": round(float(sum(runs) / total), 3) if total else 0.0,
@@ -356,6 +358,11 @@ def read(rows, stands, cut, w: float, h: float, load=None, at=None, strength=Non
     P = np.vstack([L.P[on] for L, on in zip(rows, stands)])
     N = np.vstack([L.N[on] for L, on in zip(rows, stands)])
     ds = np.concatenate([np.full(int(on.sum()), L.ds) for L, on in zip(rows, stands)])
+    for ends_, inward in straps:
+        A, B, u = (np.array([np.asarray(q, float) @ cut.e1, np.asarray(q, float) @ cut.e2]) for q in (*ends_, inward))
+        k = max(int(np.linalg.norm(B - A) / 0.5), 1)
+        P = np.vstack([P, A + (B - A) * ((np.arange(k) + 0.5) / k)[:, None]])
+        N, ds = np.vstack([N, np.tile(u / np.linalg.norm(u), (k, 1))]), np.r_[ds, np.full(k, np.linalg.norm(B - A) / k)]
     c = np.array([np.asarray(at, float) @ cut.e1, np.asarray(at, float) @ cut.e2])
     worst, way, free = 0.0, None, []
     for a in np.arange(0.0, 360.0, 15.0):

@@ -72,6 +72,56 @@ def test_the_lip_stays_stiff_and_the_teeth_catch_it():
             assert (strap ^ tooth.translate(tuple(way * (room + 0.15) * w))).volume() > 1e-2
 
 
+def test_the_lip_is_kept_off_the_wall_its_own_halfs_teeth_bend(monkeypatch):
+    """A pocket case's base read 1.6% strain bare and 4.1 of 3.1 allowed with its own lip and its board's stops on it: the
+    breaks beside the teeth grow until the half, read as it is drawn, opens within what it may."""
+    import test_shells
+
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    strains, read = [], []
+
+    class Read:
+        """The base's bare skin, then the base as drawn."""
+
+        def __init__(self, solid, *a, **k):
+            read.append(solid.volume())
+
+        def close(self):
+            pass
+
+        def spread(self, teeth):
+            return 0.05 * np.eye(len(teeth))
+
+        def ride(self, teeth, by):
+            return {"push": np.full(len(teeth), 20.0), "strain": 0.01 if len(read) < 2 else strains[len(read) - 2],
+                    "strainAcross": 0.01}
+
+        def let_go(self, teeth, arm, way):
+            return np.zeros(len(teeth))
+    monkeypatch.setattr(wallsnap, "Give", Read)
+    monkeypatch.setattr(shells, "_seam_load", lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"})
+
+    def split(*s):
+        strains[:] = s
+        read.clear()
+        out = tempfile.mkdtemp()
+        r = shells.apply_split(test_shells.product(), {"normal": "+z", "at": 15.0, "snaps": {"form": "wall", "count": 2}}, out_dir=out,
+                               base_dir=test_shells._DIR)["report"]
+        assert r["snaps"]["gives"]["half"] == "base"
+        lip = shape_from_spec({"type": "mesh", "path": "cad/lip.stl"}, out).to_manifold()
+        assert abs(lip.volume() - r["lip"]["volume"]) < 0.2
+        return r["snaps"]["gives"]["withLip"], lip.volume(), r["warnings"]
+    free, whole, _ = split(0.03)
+    assert free["ok"] and free["lipOff"] == 0.0 and len(read) == 2
+    got, less, warned = split(0.08, 0.06, 0.04)                     # 0.05 is allowed
+    assert got["ok"] and got["lipOff"] == 6.0 and less < whole - 20.0 and not any("does not open" in w for w in warned)
+    assert read[1] > read[2] > read[3], "the lip comes off what is read"
+    # what no break mends keeps the lip that read best, and says so
+    got, kept, warned = split(0.08, 0.0799)
+    assert not got["ok"] and got["lipOff"] == 0.0 and abs(kept - whole) < 0.2 and any("does not open freely" in w for w in warned)
+
+
 def test_a_half_too_thin_to_solve_is_passed_over(monkeypatch):
     """A room sensor's back of thin slats could not be meshed, and the whole plan ended there instead of trying what is left."""
     import test_shells
