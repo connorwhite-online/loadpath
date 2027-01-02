@@ -2025,7 +2025,11 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 continue
             P = P[good]
             T = pts(teeth, np.linspace(-0.3 * np.ones(len(u0)), u0, 3, axis=1), [B["from"], B["from"] + B["toothHeight"]])
-            good = clear(holes, np.concatenate([T, P], axis=1), 0.5)
+            # the wall it hangs from is whole, its root's stretch past the cut too: with a window there the wall's inner face was
+            # read behind the hole, and the bar stood in with its post cut off by the hole's edge (a remote's, under its IR window:
+            # 91 of 155 mm3, hung by 0.1 mm2)
+            wall = pts(sub, np.linspace(np.full(len(u0), -t), u0, 4, axis=1), np.linspace(-root, B["top"] + c, 6))
+            good = clear(holes, np.concatenate([T, P], axis=1), 0.5) & clear(holes, wall, max(0.5, t - root))
             i, u0 = keep(good)
             if not len(i):
                 continue
