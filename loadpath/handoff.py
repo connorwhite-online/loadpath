@@ -250,7 +250,11 @@ def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol:
                             # and then down with its socket 0.2 mm in the wall, and the wall was opened to the seam for it,
                             # where 0.5 mm the other way is free
                             if ok and (best is None or (pen <= GRAZE < best[3])):
-                                best = (float(s), d1, d2, pen)
+                                far = float(s)
+                                if best is not None:
+                                    # (and half a millimetre further where that is free too: it goes in with its play)
+                                    far += 0.5 * (_path_check(P, obs, [(d1, far + 0.5), (d2, None)], lo, hi, ctol)[1] <= GRAZE)
+                                best = (far, d1, d2, pen)
                             if best is not None and best[3] <= GRAZE:
                                 break
                         if best is not None and best[3] <= GRAZE:
