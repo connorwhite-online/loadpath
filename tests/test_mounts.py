@@ -924,6 +924,24 @@ def test_a_part_nothing_can_stop_is_tried_in_the_other_half(tmp_path):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("sf_there, half", [(2.1, "cover"), (1.9, "base")])
+def test_a_part_whose_stop_is_weak_is_tried_in_the_other_half(tmp_path, sf_there, half):
+    """A puck's board lay half over its cell in the base: side ribs 6 mm apart, 56 N on one from a plug pulled sideways, 1.56 of the
+    2 asked. In the cover they span the board. Only where every stop is sound there."""
+    from loadpath.enclosure import _split_that_holds
+
+    def apply(study, split, parts, out_dir, base_dir, mounting):
+        where = split.get("componentsIn") or {"board": "base", "cell": "base"}
+        sf = sf_there if where["board"] == "cover" else 1.56
+        return {"report": {"cut": {"kind": "plane", "normal": "+z", "at": 6.0, "ok": True}, "seam": {"ok": True}, "warnings": [],
+                           "assembly": {"componentsIn": where},
+                           "holding": {"parts": {"board": {"open": []}, "cell": {"open": []}},
+                                       "features": [{"part": "board", "checks": [{"id": "stop-bearing", "sf": sf, "target": 2.0, "pass": sf >= 2.0}]}]}}}
+    (tmp_path / "cad").mkdir()
+    r = _split_that_holds(apply, {}, {}, [{"id": "board"}, {"id": "cell"}], str(tmp_path), None)["report"]
+    assert r["assembly"]["componentsIn"] == {"board": half, "cell": "base"} and "under its margin" in r["warnings"][-1]
+
+
 def test_a_board_whose_edges_are_taken_is_held_by_posts_on_its_bare_middle(monkeypatch):
     """A development board: header strips along both long edges, its radio hanging over the far end. Each half reached it at one
     end only, so it could tip between them."""

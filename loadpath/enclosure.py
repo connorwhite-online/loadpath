@@ -2629,7 +2629,9 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
     """apply_split, and where nothing drawn stops a part in the half it was put in, once more with that part (and what is mounted on
     it) carried in the other half of the same flat cut, kept if nothing is loose then and the halves still hold. The search picks a
     part's half from where most of it lies, before any stop is drawn: a board whose own components faced the cover had no bare spot
-    for the cover to press, while the cover's roof could seat it and the base press its bare back."""
+    for the cover to press, while the cover's roof could seat it and the base press its bare back. So too where a stop of its own is
+    weaker than asked, kept if none is then: a puck's board had its cell under one half of it in the base, so its side ribs stood
+    6 mm apart in slabs 12 mm deep, and the plug pulled sideways put 56 N on one; in the cover they span all of it."""
     def run(sp):
         # (it notes on each item what holds it: every run gets its own)
         own = {**mounting, "items": [dict(it) for it in mounting["items"]]} if mounting and "items" in mounting else mounting
@@ -2637,10 +2639,14 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
 
     def loose(rep):
         return {b for b, v in ((rep.get("holding") or {}).get("parts") or {}).items() if v.get("open")}
+
+    def weak(rep):
+        return {f["part"] for f in (rep.get("holding") or {}).get("features") or [] if not all(c["pass"] for c in f.get("checks") or [])}
     first = run(split)
     rep = first["report"]
     cut, where = rep.get("cut") or {}, (rep.get("assembly") or {}).get("componentsIn") or {}
-    swap = loose(rep)
+    swap = loose(rep) or weak(rep)
+    frail = not loose(rep)
     if not swap or cut.get("kind") != "plane" or cut.get("at") is None or (rep.get("seam") or {}).get("ok") is False:
         return first
     on = {p["id"]: p.get("installedOn") for p in parts}
@@ -2658,12 +2664,12 @@ def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_di
         second, why = None, str(e)
     if second is not None:
         r2 = second["report"]
-        if (r2.get("cut") or {}).get("ok") is not False and (r2.get("seam") or {}).get("ok") is not False and not loose(r2):
+        if (r2.get("cut") or {}).get("ok") is not False and (r2.get("seam") or {}).get("ok") is not False and not loose(r2) and not (frail and weak(r2)):
             shutil.rmtree(keep)
             r2.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: carried in the other half than the cut search chose, "
-                                                 "where nothing could stop it")
+                                                 f"where {'a stop was under its margin' if frail else 'nothing could stop it'}")
             return second
-        why = "it does not hold there either"
+        why = "a stop is under its margin there too" if frail and not loose(r2) else "it does not hold there either"
     shutil.rmtree(cad)
     os.replace(keep, cad)
     rep.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: tried in the other half too: {why}")
