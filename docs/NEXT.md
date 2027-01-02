@@ -117,13 +117,13 @@ extrema counts (`loadpath resurface` check).
 
 Open, in order of weight:
 
-1. **Physical proof.** Nothing is validated against a broken part. Calibration coupons exist
-   ([CALIBRATION.md](CALIBRATION.md)); they need printing and breaking. (gap 13)
+1. **Proof against measurements.** Published tests first ([VALIDATION-DATA.md](VALIDATION-DATA.md)); calibration
+   coupons ([CALIBRATION.md](CALIBRATION.md)) are an optional extra. (gap 13)
 2. **One suite, run on every commit.** Real designer parts with answer keys across surfacing, strength, fit and
    printability. The truth suite is the base; extend it, do not start another. ([TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md),
    [VISION.md](VISION.md))
 3. **Class-A highlight ripple.** Every car face and most bench faces still fail the extrema count; the fair-ribbon
-   and fitting work reduces it but does not remove it. ([VISION.md](VISION.md), [CLASS-A.md](CLASS-A.md))
+   and fitting work reduces it but does not remove it. ([RESURFACING-STATUS.md](RESURFACING-STATUS.md), [CLASS-A.md](CLASS-A.md))
 4. **Enclosure from a sentence.** Reduce time to a checked placement and assembly path while holding connector recess and clearances. (gap 11)
 5. **Function parts with no route:** a prescribed deflection as a load (the snap itself), a duct designed from its
    ports and flow. (gap 12)
@@ -220,7 +220,7 @@ Checked on 2026-12-22 against current files: the speed ratios and the arm-link t
 GENERAL-DESIGN.md table (the freshness test); that the booleans, blends, sections, SubD and fits modules exist.
 Carried over from logs, not re-run: the mouse-shell crease and memory findings (bake-off thread, 2026-12-19), the
 27 min seated tet check and the 16 to 50 minute small-part times (GENERAL-DESIGN.md), the enclosure-case slowness
-(SPEED-LOG.md baseline, an early number), and every Class-A claim (VISION.md, 2026-12-14). Re-run before acting on
+(SPEED-LOG.md baseline, an early number), and every Class-A claim (RESURFACING-STATUS.md, 2026-12-14). Re-run before acting on
 them.
 
 ## Strength-first search: what the 2026-12 test left open

@@ -14,6 +14,7 @@ Start with the [quickstart](quickstart.md), then [for agents](agents.md). Every 
 - [Interior reviews](INTERIOR-REVIEWS.md): real products cut open next to what loadpath made of them, and what is wrong.
 - [One render in](ONESHOT.md): a product picture and a parts list to a finished product, the benchmark and its score.
 - [Vision and gaps](VISION.md) and [what to work on next](NEXT.md): what is not done.
+- [Resurfacing status](RESURFACING-STATUS.md): the measured numbers behind the vision's surfacing paragraph.
 - [Case studies](case-studies/) and [gallery](GALLERY.md).
 
 ## By topic

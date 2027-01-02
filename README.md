@@ -105,7 +105,7 @@ Every claim carries a label for what it was checked against ([VALIDATION.md](doc
 - [Quickstart](docs/quickstart.md) and [tutorials](docs/tutorials/): from install to a checked part.
 - [Documentation index](docs/README.md): every topic page, grouped.
 - [For agents](docs/agents.md): connecting the MCP server and the loop. The agent's own guide is [loadpath/SKILL.md](loadpath/SKILL.md).
-- [Vision and gaps](docs/VISION.md): where Class-A surfacing, editing and validation stand, and what is not done.
+- [Vision and gaps](docs/VISION.md): where the library is headed and what is not done, and what is not done.
 - [How much to trust it](docs/VALIDATION.md): what each model has been checked against.
 - [Study reference](loadpath/README.md): every study field and the report.
 
