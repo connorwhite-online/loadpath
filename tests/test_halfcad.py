@@ -74,12 +74,55 @@ def test_a_blend_follows_the_wall_round_its_corner_with_its_curvature():
     assert shape_valid(s) and 0.05 < halfcad.volume(s) < 0.25
 
 
+def test_an_outer_corners_blend_meets_its_runs_with_no_curvature_across():
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+
+    from loadpath.step import shape_valid
+    I, p = np.eye(3), np.array([1.0, 2, 3])
+    for two in (I[1], np.array([np.cos(1.9), np.sin(1.9), 0])):
+        s = halfcad._corner(p, I[0], two, I[2], [0.6, 0.5])
+        assert shape_valid(s) and len(halfcad._all(s, "face")) == 4
+        f = max(halfcad._all(s, "face"), key=lambda f: "Bezier" in halfcad._type(f) or "BSpline" in halfcad._type(f))
+        c = BRepAdaptor_Surface(f)
+        for u in (0.0, 1.0):                                  # along the run's own section: flat across, its own bend along
+            for v in (0.2, 0.5, 0.8):
+                q = BRepLProp_SLProps(c, u, v, 2, 1e-9)
+                assert min(abs(q.MinCurvature()), abs(q.MaxCurvature())) < 1e-6 < 0.5 < max(abs(q.MinCurvature()), abs(q.MaxCurvature()))
+
+
 def test_a_slot_between_two_parts_is_filled_where_a_ribs_width_does_not_fit():
     one, far = halfcad._box((0, 0, 0), (3, 2, 1)), halfcad._box((0, 0, 3.0), (3, 2, 4))
     near = halfcad._box((1, 0, 1.6), (5, 2, 2))
     got = halfcad._slots([[one], [near], [far]], [], 1.2)
     assert sorted(round(halfcad.volume(q), 6) for q in got) == [pytest.approx(2 * 2 * 0.6), pytest.approx(2 * 2 * 1.0)]
     assert not halfcad._slots([[one], [near]], [halfcad._box((1.5, 0.5, 1.2), (2, 1, 1.4))], 1.2)     # a part's room between
+
+
+def test_a_valley_is_filled_as_deep_as_its_blend_at_any_angle():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
+    from OCP.GeomAbs import GeomAbs_Arc
+    from OCP.TopAbs import TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def wider(f, t):
+        mk = BRepOffsetAPI_MakeOffset(f, GeomAbs_Arc)
+        mk.Perform(float(t))
+        return BRepBuilderAPI_MakeFace(TopoDS.Wire(TopExp_Explorer(mk.Shape(), TopAbs_WIRE).Current()), True).Face()
+    for lean in (-1.5, 0.0, 2.5):                             # the corner that looks in, at the origin: sharper than square, square, wider
+        mk = BRepBuilderAPI_MakePolygon()
+        for q in ((0, 0), (4, lean), (4, -4), (-4, -4), (-4, 4), (0, 4)):
+            mk.Add(halfcad._p((*q, 0.0)))
+        mk.Close()
+        face = BRepBuilderAPI_MakeFace(mk.Wire(), True).Face()
+        got = halfcad._valleys(face, wider, 0.15)
+        arcs = [e for e in halfcad._all(got, "edge") if halfcad._curve(e) == "GeomAbs_Circle"]
+        assert len(arcs) == 1
+        x, y, _ = halfcad._middle(arcs[0])
+        t = np.array([4.0, lean]) / np.hypot(4, lean)
+        assert x == pytest.approx(0.15, abs=0.01) and y * t[0] - x * t[1] == pytest.approx(0.15, abs=0.01)
 
 
 def test_joins_are_compared_from_the_worst_down():
