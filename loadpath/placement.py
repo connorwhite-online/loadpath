@@ -1416,13 +1416,33 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
 
 def _off_holes(g, R, T, op_shapes):
-    """mm from the middle of each opening the part is said to come out of to the part, summed, for each position T. To the part
-    itself, not the box round it: a computer whose nine sockets were 7 mm off their holes had them all in its box."""
+    """mm from each opening the part is said to come out of to the part, over the whole of the hole, summed, for each position T.
+    To the part itself, not the box round it: a computer whose nine sockets were 7 mm off their holes had them all in its box.
+    From the hole's middle alone a socket half off its hole read as in it. A mm counts by what it is of the hole's smaller
+    side, in full at the smallest hole: the same computer gave up its sockets to bring its screen 5 mm up a 92 mm window."""
     out = np.zeros(len(T))
-    for o in g.through:
-        blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
-        out += np.maximum(g.room_sdf(R, np.zeros(3), 0.5 * (blo + bhi) - T), 0.0)
+    holes = [_hole_points(op_shapes[o]) for o in g.through]
+    least = min((size for _, size in holes), default=1.0)
+    for p, size in holes:
+        for q in p:
+            out += least / size / len(p) * np.maximum(g.room_sdf(R, np.zeros(3), q - T), 0.0)
     return out
+
+
+def _hole_points(o, n: int = 5) -> tuple[np.ndarray, float]:
+    """(points over an opening half way through it, its smaller side in mm)."""
+    if "__points__" not in o:
+        lo, hi = (np.asarray(b, float) for b in o["shape"].bounds())
+        mid = 0.5 * (lo + hi)
+        axis = o.get("axis")
+        axis = np.eye(3)[int(np.argmin(hi - lo))] if axis is None else _axis_vec(axis)
+        across = np.linalg.svd(axis[None])[2][1:]
+        half = np.abs(across) @ (0.5 * (hi - lo))
+        k = (np.arange(n) + 0.5) / n * 2.0 - 1.0
+        q = np.stack(np.meshgrid(k * half[0], k * half[1]), -1).reshape(-1, 2) @ across + mid
+        q = q[np.asarray(o["shape"].sdf(q)) <= 0.0]
+        o["__points__"] = (q if len(q) else mid[None]), 2.0 * float(half.min())
+    return o["__points__"]
 
 
 def _search_again(fill, order, states, blocked, again, tries, beam, room, on_progress=None):
@@ -2075,9 +2095,26 @@ def _ease(room, pts, t, need: float, B, reach: float):
     play than a cell. `room(points)` is exact; B's rows are the directions the part
     may slide. Each step is the small move that raises the least room most,
     from the gradients at the nearest points (a linear programme), kept
-    only when the exact room of every point says so."""
+    only when the exact room of every point says so. Where that ends a little short, it goes on from a step to either side:
+    a socket's rim just inside the edge of its hole had to lose 0.02 mm on its way out of it, to where the whole board had 0.26."""
+    t0 = np.asarray(t, float)
+    t, w = _climb(room, pts, t0, t0, need, B, reach)
+    if need - 0.25 * reach < w < need:
+        near = pts[room(pts + t) < reach]               # (no step below takes the others to the wall)
+        asides = [t + s * 0.25 * reach * b for b in B for s in (-1.0, 1.0)]
+        asides = [a for a in asides if np.abs((a - t0) @ B.T).max() <= reach]
+        for _, _, a in sorted((-float(room(near + a).min()), n, a) for n, a in enumerate(asides))[:2]:
+            t1, w1 = _climb(room, pts, a, t0, need, B, reach)
+            if w1 > w:
+                t, w = t1, w1
+            if w >= need:
+                break
+    return t, w
+
+
+def _climb(room, pts, t, t0, need: float, B, reach: float):
+    """`_ease` from `t`, no further than `reach` from `t0`, until no small move makes more room."""
     from scipy.optimize import linprog
-    t0 = t = np.asarray(t, float)
     r = room(pts + t)
     w, trust, k = float(r.min()), 0.5 * reach, len(B)
     for _ in range(40):

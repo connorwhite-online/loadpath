@@ -291,6 +291,28 @@ def test_a_part_goes_where_its_socket_meets_its_hole():
     assert np.allclose(0.5 * (lo + hi)[1:], [8, 5], atol=0.35) and lo[0] < -18.0
 
 
+def test_a_recessed_screen_does_not_pull_a_socket_off_its_hole():
+    """A computer went 7 mm forward of its holes, its front board out past the case: that brought its screen 5 mm up the window."""
+    port, window = _box((3, 8, 4), (-19.5, 0, 4)), _box((30, 22, 3), (0, 0, -9.5))
+    ext = _solid(_box((40, 30, 20)) - port - window)
+    comps = [{"id": "board", "size": [30, 20, 1], "mass": 0.01, "rotate": "none", "through": ["port", "window"]},
+             {"id": "socket", "size": [6, 7, 3], "center": [-14, 0, 2], "installedOn": "board"},
+             {"id": "screen", "size": [28, 18, 2], "center": [1, 0, -4], "installedOn": "board"}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.2, pitch=0.5,
+                        openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 2.0},
+                                  {"id": "window", "shape": _solid(window), "inward": "+z", "depth": 2.0}])
+    lo, hi = np.asarray(r["best"]["components"]["socket"]["bounds"])
+    assert np.allclose(0.5 * (lo + hi)[1:], [0, 4], atol=0.35)
+
+
+def test_a_part_stopped_just_short_of_its_room_gets_past_what_stops_it():
+    """Uphill alone it stopped at 0.08 mm of the 0.1 it needs, 0.4 mm from where it has 0.26."""
+    def room(p):
+        return np.maximum(0.08 - np.abs(p[:, 0]), np.minimum(0.06 - 0.5 * (p[:, 0] + 0.1), 0.26)) - 0.1 * np.abs(p[:, 1:]).sum(axis=1)
+    t, w = placement._ease(room, np.zeros((1, 3)), np.array([0.01, 0.0, 0.0]), 0.1, np.eye(3), 1.6)
+    assert w >= 0.1 and abs(t[0]) < 1.0
+
+
 def test_a_lens_with_little_room_in_its_round_hole_fits():
     """Read off a swept hole's grid its wall came up to 0.1 mm too near, and a lens with 0.2 mm a side was refused."""
     import trimesh
