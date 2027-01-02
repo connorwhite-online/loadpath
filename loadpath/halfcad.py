@@ -8,7 +8,10 @@ STL's grid, has what is drawn where the STL has it, goes no deeper into a part's
 
 - The exterior is the filleted polyhedron its hull's flats and rounds are (`convex`); what it has drawn into it is cut from that. A
   lathe's outside or a free one is not built here.
-- The room is the same with every flat moved in by the wall and the rounds as much smaller: an exact offset. A port drawn hollow is lined a
+- The room is the same with every flat moved in by the wall. Its corners are not the exterior's rounds offset, which jump in curvature as
+  those do, but a curve that leaves each flat with none (`Room`): in front of the offset by 0.02 mm at most, 0.05 in a corner of three, so the
+  wall is nowhere thinner. The STL keeps the offset. A half with ribs, flats that are not square, or something that stands on part of a corner
+  (the desk hub's base: its lip's ends, two posts) still has the exact offset, every foot on it drawn to match. A port drawn hollow is lined a
   wall thick down to its floor, its edge rounded (`_lining`, as `skinribs.Interior.under`); another recess has the wall round it. Ribs are
   one section, `skinribs._blend`'s legs with curves that end in no curvature, carried along each wall and turned round each corner (`rib`).
 - A mount is its outline's lines and arcs extruded, where that is what it is (`prism`), else its planes and cylinders; levels drawn a few um
@@ -210,6 +213,97 @@ class Poly:
                 raise RuntimeError("rounds of the exterior failed")
             out = mk.Shape()
         return _all(out, "solid")[0]
+
+
+EASE = 1.19        # of a round's radius: how far from its corner the curve that takes its place leaves the flat
+
+
+class Room(Poly):
+    """`poly`'s own room where its flats stand square to each other, every round of it drawn anew as a curve that leaves each flat with no
+    curvature (`_blade`'s, EASE radii long): the exact offset of a designer's plain round jumps in curvature where its arc begins, and the
+    inner wall is ours. It lies in front of the offset round everywhere, by 0.02 mm at most and 0.05 in a corner at 1.8 mm, so the wall is
+    nowhere thinner; no point of it bends tighter."""
+
+    @classmethod
+    def of(cls, poly):
+        """None where two flats that a round joins are not square, or the rounds are not one size all round."""
+        r = set(poly.rounds.values())
+        N, n = poly.N, len(poly.N)
+        square = [(i, j) for i in range(n) for j in range(i + 1, n) if abs(N[i] @ N[j]) < 1e-9]
+        if n != 6 or len(square) != 12 or set(poly.rounds) != set(square) or len(r) != 1 or min(r) < 0.3:
+            return None
+        out = cls(poly.N, poly.D, {})
+        out.leg = EASE * min(r)
+        return out
+
+    def depths(self, p):
+        return self.D - self.N @ p
+
+    def on(self, p, tol=1e-4) -> bool:
+        u = self.depths(p)
+        k = np.flatnonzero(u < self.leg)
+        if u.min() < -tol or not len(k):
+            return False
+        if len(k) == 1:
+            return bool(u.min() < tol)
+        a, b = np.sort(u)[:2]                                # (in a corner of three, where nothing of ours stands, by its two nearest)
+        return self._off(a, b)[0] < tol
+
+    def _off(self, a, b):
+        """How far (a, b), the depths under two flats, is from the curve between them, and the foot there."""
+        x = np.linspace(0.0, 1.0, 801)
+        C = np.column_stack([_ease(x), _ease(1.0 - x)]) * self.leg
+        i = int(np.clip(np.argmin(np.hypot(C[:, 0] - a, C[:, 1] - b)), 1, 799))
+        best = np.inf, None
+        for q, w in ((C[i - 1], C[i]), (C[i], C[i + 1])):
+            d = w - q
+            z = q + np.clip((np.array([a, b]) - q) @ d / (d @ d), 0, 1) * d
+            best = min(best, (float(np.hypot(*(z - [a, b]))), tuple(z)))
+        return best
+
+    def walk(self, p, t, leg, ok=None, steps=60):
+        """`Poly.walk` on a flat, as far as its curve begins: nothing of ours is carried round that but a mount's own foot (`_bend`)."""
+        n = -self.N[int(np.argmin(np.abs(self.depths(p))))]
+        t = t - (t @ n) * n
+        t /= np.linalg.norm(t)
+        got, ds = 0.0, leg / steps
+        near = np.sort(self.depths(p))[1] < self.leg
+        for _ in range(steps):
+            z = p + (got + ds) * t
+            if (not near and np.sort(self.depths(z))[1] < self.leg - 1e-6) or (ok is not None and not ok(z, n)):
+                break
+            got += ds
+        return got, None
+
+    def solid(self):
+        sharp = Poly(self.N, self.D, {}).solid()
+        L, corners, fill = self.leg, {}, []
+        for e in _all(sharp, "edge"):
+            a, b = _ends(e)
+            d = (b - a) / np.linalg.norm(b - a)
+            i, j = np.argsort(np.abs(self.depths(0.5 * (a + b))))[:2]
+            if np.linalg.norm(b - a) < 2 * L + 0.1:
+                raise RuntimeError("no room between two of the room's corners")
+            from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+            from OCP.gp import gp_Vec
+            go = b - a - 2 * L * d
+            fill.append(_solidify(BRepPrimAPI_MakePrism(_blade(a + L * d, -self.N[i], -self.N[j], (L, L)), gp_Vec(*(float(q) for q in go))).Shape()))
+            corners.setdefault(tuple(np.round(a, 4)), []).append(d)
+            corners.setdefault(tuple(np.round(b, 4)), []).append(-d)
+        for p, d in corners.items():
+            if len(d) != 3 or (c := _inner_corner(np.array(p), np.array(d), (L, L, L))) is None:
+                raise RuntimeError("a corner of the room would not close")
+            fill.append(c)
+        out = _all(_unify(_bool("cut", sharp, fill)), "solid")
+        if len(out) != 1:
+            raise RuntimeError("the room's corners left more than one room")
+        return out[0]
+
+
+def _ease(x):
+    """`_blade`'s curve: how far under the one flat it is, of its leg; under the other, the same the other way round."""
+    from math import comb
+    return sum(w * comb(5, i) * x ** i * (1 - x) ** (5 - i) for i, w in enumerate((1.0, 0.7, 0.35)))
 
 
 def _ends(e):
@@ -774,7 +868,7 @@ def _exterior(study):
     return shape_from_spec(raw["of"], study.base_dir) if isinstance(raw, dict) and raw.get("of") else study.design_space[0]
 
 
-def build(study, report, notes=None):
+def build(study, report, notes=None, smooth=True):
     """{"sharp": the half with no fillet, "room": Poly, "mounts": [solids], "cuts": [solids], "half"}."""
     from .shapes import MeshShape, trimesh_from_manifold
     from .sharp import exact_manifold
@@ -800,8 +894,10 @@ def build(study, report, notes=None):
     elo, ehi = (np.asarray(v, float) for v in ext.bounds())
     far = np.where(np.abs(lo - elo) > 1e-3, lo, elo - 5), np.where(np.abs(hi - ehi) > 1e-3, hi, ehi + 5)
     body = _bool("common", body, [_box(*far)])
-    room = hull.moved(wall).solid()
     ribs = [(int(a), float(c), float(h)) for a, c, h in report.get("ribPlanes") or [] if h >= 0.05]
+    # (a rib is carried round the exact offset, `rib`: with one, and where two flats are not square, the room keeps its rounds)
+    inner = (None if ribs or not smooth else Room.of(hull.moved(wall))) or hull.moved(wall)
+    room = inner.solid()
     if ribs:
         room = _bool("cut", room, [q for a, c, h in ribs for q in rib(hull.moved(wall), a, c, h, b, 0.25 * wall)])
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
@@ -845,11 +941,23 @@ def build(study, report, notes=None):
                 meshes[i].merge_vertices()
     cut += [q for k in study.keep_out if k.cuts and k.bore for q in drawn(_tm(k.shape), notes)]
     each = [drawn(_snapped(m, levels), notes) for m in meshes]
+    # (one drawn right through the wall ends within it: its own facets' round and the exterior's, 0.4 degrees apart, met in a crease outside)
+    within, skinned = hull.moved(0.4 * wall).solid(), _bool("cut", body, [room])
+    each = [[_held_in(q, within, skinned) for q in qs] for qs in each]
     mounts = [q for qs in each for q in qs]
     # what stands in a pocket behind the skin keeps its edges (skinribs.solid: a fillet there was cut off at the pocket's sides)
     bare = [q for m, qs in zip(meshes, each) if _in_pocket(m, ext, skin, into) for q in qs]
     mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
-    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
+    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "inner": inner, "wall": wall, "far": far, "unmade": unmade}
+
+
+def _held_in(mount, within, wall):
+    """`mount` without what it has past `within`, where that is all in the wall anyway."""
+    over = _bool("cut", mount, [within])
+    if volume(over) < 1e-6 or volume(_bool("cut", over, [wall])) > 1e-5:
+        return mount
+    got = _all(_bool("common", mount, [within]), "solid")
+    return got[0] if len(got) == 1 else mount
 
 
 def _in_pocket(m, ext, skin, into):
@@ -1014,7 +1122,8 @@ def _span(on, p, t, most, step=0.01):
 
 class Foot:
     """One edge where something stands on the wall: points a, b, its tangent at `p` (the middle), the outward normals of wall and mount there,
-    the circle it is on (centre, axis, angle) or None, and the legs of its blend."""
+    the circle it is on (centre, axis, angle) or None, and the legs of its blend. `bend`: where it crosses one of `Room`'s corners (`_bend`)."""
+    bend = None
 
 
 def _edge(f, e):
@@ -1037,11 +1146,108 @@ def _edge(f, e):
         f.circle = "free"
 
 
+def _bend(f, room):
+    """Whether the edge of Foot f is a mount's flat side on one whole curved corner of the `room`: then `f.bend`, the corner's line where that
+    side meets it, the ways off it along the two flats, from f.a to f.b, and how far the curve begins."""
+    a, b = room.depths(f.a), room.depths(f.b)
+    i, j = int(np.argmin(np.abs(a))), int(np.argmin(np.abs(b)))
+    f.bend = None
+    if i == j or max(abs(a[i]), abs(b[j]), abs(a[j] - room.leg), abs(b[i] - room.leg)) > 2e-3 or max(abs(room.N[i] @ f.m), abs(room.N[j] @ f.m)) > 1e-6:
+        return
+    p = f.p + room.N[i] * room.depths(f.p)[i] + room.N[j] * room.depths(f.p)[j]
+    f.bend, f.tw = (p, -room.N[j], -room.N[i], room.leg), f.m / np.linalg.norm(f.m)
+
+
+def _whole_bend(torn, room):
+    """The Foot that the last of `torn` completes, they taken out of it, or None: edges end to end on one flat side, across one corner."""
+    run = [torn[-1]]
+    for _ in torn:
+        ends = [(q, sum(np.linalg.norm(q - z) < 1e-3 for f in run for z in (f.a, f.b))) for f in run for q in (f.a, f.b)]
+        more = next((f for f in torn if all(f is not g for g in run) and f.m @ run[0].m > 1 - 1e-9
+                     and any(k == 1 and min(np.linalg.norm(q - f.a), np.linalg.norm(q - f.b)) < 1e-3 for q, k in ends)), None)
+        if more is None:
+            break
+        run.append(more)
+    f = run[0]
+    was = f.a, f.b, f.tw
+    if len(run) > 1:
+        loose = [q for q, k in ends if k == 1]
+        if len(loose) != 2:
+            return None
+        f.a, f.b = loose
+    _bend(f, room)
+    if f.bend is None:
+        f.a, f.b, f.tw = was
+        return None
+    f.circle = None
+    torn[:] = [g for g in torn if all(g is not q for q in run)]
+    return f
+
+
+def _round_bend(f):
+    """The blend of Foot f across a curved corner of the room: the section of the runs it joins, its every height carried along the corner's own
+    curve that much further in, legs as much shorter. One patch of degree 5 by 5: at both ends it goes off along the flat and has no curvature
+    across, as the runs there."""
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeSolid,
+        BRepBuilderAPI_MakeWire,
+        BRepBuilderAPI_Sewing,
+    )
+    from OCP.Geom import Geom_BezierCurve, Geom_BezierSurface
+    from OCP.OCP.collections import Array1_gp_Pnt, Array2_gp_Pnt
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from .step import shape_valid
+    p, one, two, L = f.bend
+    path = [(one, 1.0), (one, 0.7), (one, 0.35), (two, 0.35), (two, 0.7), (two, 1.0)]
+
+    def row(x, y):
+        return [p + y * (one + two) + (L - y) * q * w + x * f.tw for w, q in path]
+
+    def patch(rows):
+        g = Array2_gp_Pnt(1, len(rows), 1, 6)
+        for i, r in enumerate(rows):
+            for j, q in enumerate(r):
+                g.SetValue(i + 1, j + 1, _p(q))
+        return BRepBuilderAPI_MakeFace(Geom_BezierSurface(g), 1e-7).Face()
+
+    def curve(r):
+        g = Array1_gp_Pnt(1, 6)
+        for j, q in enumerate(r):
+            g.SetValue(j + 1, _p(q))
+        return BRepBuilderAPI_MakeEdge(Geom_BezierCurve(g)).Edge()
+    u, v = f.legs
+    foot, low, high = row(u, 0.0), row(0.0, 0.0), row(0.0, v)
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    sew.Add(patch([row(u * q, 0.0) for q in (1.0, 0.7, 0.35)] + [row(0.0, v * q) for q in (0.35, 0.7, 1.0)]))
+    sew.Add(patch([foot, low]))
+    side = BRepBuilderAPI_MakeWire(curve(low))
+    for e in (BRepBuilderAPI_MakeEdge(_p(low[5]), _p(high[5])).Edge(), curve(high), BRepBuilderAPI_MakeEdge(_p(high[0]), _p(low[0])).Edge()):
+        side.Add(e)
+    sew.Add(BRepBuilderAPI_MakeFace(side.Wire(), True).Face())
+    for at, up in ((low[0], two), (low[5], one)):
+        sew.Add(_blade(at, f.tw, up, f.legs))
+    sew.Perform()
+    ex = TopExp_Explorer(sew.SewedShape(), TopAbs_SHELL)
+    if not ex.More():
+        raise RuntimeError("a blend across the room's corner would not close")
+    s = _solidify(BRepBuilderAPI_MakeSolid(TopoDS.Shell(ex.Current())).Solid())
+    if not shape_valid(s) or volume(s) <= 0:
+        raise RuntimeError("a blend across the room's corner is no solid")
+    return s
+
+
 def _run(f, past=None, by=0.0):
     """The blend along one edge: its section carried along a line, or turned about a circle's axis. `past`, `by`: instead of along the edge,
     on from that end of it, so far."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.gp import gp_Vec
+    if f.bend:
+        return _round_bend(f)
     if f.circle:
         o, x, angle = f.circle
         # (the ways are the middle's: turned back to where the arc starts)
@@ -1059,7 +1265,7 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
     """The Feet of `shape`: the edges where something meets what it stands on, by `wall_at`(point): 0 a part drawn (and what fills a slot between two), 1 a port's lining,
     2 the wall. Two of one kind meet with no fillet: the wall in its own corners, two parts as drawn. `room`: the Poly the wall is on, which a blend
     follows round its corner. `bare`(point): of what stands there none has a fillet."""
-    out, at = [], _inside(shape)
+    out, torn, at = [], [], _inside(shape)
 
     def on_wall(p):
         return wall_at(p) == 2
@@ -1088,7 +1294,15 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
         f.w, f.m, f.tw, f.tm = N[w], N[1 - w], side[w], side[1 - w]
         if bare is not None and bare(p):
             continue
-        ends = [p] if f.circle else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]
+        if isinstance(room, Room) and on[w] == 2 and f.circle == "free":
+            # (what was joined out of several pieces crosses the corner in as many: one foot, from flat to flat)
+            f.on = have[w], have[1 - w]
+            torn.append(f)
+            if (f := _whole_bend(torn, room)) is None:
+                continue
+            p, side, have = f.p, [f.tw, f.tm], list(f.on)
+            w = 0
+        ends = [p] if f.circle or f.bend else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]
         f.legs, f.ends = [min(_span(q, x, t, r) for x in ends) for t, q in ((f.tw, have[w]), (f.tm, have[1 - w]))], (None, None)
         if f.circle and f.circle != "free":
             # (round a hollow corner it stays short of the axis, where its turn would come to a point)
@@ -1106,7 +1320,7 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
                 got = room.walk(q + 2e-3 * t, t, 2 * r, lambda z, n: not at(z + 2e-3 * n), 24)[0]
                 if 2 * (r - SHARE) < got < 2 * r - 1e-6:
                     f.legs[0] = min(f.legs[0], 0.5 * got)
-        if room is not None and on[w] == 2 and not f.circle:
+        if room is not None and on[w] == 2 and not f.circle and not f.bend:
             # the wall goes on past this face of it, round its corner, and past the parting face, where the half is cut off flat. What
             # stands beside it has a blend as well: each half the way, and the wall is seen between them
             def free(z, n):
@@ -1118,11 +1332,14 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
                 continue
             f.ends = (turn, None)
         out.append(f)
+    out += torn                                              # (what came to no whole crossing)
+    for f in torn:
+        f.legs, f.ends = [0.0, 0.0], (None, None)
     # round an outer corner a blend reaches what stands off it cornerwise too: a post beside a lip's end, under it
     for i, f in enumerate(out if room is not None else []):
         for g in out[i + 1:]:
             p = next((a for a in (f.a, f.b) for b in (g.a, g.b) if np.linalg.norm(a - b) < 1e-3), None)
-            if p is None or f.circle or g.circle or f.ends[0] is not None or g.ends[0] is not None or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999 \
+            if p is None or f.circle or g.circle or f.bend or g.bend or f.ends[0] is not None or g.ends[0] is not None or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999 \
                     or (f.a + f.b - 2 * p) @ g.m > 0 or not on_wall(p):
                 continue
             got = min(room.walk(p, k * f.tw + (1 - k) * g.tw, 2 * r, lambda z, n: not at(z + 2e-3 * n), 24)[0] for k in np.linspace(0.1, 0.9, 9))
@@ -1314,7 +1531,7 @@ def _inner_corners(good):
     back to where it begins."""
     ends, out = {}, []
     for f in good:
-        if not f.circle and f.ends[0] is None:
+        if not f.circle and not f.bend and f.ends[0] is None:
             for p, q in ((f.a, f.b), (f.b, f.a)):
                 ends.setdefault(tuple(np.round(p, 3) + 0.0), []).append((f, p, q))
     for met in ends.values():
@@ -1364,7 +1581,7 @@ def blends(feet_):
             p = meet(f, g)
             if p is None:
                 continue
-            if f.circle or g.circle:
+            if f.circle or g.circle or f.bend or g.bend:
                 if abs(_side_at(f, p) @ _side_at(g, p)) > 0.999 and max(abs(a - b) for a, b in zip(f.legs, g.legs)) < SHARE:
                     runs.append((f, g, p))
             elif f.w @ g.w > 0.999 and f.m @ g.m > 0.999:
@@ -1374,7 +1591,7 @@ def blends(feet_):
     for i, f in enumerate(good):
         for g in good[i + 1:]:
             p = meet(f, g)
-            if p is None or f.circle or g.circle or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999:
+            if p is None or f.circle or g.circle or f.bend or g.bend or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999:
                 continue
             if (f.a + f.b - 2 * p) @ g.m > 0:                # an outer corner: one foot runs off behind the other's face
                 continue
@@ -1478,11 +1695,17 @@ def _touching(solids, gap=1e-3):
 
 
 def half(study, report, notes=None):
-    """The half as a solid, blended, cut, and what was left without a blend."""
-    b = build(study, report, notes)
-    s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
-    poly, lining = b["poly"].moved(b["wall"]).on, _on_any(b["lined"])
-    add, left = blends(read_feet(s, lambda p: 2 if poly(p) else int(lining(p)), 0.5 * b["wall"], b["poly"].moved(b["wall"]), _on_any(b["bare"])))
+    """The half as a solid, blended, cut, and what was left without a blend. Its room has `Room`'s corners where every foot of a mount crosses
+    one whole or stays clear of it; where something stands on part of a corner it keeps the exact offset's rounds, whose feet `_blade` and
+    `Poly.walk` can draw from anywhere on them."""
+    for smooth in (True, False):
+        b = build(study, report, notes, smooth)
+        s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
+        poly, lining = b["inner"].on, _on_any(b["lined"])
+        feet = read_feet(s, lambda p: 2 if poly(p) else int(lining(p)), 0.5 * b["wall"], b["inner"], _on_any(b["bare"]))
+        if not isinstance(b["inner"], Room) or not any(f.circle == "free" for f in feet):
+            break
+    add, left = blends(feet)
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]
     whole = s
