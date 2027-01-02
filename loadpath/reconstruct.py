@@ -1295,7 +1295,7 @@ def _drawn_level(grid, domain: Domain, preserve):
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None,
-                wall=None):
+                wall=None, min_hole=None):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0:
         grid = _drawn_level(_without_shed(grid, domain, preserve, min_member), domain, preserve)
@@ -1486,6 +1486,14 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         from .stubs import prune
 
         fine, _ = prune(domain, fine, o.level, pad, o.upsample)
+    shut = 0
+    if min_hole:
+        from .pinholes import close
+
+        def drawn(q):
+            return np.min([np.broadcast_to(k.sdf(origin + q * step), len(q)) for k in keep_out], axis=0)
+
+        fine, shut = close(fine, step, o.level, float(min_hole), float(min_member or 2.0 * step), drawn if keep_out else None)
     parting = settled = None
     if draft is not None:
         # Draft for a cast or molded part (manufacture.drafted_distance):
@@ -1635,6 +1643,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     fine = np.pad(fine, 1)
     origin = origin - step
     mesh = _meshed(fine, origin, step, o.level, min_member if parting is None else None)
+    if shut:
+        mesh.metadata["pinholes"] = shut
     if seats:
         mesh.metadata["seats"] = seats
     if wraps:
@@ -3221,7 +3231,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
                           bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle,
-                          wall=_process_min_wall(study))
+                          wall=_process_min_wall(study), min_hole=study.min_hole)
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch
@@ -3231,7 +3241,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = None
     parting = iso.metadata.get("parting") if iso is not None else None
     info = {"isoTriangles": int(len(iso.faces)) if iso is not None else 0}
-    for key in ("seats", "wrapped"):
+    for key in ("seats", "wrapped", "pinholes"):
         if iso is not None and iso.metadata.get(key):
             info[key] = iso.metadata[key]
     if bridged:
