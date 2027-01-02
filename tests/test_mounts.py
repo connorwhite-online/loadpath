@@ -399,6 +399,7 @@ def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
     assert not mounts._firm(view, stop)
     assert mounts._firm(view, {**stop, "p": np.array([12.0, 10.0])}) and not mounts._firm(view, {**stop, "p": np.array([11.0, 10.0])})
     assert mounts._firm(view, {**stop, "H": 5.0})      # it stands on the floor
+    assert mounts._firm(view, {**stop, "engage": 0.0})  # a step alone pushes no wall: a desk hub's port had one on one side only
 
 
 def test_a_post_under_a_shoulder_of_the_wall_leaves_no_slot_behind_it():
@@ -483,15 +484,54 @@ def _posted(parts, half=20.0, tall=12.0):
 def test_what_stands_free_takes_a_sideways_push():
     """A board 10 mm over the floor: its ribs and the pegs that hold it down are posts, and none may snap at 10 N."""
     board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
-    _ext, r = _posted([board])
+    _ext, r = _posted([board], half=22.0)          # (past the reach of a tie to the side wall)
     side = [f for f in r["features"] if f.get("side")]
     assert {f["kind"] for f in side} == {"rib", "press"} and all(f["side"]["pass"] for f in side)
-    f = next(f for f in side if f["kind"] == "press" and not f.get("arms"))
+    f = next(f for f in r["features"] if f["kind"] == "press")
+    f = {k: v for k, v in f.items() if k not in ("round", "arms", "wall")}            # (as it was before it was made a round boss)
     a, b, foot, tip = mounts._side_section(f)
     strong = r["job"].allow(np.array([0, 0, 1.0])) * 1.5
     worst = 10 * (tip - foot) * (6 / (f["t"] ** 2 * (b - a)) ** 1) * math.hypot(1, f["t"] / (b - a)) / strong
     assert mounts._side_use(r["job"], r["job"].views["cover"], f, {}) == pytest.approx(worst, rel=0.02)
     assert all(len(f["solid"].decompose()) == 1 for f in side)
+
+
+def test_two_posts_far_from_the_wall_are_one_stop_and_a_press_there_is_a_round_boss():
+    """A board's end 17 mm short of the wall: two stepped posts stood free there, and pegs with arms like a cross over them."""
+    board = mounts.Part("board", _box([-14, -9, -1], [3, 9, 0.6]), mass=0.004, kind="board")
+    _ext, r = _posted([board])
+    end = [f for f in r["features"] if f["contacts"][0]["p"][0] > 2]
+    ribs, pegs = ([f for f in end if f["kind"] == k] for k in ("rib", "press"))
+    assert len(ribs) == 2 and all(f["joined"] and f["side"]["pass"] and not f.get("arms") and len(f["solid"].decompose()) == 1 for f in ribs)
+    both = ribs[0]["solid"] + ribs[1]["solid"]
+    lo, hi = np.array(both.bounding_box()).reshape(2, 3)
+    top = both.trim_by_plane([0, 0, 1], float(hi[2]) - 0.3)                # its stop runs on from one to the other
+    assert len(both.decompose()) == 1 and len(top.decompose()) == 1 and np.ptp(np.array(top.bounding_box()).reshape(2, 3)[:, 1]) > 9
+    assert pegs and all(f["round"] and f["side"]["pass"] and not f.get("arms") for f in pegs)
+    for f in pegs:
+        d, lo, hi = f["round"], *np.array(f["solid"].bounding_box()).reshape(2, 3)
+        assert np.allclose((hi - lo)[:2], d, atol=0.02) and f["solid"].volume() == pytest.approx(math.pi * d * d / 4 * (hi - lo)[2], rel=0.01)
+        assert min(abs(lo[0] - 1.5), abs(hi[0] - 1.5)) < 0.02              # no further under the board than a press reaches
+
+
+def test_a_weak_stop_is_made_broad_before_its_edge_gets_another():
+    """In soft plastic a 24 mm board stood in a comb: five ribs a wall thick on each long side."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-15, -15, -5], [15, 15, 5]))
+    halves = [mounts.Shell(k, np.array([0, 0, s]), lambda p, s=s: np.maximum.reduce(
+        [ext.sdf(p), -1.5 - ext.sdf(p), s * np.asarray(p, float).reshape(-1, 3)[:, 2] - 1.0]), home=h)
+        for k, s, h in (("base", 1.0, {"board"}), ("cover", -1.0, set()))]
+    board = mounts.Part("board", _box([-12, -12, -2], [12, 12, -0.4]), mass=0.016, kind="board")
+    r = mounts.hold(ext, [board], halves, 1.5, "tpu", "sls", None, 1.0, 1.5, {f: 400.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert len(ribs) == 8 and max(f["t"] for f in ribs) > 1.2 and all(c["pass"] for f in ribs for c in f["checks"])
+
+
+def test_a_press_runs_to_the_wall_under_one_top():
+    """Over the other half's stop the wall could hold a press only lower down: a notch in its end. Beside that stop it is one line."""
+    _ext, r = _posted([mounts.Part("board", _box([-15.6, -15.6, 0], [15.6, 15.6, 1.6]), mass=0.01, kind="board")])
+    tied = [f for f in r["features"] if f["kind"] == "press" and f["tie"]]
+    assert tied and all(f["tie"]["to"] == pytest.approx(f["s"] - f["gap"]["drawn"], abs=0.01) for f in tied)
 
 
 def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
@@ -546,7 +586,8 @@ def test_a_peg_that_would_snap_off_is_left_out_where_the_others_hold(monkeypatch
         return row
     monkeypatch.setattr(mounts, "_brace", snaps)
     monkeypatch.setattr(mounts, "_stands", lambda *_a: True)             # (count the pegs drawn, not the places tried)
-    _ext, r = _posted([board])
+    monkeypatch.setattr(mounts, "_boss", lambda *a, **k: None)           # (no room for a round one)
+    _ext, r = _posted([board], half=22.0)
     m = r["parts"]["board"]
     left = [f for f in r["features"] if f["kind"] == "press"]
     assert len(weak) >= 1 and all(f["side"]["pass"] for f in left if f.get("side")) == dropped
