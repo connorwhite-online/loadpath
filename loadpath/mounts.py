@@ -1545,7 +1545,9 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
     # against is the other half, pressing on it
     down = _pressed(job, view, part)
     for _ in range(3 if part.kind != "motor" else 0):
-        weak = [i for i, f in enumerate(feats) if not f["low"] and margin([f]) < 1.0]
+        # (or that holds by having been made wider than it is deep, and is the part's weakest: a development board's, 3.1 mm wide, held
+        # 1.57 of 1.5, and the low one in its place 3.4)
+        weak = [i for i, f in enumerate(feats) if not f["low"] and (margin([f]) < 1.0 or f["t"] > f["w"] and margin([f]) <= margin(feats))]
         less = {i: _rib(job, view, part, feats[i]["p"], feats[i]["n"], job.t, seat=feats[i]["seat"], low=True)[0] for i in weak}
         less = {i: {**g, "edge": feats[i]["edge"], "at_s": feats[i]["at_s"], "ed": feats[i].get("ed")} for i, g in less.items()
                 if g is not None and g["seat"] == feats[i]["seat"]}
@@ -1584,7 +1586,7 @@ def _walled(job, view, part) -> list:
 def _resized(job, view, part, f, w, t):
     """Rib f at another depth and thickness, or None: one the part rests on
     is not traded for a stop at its side alone."""
-    if job.process != "moulding" and min(w, t) > max(THICK, min(f["w"], f["t"])):
+    if min(w, t) > max(THICK, min(f["w"], f["t"])) and job.process != "moulding":
         return None
     got, _why = _rib(job, view, part, f["p"], f["n"], float(w), seat=f["seat"], t=t, low=f["low"])
     return None if got is not None and f["seat"] and not got["seat"] else got

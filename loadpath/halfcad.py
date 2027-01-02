@@ -808,12 +808,17 @@ def build(study, report, notes=None):
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     deep, ports = _recesses(study, ext, E, wall)
     lined = [_grown(q, wall) for m in deep for q in drawn(m, notes)]
+    meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
+    flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
+    levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
+    # (as the mounts below are drawn: 1e-5 mm off the side it touches, an arc ended 0.003 mm short of it)
+    beside = [q for m in meshes for q in _snapped(m, levels).split(only_watertight=False)]
     seams = [(k, float(z[k]), s_) for z, e, s_ in ((lo, elo, -1.0), (hi, ehi, 1.0)) for k in range(3) if abs(z[k] - e[k]) > 1e-3]
     for port, axis, sign, floor in ports:
         n = np.asarray(E.face_normals)[:, axis]
         # (the floor looks back at the way in)
-        levels = np.unique(np.round(np.asarray(E.triangles_center)[np.abs(n + sign) < 1e-6, axis], 5))
-        lined += _lining(port, axis, sign, floor, wall, levels, [q for m in study.preserve if m.id != "skin" for q in _tm(m.shape).split(only_watertight=False)], b, seams)
+        floors = np.unique(np.round(np.asarray(E.triangles_center)[np.abs(n + sign) < 1e-6, axis], 5))
+        lined += _lining(port, axis, sign, floor, wall, floors, beside, b, seams)
     room = _bool("cut", room, lined)
     unmade = ["where a rib meets the wall round a recess it ends there: skinribs takes it over"] if ribs and lined else []
     # a room that goes into the wall, behind the study's own skin, is cut as drawn before the mounts go in (a snap's pocket)
@@ -827,9 +832,6 @@ def build(study, report, notes=None):
             body = _bool("cut", body, drawn(m, notes))
         else:
             unmade.append(f"what {k.id} takes of the wall")
-    meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
-    flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
-    levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
     # (a part's own way in cuts what is drawn, where it meets it; a bore cuts the finished half)
     ways = [exact_manifold(k.shape) for k in study.keep_out if k.cuts and not k.bore]
     for i, m in enumerate(meshes):
