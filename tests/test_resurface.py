@@ -4332,7 +4332,10 @@ def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk()
     weight = (error @ error) / (c.ravel() @ (E @ c.ravel()))
     normal = np.kron(A.T @ A, A.T @ A) + weight * E.toarray()
     R = np.linalg.cholesky(normal).T
-    np.testing.assert_allclose(free, np.linalg.solve(normal, (A.T @ z @ A).ravel()), rtol=1e-11, atol=1e-11)
+    # By what the equations leave over, not against a second solve: their condition number is
+    # 9.4e4, so two exact solvers' answers differ by 3e-11 and which one is nearer is the machine's.
+    rhs = (A.T @ z @ A).ravel()
+    assert np.abs(normal @ free - rhs).max() < 1e-13 * np.abs(rhs).max()
     np.testing.assert_allclose(modes, np.linalg.solve(R, np.eye(h.size)), rtol=1e-11, atol=1e-11)
     assert not np.tril(modes, -1).any()
 
