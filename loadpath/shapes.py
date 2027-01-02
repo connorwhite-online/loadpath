@@ -443,6 +443,23 @@ class Sphere(Shape):
 _TREES = weakref.WeakKeyDictionary()     # MeshShape -> its libigl trees, beside it so a shape still pickles
 
 
+def _oldest_out(root, cap):
+    """Files in `root` deleted, longest unread first, until what is left is
+    within `cap` bytes. (Two days of enclosures left 48 GB of distance grids
+    and filled the disk, which ended a design, 2027-01-02.)"""
+    with os.scandir(root) as it:
+        files = [(f.stat(), f.path) for f in it if f.is_file()]
+    over = sum(s.st_size for s, _ in files) - cap
+    for s, path in sorted(files, key=lambda q: q[0].st_mtime):
+        if over <= 0:
+            break
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass                                            # another run got there first
+        over -= s.st_size
+
+
 class MeshShape(Shape):
     """An arbitrary closed mesh (STL/3MF/OBJ path, or a trimesh in code): the
     way an agent hands over geometry it already modeled — a motor body as a
@@ -534,7 +551,9 @@ class MeshShape(Shape):
         root = os.environ.get("LOADPATH_SDF_CACHE", os.path.join(os.path.expanduser("~"), ".cache", "loadpath", "sdf"))
         path = os.path.join(root, key + ".npy")
         try:
-            return np.load(path)
+            out = np.load(path)
+            os.utime(path)                                  # read again is kept longest
+            return out
         except (OSError, ValueError):
             pass
         band = np.abs(dist) <= width + pitch
@@ -548,7 +567,15 @@ class MeshShape(Shape):
         out[band] = exact
         try:
             os.makedirs(root, exist_ok=True)
-            np.save(path, out)
+            part = f"{path}.{os.getpid()}-{threading.get_ident()}.part"
+            try:
+                with open(part, "wb") as fh:
+                    np.save(fh, out)
+                os.replace(part, path)                      # whole or not at all, for a run that reads beside this one
+            finally:
+                if os.path.exists(part):
+                    os.remove(part)
+            _oldest_out(root, float(os.environ.get("LOADPATH_SDF_CACHE_MB", "2000")) * 1e6)
         except OSError:
             pass
         return out

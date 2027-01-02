@@ -152,7 +152,7 @@ Two fixes got the delivered part from 9 to 10 of 14.
   half a 0.37 mm cell, so the 1.0 mm skin came out 0.65-1.18 mm thick in
   bands. An `Offset` of a mesh now gets exact closest-point distances in a
   narrow band around the surface (`MeshShape.exact_band`, cached under
-  `~/.cache/loadpath/sdf`, `LOADPATH_SDF_CACHE` to move it), and the skin
+  `~/.cache/loadpath/sdf`, `LOADPATH_SDF_CACHE` to move it, `LOADPATH_SDF_CACHE_MB` for more than 2000 MB), and the skin
   is 1.00 mm everywhere. The rippled skin had been stiff in places and soft
   in others; on the exact skin the bare exterior reads 10 of 14, not 9.
 - **Ceilings the skin already misses.** A ceiling the bare skin alone

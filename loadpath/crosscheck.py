@@ -483,11 +483,13 @@ def _tetwild(mesh, size):
     neg = np.linalg.det(x[:, 1:] - x[:, :1]) < 0
     tets[neg] = tets[neg][:, [0, 2, 1, 3]]
     if path:
+        from .shapes import _oldest_out
         try:
             os.makedirs(cache, exist_ok=True)
             tmp_path = path + f".{os.getpid()}.tmp.npz"
             np.savez_compressed(tmp_path, pts=pts, tets=tets.astype(np.int32))
             os.replace(tmp_path, path)
+            _oldest_out(cache, 2e9)
         except OSError:
             pass
     return pts, tets

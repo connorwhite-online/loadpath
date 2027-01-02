@@ -1,5 +1,6 @@
 """MeshShape._side: the pseudo-normal sign agrees with the exact winding number (speed push). Not with trimesh's
 `contains`: Embree casts in single precision and misjudged points up to 3e-6 mm from the surface, in 1 run in 50."""
+import os
 import sys
 
 import numpy as np
@@ -265,3 +266,22 @@ def test_a_dense_mesh_is_swept_once_and_true_to_its_volume():
     s = Sweep(MeshShape(trimesh.util.concatenate([ball, ball.copy().apply_translation([0, 6, 0])])), [1, 0, 0.3], 5.0)
     got = s.to_manifold()
     assert abs(got.volume() / (2 * np.pi * (4 * 5 + 32 / 3)) - 1) < 0.005 and s.to_manifold() is got
+
+
+def test_kept_distance_grids_stay_within_their_limit(tmp_path, monkeypatch):
+    """The newest grid is read back, and the ones not read for longest go: they once filled a disk (48 GB) and ended a design."""
+    monkeypatch.setenv("LOADPATH_SDF_CACHE", str(tmp_path))
+    old = tmp_path / "old.npy"
+    old.write_bytes(bytes(1000))
+    os.utime(old, (1, 1))
+    grid = np.full((4, 4, 4), 0.3)
+    shape = MeshShape(trimesh.creation.box((4.0, 4.0, 4.0)))
+    kept = lambda: sorted(p.name for p in tmp_path.iterdir())
+    first = shape._exact_band(grid, np.zeros(3), 1.0, 1.0)
+    assert len(kept()) == 2                                       # room for both
+    os.utime(next(p for p in tmp_path.iterdir() if p != old), (2, 2))
+    assert (shape._exact_band(grid, np.zeros(3), 1.0, 1.0) == first).all()
+    assert min(p.stat().st_mtime for p in tmp_path.iterdir() if p != old) > 2      # read again is kept longest
+    monkeypatch.setenv("LOADPATH_SDF_CACHE_MB", "0.001")
+    shape._exact_band(grid, np.ones(3), 1.0, 1.0)
+    assert len(kept()) == 1 and "old.npy" not in kept()
