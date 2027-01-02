@@ -142,6 +142,7 @@ class Part:
     growth: float | None = None         # mm a cell swells through its thickness (default SWELL of it)
     pulls: list = field(default_factory=list)   # where screws pull on it: a ledge goes by each
     fit: list | None = None             # interiorfits.seat_play's rows, along x, y and z
+    through: bool = False               # it stands out of an opening and may move in it (a button, a light pipe)
     solids: list | None = field(default=None, repr=False)      # its meshes as solids, made when first measured to (`_off`)
 
 
@@ -2270,6 +2271,13 @@ def _touching(job, part, d, reach=1.6):
     return out
 
 
+def _beside(job, part, d, reach=6.0):
+    """`_touching`, of the parts this one may lean on: a pouch cell is soft and must not be pressed, and a button lighter
+    than it would be thrown against its hole with this part's weight, its switch pressed all the while by any foam between."""
+    return [(o, g) for o, g in _touching(job, part, d, reach=reach)
+            if (q := job.parts[o]).kind != "battery" and not (q.through and not q.held and q.mass < part.mass)]
+
+
 GLUED = {"glue", "tape"}
 TAPE = 0.48                         # MPa, straight pull off: 3M VHB 5952's data sheet (2022), typical, to aluminium; a pouch's
 #                                     film and a printed wall are assumed to take it as well
@@ -2703,8 +2711,16 @@ def _place(job, parts, shells, drop):
             else:
                 job.fixed_pts[view.shell.id] = np.vstack([job.fixed_pts.get(view.shell.id, np.zeros((0, 3))), f["pts"]])
 
+    caught = {}                                 # part -> what the product itself and its neighbours do for it
     for p in todo:
         p.taped = False
+        if p.through and not p.held:
+            # a button whose hole stops its stem and whose flange and switch stop the rest: posts round it would only stand
+            # further off than the hole does (a watch's three, 0.67 mm to the hole's 0.14 to 0.50, on ten posts)
+            r = _report(job, p, [], drop, {}, home_of[p.id], [])
+            if not r["open"] and not r["unbalanced"] and not any(q["by"].startswith("pad:") for v in r["stops"].values() for q in v):
+                caught[p.id] = {**r, "caught": True, "note": "held by its own opening and the parts beside it: nothing is drawn for it"}
+                continue
         view = job.views[home_of[p.id].id]
         rim = _pocket(job, view, p, _bond(job, p, home_of[p.id])) if p.held in GLUED else None
         if rim:
@@ -2719,6 +2735,8 @@ def _place(job, parts, shells, drop):
             # before the next part's ribs: a clip has fewer places to go
             _springs(job, view, p, drop, feats, add, why[p.id])
     for p in todo:
+        if p.id in caught:
+            continue
         view = job.views[home_of[p.id].id]
         mine = [f for f in feats if f["part"] == p.id]
         if any(f["kind"] == "pocket" for f in mine):
@@ -2729,7 +2747,7 @@ def _place(job, parts, shells, drop):
             if p.kind == "battery":
                 # a pouch cell with a board over it: taped to the floor it lies on, so that nothing hard need press its
                 # edge. Foam up to the board would push on a soft cell all its life, harder as it swells
-                near = min(((g, o) for o, g in _touching(job, p, view.up, reach=6.0) if job.parts[o].kind != "battery"), default=None)
+                near = min(((g, o) for o, g in _beside(job, p, view.up)), default=None)
                 size = float((p.hi - p.lo) @ np.abs(view.up))
                 if near and near[0] > job.gap(p, view.up, size)["drawn"]:
                     p.taped = _tapes(job, p, home_of[p.id], drop)
@@ -2758,7 +2776,7 @@ def _place(job, parts, shells, drop):
                 f0 = r["f"][len(r["f"]) - len(cs):]
             if lever and (r["left"] > 0.05 or f0.max() > 1.05 * np.linalg.norm(F)):
                 # nothing printed reaches it: foam between it and its neighbour
-                near = [(o, g) for o, g in _touching(job, p, view.up, reach=6.0) if job.parts[o].kind != "battery"]
+                near = _beside(job, p, view.up)
                 pad = _pad(job, p, view.up, min(near, key=lambda x: x[1])[1], min(near, key=lambda x: x[1])[0], drop) \
                     if near else None
                 if pad:
@@ -2800,6 +2818,9 @@ def _place(job, parts, shells, drop):
             p.taped = p.kind == "motor" and not kept()
     report = {}
     for p in todo:
+        if p.id in caught:
+            report[p.id] = caught[p.id]
+            continue
         mine, said = [f for f in feats if f["part"] == p.id], []
         r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
         if r["unbalanced"] and p.kind == "motor" and not p.held and not p.taped and _tapes(job, p, home_of[p.id], drop):
@@ -2979,6 +3000,21 @@ def _patch(job, part, d, other):
     return out
 
 
+def _may_travel(job, part, d) -> float:
+    """How far off a wall or a neighbour still counts as what stops a part: 0.5 mm; for what stands out of an opening no
+    further than a stop would be drawn, outward as far as its flange goes, its stem in the hole all the way (a watch's
+    buttons: 1 mm), and inward as far as it stands out, for the same reason."""
+    if not part.through or part.held:
+        return 0.5
+    V = np.asarray(part.mesh.vertices)
+    far = job.space.read(job.space.ext, V)
+    if far.max() > 0.05:
+        way = V[far > 0.05].mean(axis=0) - part.mesh.bounds.mean(axis=0)
+        if abs(way @ d) > 0.7 * np.linalg.norm(way):
+            return 6.0 if way @ d > 0 else max(0.5, float(far.max()))       # (6 mm: as far as `_beside` looks)
+    return max(0.5, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)), halves=2)["drawn"])
+
+
 def _on_wall(job, part, d, reach=0.5):
     """(points, gap) where the product's own wall stops the part going `d`
     within `reach` mm, or None: at least 1 mm^2 of it, and round its middle."""
@@ -3020,10 +3056,16 @@ def _report(job, part, feats, drop, why, home, warnings):
             continue
         if part.taped and not part.held:
             continue                                   # (its tape, below: no foam, which would press on it)
-        # a pouch cell is soft and must not be pressed: it stops nothing
-        near = [(o, g) for o, g in _touching(job, part, d, reach=6.0) if job.parts[o].kind != "battery"]
-        got = [{"by": f"part:{o}", "gap": g} for o, g in near if g <= 0.5]
+        near = _beside(job, part, d)
+        reach = _may_travel(job, part, d)
+        got = [{"by": f"part:{o}", "gap": g} for o, g in near if g <= reach]
         o, g = min(near, key=lambda x: x[1], default=(None, 0.0))
+        at = _on_wall(job, part, d, reach) if not mine else None
+        if at is not None and (not got or at[1] <= g):
+            # a button's flange behind its hole, or its stem in it: the skin itself is the stop, met before any neighbour
+            extra[name] = [{"by": "wall", "gap": at[1]}]
+            cs += [(None, {"p": q, "d": d, "what": "wall"}) for q in at[0]]
+            continue
         if got and part.kind in CELLS and job.parts[o].kind == "board":
             # a cell thrown onto a board lands on its tallest chips: foam spreads it, where the room is wider than
             # what the drawn gap may close by
@@ -3034,13 +3076,6 @@ def _report(job, part, feats, drop, why, home, warnings):
             o, g = min(near, key=lambda x: x[1])
             pad = _pad(job, part, d, g, o, drop)
             got = [pad] if pad else []
-        if not got and not mine:
-            at = _on_wall(job, part, d)
-            if at is not None:
-                # a button's flange behind its hole: the skin itself is the stop
-                extra[name] = [{"by": "wall", "gap": at[1]}]
-                cs += [(None, {"p": q, "d": d, "what": "wall"}) for q in at[0]]
-                continue
         if got:
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
@@ -3394,7 +3429,7 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
     parts = [Part(it["id"], it["meshes"][0], list(it["meshes"][1:]), it["mass"], np.asarray(it["com"], float),
                   it.get("legs"), it["kind"], bool(it.get("external")), i, float(it.get("tol") or PART_TOL),
                   loads=it.get("loads") or [], holds=bool(it.get("holds", True)), held=it.get("held"), growth=it.get("growth"), fit=it.get("fit"),
-                  pulls=it.get("pulls") or [])
+                  pulls=it.get("pulls") or [], through=bool(it.get("through")))
              for i, it in enumerate(list(items) + list(extra or []))]
     goal = study.get("goal") or {}
     mat = study.get("material", "pa12")
@@ -3404,4 +3439,4 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
     home = {p.id: _half(next((s.id for s in shells if p.id in s.home), shells[0].id)) for p in parts if p.holds and not p.external}
     half = into_study(study, r, out_dir, home, trim)
     return {"half": half, "result": r, "report": {"parts": r["parts"], "features": rows(r)}, "warnings": r["warnings"],
-            "empty": [p for p in home if f"mount-{p}" not in half]}
+            "empty": [p for p in home if f"mount-{p}" not in half and not (r["parts"].get(p) or {}).get("caught")]}

@@ -556,6 +556,42 @@ def test_weak_posts_go_where_a_neighbour_keeps_the_board_in(monkeypatch, kind, d
     assert left and all(f["p"][0] > 0 for f in left) == dropped and not m["open"] and not m["unbalanced"], (left, m)
 
 
+def _buttoned(through, slack=0.25, ring=13.2):
+    """A 40 x 30 mm box split at z 0, a 0.2 g button through its +y wall on the seam, and a 7 g board 0.3 mm behind it."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-20, -15, -8], [20, 15, 8]))
+    a = 2.0 + slack
+
+    def wall(p):
+        p = np.asarray(p, float)
+        d = ext.sdf(p)
+        hole = np.max(np.column_stack([np.abs(p[:, 0]) - a, np.abs(p[:, 2]) - a, 10.0 - p[:, 1]]), axis=1)
+        return np.maximum.reduce([d, -d - 1.5, -hole])
+    lower = mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.maximum(wall(p), np.asarray(p)[:, 2]), [], {"button", "board"})
+    upper = mounts.Shell("cover", np.array([0, 0, -1.0]), lambda p: np.maximum(wall(p), -np.asarray(p)[:, 2]), [])
+    up = [(np.array([0.0, 0.0, 1.0]), None)]
+    body = trimesh_from_manifold(manifold_from_trimesh(_box([-2, 12, -2], [2, 16, 2])) + manifold_from_trimesh(_box([-3, 12, -3], [3, ring, 3])))
+    parts = [mounts.Part("button", body, mass=2e-4, kind="part", legs=up, through=through),
+             mounts.Part("board", _box([-15, -12, -3], [15, 11.7, -1.4]), mass=0.007, kind="board", legs=up)]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+    return mounts.hold(ext, parts, [lower, upper], 1.5, "petg", "fdm", None, 1.0, 1.5, {k: 1000.0 for k in ("-x", "+x", "-y", "+y", "-z", "+z")})
+
+
+def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board():
+    """A watch's three buttons stood on ten posts 0.67 mm off, in holes 0.14 to 0.5 mm off; and its board was left to lean on
+    two of them through foam."""
+    r = _buttoned(True)
+    assert not [f for f in r["features"] if f["part"] == "button"]
+    b = r["parts"]["button"]
+    assert b["caught"] and not b["open"] and not b["unbalanced"]
+    assert all(b["stops"][w][0]["by"] == "wall" for w in ("-x", "+x", "-z", "+z", "+y")) and b["stops"]["-y"][0]["by"] == "part:board"
+    assert "button" not in str(r["parts"]["board"]["stops"])
+    # its flange 1 mm behind the wall is its stroke, not an open side
+    b = _buttoned(True, ring=12.5)["parts"]["button"]
+    assert b["caught"] and b["stops"]["+y"] == [{"by": "wall", "gap": pytest.approx(1.1, abs=0.15)}]
+
+
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)

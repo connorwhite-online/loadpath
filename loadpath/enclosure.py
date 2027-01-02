@@ -1285,7 +1285,7 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
               "held": held.get("by") if isinstance(held, dict) else held,
               "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
               "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process, room=room),
-              "external": bool(c.get("external")), "holds": cid in todo}
+              "external": bool(c.get("external")), "holds": cid in todo, "through": bool(c.get("through"))}
         (out if cid in todo else others).append(it)
     return out, others
 
