@@ -1658,6 +1658,7 @@ def test_a_board_over_a_window_its_display_closes_is_stopped_from_the_other_half
     for f in side:
         top = f["poly"][: len(f["poly"]) // 2, 1]
         assert top[0] == max(top) and top[-1] < top[0] - 0.5 and all(c["pass"] for c in f["checks"])
+        assert f["peak"]["stop"] > 0                   # the push it was sized for: two of them joined into one are sized by it again
 
 
 def test_a_window_its_part_closes_is_neither_a_hole_nor_a_wall():

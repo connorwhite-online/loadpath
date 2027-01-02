@@ -3714,7 +3714,7 @@ def _across(job, ov, part, feats, add, corners=False):
                                 make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t, under=True), firm=firm)
             if f is None or any(k != ov.shell.id and not _clear_of(f["pts"], q, 0.6) for k, q in job.fixed_pts.items()):
                 return None
-            f["edge"], f["firm"] = ei, firm  # noqa: B023
+            f["edge"], f["firm"], f["peak"] = ei, firm, {"seat": 0.0, "stop": N}  # noqa: B023
             f["checks"] = _rib_checks(job, ov, f, 0.0, N)  # noqa: B023
             return min([_met(r) for r in f["checks"]] or [9.0]), f
         for s in stations(ed["L"], 1 if ed["L"] < 8 * job.t else 2, job.t):
