@@ -13,8 +13,10 @@ weight with the height.
 
 So the design here is what an engineer draws, placed and sized by the loads:
 
-- one wall thickness (a varying wall is where moulded parts sink and warp
-  and printed ones look lumpy), from the process's minimum up;
+- one wall thickness (a varying wall is where moulded parts sink and warp),
+  from the process's minimum up, and on a printed part a swell of it round a
+  mount whose load asks for more there, run out smoothly into the wall: a
+  room sensor's front was 2 mm all over for one board stop, 12.1 g;
 - ribs of one width, each in a plane that contains the direction the part
   leaves its mould or faces when it is made (`pull`), so no rib is an
   undercut. Each stands at one height off the wall, from nothing to the
@@ -113,6 +115,7 @@ class Ribs:
     width: float
     planes: list                        # [(axis, coordinate)]
     heights: list = field(default_factory=list)
+    swells: list = field(default_factory=list)          # mm the wall is thicker by, one for each of Interior.swell
 
 
 def _tied(C, w, A, b, on):
@@ -180,7 +183,7 @@ class Interior:
         self.limit = mat.strength / (study.goal.safety_factor * STRESS_ALLOWANCE)
         self.most = tallest_rib(width, self.limit, mat.E, mat.nu)
         self.h = float(cell or max(1.5 * wall, 1.8))
-        self._sdfs = {}
+        self._sdfs, self._swell = {}, None
         self.sub, self.w = sub, self.h / sub
         raw = study.raw.get("skin") if isinstance(study.raw, dict) else None
         raw = raw if isinstance(raw, dict) else {"thickness": raw}
@@ -1061,14 +1064,15 @@ class Interior:
         high = [float(_standing(float(q) * b["reach"], self.width)[0]) for q, b in zip(z, basis)]
         return [h if h >= self.width else 0.0 for h in high]                # lower than it is wide it is a ripple on the floor
 
-    def fill(self, wall, z, basis, soft: float = 1.0):
+    def fill(self, wall, z, basis, soft: float = 1.0, swells=None):
         """Material share on every sub-cell, the offset of its centroid, and the
         derivatives: (phi, offset, dphi/dwall, [(idx, dphi/dheight share)])."""
         D, C, K, M = self.at(self.depth), self.at(self.cut), self.at(self.taken), self.at(self.mount)
         w = self.w
         opened = np.clip(0.5 + np.minimum(C, self.at(self.spare)) / w, 0, 1)
         outer = np.clip(0.5 + D / w, 0, 1)
-        inner = np.clip(0.5 + (wall - D) / w, 0, 1)
+        thick = wall + self.at(self.swollen(swells))
+        inner = np.clip(0.5 + (thick - D) / w, 0, 1)
         skin = np.maximum(outer + inner - 1.0, 0.0) * opened
         off = 0.5 * w * ((1 - outer) - (1 - inner))[..., None] * self.at(self.grad) * (skin > 0)[..., None]
         mount = np.clip(0.5 - M / w, 0, 1) * np.clip(0.5 + K / w, 0, 1) * np.clip(0.5 + D / w, 0, 1)
@@ -1083,7 +1087,7 @@ class Interior:
             else:
                 H, dH = _standing(float(zi[0]) * b["reach"], self.width)
             H, dH = np.maximum(H, b["web"]), dH * (H > b["web"])
-            x = (wall + H - b["depth"]) / soft
+            x = (thick.ravel()[b["idx"]] + H - b["depth"]) / soft
             s = np.clip(0.5 + x, 0, 1)
             ds = ((x > -0.5) & (x < 0.5)) / soft
             v = b["share"] * s
@@ -1102,6 +1106,29 @@ class Interior:
             dr.append((b["idx"], g * dH * b["reach"]))
             d_wall[b["idx"]] += g
         return phi.reshape(D.shape), off, d_wall.reshape(D.shape), dr
+
+    @property
+    def swell(self):
+        """(grids, one a swell) the share of itself each local thickening of the wall has at a point: 1 at the foot of one piece of a
+        mount on the wall, run out to nothing with no corner at either end over 4 or 10 walls. (A plate's bending under a small load
+        dies out over several times its thickness; of the two lengths the sizing chooses.) None where the process wants an even wall."""
+        if self._swell is None:
+            out = []
+            if not self.one_way:
+                lab, n = label((self.mount < 0) & (self.depth > 0) & (self.depth < 1.5 * self.wall0) & (self.region > 0), np.ones((3, 3, 3)))
+                for i in range(1, n + 1):
+                    d = distance_transform_edt(lab != i, sampling=self.w)
+                    for far in (4.0, 10.0):
+                        t = np.clip(1.0 - d / (far * self.wall0), 0.0, 1.0)
+                        out.append(gaussian_filter((t * t * (3.0 - 2.0 * t)).astype(np.float32), 1.0))
+            self._swell = np.stack(out) if out else np.zeros((0,) + self.depth.shape, np.float32)
+        return self._swell
+
+    def swollen(self, swells):
+        """How much thicker than `wall` the wall is, on the grid."""
+        if swells is None or not len(swells) or not np.any(swells):
+            return np.zeros(self.depth.shape, np.float32)
+        return np.tensordot(np.asarray(swells, np.float32), self.swell, 1)
 
     # ---- reading a design
 
@@ -1148,14 +1175,16 @@ class Interior:
         face = 2 * a + (np.take_along_axis(g, a[..., None], -1)[..., 0] < 0)          # the normal points inward
         return np.where(self.at(self.mount) < 0, 7, np.where(self.at(self.depth) < wall, face, 6))
 
-    def read(self, wall, z, basis, power: float = 10.0, grads: bool = True):
+    def read(self, wall, z, basis, power: float = 10.0, grads: bool = True, swells=None):
         """Volume (mm^3), and per case the worst averaged stress over the limit
         and the largest share of its gap any wall point uses; with their
-        derivatives by wall and heights when `grads`."""
+        derivatives by wall, swells and heights when `grads`."""
         from .failure import compression_ratio, equivalent_stress
 
         m = self.model
-        phi, off, dw, dr = self.fill(wall, z, basis)
+        phi, off, dw, dr = self.fill(wall, z, basis, swells=swells)
+        here = self.at(self.swollen(swells)) + wall
+        share = [self.at(q).ravel() for q in self.swell] if grads and swells is not None else []
         u, again = m.solve(phi, self.F, self.springs, off)
         u, held, pushes = self._floor(again, u)
         if self.drift:                                      # how far the wall goes is read without where the whole part drifted to
@@ -1165,10 +1194,11 @@ class Interior:
         nz = sum(b["n"] for b in basis)
         vol = float(phi.sum() * m.dv)
 
-        def chain(g):
-            """d/dphi (m, s) to d/d(wall, heights)."""
+        def chain(g, full=1.0):
+            """d/dphi (m, s) to d/d(wall, swells, heights); the wall's own over the cells `full` only."""
             gf = g.ravel()
-            out = [float((gf * dw.ravel()).sum())]
+            by = (g * full * dw).ravel()
+            out = [float(by.sum())] + [float(by @ q) for q in share]
             for b, (idx, d) in zip(basis, dr):
                 out.append(float((gf[idx] * d).sum()))
             return np.concatenate([np.atleast_1d(o) for o in out])
@@ -1176,16 +1206,17 @@ class Interior:
         dvol = chain(np.full(phi.shape, m.dv)) if grads else None
         # a cell holding only a sliver of the wall is all but free, and its stress is noise (a flat 1.44 mm wall
         # reaching 0.24 mm into its next cell read 16 times its limit); the wall is read in the cell beside it
-        counted = self.counted & (phi.mean(1) > _SLIVER)[:, None]
+        heavy = (phi.mean(1) > _SLIVER)[:, None]
+        counted = self.counted & heavy
         solid = phi > 0.45
         room, inward, owner = self.at(self.room), self.at(self.grad), self.at(self.owner)
-        wallpt = solid & (self.at(self.depth) < wall) & (room < 900) & (self.at(self.mount) > self.h)
+        wallpt = solid & (self.at(self.depth) < here) & (room < 900) & (self.at(self.mount) > self.h)
         carried = self._carried()
         from concurrent.futures import ThreadPoolExecutor
 
         pts = m.points().reshape(-1, 3)
         level = np.maximum(room, self.clearance)
-        zone = self.zone(wall)
+        zone = self.zone(here)
         zones = np.zeros((self.F.shape[1], len(ZONES)))
 
         def state(c):
@@ -1249,7 +1280,8 @@ class Interior:
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
-                return chain(ends[c][2] - work[0]), chain(-work[1])
+                # slivers flap: with them a wall's slope of -14 read -1249
+                return chain(ends[c][2] - work[0], heavy), chain(-work[1], heavy)
             rows = [g for pair in pool.map(slopes, range(len(adj))) for g in pair]
         vals = [v for a, e in zip(adj, ends) for v in (a[0], e[4])]
         res["pnorm"] = [e[3] for e in ends]
@@ -1271,7 +1303,7 @@ def mirrored(it: Interior, tol: float = 0.15) -> list:
 
 def ties(it: Interior, axes) -> np.ndarray:
     """Which ribs share a height, so they are the same on both sides of each axis in `axes`."""
-    start = np.concatenate([[0], np.cumsum([b["n"] for b in it.bases])])
+    start = np.concatenate([[0], np.cumsum([b["n"] for b in it.bases])]).astype(int)          # (floats, where there is no rib)
     ids = [np.arange(b["n"]) + s for b, s in zip(it.bases, start)]
     mate = np.arange(start[-1])
     where = {(a, round(c, 3)): i for i, (a, c) in enumerate(it.planes)}
@@ -1283,7 +1315,7 @@ def ties(it: Interior, axes) -> np.ndarray:
             pair = np.minimum(mate[ids[i]], mate[other])
             mate[ids[i]] = pair
             mate[other] = pair
-    while np.any(mate != mate[mate]):
+    while (mate != mate[mate]).any():
         mate = mate[mate]
     return np.unique(mate, return_inverse=True)[1]
 
@@ -1302,18 +1334,21 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     cuts = np.cumsum(sizes)[:-1]
     tie = np.concatenate([[0], 1 + ties(it, symmetry)])
     nt = int(tie.max()) + 1
-    full = np.concatenate([[0.0], np.full(sum(sizes), start) if z0 is None else z0])
+    ns = len(it.swell)
+    tie = np.concatenate([np.arange(ns + 1), ns + tie[1:]])
+    nt += ns
+    full = np.concatenate([[0.0], np.full(ns, start), np.full(sum(sizes), start) if z0 is None else z0])
     x = np.bincount(tie, weights=full, minlength=nt) / np.bincount(tie, minlength=nt)
     factor = np.ones(len(it.names)) if factor is None else np.asarray(factor, float)
-    mma = MMA(len(x), 2 * len(it.names), move=0.25, c=50.0)
+    mma = MMA(len(x), 2 * len(it.names) + (ns > 0), move=0.25, c=50.0)
     hist = []
     v0 = scale = None
     best = None
     for k in range(iterations):
         wall_k = lo + x[0] * (hi - lo)
         full = x[tie]
-        z = np.split(full[1:], cuts)
-        r = it.read(wall_k, z, basis)
+        z = np.split(full[1 + ns:], cuts)
+        r = it.read(wall_k, z, basis, swells=full[1:1 + ns] * (hi - lo))
         v0 = v0 or r["volume"]
         true = np.concatenate([[s * q - 1.0, g / gap_share - 1.0]
                                for s, g, q in zip(r["stress"], r["gap"], factor)])
@@ -1327,9 +1362,15 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
         jac = r["jac"].copy()
         jac[0::2] *= (factor * scale / ratio)[:, None]
         jac[1::2] /= gap_share
-        jac[:, 0] *= hi - lo
+        if ns:
+            # where swells run into each other the wall is still no thicker than the thickest it may be
+            at = np.unravel_index(int((over := it.swollen(full[1:1 + ns])).argmax()), over.shape)
+            full_wall = np.concatenate([[1.0], it.swell[(slice(None),) + at], np.zeros(len(full) - 1 - ns)]) / hi
+            true = np.append(true, (wall_k + over[at] * (hi - lo)) / hi - 1.0)
+            cons, jac = np.append(cons, true[-1]), np.vstack([jac, full_wall])
+        jac[:, :1 + ns] *= hi - lo
         dv = r["dvolume"].copy()
-        dv[0] *= hi - lo
+        dv[:1 + ns] *= hi - lo
         jac = np.stack([np.bincount(tie, weights=j, minlength=nt) for j in jac])
         dv = np.bincount(tie, weights=dv, minlength=nt)
         worst = float(true.max())
@@ -1352,10 +1393,12 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
         best = (r["volume"], x.copy(), r)
     v, x, r = best
     x = x[tie]
-    wall_k, high = lo + x[0] * (hi - lo), it.high(x[1:], basis)
-    r = it.read(wall_k, high, basis, grads=False)                     # as it is built, less the ripples
+    wall_k, high = lo + x[0] * (hi - lo), it.high(x[1 + ns:], basis)
+    swells = x[1:1 + ns] * (hi - lo)
+    swells = np.where(swells < 0.1 * lo, 0.0, swells)
+    r = it.read(wall_k, high, basis, grads=False, swells=swells)      # as it is built, less the ripples
     v = r["volume"]
-    return {"ribs": Ribs(wall_k, it.width, planes, high),
+    return {"ribs": Ribs(wall_k, it.width, planes, high, swells.tolist()),
             "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "gapAt": r["gapAt"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
@@ -1388,19 +1431,28 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     from .sharp import exact_manifold
 
     st, wall, b = it.study, ribs.wall, ribs.width
+    swollen = it.swollen(ribs.swells)
     r = 0.25 * wall if fillet is None else fillet
     ext = it.ext
-    _exact(ext, wall + it.reach.max() + 2.0)
+    most = wall + float(swollen.max(initial=0.0))
+    _exact(ext, most + it.reach.max() + 2.0)
     for q in [it.outside] + [whole for whole, *_ in it.lined]:
-        _exact(q, wall + it.reach.max() + 2.0)
+        _exact(q, most + it.reach.max() + 2.0)
     for _, port, *_ in it.lined:
         port.exact_band(1.6 * wall, out=1.6 * wall)
     mounts = [m.shape for m in st.preserve if m.id != "skin"]
-    from scipy.ndimage import map_coordinates
+    from scipy.ndimage import map_coordinates, spline_filter
 
     def lattice(a, P, order=1):
         c = ((P - it.lo) / it.w - 0.5).T
         return map_coordinates(a, c, order=order, mode="nearest")
+    bends = spline_filter(swollen, output=np.float32) if swollen.any() else None
+
+    def swells(P):
+        """How much thicker the wall is at P: on a spline, or the grid's cells show in it."""
+        if bends is None:
+            return 0.0
+        return np.maximum(map_coordinates(bends, ((P - it.lo) / it.w - 0.5).T, order=3, mode="nearest", prefilter=False), 0.0)
     active = [(a, c, float(z), it.lines((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
 
     def tops(P, f, a, z, held):
@@ -1435,7 +1487,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
-        f = it.under(P, wall) + lattice(it.lift, P) - wall
+        f = it.under(P, wall) + lattice(it.lift, P) - wall - swells(P)
         rib = (tops(P, f, a, z, held) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
@@ -1498,7 +1550,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def faces(P):
         """The distances `field` joins at P: the wall, the ribs, what is drawn; how deep P lies, and how far from a room."""
         D = it.under(P, wall)
-        f = D + lattice(it.lift, P) - wall
+        f = D + lattice(it.lift, P) - wall - swells(P)
         if it.slope:
             # the core slides off the walls beside the pull as well: they thicken by the draft toward the floor,
             # which the wall model leaves out (0.19 mm at the foot of an 11 mm wall at 1 degree)
@@ -1657,7 +1709,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
     skin_only = joined([sh for sh, _ in it.skin_only]) - joined([q for _, deep in it.skin_only for q in deep])
-    part = half - meshed() - skin_only - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
+    part = half - meshed() - skin_only - joined([k.shape for k in exact]) - joined(it.sunk(max(most, it.wall0)))
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
@@ -1913,8 +1965,8 @@ def _confirm(study, mesh, size: float) -> dict:
 def reasons(it: Interior, make: dict, r: dict, use) -> list:
     """What sets the thickness of each zone of the wall, the ribs and the mounts: the case that asks most of it there
     and the share of its limit it takes (the model's, corrected by what the tetrahedra read of that case), or the least
-    the process or the brief allows where no case comes near. The wall is one thickness, so a face no load needs is as
-    thick as the one that does."""
+    the process or the brief allows where no case comes near. The wall is one thickness but for
+    its swells, so a face no load needs is as thick as the one that does."""
     z = np.asarray(r["zones"]) * (np.asarray(use) / np.maximum(r["stress"], 1e-6))[:, None]
     least = r["ribs"].wall < 1.001 * make["wall"]
     top = float(z[:, :6].max())
@@ -2102,7 +2154,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
     (structure.stl and .json for the sized design) and returns what the .json holds:
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
-     "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
+     "mass": g, "volume": mm^3, "wall", "swell": the most it is thicker by round a mount, "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
      sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": no load made the wall thicker than `wallFrom` has it, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds",
      "thinner" (only where the brief's wall is thicker than any load needs): {"wall", "ribHeight", "mass", "used", "says"}}
 
@@ -2128,6 +2180,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
     r["mesh"].export(stem + ".stl")
     out = {"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": bool(r["ok"]),
            "mass": r["mass"], "volume": float(r["mesh"].volume), "wall": float(r["ribs"].wall),
+           # the most the wall is thicker by round a mount (Interior.swell)
+           "swell": float(r["interior"].swollen(r["ribs"].swells).max(initial=0.0)),
            "ribWidth": float(r["ribs"].width), "ribPitch": r["pitch"], "ribHeight": r["height"],
            # each rib's plane (axis, where on it) and the tallest it stands: the STEP's faces are these (halfstep)
            "ribPlanes": [[int(a), float(c), float(np.max(z))] for (a, c), z in zip(r["ribs"].planes, r["ribs"].heights)],

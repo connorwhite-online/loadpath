@@ -35,7 +35,7 @@ import os
 
 import numpy as np
 
-__all__ = ["connector_of", "corners", "drawn", "follow_parts", "grip_gap", "let_plugs_in", "part_outline", "port_gap", "shape_spec", "sized_as", "socket_of"]
+__all__ = ["connector_of", "corners", "drawn", "follow_parts", "grip_gap", "let_parts_in", "let_plugs_in", "part_outline", "port_gap", "shape_spec", "sized_as", "socket_of"]
 
 QUAD = 32                                    # segments a quarter turn of an outline's round ends: under 3 degrees each
 READ = 0.05                                  # mm a recess read off a mesh's wall may be out by
@@ -358,6 +358,50 @@ def let_plugs_in(ops: list, comps: list, exterior, skin: float, bar: float, cad:
         rows[o["id"]] = {"follows": {"part": c["id"], "connector": kind, "from": "its plug's largest overmould, let into the wall as asked",
                                      "gapMm": round(gap, 3), "gapFrom": why},
                          "asked": name(hi - lo), "cut": name(mould + 2 * gap), "closed": closed, "cutBack": cut}
+    return None if solid is None else MeshShape(trimesh_from_manifold(solid.simplify(0.002))), rows
+
+
+def let_parts_in(ops: list, comps: list, exterior, cad: str, *, base_dir=None, material=None, process=None):
+    """The exterior with a drawn hole widened round the part that stands in it, where an opening asks for it (`part: "clears"`), or None where
+    none does. The hole keeps its own shape and gains the part's outline in the wall with `port_gap` all round: a room sensor's was drawn
+    0.2 mm wide of a notched air sensor, whose corners met its rounded ones. `ops` are changed in place. Returns (MeshShape or
+    None, {id: {"follows", "asked", "cut"}})."""
+    import manifold3d as m3d
+
+    from .placement import _axis_vec
+    from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
+    from .sharp import exact_manifold
+    from .spec import _polygons
+
+    solid, rows = None, {}
+    for o in ops:
+        if o.pop("part", None) != "clears":
+            continue
+        solid = exact_manifold(exterior) if solid is None else solid
+        hole = exact_manifold(shape_from_spec(o["shape"], base_dir))
+        k = int(np.argmax(np.abs(_axis_vec(o["inward"]))))
+        flat = [(k + 1) % 3, (k + 2) % 3]
+        here = [(c, exact_manifold(shape_from_spec(c["shape"], base_dir))) for c in comps if c.get("place") == "given" and c.get("shape")]
+        c, man = max(here, key=lambda q: (q[1] ^ hole).volume(), default=(None, None))
+        if c is None or (man ^ hole).volume() <= 0:
+            raise ValueError(f"opening {o['id']}: part \"clears\" needs a part in it whose place is given")
+        part, was = _turned(man, k), _turned(hole, k)
+        lo, hi = (float(v) for v in np.reshape(was.bounding_box(), (2, 3))[:, 2])
+        levels = np.linspace(lo, hi, 9)[1:-1]
+        outline = max((_polygons(part.slice(float(z))) for z in levels), key=lambda q: q.area)
+        size = np.ptp(np.reshape(man.bounding_box(), (2, 3)), axis=0)
+        gap, why = port_gap(c, size, material=material, process=process, axis=_EYE[k])
+        old = max((_polygons(was.slice(float(z))) for z in levels), key=lambda q: q.area)
+        room = outline.buffer(gap, quad_segs=QUAD).simplify(0.002)
+        new = old.union(room).simplify(0.002)
+        rings = [np.asarray(room.exterior.coords)[:-1]]             # (the drawn hole cut again left hairs along its own walls)
+        T = np.zeros((3, 4))
+        T[flat[0], 0] = T[flat[1], 1] = T[k, 2] = 1.0
+        solid -= m3d.CrossSection(rings, m3d.FillRule.NonZero).extrude(hi - lo).translate((0, 0, lo)).transform(T)
+        o["shape"] = shape_spec(new, k, flat, lo, hi, os.path.join(cad, f"opening-{o['id']}.stl"))
+        name = lambda q: {"xyz"[a]: round(float(x), 2) for a, x in sorted(zip(flat, np.subtract(q.bounds[2:], q.bounds[:2])))}
+        rows[o["id"]] = {"follows": {"part": c["id"], "from": "the drawn hole, widened to clear the part as asked", "gapMm": round(gap, 3), "gapFrom": why},
+                         "asked": name(old), "cut": name(new)}
     return None if solid is None else MeshShape(trimesh_from_manifold(solid.simplify(0.002))), rows
 
 

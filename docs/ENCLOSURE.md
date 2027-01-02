@@ -42,7 +42,7 @@ short way to give one is a slot:
 `{"type": "slot", "center": [0, -28, 1.5], "axis": "y", "size": [9.9, 4.1], "length": 4}`.
 `openings` in `enclosure.json` says for each what was asked, what was cut, which
 part it followed and why. A USB-C port too deep behind a small drawn hole stops the cable's
-grip at the wall: that is a warning, and `"plug": "enters"` on the opening lets it in. The hole
+grip at the wall: that is a warning, and `"plug": "enters"` on the opening lets it in. `"part": "clears"` widens a hole drawn too tight for the part that stands in it. The hole
 becomes the largest grip's slot and the sizes' room, and the holes beside it are cut back or
 closed so that `minMember` of wall stays round it. It is the only change made to an exterior.
 A square port drawn for a round plug, and a hole cut

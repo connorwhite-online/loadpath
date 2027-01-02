@@ -44,7 +44,8 @@ on the part as delivered, not the optimizer's grid:
   screw, glue, snap, press-fit, ...). A way in says a part gets there;
   this says it stays.
 
-Nothing here edits the exterior, but for a port the brief asks to open for its plug (an opening's `plug: "enters"`). A component with no place, or no way in,
+Nothing here edits the exterior, but for a port the brief asks to open for its plug (an opening's `plug: "enters"`) or a hole widened round
+the part in it (`part: "clears"`). A component with no place, or no way in,
 is reported, with where it came closest, for the designer to resolve.
 """
 from __future__ import annotations
@@ -553,6 +554,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         o.setdefault("depth", round(t_skin + 0.2, 3))
         named.append({**o, "id": oid})
         o.pop("plug", None)
+        o.pop("part", None)
         ops.append(o)
         op_place.append({"id": oid, "inward": o["inward"], "depth": float(o["depth"])})
 
@@ -590,12 +592,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     byid = {c["id"]: c for c in comps}
 
     # an opening the exterior does not draw is the shape of the part in it (portshape.py)
-    from .portshape import follow_parts, let_plugs_in
+    from .portshape import follow_parts, let_parts_in, let_plugs_in
     from .spec import _leg_direction, drawn_aperture
     plugs = {q.get("component"): q.get("type", "usb-c") for q in _listify((b.get("loads") or {}).get("connector"))}
     said = [{"connector": plugs.get(c["id"]), **c} for c in comps]
     opened, let_in = let_plugs_in(named, said, exterior, t_skin, min_member, cad, material=b.get("material", "pa12"), process=b.get("process"))
-    if opened is not None:                          # the one change to the exterior, and only where the brief asks for it
+    wider, room = let_parts_in(named, said, exterior if opened is None else opened, cad, material=b.get("material", "pa12"), process=b.get("process"))
+    opened, let_in = opened if wider is None else wider, {**let_in, **room}
+    if opened is not None:                          # the only changes to the exterior, and only where the brief asks for them
         exterior, path = opened, os.path.join(cad, "exterior.stl")
         os.makedirs(cad, exist_ok=True)
         exterior.mesh.export(path)

@@ -983,3 +983,30 @@ def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
     block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
     got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
     assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)
+
+
+def test_a_wall_swells_round_the_mount_that_asks_for_it_and_nowhere_else():
+    """A room sensor's front wall was 2 mm all over for one board stop: 12.1 g, and 8.8 with the wall thicker round that stop alone."""
+    d = _tray(1.0)
+    block = {"type": "box", "min": [-29.0, -3, 5], "max": [-25, 3, 8]}
+    d["preserve"] = [{"id": "stop", "shape": block}, {"id": "far", "shape": {"type": "box", "min": [25, -3, 5], "max": [29.0, 3, 8]}}]
+    d["keepOut"], d["supports"] = [], [{"shape": {"type": "box", "min": [-31, -19, -1], "max": [31, 19, 0.6]}}]
+    d["loadCases"] = [{"name": "push", "loads": [{"region": "stop", "force": [-90, 0, 0]}]}]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    near = [i for i, q in enumerate(it.swell) if np.average(it.ax[0][np.nonzero(q > 0.5)[0]]) < 0]
+    assert len(it.swell) == 4 and len(near) == 2                     # two lengths at each stop
+    # the weight's slope is the step's
+    x, step = np.full(4, 0.4), np.zeros(4)
+    step[near[1]] = 2e-3
+    r, up, down = (it.read(1.2, [], it.bases, swells=x + q) for q in (0 * step, step, -step))
+    assert (up["volume"] - down["volume"]) / 4e-3 == pytest.approx(r["dvolume"][1 + near[1]], rel=0.05)
+    bare = it.read(1.2, [], it.bases, grads=False)["stress"][0]
+    thick = it.read(2.4, [], it.bases, grads=False)
+    got = size(it, wall_max=2.4, factor=[1.0 / (0.3 * bare + 0.7 * thick["stress"][0])], iterations=20)
+    swells = np.array(got["ribs"].swells)
+    assert it.swollen(swells).max() + got["ribs"].wall < 1.03 * 2.4   # two that overlap are no thicker than a wall may be
+    assert got["worst"] < 1.03 and got["ribs"].wall < 1.25 and swells[near].max() > 0.2
+    assert swells[[i for i in range(4) if i not in near]].max() == 0
+    mesh, _ = solid(it, got["ribs"], pitch=0.36)
+    assert mesh.volume == pytest.approx(got["volume"], rel=0.05)
