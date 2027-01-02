@@ -85,3 +85,10 @@ def test_no_face_passes_through_another():
     X, back = g2field._unfold(moved, Q, F)
     assert not len(crossing_faces(X, F, every)) and np.allclose(X[i], Q[i])
     assert 0 < back < 0.3 * len(Q) and np.allclose(X[np.linalg.norm(Q - Q[i], axis=1) > 5], moved[np.linalg.norm(Q - Q[i], axis=1) > 5])
+
+
+def test_a_part_that_is_the_drawn_shapes_throughout_has_no_curvature_to_read():
+    from loadpath.shapes import Box
+
+    # nothing of the rod lies inside the design space: every face is a drawn one, cut exact later
+    assert g2field.settle(_rod(), 1.0, within=[Box([50, 50, 50], [60, 60, 60])])["curvature"] is None
