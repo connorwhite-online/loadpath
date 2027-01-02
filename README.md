@@ -50,7 +50,7 @@ Everything runs on your machine.
 
 ## What it can do
 
-Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAPABILITIES.md) and the [gallery](docs/GALLERY.md). "Simulated" means not yet tested on a made part ([VALIDATION.md](docs/VALIDATION.md)).
+Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAPABILITIES.md) and the [gallery](docs/GALLERY.md).
 
 <p align="center"><img src="docs/images/readme/upper-arm.jpg" width="640"></p>
 
