@@ -38,7 +38,7 @@ Volumetric printing is not offered on Materialize, so it has no entry.
 """
 from __future__ import annotations
 
-__all__ = ["SOURCE", "PROCESSES", "MATERIALS", "limits", "material_entry", "review"]
+__all__ = ["SOURCE", "PROCESSES", "MATERIALS", "FACES", "limits", "material_entry", "face_accuracy", "review"]
 
 SOURCE = {
     "name": "Materialize",
@@ -111,6 +111,17 @@ MATERIALS = {
 }
 
 
+# What a printed face is out by, for a card whose `accuracy` above is no millimetre figure for a small part: the service
+# gives both elastomer powders 1.8, where a maker that prints them publishes "+-1.8%" up the build with a floor in mm.
+# `mm` is that floor, in the direction it is largest, and `percent` takes over where the part is long enough.
+FACES = {
+    "tpu88a": {"sls": {"mm": 0.3, "percent": 0.3, "what": "Sculpteo, Ultrasint TPU 88A, +-0.3% with a minimum of +-0.3 mm",
+                       "from": "https://pro.sculpteo.com/en/materials/sls-material/tpu88a/", "read": "2027-01-01"},
+               "mjf": {"mm": 1.0, "percent": 1.8, "what": "Sculpteo, Ultrasint TPU01, +-1.8% up the build with a minimum of +-1 mm",
+                       "from": "https://pro.sculpteo.com/en/materials/jet-fusion-material/tpu01/", "read": "2027-01-01"}},
+}
+
+
 def _name(x):
     if x is None:
         return None
@@ -121,6 +132,20 @@ def material_entry(material, process) -> dict | None:
     """The Materialize material a loadpath card is ordered as for this
     process (id, name, buildVolume, accuracy, ...), or None."""
     return (MATERIALS.get(_name(material)) or {}).get(_name(process))
+
+
+def face_accuracy(material, process, size=None) -> tuple[float | None, str]:
+    """(+- mm a printed face may be out, where from), or (None, why not): FACES where the card has an entry there, else
+    the material's own `accuracy`. `size`: the part's longest side in mm, for a figure given per length."""
+    mat, kind = _name(material), _name(process)
+    f = (FACES.get(mat) or {}).get(kind)
+    if f:
+        a = max(f["mm"], f["percent"] / 100 * float(size or 0.0))
+        return a, f"{mat} by {kind}, +-{a:.3g} mm ({f['what']}, {f['from']})"
+    e = material_entry(material, process)
+    if not e or not e.get("accuracy"):
+        return None, f"no published accuracy for {mat or 'an unnamed material'} by {kind or 'an unnamed process'}"
+    return float(e["accuracy"]), f"{mat} by {kind}, +-{e['accuracy']:g} mm (dfm_reference.MATERIALS)"
 
 
 def limits(process, material=None) -> dict | None:

@@ -659,16 +659,11 @@ class _Reading:
         return self._made[b.id]
 
     def accuracy_of(self, b) -> tuple[float, str]:
-        from .dfm_reference import material_entry
-        pr, mat = b.d.get("process"), b.d.get("material")
-        pr = pr.get("type") if isinstance(pr, dict) else pr
-        mat = mat.get("name") if isinstance(mat, dict) else mat
-        if b.d.get("accuracy") is not None:
-            return float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
-        e = material_entry(mat, pr)
-        if e is None:
-            raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
-        return float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
+        from .interiorfits import _wall
+        a, src = _wall(self, b.id)
+        if a is None:
+            raise ValueError(f"part {b.id}: {src}; give `accuracy` (+- mm)")
+        return a, src if b.d.get("accuracy") is None else f"{b.id}: {src}"
 
     def accuracy(self) -> tuple[float, str]:
         """The least accurate part's."""
