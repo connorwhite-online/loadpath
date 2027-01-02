@@ -1240,7 +1240,7 @@ def _try_near(job, view, part, edge, s, w, slide=6.0, make=None, taken=(), seate
         x = s + ds
         if edge["kind"] == "edge" and not 0.5 * job.t <= x <= L - 0.5 * job.t:
             continue
-        if any(abs(x - y) < 2.5 * job.t for y in taken):
+        if any(_apart(edge, x, y) < 2.5 * job.t for y in taken):
             continue
         p, n = _on(edge, x)
         if make is None:
@@ -3096,12 +3096,13 @@ def _place(job, parts, shells, drop):
             continue
         mine, said = [f for f in feats if f["part"] == p.id], []
         r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
-        if r["unbalanced"] and p.kind == "motor" and not p.held and not p.taped and _tapes(job, p, home_of[p.id], drop):
+        rocks = p.kind == "motor" and not p.held and _swings(p, home_of[p.id].up)
+        if (r["unbalanced"] or rocks) and p.kind == "motor" and not p.held and not p.taped and _tapes(job, p, home_of[p.id], drop):
             # stopped every way, but by ribs that stand on one side of its middle: it tips off them (a pendant's disc
             # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
             p.taped, said = True, []
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
-        elif (r["unbalanced"] or r["open"]) and p.kind == "motor" and not p.held and not p.taped and not home_of[p.id].front:
+        elif (r["unbalanced"] or r["open"] or rocks) and p.kind == "motor" and not p.held and not p.taped and not home_of[p.id].front:
             pad = _side_pad(job, job.views[home_of[p.id].id], p)
             if pad:
                 was, now = p.contacts, []
@@ -3110,7 +3111,8 @@ def _place(job, parts, shells, drop):
                 pad["bond"] = _stuck_on(job, p, pad)
                 p.taped = bool(pad["bond"])
                 r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
-                if (len(r2["open"]), sum(r2["unbalanced"].values())) < (len(r["open"]), sum(r["unbalanced"].values())):
+                still = rocks and not p.taped and _swings(p, home_of[p.id].up)
+                if (len(r2["open"]), sum(r2["unbalanced"].values()), still) < (len(r["open"]), sum(r["unbalanced"].values()), rocks):
                     r, said = r2, now
                     feats.append(pad)
                     job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
@@ -3122,6 +3124,9 @@ def _place(job, parts, shells, drop):
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
         report[p.id] = r
         warnings += said
+        if rocks and not p.taped and not r["unbalanced"] and not r["open"]:
+            warnings.append(f"{p.id}: one place stops it up and one down, each to one side of its middle, so it can rock between its "
+                            "side stops. Declare what holds it (held: tape, glue, ...)")
         if r["unbalanced"] and not r["open"]:
             worst = max(r["unbalanced"], key=r["unbalanced"].get)
             warnings.append(f"{p.id}: what holds it stands on one side of its middle, so it tips in {worst} "
@@ -3312,6 +3317,24 @@ def _on_wall(job, part, d, reach=0.5):
 
 def _opposed(fs) -> bool:
     return any(float(a["n"] @ b["n"]) < -0.7 for a in fs for b in fs)
+
+
+def _apart(edge, x, y) -> float:
+    """How far apart two places along an edge are. Round a ring its two ends are one place: a pendant's motor had two stops
+    drawn inside each other."""
+    a = abs(x - y)
+    return min(a % edge["L"], edge["L"] - a % edge["L"]) if edge["kind"] == "round" else a
+
+
+def _swings(part, up) -> bool:
+    """Whether a part thrown up or down tips off what stops it that way, and is caught only by its side stops once it has
+    turned through their play: a pendant's motor, on one step at its one end and one press at the other, could rock until
+    its far edge was 2.9 mm off."""
+    for d in (up, -up):
+        by = [c for _f, c in getattr(part, "contacts", []) if float(c["d"] @ d) > 0.7]
+        if by and reactions(by, part.mass * 9.81 * _KNOCK_G * d, part.com, mu=FRICTION)["left"] > 0.05:
+            return True
+    return False
 
 
 def _report(job, part, feats, drop, why, home, warnings):

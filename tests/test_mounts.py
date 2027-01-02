@@ -930,6 +930,28 @@ def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
     assert stuck(0.0004, 150.0, mounts._Job(ext, parts, sh, 0.8, "tpu", "mjf", None, 0.8, 1.5)) is None
 
 
+def test_a_motor_on_one_step_and_under_one_press_rocks():
+    """A pendant's motor, stopped up at its one end and down at the other, counted as held 6 of 6 ways and could turn until its far
+    edge was 2.9 mm off. Two stops with its middle between them hold it; a part nothing stops that way is `open`, not this."""
+    up = np.array([0.0, 0.0, 1.0])
+    p = mounts.Part("motor", _box([-2.7, -1.8, -3], [2.7, 1.8, 3]), mass=0.0004, kind="motor")
+    p.com = np.zeros(3)
+
+    def on(x, d):
+        return ("rib", {"p": np.array([x, 0.0, 3.0 * d[2]]), "d": d, "half": (0.4,) * 3})
+    p.contacts = [on(1.5, up), on(-1.3, -up)]
+    assert mounts._swings(p, up)
+    p.contacts = [on(x, d) for x in (-1.5, 1.5) for d in (up, -up)]
+    assert not mounts._swings(p, up)
+    p.contacts = []
+    assert not mounts._swings(p, up)
+
+
+def test_the_two_ends_of_a_ring_are_one_place():
+    ring, side = {"kind": "round", "L": 17.0}, {"kind": "edge", "L": 17.0}
+    assert mounts._apart(ring, 0.2, 16.9) == pytest.approx(0.3) and mounts._apart(side, 0.2, 16.9) == pytest.approx(16.7)
+
+
 def test_a_part_level_with_the_seam_gets_seats_under_its_far_end():
     """A dev board's headers put its middle 4 mm up, and its radio end stands 0.9 mm under the seam: stops as high as its middle
     were lost past the seam or bent at 1.13 of 1.5, and with them went the seats under that end. Low stops, and a bare step where
