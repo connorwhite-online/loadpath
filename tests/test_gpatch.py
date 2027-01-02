@@ -178,3 +178,16 @@ def test_a_part_exact_all_over_is_not_sent_back_to_facets(tmp_path):
     rep = export_step(g.mesh(), str(tmp_path / "part.step"), surface="smooth", patches=200)
     assert rep["valid"] and not [n for n in rep["decimated"] if "warning" in n], rep["decimated"]
     assert abs(rep["volume"] - (512.0 - 4.0 / 3.0 * np.pi * 1.6**3)) < 0.1
+
+
+def test_a_seam_between_a_flat_and_a_round_gets_as_coarse_as_the_round():
+    from loadpath import brep
+
+    # a dome on its flat: held to the nearest face of any region, the sides along the rim leaned 90 degrees off "the
+    # surface" and stayed as short as the mesh's own
+    m = trimesh.creation.icosphere(subdivisions=4, radius=10.0).slice_plane([0, 0, 0], [0, 0, 1], cap=True)
+    flat = m.triangles_center[:, 2] < 1e-9
+    W, _, F, lb = brep.coarsen(m, np.where(flat, 0, 1), 60, O=1)
+    E, _, f0, f1 = brep._edge_faces(F)
+    seam = E[lb[f0] != lb[f1]]
+    assert len(seam) < 25 and (lb == 1).sum() < 80, (len(seam), (lb == 1).sum())     # 13 and 59; 69 and 281 when they did

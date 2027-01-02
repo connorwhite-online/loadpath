@@ -571,9 +571,9 @@ def needles(CV, F, lab, cuts, O):
     return F, lab, gone
 
 
-def round_out(mesh, CV, F, lab, O, passes=6):
+def round_out(mesh, CV, F, lab, O, passes=6, own=None):
     """The organic coarse triangles rounder: an edge between two of one region goes to the other diagonal where the worse
-    of the pair gets rounder and neither cuts further through the material (_across). Cutting sides leaves fans of
+    of the pair gets rounder and neither cuts further through the material (_across; `own`, the regions' own faces). Cutting sides leaves fans of
     needles, and a patch on a needle runs its two directions nearly together: its normal there is anybody's guess, tens
     of degrees off in a zebra."""
     F = F.copy()
@@ -601,7 +601,8 @@ def round_out(mesh, CV, F, lab, O, passes=6):
         k = np.flatnonzero(gain > 0.05)
         if not len(k):
             break
-        c0, c1 = (_across(mesh, CV[x[k]].reshape(-1, 3, 3)).reshape(-1, 2).max(axis=1) for x in (was, new))
+        lk = None if own is None else np.repeat(lab[t[k]], 2)
+        c0, c1 = (_across(own or mesh, CV[x[k]].reshape(-1, 3, 3), lk).reshape(-1, 2).max(axis=1) for x in (was, new))
         k = k[(c1 < CALM) | (c1 <= c0)]
         used, pairs, done = set(), set(), 0
         for i in k[np.argsort(-gain[k])]:
@@ -748,31 +749,28 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
     from scipy.spatial import cKDTree
 
     tree = cKDTree(V)
-    vn = np.asarray(mesh.vertex_normals)
 
-    def shape(T):
+    def shape(T, lb):
         e = np.stack([T[:, 1] - T[:, 0], T[:, 2] - T[:, 1], T[:, 0] - T[:, 2]], axis=1)
         n = np.cross(e[:, 0], -e[:, 2])
         area2 = np.linalg.norm(n, axis=1)
         q = area2 / np.maximum((e ** 2).sum(axis=2).max(axis=1), 1e-300)
         n = n / np.maximum(area2[:, None], 1e-300)
-        _, i = tree.query(T.reshape(-1, 3))
-        lean = np.einsum("kj,kcj->kc", n, vn[i].reshape(-1, 3, 3)).min(axis=1)
-        return q, lean
+        return q, np.einsum("kj,kcj->kc", n, own.normals(T, lb)).min(axis=1)
 
     def quality(Told, Tnew, lb):
         """No slivers, and no patch leaning far off the surface at its
         corners (a big patch over a tight bend fills badly), unless it was
         already that bad. Exact faces merge back whole: any shape will do."""
-        q0, l0 = shape(Told)
-        q1, l1 = shape(Tnew)
+        q0, l0 = shape(Told, lb)
+        q1, l1 = shape(Tnew, lb)
         organic = ((q1 > ASPECT) | (q1 >= q0)) & ((l1 > LEAN) | (l1 >= l0))
         # nor one cutting through the material, from one face of a thin wall
         # to the other: its corners can all lean right
         i = np.flatnonzero(organic & (lb >= O))
         if len(i):
-            c = _across(mesh, Tnew[i])
-            organic[i] = (c < 1.0) | (c <= _across(mesh, Told[i]))
+            c = _across(own, Tnew[i], lb[i])
+            organic[i] = (c < 1.0) | (c <= _across(own, Told[i], lb[i]))
             # nor one reaching over the region beside it: on a strip narrower than its curved seam's chord rises, such
             # patches fold over the flat face next to them, and splitting them made more
             i = i[organic[i]]
@@ -784,6 +782,7 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
 
     import trimesh
 
+    own = _Regions(mesh, lab)
     org = trimesh.Trimesh(V, F[lab >= O], process=False) if (lab >= O).any() else None
     W, Fc, lb = V, F, np.asarray(lab)
     passes = 6
@@ -798,26 +797,71 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
             # the shortest edges go first, and here they are ones that may not: each has to fail a few times before
             # the longer ones round it get their turn (a motor mount stuck at 7,000 triangles of 1 mm that way)
             passes *= 2
-        W = _relax(W, Fc, lb, org, surfs or {}, O)
-        Fc = round_out(mesh, W, Fc, lb, O)
-    Fc = round_out(mesh, W, Fc, lb, O)
+        W = _relax(W, Fc, lb, org, surfs or {}, O, own)
+        Fc = round_out(mesh, W, Fc, lb, O, own=own)
+    Fc = round_out(mesh, W, Fc, lb, O, own=own)
     # which coarse vertices still sit on one of the mesh's vertices (seams, corners)
     d, vid = tree.query(W)
     vid[d > 1e-9] = -1
     return W, vid, Fc, lb
 
 
-def _across(mesh, T):
-    """How far each triangle cuts through the material instead of lying on the
-    surface, 1 at the most a patch follows: the surface nearest the middle
-    of it or of a side leans off it by LEAN, or is as far off as an arc
-    whose ends lean that much rises."""
+class _Regions:
+    """The mesh one label at a time. Beside a crease the nearest face is as
+    likely the far side's, which leans off everything on this side: a
+    triangle is held to its own region's faces."""
+
+    def __init__(self, mesh, lab):
+        self.mesh, self.lab, self.part = mesh, np.asarray(lab), {}
+        self.tree = {}
+
+    def of(self, k):
+        import trimesh
+
+        k = int(k)
+        if k not in self.part:
+            F = np.asarray(self.mesh.faces)[self.lab == k]
+            self.part[k] = trimesh.Trimesh(*_used(np.asarray(self.mesh.vertices), F), process=False) if len(F) else self.mesh
+        return self.part[k]
+
+    def closest(self, P, lb):
+        """`_closest` of points (k, c, 3), the k-th row on region lb[k]."""
+        q, n = np.empty(P.shape), np.empty(P.shape)
+        for k in np.unique(lb):
+            i = lb == k
+            a, b = _closest(self.of(k), P[i].reshape(-1, 3))
+            q[i], n[i] = a.reshape(P[i].shape), b.reshape(P[i].shape)
+        return q, n
+
+    def normals(self, T, lb):
+        """The vertex normals of region lb[k] at the corners of triangle k: the nearest vertex's."""
+        from scipy.spatial import cKDTree
+
+        n = np.empty(T.shape)
+        for k in np.unique(lb):
+            i, m = lb == k, self.of(k)
+            if int(k) not in self.tree:
+                self.tree[int(k)] = cKDTree(m.vertices)
+            n[i] = np.asarray(m.vertex_normals)[self.tree[int(k)].query(T[i].reshape(-1, 3))[1]].reshape(-1, 3, 3)
+        return n
+
+
+def _used(V, F):
+    v, i = np.unique(F, return_inverse=True)
+    return V[v], i.reshape(-1, 3)
+
+
+def _across(own, T, lb=None):
+    """How far each triangle, of region lb, cuts through the material instead
+    of lying on the surface, 1 at the most a patch follows: the surface
+    (`own`, _Regions; or a mesh, all of it, and no lb) nearest the middle of it or of a side leans off it by
+    LEAN, or is as far off as an arc whose ends lean that much rises."""
     n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
     P = np.concatenate([0.5 * (T + np.roll(T, -1, axis=1)), T.mean(axis=1)[:, None]], axis=1)
-    q, m = _closest(mesh, P.reshape(-1, 3))
-    d = np.linalg.norm(q - P.reshape(-1, 3), axis=1).reshape(-1, 4).max(axis=1)
-    lean = np.einsum("kcj,kj->kc", m.reshape(-1, 4, 3), n).min(axis=1)
+    q, m = own.closest(P, lb) if lb is not None else (x.reshape(P.shape) for x in _closest(own, P.reshape(-1, 3)))
+    d = np.linalg.norm(q - P, axis=2).max(axis=1)
+    lean = np.einsum("kcj,kj->kc", m, n).min(axis=1)
     long = np.linalg.norm(T - np.roll(T, -1, axis=1), axis=2).max(axis=1)
     return np.maximum((1.0 - lean) / (1.0 - LEAN), d / np.maximum(BULGE * long, 1e-300))
 
@@ -832,7 +876,7 @@ def _beside(mesh, lab, T, lb):
     return (np.asarray(lab)[f].reshape(-1, 4) != np.asarray(lb)[:, None]).sum(axis=1)
 
 
-def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
+def _relax(W, F, lb, org, surfs, O, own, rounds=2, step=0.5):
     """Even out the patch layout: each vertex inside one region moves halfway
     to its neighbours' average, back onto its surface (the organic mesh, or
     its exact surface). Seam and corner vertices stay put."""
@@ -864,8 +908,8 @@ def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
                 W[e] = _onto(sf, T[e])
         if org is not None:                     # not where it pulls a triangle through the material
             i = np.flatnonzero(lb >= O)
-            c = _across(org, W[F[i]])
-            back = i[(c >= 1.0) & (c > _across(org, was[F[i]]))]
+            c = _across(own, W[F[i]], lb[i])
+            back = i[(c >= 1.0) & (c > _across(own, was[F[i]], lb[i]))]
             W[F[back].ravel()] = was[F[back].ravel()]
     return W
 
@@ -977,6 +1021,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     import scipy.sparse as sp
 
     CE, ckey, cf0, cf1 = _edge_faces(F)
+    own = _Regions(mesh, lab)
     N = int(order) + 1                              # points per patch side
     # the whole surface is the target: a patch near a seam lands on the true
     # surface either side, and a demoted exact region (below) is patches too
@@ -1738,7 +1783,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             nL += [int(lf)] * len(tri)
         CV, vid = np.array(CVl, float), np.array(vidl)
         F, flab = np.array(nF, np.int64), np.array(nL, np.int64)
-        F = round_out(mesh, CV, F, flab, O)
+        F = round_out(mesh, CV, F, flab, O, own=own)
 
     def snap():
         """A vertex inside the organic body that is off the mesh (one of an
