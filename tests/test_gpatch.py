@@ -108,6 +108,23 @@ def test_every_triangle_that_can_have_a_partner_gets_one():
     assert len(got) == len(sphere.faces) / 2 == len({x for p in got for x in p}) / 2
 
 
+def test_a_triangles_sheet_takes_after_its_sides_not_the_facets():
+    # a triangle 1 mm across on a round of 5 mm, its inside read off by 0.005 mm as facets are
+    rng = np.random.default_rng(0)
+    ball = lambda p: 5 * gpatch.unit(p)
+    c = ball(np.array([[0.5, 0, 5], [-0.4, 0.5, 5], [-0.3, -0.5, 5.0]]))
+    t = np.linspace(0, 1, 13)[:, None]
+    P = np.stack([ball(c[i] * (1 - t) + c[i - 1] * t) for i in range(3)])
+    inside = ball(rng.dirichlet(np.ones(3), 39) @ c)
+    sheet = gpatch.Sheet(P, gpatch.unit(P[:, ::3]), inside * (1 + 0.001 * rng.uniform(-1, 1, (39, 1))), np.array([0, 0, 1.0]), 0.03)
+    assert sheet.ok
+    q = sheet.onto(inside)
+    assert np.abs(np.linalg.norm(q, axis=1) - 5).max() < 0.001
+    assert np.degrees(np.arccos((sheet.normal(q) * gpatch.unit(q)).sum(axis=1))).max() < 0.3
+    P[0, 6] *= 1.02                                     # a side with a 0.1 mm spike in it is on no such sheet
+    assert not gpatch.Sheet(P, gpatch.unit(P[:, ::3]), inside, np.array([0, 0, 1.0]), 0.03).ok
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 

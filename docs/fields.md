@@ -1622,11 +1622,11 @@ Study parts, 2027-01-02, with degree-5 patches (three exports at once on 4 cores
 
 | part | STEP faces | deviation p99 / max | tilt p99 / worst | size | time |
 | --- | --- | --- | --- | --- | --- |
-| bell crank | 1480 patches, 12 exact | 0.008 / 0.048 mm | 2.4 / 11 deg | 4.3 MB (facets 11.7) | 48 s (facets 36 s) |
-| printed hook | 1477 patches, 12 exact | 0.011 / 0.063 mm | 2.1 / 13 deg | 4.2 MB | 40 s |
-| arm link | 2706 patches, 8 exact | 0.015 / 0.058 mm | 2.4 / 12 deg | 7.9 MB | 1.9 min |
-| motor mount | 5425 patches, 24 exact | 0.007 / 0.048 mm | 3.2 / 9 deg | 16 MB | 2.3 min |
-| engine bracket | 5425 patches, 36 exact | 0.006 / 0.035 mm | 1.8 / 8 deg | 16 MB | 2.4 min |
+| bell crank | 1480 patches, 12 exact | 0.009 / 0.048 mm | 2.3 / 9 deg | 4.3 MB (facets 11.7) | 45 s (facets 36 s) |
+| printed hook | 1477 patches, 12 exact | 0.011 / 0.063 mm | 2.1 / 10 deg | 4.2 MB | 38 s |
+| arm link | 2709 patches, 8 exact | 0.017 / 0.063 mm | 2.4 / 12 deg | 7.9 MB | 1.6 min |
+| motor mount | 5425 patches, 24 exact | 0.007 / 0.048 mm | 3.1 / 9 deg | 16 MB | 1.9 min |
+| engine bracket | 5425 patches, 36 exact | 0.007 / 0.035 mm | 1.8 / 8 deg | 16 MB | 1.9 min |
 
 A part that asks for more patches than the facet budget is faceted.
 
@@ -1636,8 +1636,8 @@ does. So the report's `tilt` gives the angle that 99% (`p99`) and 99.9%
 worst spot of at least 0.1 mm^2 (`max`, and its place `at`), and the area
 over 10 degrees off. The mesh's own facets account for 1 to 2 degrees.
 Expect visible marks in a reflection at the worst spots: on the arm link
-1.7 mm^2 of 16,500 is over 10 degrees off, and beside its boss faint
-ripples still show. Nothing here is checked for continuous
+1.5 mm^2 of 16,500 is over 10 degrees off, and beside its boss soft
+waves still show. Nothing here is checked for continuous
 curvature from patch to patch.
 
 Needs `embreex` (in the `step` extra) for fast ray casts: seconds

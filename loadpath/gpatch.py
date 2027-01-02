@@ -21,6 +21,8 @@ least-squares problem and all of them are solved in one batch.
 * `along`: the normals along a curve, smoothed between the ends and made
   square to the curve;
 * `fill`: the inside poles of every patch.
+* `Sheet`: the smooth surface three small patches in one triangle are laid
+  on: on its facets, each took after them and rippled.
 
 What is left is the angle a degree 5 patch cannot bend to; `fill` returns
 it in degrees per patch side so the caller can split where it is too much.
@@ -205,6 +207,50 @@ def _smooth(N, end=None):
         free = [2, 3]
     c[:, free] = np.einsum("in,mnk->mik", np.linalg.pinv(B[:, free]), N - np.einsum("ni,mik->mnk", B, c))
     return c
+
+
+class Sheet:
+    """One smooth height over a plane (a polynomial of degree D in both ways
+    together) through curves P (k, q, 3) with their normals N (k, r, 3) at
+    even parameters (nan: none), and nearly through loose points X.
+    `ok`: it came within `tol` of all of them."""
+
+    def __init__(self, P, N, X, n, tol):
+        self.o, self.n = P.reshape(-1, 3).mean(axis=0), unit(n)
+        self.e = _frame(self.n[None], np.full((1, 3), np.nan))[0]
+        self.s = max(float(np.linalg.norm(P.reshape(-1, 3) - self.o, axis=1).max()), 1e-9)
+        t = np.linspace(0, 1, P.shape[1])
+        at = np.stack([[np.interp(np.linspace(0, 1, N.shape[1]), t, c[:, k]) for k in range(3)] for c in P]).transpose(0, 2, 1)
+        on = np.isfinite(N[..., 0])
+        q, m = at[on], N[on] @ np.column_stack([self.e, self.n])
+        A, h = self._terms(P.reshape(-1, 3))
+        B, g = self._terms(X)
+        _, Au, Av = self._terms(q, True)
+        w, lean = self.s / SAG, 1 / np.radians(LEAN)
+        up = np.maximum(m[:, 2], 0.1)
+        M = np.concatenate([w * A, w / 3 * B, lean * Au * up[:, None], lean * Av * up[:, None]])
+        b = np.concatenate([w * h, w / 3 * g, -lean * m[:, 0], -lean * m[:, 1]])
+        self.c = np.linalg.lstsq(M, b, rcond=1e-9)[0]
+        self.ok = (self.s * max(np.abs(A @ self.c - h).max(), np.abs(B @ self.c - g).max()) < tol
+                   and (not len(m) or m[:, 2].min() > 0.3))
+
+    def _terms(self, q, slope=False):
+        d = (q - self.o) / self.s
+        x, y = d @ self.e[:, 0], d @ self.e[:, 1]
+        ij = [(i, j) for i in range(D + 1) for j in range(D + 1 - i)]
+        A = np.stack([x ** i * y ** j for i, j in ij], axis=1)
+        if not slope:
+            return A, d @ self.n
+        return (A, np.stack([i * x ** max(i - 1, 0) * y ** j for i, j in ij], axis=1),
+                np.stack([j * x ** i * y ** max(j - 1, 0) for i, j in ij], axis=1))
+
+    def onto(self, q):
+        A, h = self._terms(q)
+        return q + (self.s * (A @ self.c - h))[:, None] * self.n
+
+    def normal(self, q):
+        _, Au, Av = self._terms(q, True)
+        return unit(self.n - (Au @ self.c)[:, None] * self.e[:, 0] - (Av @ self.c)[:, None] * self.e[:, 1])
 
 
 def along(C, N, end=None):

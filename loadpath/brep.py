@@ -1131,13 +1131,32 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 along[es[i]] = x
         poles.update(zip(es, C))
 
-    def spoke_net(lines, odd, poles, along):
+    def sheet(o, lines, poles, along):
+        """The one smooth surface an odd triangle's three patches are laid on
+        (None where its sides are not on one): each is small enough to take
+        after the facets instead, and rippled."""
+        none = np.full((2 * gpatch.K - 1, 3), np.nan)
+        P = np.stack([gpatch.bern(np.linspace(0, 1, 13)) @ poles[e] for e in o[3]])
+        sh = gpatch.Sheet(P, np.stack([along.get(e, none) for e in o[3]]), lines.reshape(-1, 3), cfn_of(o[1]), 0.5 * REFINE)
+        return sh if sh.ok else None
+
+    def cfn_of(f):
+        return gpatch.unit(np.cross(CV[f[1]] - CV[f[0]], CV[f[2]] - CV[f[0]]))
+
+    def spoke_net(lines, odd, poles, along, sheets):
         """The three curves from the middle of an odd triangle to its
         sides' midpoints, centre to side, and the normals along them."""
         n = 2 * gpatch.K - 1
         P = evenly(lines, n)
-        n0 = np.repeat(normal_at(P[::3, 0]), 3, axis=0)
-        n1 = normal_at(P[:, -1] + 0.02 * (P[:, 0] - P[:, -1]))
+        def normals(Q):
+            S = normal_at(Q.reshape(-1, 3)).reshape(Q.shape)
+            for q, sh in enumerate(sheets):
+                if sh:
+                    S[3 * q:3 * q + 3] = sh.normal(Q[3 * q:3 * q + 3].reshape(-1, 3)).reshape(3, -1, 3)
+            return S
+
+        n0 = np.repeat(normals(P[:, :1])[::3, 0], 3, axis=0)
+        n1 = normals(P[:, -1:] + 0.02 * (P[:, :1] - P[:, -1:]))[:, 0]
         mid = gpatch.slope([0.5])[0]
         for i, e in enumerate(e for o in odd for e in o[3]):
             if e in along:
@@ -1152,7 +1171,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         node = np.stack([np.arange(m) // 3, m // 3 + np.arange(m)], axis=1)
         nn = np.concatenate([n0[::3], n1])
         Q = np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, n)), C)
-        S = normal_at(Q.reshape(-1, 3)).reshape(len(P), n, 3)
+        S = normals(Q)
         S[:, 0], S[:, -1] = n0, n1
         halves, hn, hnode = [], [], []
         for i, e in enumerate(e for o in odd for e in o[3]):
@@ -1437,7 +1456,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             lines = np.stack([Gc[q] * (1 - t) + M * t for q, o in enumerate(odd) for M in o[3].values()])
             lines = drape(lines, np.repeat(cfn[[o[0] for o in odd]], 3, axis=0))
             if G1:
-                spokes, spoke_n = spoke_net(lines, odd, poles, along)
+                sheets = [sheet(o, lines[3 * q:3 * q + 3], poles, along) for q, o in enumerate(odd)]
+                for q, sh in enumerate(sheets):
+                    if sh:
+                        lines[3 * q:3 * q + 3, :-1] = sh.onto(lines[3 * q:3 * q + 3, :-1].reshape(-1, 3)).reshape(3, -1, 3)
+                spokes, spoke_n = spoke_net(lines, odd, poles, along, sheets)
         for q, (i, f, H, Mid, _) in enumerate(odd):
             n = cfn[i]
             spoke = {e: spokes[3 * q + r] if G1 else Bi @ resample(lines[3 * q + r], N) for r, e in enumerate(Mid)}
@@ -1461,6 +1484,10 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             reach = np.repeat(0.5 * size, (M - 2) ** 2)
             X[:, 1:-1, 1:-1] = pull(inner, nrm, reach).reshape(len(todo), M - 2, M - 2, 3)
             if G1:
+                for q, sh in enumerate(sheets if odd else []):
+                    if sh:
+                        k = slice(len(pair) + 3 * q, len(pair) + 3 * q + 3)
+                        X[k, 1:-1, 1:-1] = sh.onto(X[k, 1:-1, 1:-1].reshape(-1, 3)).reshape(3, M - 2, M - 2, 3)
                 off = np.full((gpatch.K, 3), np.nan)
                 Cs, ang = gpatch.fill(np.array([sd for sd, _ in todo]),
                                       np.array([[off if h is None else h for h in hs] for hs in held]), X, 0.5 * REFINE)
