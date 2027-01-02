@@ -387,7 +387,8 @@ def test_a_load_on_a_thin_wall_pins_nothing_behind_it():
         d = build_domain(st, cut_walls=True)
         drawn = _fraction([r.shape for r in st.preserve], d.mesh.elem_centers(), d.pitch)
         assert d.walls is not None and abs(np.asarray(d.loads[0]).reshape(-1, 3).sum(axis=0)[2] + 60) < 1e-6
-        return int((d.preserve & (drawn < 0.02)).sum())
+        over = d.mesh.elem_centers()[:, 2] > 2.0           # (the supports' own pads are below)
+        return int((d.preserve & (drawn < 0.02) & over).sum())
 
     assert undrawn({"region": "skin"}) == 0
     assert undrawn({}) > 1000
