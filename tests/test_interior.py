@@ -235,6 +235,24 @@ def test_a_round_part_may_spin_about_its_own_axis():
     assert turns["+z"] == "round" and turns["+x"] != "round"
 
 
+def test_a_part_that_stands_out_of_its_opening_is_read_where_the_wall_closes_round_it():
+    """A watch's buttons, its display and a pendant's charging contact had nothing ahead of them, so their openings were left
+    unmeasured and the fit undecided."""
+    from loadpath.interior import _openings, _Reading
+    p = tray()
+    read = lambda: {"measures": [_openings(_Reading(p, None, 0.2))]}
+    cap = lambda y: box((4, 10.2, 4.2), (-2, 14.9 + y, 7.0))
+    p["components"][1]["shape"] = tm(cap(0.0))
+    onboard = read()                                # on its board: the board's play moves it
+    assert row(onboard, "openings", "centring")["verdict"] == "pass"
+    assert row(onboard, "openings", "room round the port")["margins"]["-y"] == pytest.approx(0.4, abs=1e-3)
+    p["components"][1] = {"id": "button", "shape": tm(cap(0.0)), "mass": 0.0002, "alignTo": {"opening": "usb"}}
+    alone = row(read(), "openings", "stands out of it")          # by itself: the hole is its seat
+    assert alone["verdict"] == "pass" and alone["value"] == pytest.approx(2.0, abs=0.01)
+    p["components"][1]["shape"] = tm(cap(1.5))                       # 1.1 mm into the wall
+    assert any(q["verdict"] == "fail" for q in m(read(), "openings")["rows"])
+
+
 def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
     p = tray()
     p["components"][1]["connector"] = "usb-c"            # its face 2 mm inside, an 11 x 5 mm opening

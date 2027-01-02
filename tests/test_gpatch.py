@@ -60,6 +60,40 @@ def test_a_short_curve_does_not_snake_after_the_meshs_noise(monkeypatch):
     assert calm < turn() / 3
 
 
+def test_normals_read_off_the_vertices_are_the_surfaces_own():
+    # uneven triangles on a torus: the facets round a vertex lean to their longer side
+    rng = np.random.default_rng(0)
+    m = trimesh.creation.torus(10, 3, major_sections=60, minor_sections=30)
+    V, F = np.asarray(m.vertices), np.asarray(m.faces)
+    u = np.arctan2(V[:, 1], V[:, 0]) + rng.normal(0, 0.02, len(V))
+    v = np.arctan2(V[:, 2], np.hypot(V[:, 0], V[:, 1]) - 10) + rng.normal(0, 0.04, len(V))
+    n = np.stack([np.cos(v) * np.cos(u), np.cos(v) * np.sin(u), np.sin(v)], axis=1)
+    V = 3 * n + 10 * np.stack([np.cos(u), np.sin(u), 0 * u], axis=1)
+    off = [np.percentile(np.degrees(np.arccos(np.clip((f(V, F, np.zeros(len(F), int)) * n[F]).sum(axis=2), -1, 1))), 90)
+           for f in (gpatch.corner_normals, gpatch.surface_normals)]
+    assert off[1] < off[0] / 4, off
+
+
+def test_bending_a_curves_ends_keeps_its_middle_on_the_surface():
+    # curves from a node of a paraboloid whose normals, sampled along them, are a degree or so off: the one curvature
+    # all of them take at the node is read off their points too
+    rng = np.random.default_rng(0)
+    z = lambda p: -0.5 * (0.15 * p[..., 0] ** 2 - 0.05 * p[..., 1] ** 2)
+    th = np.radians(np.arange(0, 360, 60))
+    xy = np.linspace(0, 2, 17)[None, :, None] * np.stack([np.cos(th), np.sin(th)], axis=1)[:, None]
+    P = np.concatenate([xy, z(xy)[..., None]], axis=2)
+    N = gpatch.unit(np.stack([0.15 * xy[..., 0], -0.05 * xy[..., 1], np.ones(xy.shape[:-1])], axis=-1))
+    C = gpatch.net_curves(P, N[:, 0], N[:, -1])
+    node, n = np.stack([np.zeros(6, int), np.arange(1, 7)], axis=1), np.concatenate([N[:1, 0], N[:, -1]])
+    noisy = gpatch.unit(N + rng.normal(0, 0.02, N.shape))
+    noisy[:, 0], noisy[:, -1] = N[:, 0], N[:, -1]
+    off = []
+    for points in (None, P):
+        S, _ = gpatch.settle(C, node, n, gpatch.corner_shape(node, n, C, noisy, points=points))
+        off.append(np.abs(np.einsum("ni,mik->mnk", gpatch.bern(np.linspace(0, 1, 17)), S) - P).max())
+    assert off[1] < 0.002 and off[1] < off[0] / 2, off
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 

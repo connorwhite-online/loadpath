@@ -82,6 +82,21 @@ def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
     assert np.ptp(r[r < 39.5]) < 0.05
 
 
+def test_no_needle_tilts_out_of_the_outside(tmp_path):
+    """A long side joined to a short edge at its far corner by one triangle: 0.05 mm high on a puck, 48 long, it stood 40 degrees to the
+    face it lies in and was seen as a dotted line in every picture."""
+    V = np.array([[-30, -18, 0], [30, -18, 0], [30, 18, 0], [-30, 18, 0], [-30, -18, 14], [30, -18, 14], [30, 18, 14], [-30, 18, 14], [29.8, -17.95, 14.0]])
+    F = [[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 8], [0, 8, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 8, 7], [8, 6, 7], [8, 5, 6]]
+    trimesh.Trimesh(V, F, process=False).export(tmp_path / "body.stl")
+    it = Interior(study_from_dict(_tray(designSpace={"type": "mesh", "path": "body.stl"}), base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    m = solid(it, Ribs(1.2, 1.2, []), pitch=0.5)[0]
+    c, n = m.triangles_center, m.face_normals
+    long = m.edges_unique_length[m.faces_unique_edges].max(1) > 20
+    side = long & (c[:, 1] < -17.9) & (c[:, 2] < 13.9) & (m.area_faces > 1e-3)
+    assert side.any() and np.degrees(np.arccos(np.clip(-n[side, 1], -1, 1))).max() < 5
+
+
 def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     """A pad in the air has to have webs; one that stands on the floor is tried without."""
     tray.crossed(tray.layout(pitch=9.0), None)
@@ -245,6 +260,44 @@ def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
         assert "push" in covers(_tray(loadCases=[dict(name="push", **odd)]))
     assert "thermal" in covers(_tray(thermal={"heat": []}))
     assert covers(_tray(goal={"maxDeflection": 0.5}))
+
+
+def test_a_warm_products_wall_is_ribbed_and_its_heat_read_on_what_comes_out(tmp_path, monkeypatch):
+    """A `cooling` block alone sent a product to the search, which filled a speaker to 263 g of PETG (#291). Its wall is ribbed
+    as any other's; its temperatures are then read on the finished mesh, and only one too hot goes to the search."""
+    import json
+
+    from loadpath import enclosure as E
+    from loadpath.sharp import exact_manifold
+    from loadpath.shapes import trimesh_from_manifold
+    warm = lambda limit: {"ambient": 25.0, "components": [{"region": "part", "watts": 0.3, "maxTemp": limit}]}
+    assert covers(_tray(cooling=warm(85.0))) is None and "feel" in covers(_tray(cooling=warm(85.0), feel=[{}]))
+    design = tmp_path / "design"
+    design.mkdir()
+
+    def route(limit):
+        raw, ran = _tray(cooling=warm(limit)), []
+        (tmp_path / "tray.study.json").write_text(json.dumps(raw))
+
+        def fresh(what, *args, **kw):
+            ran.append(what)
+            if what == "ribs":
+                st = study_from_dict(raw)
+                m = exact_manifold(st.preserve[0].shape)
+                for p in st.preserve[1:]:
+                    m = m + exact_manifold(p.shape)
+                trimesh_from_manifold(m).export(design / "tray.stl")
+                (design / "report.json").write_text("{}")
+            return E.heat_read(*args, pitches=[2.0]) if what == "heat" else {"ok": True}
+        monkeypatch.setattr(E, "_fresh", fresh)
+        why = E._ribs(str(tmp_path / "tray.study.json"), raw, str(tmp_path), str(design), "whole", False, None)
+        return why, ran, json.loads((design / "report.json").read_text())
+
+    why, ran, rep = route(1000.0)
+    t = rep["cooling"]["delivered"][-1]["components"][0]["temperature"]
+    assert why is None and ran == ["ribs", "heat"] and rep["passes"] and t > 30.0
+    why, _, rep = route(t - 5.0)
+    assert why.startswith("the ribbed wall runs too hot: part") and not rep["passes"]
 
 
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):

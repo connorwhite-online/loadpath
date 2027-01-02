@@ -119,6 +119,10 @@ SOURCES = {
             "from": "https://files.prusa3d.com/wp-content/uploads/repository/PrusaSlicer-settings-master/live/PrusaResearch/"
                     "1.4.0.ini", "read": "2026-12-31"},
     **STANDARD,
+    "vents": {"what": "air passes a vent when 2% of it or more is open and leads to the air the heat is made in; how much, from the "
+                      "difference in weight of the air inside and out. A part that makes heat is held to its own `maxTemp`",
+              "from": "loadpath.interiorvents: Linden, Lane-Serff & Smeed 1990; Brown & Solvason 1962; Sampson 1891 and Dagan, "
+                      "Weinbaum & Pfeffer 1982 for small holes; the 2% is a choice (the grid's own error)"},
     "geometry": {"what": "a part goes in or comes out only along a path it fits through", "from": "geometry"},
 }
 
@@ -449,7 +453,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
-                                           "tolerance", "growth", "joint", "watts", "role") if a in c},
+                                           "tolerance", "growth", "joint", "watts", "maxTemp", "role") if a in c},
                       **({"pads": pads} if pads else {}),
                       **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
@@ -464,7 +468,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
               **({"length": laid[i], "sources": {**(w.get("sources") or {}), "length": "as laid (wires.py)"}} if w.get("length") is None and (i := w.get("id") or f"wire-{n}") in laid else {})}
              for n, w in enumerate(brief.get("wires") or [])]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
-            "openings": ops, "assembly": brief.get("assembly"), "wires": wires, **_lip(out_dir),
+            "openings": ops, "assembly": brief.get("assembly"), "rest": brief.get("rest"), "wires": wires, **_lip(out_dir),
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
@@ -1071,6 +1075,25 @@ def _at_worst(q) -> dict:
                 read=q["read"], share=q["short"], most=q["most"], fix=f"{q['add']:.2f} mm more room on that side, or less play")
 
 
+def _clear_ahead(r, k, s, face, m):
+    """(cells with no printed part further out along axis `k` than `face`, the piece of them most of the port `m` looks
+    into, or None)."""
+    from scipy import ndimage
+    f = r.frame[k]
+    free = np.ones((f[3], f[4]), bool)
+    for p in r.parts:
+        pc = r.cols(p.id, k)
+        free.ravel()[pc.cell[(pc.hi if s > 0 else -pc.lo) > s * face + TOUCH]] = False
+    lab, _ = ndimage.label(free)
+    seen = lab[m & free]
+    return free, (lab == np.bincount(seen)[1:].argmax() + 1 if len(seen) else None)
+
+
+def _runs_out(win) -> bool:
+    """Whether a space on the grid reaches the grid's edge: open to the side."""
+    return bool(win[0].any() or win[-1].any() or win[:, 0].any() or win[:, -1].any())
+
+
 def _openings(r: _Reading, travel=None) -> dict:
     """`travel` given, each port is also read at its worst case."""
     from scipy import ndimage
@@ -1093,23 +1116,26 @@ def _openings(r: _Reading, travel=None) -> dict:
         c = Columns.of(b.mesh, k, r.frame)
         face = c.hi.max() if s > 0 else c.lo.min()
         front = c.take(np.abs((c.hi if s > 0 else c.lo) - face) < 0.3)       # its mating face, as placement.py
-        free = np.ones((f[3], f[4]), bool)
         outer = inner = -math.inf
-        for p in r.parts:
-            pc = r.cols(p.id, k)
-            ahead = (pc.hi if s > 0 else -pc.lo) > s * face + TOUCH
-            free.ravel()[pc.cell[ahead]] = False
         m = front.mask()
+        free, win = _clear_ahead(r, k, s, face, m)
+        # a part that stands out of its opening (a button, a charging contact) has nothing ahead of it: its opening is
+        # read where the wall first closes round it, going back along the part, and its outline there
+        at = face
+        if win is not None and _runs_out(win):
+            back = c.lo.min() if s > 0 else c.hi.max()
+            for z in np.arange(s * face - 0.1, s * back, -0.1):
+                there = c.take((c.lo <= s * z) & (c.hi >= s * z)).mask()
+                free_, win_ = _clear_ahead(r, k, s, s * z, there) if there.any() else (None, None)
+                if win_ is not None and not _runs_out(win_):
+                    at, m, free, win = s * z, there, free_, win_
+                    break
         blocked = float((m & ~free).sum()) / max(1, int(m.sum()))
-        lab, _ = ndimage.label(free)
-        ids = np.unique(lab[m & free])
-        ids = ids[ids > 0]
-        if not len(ids):
+        if win is None:
             rows.append(_row(name, 1.0, "fail", "the port is wholly behind material", unit="share covered",
                              limit={"max": 0.0}, fix="move the part or the opening"))
             continue
-        win = lab == np.bincount(lab[m & free])[1:].argmax() + 1
-        if win[0].any() or win[-1].any() or win[:, 0].any() or win[:, -1].any():
+        if _runs_out(win):
             rows.append(_row(name, None, "unmeasured", "the space in front of the port runs past the product's side, "
                                                        "so there is no closed opening to line up with"))
             continue
@@ -1138,7 +1164,7 @@ def _openings(r: _Reading, travel=None) -> dict:
             wall = sorted((s * outer - s * 1e-6, s * max(inner, s * face)))      # what the plug passes on its way in
             fine = edges(r, i, k, s, face, wall, mid, plug=plug)
         else:
-            fine = edges(r, i, k, s, face, wall, mid, behind)
+            fine = edges(r, i, k, s, at, wall, mid, behind)
         if fine:
             edge = np.array([[fine[q + "xyz"[(k + j) % 3]] for q in "-+"] for j in (1, 2)])
         off = np.abs(edge[:, 1] - edge[:, 0]) / 2
@@ -1152,6 +1178,14 @@ def _openings(r: _Reading, travel=None) -> dict:
         rows.append(_row(f"{name}: centring", o, "pass" if o <= floor + h / 2 else "fail",
                          f"centre {o:.2f} mm off the opening's; the parts' tolerances explain {floor:.2f}",
                          limit={"max": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="line the part up with the opening"))
+        if at != face and next(g for g, ids_ in r.groups.items() if i in ids_) == i:
+            # (one on a board is put where the board is, and is read as any port below.) Its opening is its own seat: the
+            # room there is `clearance`'s to judge, and touching the edge is how the hole guides it. What is left to ask
+            # here is that nothing covers it
+            rows.append(_row(f"{name}: stands out of it", -float(recess), "pass" if blocked < 0.01 else "fail",
+                             f"{-recess:.2f} mm proud, nearest edge {lo_m:.2f} mm away" + (f", {100 * blocked:.0f}% of it covered" if blocked >= 0.01 else ""),
+                             fit="linesUp", part=i, case="drawn", margins=margins, fix="open the hole to the part's outline"))
+            continue
         rows.append(_row(f"{name}: room round the port", lo_m, "pass" if lo_m >= floor - h / 2 and blocked < 0.01
                          else "fail", f"nearest edge {lo_m:.2f} mm from the " + ("port's mouth, which stands behind the wall"
                                                                               if behind else "port") + (f", {100 * blocked:.0f}% of the port covered"
@@ -1521,6 +1555,14 @@ def _said(short) -> str:
     return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
 
 
+def _verdict(short) -> str:
+    """What the summary opens with. A reading that could not be taken says so, not that the product fails it: a room sensor whose
+    only open question was a declared clamp read "does not go together or stay shut"."""
+    bad, un = ([f for f in short if (f["why"] == "not measured") == q] for q in (False, True))
+    return (f"NOT A WORKING PRODUCT: {_said(bad)}. " if bad else "") + "".join(
+        f"{'Not' if bad else 'NOT SHOWN TO WORK: not'} checked: {', '.join(f['measure'] for f in un)}. " if un else "")
+
+
 def _mechanism(product, base_dir, ask=None) -> dict:
     """What turns or sits in a bore (mechfit.py), as a measure. In a product with components the other questions are the older measures'."""
     from .mechfit import grade as mechanism
@@ -1560,8 +1602,9 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]
     if not fit_only:
+        from .interiorvents import vents
         say({"stage": "interior", "message": "walls"}, None)
-        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
+        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r), vents(r),
                _making(r), _material(r)]
     if product.get("fits") or product.get("moves"):
         m = _mechanism(product, base_dir, ("linesUp", "moves"))
@@ -1583,7 +1626,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     judged = sum(m["judged"] for m in ms)
     return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un and fit["verdict"] in ("pass", "marginal"),
             "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
-            "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
+            "summary": (_verdict(short) + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
                         + (f"; not measured: {', '.join(un)}" if un else "")
                         + (f"; fit not decided: {'; '.join(fit['needs'])}" if fit["needs"] else "")),

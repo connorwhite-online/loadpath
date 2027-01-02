@@ -213,11 +213,18 @@ def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None,
             took.append(_stretch(line, cut, 0, len(on) + 1, wall + 0.5 * w, 0.5 * w + 0.3, lo, hi))
     for c in took:
         lip, others = lip - c, [q - c for q in others]
-    # (a square end within a hundredth of the cut that made the break left the corner in slivers, the lip's whole height: a desk hub's)
-    lip = lip.simplify(5e-3)
     # (a crumb no longer than it is thick guides nothing, as in shells._lip_mesh)
     left = [q for q in lip.decompose() if q.volume() > w ** 3]
-    return (sum(left[1:], left[0]) if left else None), others, stands
+    if not left:
+        return None, others, stands
+    # (a square end within a hundredth of the cut that made the break left the corner in slivers, the lip's whole height: a desk hub's.
+    # They go only at the precision its file has, where corners a rounding apart are one)
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    mesh = trimesh_from_manifold(sum(left[1:], left[0]))
+    mesh.vertices = np.asarray(mesh.vertices, np.float32).astype(float)
+    mesh.merge_vertices()
+    lip = manifold_from_trimesh(mesh).simplify(5e-3)
+    return lip, others, stands
 
 
 def read(rows, stands, cut, w: float, h: float, load=None, at=None, strength=None) -> dict:

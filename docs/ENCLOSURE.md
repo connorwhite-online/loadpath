@@ -232,6 +232,11 @@ from how the part goes in:
 - *Behind a part that slid into its port*, a finger it holds bent aside on its
   way in, and that springs in behind it once it is home
   ([picture](images/interiors/slid-board-fingers.png)).
+  What a part bends aside like this stands in its own way in on purpose, so
+  the sweep above leaves it uncut (`springs` on its keep-out). Cut by it, the
+  finished speaker lost the teeth that were drawn to hold its amplifier.
+  `pathsIntoMounts` in `enclosure.json` says what any bore or way in still
+  takes off a drawn holder (mm^3); it warns from 0.5.
 - *A cell under a board*, nothing that presses on it: tape on the floor under
   it, raised where the cell stands clear of it, listed for you to buy.
 
@@ -286,7 +291,9 @@ is hard and flat (`distribution: "flat"`): the ribs of step 6 solve for
 where it pushes, which is where the shell is stiff behind the face. `g` is
 the design deceleration you choose (a few hundred for a hard-floor drop of
 a small rigid product; `loadpath feel` designs drop cushioning when the
-interior should soften the fall). `squeeze` presses two patches of the
+interior should soften the fall). The shell lands too. Before there is one it counts at its bare
+skin; each half is then read with what it came out at, ribs, mounts and lip, and so are the
+joints and lip that hold it (`seam` in checks.json). `squeeze` presses two patches of the
 exterior together across an axis; `press` pushes a patch with the far face
 held. Load cases, a `switch` block (a push pad; see SWITCH.md, the
 plunger and its seat read off the placed parts) and a `feel` block pass
@@ -333,11 +340,12 @@ never edited, with no skin across the openings; where the exterior draws
 the port inside an opening, a USB-C stadium in a box drawn round it, only
 the port's own section is cut, so its rounded wall stays), the whole interior as
 design space, components as keep-outs with their paths, cradles as
-preserves, supports on a small patch of the rest face (the drop and
-squeeze cases balance themselves; the patch only holds the part still, and
-what any other case leaves over, a cable's twist say, is put on the whole
-skin, as a hand or the product's own weight takes it: `heldByHand` in the
-report; not where the brief gives `supports`).
+preserves, and no supports (`inertiaRelief: {"balanced": true}`): a drop and
+a squeeze balance themselves, and what any other case leaves over, a cable's
+twist say, is put on the whole skin, as a hand or the product's own weight
+takes it: `heldByHand` in the report. Where the brief gives `supports` they
+hold it, a cover that sits on the base's rim is held there, and a study with
+more than plain loads (a `feel` block, heat) on a small patch of the rest face.
 With `fixed` parts the supports and mounts are checked against them,
 because that is what `verify` reads: a rest face with a window in its
 middle stands on three points of the fixed part round it instead, and a
@@ -355,9 +363,13 @@ starts from (one wall, one grid of ribs of one height), then ribs whose
 height follows the load, and the lighter one that holds is kept. The wall
 is never thinner than the process makes, rib width, draft and root fillets
 follow the process too, and every solid is read on tetrahedra before it
-counts. Where that cannot hold the loads, or the study has a `switch`,
-`feel` or thermal block or says `structure: "search"`, `run` designs the
-interior freely instead, and the output says why. Then
+counts. With a `cooling` block, every temperature is then read on that
+finished wall against its limit. Where the wall runs too hot or cannot hold
+the loads, or the study has a `switch`, `feel` or `thermal` block or says
+`structure: "search"`, the interior is designed freely instead, and the
+output says why
+([a desk hub with a 0.4 W board, both ways](images/interiors/warm-hub-wall.png)).
+Then
 `out/checks.json` reads the delivered part the way the designer and the
 engineer would:
 
@@ -533,6 +545,12 @@ spheres, a turned outside is one surface, and a straight rib's top and feet are 
 No corner of the STL is farther than 0.03 mm from it; between corners a curved face stands over the STL's own facets by as much as
 they cut inside the curve (`ownFacets`, at most 0.1 mm at a rib's top). Where ribs cross or end on a mount, what the optimizer grew,
 and an outside that curves freely are still facets. `checks.json` says how many under `parts.<half>.step`, or why no file was written.
+
+A ribbed half with a box-like outside is then built again as a CAD solid from its drawing: walls, mounts and smooth blends, with no facets
+(`halfcad.py`). That file takes the other's place (`"from": "construction"`) when it is a valid solid, stays within the process's own
+accuracy of the STL (0.3 mm for sintered nylon; drawn faces within 0.03 mm), goes no deeper into any part's room, and has no more open,
+creased or uneven joins. Otherwise the file above stays, and `construction.why` says what was off. The desk hub's cover is built this way:
+its open and creased joins went from 3,074 to 2. Its base is not yet.
 
 `checks.json` reads the delivered halves, not the optimizer's grid:
 

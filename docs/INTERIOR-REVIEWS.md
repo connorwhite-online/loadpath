@@ -224,3 +224,9 @@ fails were the score's own: it kept the back still and asked the front to rise p
 after it (e65da69b), and it read the front's ledges as stubs of the back's lip (1ffc1bab). Left: two ledges 2.7 mm apart with closed
 pockets between them, a lumpy front wall (17.5% of it, limit 15), the lower buttons' play, which the exterior sets, and the USB socket
 1.9 mm inside its opening, which the maker's has too.
+
+**The room sensor, both halves in full** (structure thread's run, 2027-01-02): front 12.2 g, back 9.8 g, 22 g where the maker's are 8.8 and
+26.5. By eye the cleanest inside so far: a thin even wall, plain ribs that stop where nothing needs them, four small crosses under the
+board's corners and two webs behind it, every slot open and every hole like the maker's. Two of its fails were the score's own: the blunt
+crease inside its chamfer read as a lumpy wall (18%, now 11.7%), and one clamp nobody could measure read as "does not go together"
+(0cdb5b2a). Its full score on the corrected reading is still to come.

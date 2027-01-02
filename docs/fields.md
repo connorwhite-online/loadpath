@@ -1620,20 +1620,25 @@ it. Measured (re-read from the file):
 
 Study parts, 2027-01-02, with degree-5 patches (three exports at once on 4 cores):
 
-| part | STEP faces | deviation p99 / max | size | time |
-| --- | --- | --- | --- | --- |
-| bell crank | 2448 patches, 12 exact | 0.010 / 0.054 mm | 7.4 MB (facets 11.7) | 62 s (facets 36 s) |
-| printed hook | 2331 patches, 12 exact | 0.014 / 0.060 mm | 7.0 MB | 51 s |
-| arm link | 4110 patches, 8 exact | 0.016 / 0.073 mm | 12.5 MB | 2.1 min |
-| motor mount | 6968 patches, 24 exact | 0.010 / 0.055 mm | 21 MB | 2.1 min |
-| engine bracket | 9441 patches, 36 exact | 0.007 / 0.029 mm | 29 MB | 2.9 min |
+| part | STEP faces | deviation p99 / max | tilt p99 / worst | size | time |
+| --- | --- | --- | --- | --- | --- |
+| bell crank | 2121 patches, 12 exact | 0.008 / 0.046 mm | 2.4 / 12 deg | 6.4 MB (facets 11.7) | 63 s (facets 36 s) |
+| printed hook | 2248 patches, 12 exact | 0.010 / 0.063 mm | 2.1 / 13 deg | 6.8 MB | 54 s |
+| arm link | 4017 patches, 8 exact | 0.015 / 0.053 mm | 2.4 / 23 deg | 12.2 MB | 1.9 min |
+| motor mount | 7741 patches, 24 exact | 0.007 / 0.049 mm | 3.3 / 9 deg | 24 MB | 2.7 min |
+| engine bracket | 8327 patches, 36 exact | 0.006 / 0.026 mm | 1.8 / 13 deg | 26 MB | 3.0 min |
 
 A part that asks for more patches than the facet budget is faceted.
 
-Distance does not show a patch that leans: away from creases 99% of points
-are within 12 degrees of the arm link mesh's own normals (40 before layout
-triangles were cut across their longest side) and 24 on the bell crank
-(50). Half of them are within half a degree.
+Distance does not show a patch that leans off the surface; a reflection
+does. So the report's `tilt` gives the angle that 99% (`p99`) and 99.9%
+(`p999`) of the patches' area keeps within of the mesh's normals, the
+worst spot of at least 0.1 mm^2 (`max`, and its place `at`), and the area
+over 10 degrees off. The mesh's own facets account for 1 to 2 degrees.
+Expect visible marks in a reflection at the worst spots: on the arm link
+2.5 mm^2 of 16,500 is over 10 degrees off, and beside its boss faint
+ripples still show. Nothing here is checked for continuous
+curvature from patch to patch.
 
 Needs `embreex` (in the `step` extra) for fast ray casts: seconds
 instead of minutes on the turret. Lattices are refused as for facets.

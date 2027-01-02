@@ -26,6 +26,9 @@ catch a phantom ridge or a lump before anyone looks:
   `zebra_sweep` for moving stripes and `ZebraView` to change light axes
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
+  Checked light and density changes with both idle and paused sweeps.
+  Compared one-off RGB shading with and without a warm scan kernel
+  against direct shading at byte transitions and on those six panels.
   Compared fixed-camera patch rejection with full tessellation on
   rational patches and six closed STEP fixtures from Carrera scans.
   Checked shared grid indices against independent tessellation on those
@@ -2520,9 +2523,12 @@ class ZebraView:
         last = self._last
         if last is not None and last[0] == key:
             return last[1]
+        # Both entries can hold the old angles. Drop them before
+        # projecting the next light. Live sweeps own their shaders.
+        del last
+        self._last = self._index = None
         angles = _stripe_angles(self._rays, light)
         self._last = (key, angles)
-        self._index = None
         return angles
 
     def _shader(self, light, stripes, *, repeat):
@@ -2539,6 +2545,9 @@ class ZebraView:
             if last[2] is not None:
                 return last[2]
             repeat = True
+        # Keep the angles but release idle bins before indexing a new density.
+        del last
+        self._index = None
         shade = _stripe_lookup(angles, stripes=stripes) if repeat else None
         self._index = (angles, key, shade)
         if not repeat:
@@ -3238,27 +3247,37 @@ def _stripe_still(angles, stripes, phase):
     if angles.size < _STRIPE_BINS or not isinstance(stripes, Real):
         return _stripe_gray(stripes * angles, phase)
 
-    # Reuse one guard table across blocks. _scan_bins only indexes
-    # patterns within the signed 32-bit range of this table.
-    shift, table = _stripe_frame_table(phase)
+    # The scan kernel can round and look up a new density in one pass
+    # if already compiled. Align the guards with the original pattern
+    # so only the exact RGB calculation below needs to add the phase.
+    kernel = _compiled_kernel(_scan_shading_kernel)
+    _, table = _stripe_frame_table(phase, align=True)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (2 * angles.itemsize))
     gray = np.empty(len(angles), np.uint8)
+    indices = None
     for start in range(0, len(angles), step):
         part = slice(start, start + step)
         pattern = stripes * angles[part]
-        bins = _scan_bins(pattern)
-        if bins is None:
-            gray[part] = _stripe_gray(pattern, phase)
-            continue
-        bins += shift
         values = gray[part]
-        table.take(bins, mode="clip", out=values)
-        if not values.any():
-            # The whole block falls on transitions. Skip the index array.
+        if kernel is not None and _scan_indexable(pattern):
+            if indices is None:
+                indices = np.empty(len(pattern), np.intp)
+            count = kernel(pattern, table, values, indices)
+            uncertain = indices[:count]
+        else:
+            bins = _scan_bins(pattern)
+            if bins is None:
+                values[:] = _stripe_gray(pattern, phase)
+                continue
+            table.take(bins, mode="wrap", out=values)
+            if not values.any():
+                # The whole block falls on transitions. Skip the index array.
+                values[:] = _stripe_gray(pattern, phase)
+                continue
+            uncertain = np.flatnonzero(values == 0)
+        if uncertain.size == values.size:
             values[:] = _stripe_gray(pattern, phase)
-            continue
-        uncertain = np.flatnonzero(values == 0)
-        if uncertain.size:
+        elif uncertain.size:
             values[uncertain] = _stripe_gray(pattern[uncertain], phase)
     return gray
 

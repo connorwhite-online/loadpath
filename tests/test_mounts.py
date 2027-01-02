@@ -591,6 +591,17 @@ def _buttoned(through, slack=0.25, ring=13.2):
     return mounts.hold(ext, parts, [lower, upper], 1.5, "petg", "fdm", None, 1.0, 1.5, {k: 1000.0 for k in ("-x", "+x", "-y", "+y", "-z", "+z")})
 
 
+def test_a_stop_made_deeper_is_not_traded_for_a_free_standing_one(monkeypatch):
+    """A dev board's sound stop, tried deeper where there was no room, came back 1.2 mm deep and 3.5 mm free, at 0.08 of its load:
+    the stop under what covers a part is for a way nothing else closes."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(mounts, "_rib_at", lambda *a, low=False, **k: ({"low": "under", "seat": False}, None) if low == "under" else (None, mounts._SEAM))
+    part, f = SimpleNamespace(kind="board"), {"p": None, "n": None, "seat": False, "low": False}
+    assert mounts._resized(None, None, part, f, 4.0, 1.0) is None
+    assert mounts._rib(None, None, part, None, None, 4.0, seat=False, under=True)[0]["low"] == "under"
+    assert mounts._resized(None, None, part, {**f, "low": "under"}, 4.0, 1.0)["low"] == "under"
+
+
 def test_a_button_its_hole_holds_gets_no_posts_and_carries_no_board(tmp_path):
     """A watch's three buttons stood on ten posts 0.67 mm off, in holes 0.14 to 0.5 mm off; and its board was left to lean on
     two of them through foam."""
@@ -618,7 +629,7 @@ def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     assert not [f for f in r["features"] if f["part"] == "cell" and f["kind"] == "press"]
 
 
-def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
+def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one(tmp_path):
     """1.8 mm over it: a land as large as the tape needs, in place of posts that press on the cell's edge."""
     cell = mounts.Part("cell", _box([-10, -10, -9], [10, 10, -5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
@@ -628,6 +639,17 @@ def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
     need = 0.02 * 9.81 * mounts._KNOCK_G * 1.5 / mounts.TAPE
     assert land["bond"]["area"] == pytest.approx(need, rel=0.01) and not [f for f in mine if f["kind"] == "press"]
     assert not r["parts"]["cell"]["open"] and not r["parts"]["cell"]["unbalanced"] and r["parts"]["cell"]["tape"]["on"] == "-z"
+    # what the tape carries goes into the raised floor it is stuck to: put on the skin, 1.6 mm under it, a fitness band's
+    # cell and motor had loads that touched no material, and nothing was designed
+    study = {"loadCases": [{"name": "drop", "loads": [{"region": "mount-cell", "mass": 0.02, "dynamic": 350.0, "gravity": "+z", "at": [0, 0, -7]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"cell": "base", "board": "base"})
+    from loadpath.shapes import shape_from_spec
+    drawn = shape_from_spec(next(p["shape"] for p in study["preserve"] if p["id"] == "mount-cell"), str(tmp_path))
+    rows = study["loadCases"][0]["loads"]
+    assert rows and {q["region"] for q in rows} == {"mount-cell"}
+    for q in rows:
+        lo, hi = np.array(q["shape"]["min"]), np.array(q["shape"]["max"])
+        assert drawn.contains(lo + (hi - lo) * np.random.default_rng(0).random((400, 3))).mean() > 0.05, q      # (a corner of it, and 0.3 mm into the floor)
 
 
 def test_a_glued_part_over_a_slope_sits_in_one_cup():
@@ -1056,6 +1078,32 @@ def test_a_board_slid_into_its_port_cannot_slide_back():
         sigma = 6 * N * f["arm"] / (f["t"] * f["width"] ** 2)
         push = next(c for c in f["checks"] if c["id"] == "push")
         assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
+
+
+def test_a_finger_in_the_boards_way_in_is_in_the_finished_part(tmp_path):
+    """The finger's tooth stands in the board's own way in, to be pushed aside by it. That way in was cut from the part, tooth
+    and all: a speaker's finished amplifier slid 9 mm back out of its port (#196)."""
+    import manifold3d as m3d
+    from loadpath.enclosure import paths_into_skin
+    from loadpath.reconstruct import _take_out
+    from loadpath.sharp import exact_manifold
+    from loadpath.spec import study_from_dict
+    board, r = _slid()
+    study = {"name": "slid", "material": "petg", "designSpace": {"type": "box", "min": [-26, -24, -14], "max": [26, 24, 42]},
+             "supports": [{"shape": {"type": "box", "min": [-26, -24, -14], "max": [26, 24, -13]}}],
+             "keepOut": [{"id": "board", "body": True, "shape": {"type": "box", "min": [-16, -21, -2], "max": [16, 3, -0.4]},
+                          "insertFrom": [{"toward": "+y", "length": 11.0}, "+z"]}],
+             "loadCases": [{"name": "drop", "loads": [{"region": "mount-board", "force": [0, 10, 0]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"board": "whole", "cell": "whole"})
+    assert paths_into_skin(study, str(tmp_path), mounts=True)["mount-board"] < 0.05
+    st = study_from_dict(study, base_dir=str(tmp_path))
+    part = _take_out(m3d.Manifold.batch_boolean([exact_manifold(p.shape) for p in st.preserve], m3d.OpType.Add), st, st.keep_out)
+    teeth = [f for f in r["features"] if f["kind"] == "latch"]
+    assert len(teeth) == 2 and all((f["solid"] - part).volume() < 0.05 for f in teeth)
+    # what the board does not push aside is still cut: the way in itself is as open as it was
+    way = study["keepOut"][0].pop("springs")
+    assert way["path"].endswith("springs-board.stl")
+    assert paths_into_skin(study, str(tmp_path), mounts=True)["mount-board"] > 2.0
 
 
 def test_an_upright_cell_is_kept_by_curved_arms_that_carry_its_drops():

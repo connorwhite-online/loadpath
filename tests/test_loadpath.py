@@ -1407,6 +1407,49 @@ def test_pitch_starts_keep_the_lightest_passing_grid():
     assert "pitchStarts" in r.to_dict()
 
 
+def test_the_other_grids_run_only_where_the_constrained_part_does_not_win(monkeypatch):
+    """One grid, then the constrained method, then the other grids only if they can still matter (stand-in runs)."""
+    from loadpath import study as S
+
+    raw = {**BEAM, "goal": {"safetyFactor": 2.0, "method": "auto"}, "minMember": 4, "resolution": {"maxElements": 1500}}
+    st = study_from_dict(raw)
+    assert S._one_grid_first(st)
+    assert not S._one_grid_first(study_from_dict({**raw, "resolution": {"maxElements": 1500, "pitchStarts": 3}}))
+
+    def part(mass, choice=None):
+        o = S.Outcome(0.3, None, {"mass": mass, "safetyFactor": 2.1}, {}, {}, passes=True)
+        return S.StudyResult(study=st, domain={}, outcomes=[o], best=0, seconds=1.0, choice=choice)
+
+    asked, grids = [], []
+
+    def auto(study, on_progress=None, should_stop=None, search=None):
+        asked.append(S.pitch_starts(study))
+        return first if len(asked) == 1 else search(study)
+
+    def others(studies, *a):
+        grids.extend(s.pitch for s in studies)
+        return [part(40.0), part(44.0)]
+
+    monkeypatch.setattr(S, "_run_auto", auto)
+    monkeypatch.setattr(S, "_parallel", others)
+    first = part(30.0, {"method": "constrained", "searchMass": 50.0, "constrainedMass": 30.0})
+    r = S._run_auto_staged(st)
+    assert r.outcomes[0].report["mass"] == 30.0 and r.choice["gridsSkipped"] == 2 and not grids and asked == [1]
+    # a win smaller than another grid may gain: they run, and here one of them is lighter still
+    first, asked[:] = part(45.0, {"method": "constrained", "searchMass": 50.0, "constrainedMass": 45.0}), []
+    r = S._run_auto_staged(st)
+    assert r.outcomes[0].report["mass"] == 40.0 and r.choice["method"] == "search" and r.choice["searchMass"] == 40.0
+    grids.clear()
+    # tried and lost: the other two grids run, and the lightest part of the three is kept
+    first, asked[:] = part(50.0, {"method": "search", "searchMass": 50.0, "constrainedMass": None}), []
+    r = S._run_auto_staged(st)
+    assert r.outcomes[0].report["mass"] == 40.0 and r.choice["searchMass"] == 40.0
+    assert len(grids) == 2 and len(r.starts) == 3 and asked == [1]
+    # not tried on the first grid's part: asked again on the lightest one
+    first, asked[:] = part(50.0, {"method": "search", "reason": "worked evenly"}), []
+    assert S._run_auto_staged(st).outcomes[0].report["mass"] == 40.0 and asked == [1, 3]
+
+
 def test_restarts_deliver_the_lightest_confirmed_pick():
     """goal.restarts runs the search from several starts and keeps the
     lightest of their own picks (a stand-in search here: no optimizing)."""

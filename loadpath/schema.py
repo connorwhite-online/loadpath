@@ -331,6 +331,11 @@ _KEEP_OUT = {
                                                  "reaching a screw). A path's legs are slides {toward, length} "
                                                  "and turns {turn, about, at}: a part that only goes in at a "
                                                  "tilt (motion.py)."},
+                   "springs": {"$ref": "#/$defs/shape",
+                               "description": "What is drawn to bend aside as the part goes in and come back over it (a "
+                                              "clip's tooth, a latch's catch, a lip): it stands in the way in on purpose, "
+                                              "so the way in (insertFrom) does not cut it. `loadpath enclosure` writes it "
+                                              "for the clips it draws."},
                    "finish": {"enum": ["auto", "as-built", "ream"],
                               "description": "auto (default): ream when the process cannot hold the fit as "
                                              "printed (the hole is drawn undersize for the reamer); as-built: "
@@ -477,6 +482,11 @@ _LOAD_CASE = {
                                                            "a rare crash or drop held to 1.25 beside service loads "
                                                            "at the goal's 2. The search counts the case's reading "
                                                            "times goal / this."},
+                   "falls": {"type": "object", "properties": {"parts": {"type": "number", "minimum": 0, "description": "kg"}, "shell": {**_POS, "description": "kg"},
+                                                              "other": {**_POS, "description": "kg of the other half, once it came out"}},
+                             "required": ["parts", "shell"], "additionalProperties": False,
+                             "description": "What lands (or is lifted) in this case, as its loads count it: the parts inside, and the shell at its bare "
+                                            "skin. A finished half is read with what it weighs itself (shells.landed_share)."},
                    "impact": {
                        "type": "object",
                        "description": "This case is a hit, not a force: its loads say where and which way (their "
@@ -2469,7 +2479,10 @@ STUDY_SCHEMA = {
                                                                             "its centre, kg mm^2 (default from size, "
                                                                             "else a point mass)"}},
                                   "x-requireOne": [["region"], ["shape"]], "required": ["mass"],
-                                  "additionalProperties": False}}},
+                                  "additionalProperties": False}},
+                              "balanced": {"type": "boolean", "description": "every case is written in balance (a drop with its "
+                                           "floor, a squeeze): the part's inertia takes only what a mesh leaves over, and a case "
+                                           "that lost a load is refused"}},
                               "additionalProperties": False}],
                           "description": "A part nothing holds (a drone frame, a dropped or thrown part): no "
                                          "supports; inertia balances each case's loads (inertia relief) and a 3-2-1 "

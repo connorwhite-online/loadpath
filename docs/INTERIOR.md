@@ -110,6 +110,7 @@ under the same `format`.
 | `ribs` | each flat rib, web and inner wall: its top, ends and foot against a smooth line, its sides against a flat; each round boss or hole that stands clear against a circle (corners are not read) | 0.05 mm, over it warns |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
 | `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); all leads at their own lengths: a place for the whole of each, clear of the others, the last part home on them as they spring up, and what they pull on each joint ([leadset.py](../loadpath/leadset.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `vents` | each opening named a vent, an air hole or a louvre, with no component of its own in it: what of it is open with the parts in place, what stands in it, and whether the air behind it is the air the heat is made in. Each component with `watts` or a `maxTemp`: how hot it gets with all the product's heat on, what the vents take out, and what it would be sealed ([interiorvents.py](../loadpath/interiorvents.py)) | 2% of a vent open; a component's own `maxTemp`, else `info` |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
@@ -119,7 +120,7 @@ under the same `format`.
 is held, nothing is loose inside, the halves locate each other, it goes
 together and stays shut. The report's `mustPass` lists what fails of these, and
 the summary starts with it: `NOT A WORKING PRODUCT: battery not held; ...`,
-however many other readings pass.
+however many other readings pass. One of these that could not be read opens it with `NOT SHOWN TO WORK: not checked: assembly` instead.
 
 `floor` is the play a seat needs so the part goes in when both come out at
 their tolerances: the root sum square of the process's accuracy and the
@@ -251,7 +252,7 @@ fails: a plug with the largest allowed overmould stops at the wall.
 ## Not read yet
 
 How far a seat's shelf gives under the part on it (the
-strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, leads bent to
+strength check loads it), strain in a snap's own hook, turning and sliding at once, leads bent to
 shape before they go in, draft on milled and cast metal parts, and how slender a
 milled wall may stand.
 The skin is never cut: the exterior is the designer's, and a part through

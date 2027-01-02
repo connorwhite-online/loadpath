@@ -848,6 +848,16 @@ the default, means 3 grids for safety-factor, deflection and durability
 searches up to 30k cells with no pitch given, and 1 grid otherwise. The
 grids run in parallel where memory allows.
 
+With `goal.method` auto the other two grids wait. The constrained method runs
+against the first grid's part, and where its part is over 20% lighter the other
+grids are never run (`methodChoice.gridsSkipped`): another grid took more than
+that off the first one's part on 1 of the 16 cases, and nothing on 12. Otherwise
+they run and the lightest part of all is kept, as before. The shelf bracket
+comes out at 19.7 g both ways, in 37 minutes instead of 86 (2027-01-02, four
+cores; the longer run shared them with some tests). Where nothing is skipped it
+costs a little: the coarse bell crank, 20.1 g both ways, took 12 minutes, not 11.
+An explicit `pitchStarts` always runs every grid.
+
 Paired runs of the whole coarse tier at maxElements x1 and x0.91 (the pitch
 about 3% coarser), one grid against three:
 

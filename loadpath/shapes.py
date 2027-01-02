@@ -2028,6 +2028,15 @@ def closed_in_file(mesh):
         m = _parted(m)
         if m is not None and sound(m):
             return m
+    # where a solid touches itself along a line, corners drawn back from one meet the next: on, a little at a time
+    for by in (0.01, 0.02):
+        m = mesh
+        for _ in range(3):
+            m = _parted(m, by)
+            if m is None:
+                break
+            if sound(m):
+                return m
     return None
 
 

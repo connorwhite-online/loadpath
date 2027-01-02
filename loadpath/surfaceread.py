@@ -6,6 +6,7 @@ limit of its own:
 
 - joints: the grown body where it meets each kept region (`transitions`), on the mesh;
 - seats: the plate behind each face a body sits on (`seatread`): its edge, and dimples in its back, on the mesh;
+  and the rim of each drawn mounting plate the body carries, where part of it sticks out bare;
 - openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
 - ragged: the generated surface away from anything drawn, where it folds or pinches (`unevenness`, read by reconstruct as it
   makes the part; a mesh from elsewhere has its own edges, and nothing says which are meant);
@@ -78,10 +79,10 @@ def _joints(study, mesh):
 
 
 def _seats(study, mesh):
-    from .seatread import seats
+    from .seatread import rims, seats
 
-    got = seats(study, mesh)
-    return [{"check": "seats", "what": what, "where": "seat", "at": _point(r["at"]), "why": text}
+    got = seats(study, mesh) + rims(study, mesh)
+    return [{"check": "seats", "what": what, "where": r.get("region", "seat"), "at": _point(r["at"]), "why": text}
             for r in got for what, _, text in (w.partition(": ") for w in r["why"])], bool(got)
 
 

@@ -299,6 +299,7 @@ def test_loads_follow_from_where_a_product_is_used():
     assert not [x for x in lint(b, "enclosure") if x["level"] == "error"], lint(b, "enclosure")
     r = enclosure(b, _DIR, tempfile.mkdtemp())
     assert [c["name"] for c in r["study"]["loadCases"]] == ["rest", "lift"] and not r["report"]["lint"]
+    assert all(c["falls"]["shell"] > 0 for c in r["study"]["loadCases"])          # both weigh the shell, so both go up with it
     assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
     floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
     assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g
@@ -315,6 +316,22 @@ def test_a_plan_with_a_part_left_out_is_not_designed(tmp_path):
     assert not out["ok"] and not out["finished"] and "pi: 0.69 mm short" in out["summary"]
     assert set(out["parts"]) == {"base", "cover"} and json.load(open(tmp_path / "checks.json"))["ok"] is False
 
+
+def test_the_plans_grids_are_let_go_before_a_design_starts(monkeypatch, tmp_path):
+    """Kept, a Raspberry Pi computer's plan held 3.5 GB beside the 9.4 GB check of its cover, which was killed."""
+    from loadpath import enclosure as E
+    (tmp_path / "s.json").write_text('{"name": "s", "feel": [{}]}')
+    r = {"studyPath": str(tmp_path / "s.json"), "report": {}, "study": {}, "layout": [0], "mounting": {"items": [0]}}
+
+    class Started(Exception):
+        pass
+
+    def fresh(*_a, **_k):
+        raise Started
+    monkeypatch.setattr(E, "_fresh", fresh)
+    with pytest.raises(Started):
+        E.design_and_check(r, str(tmp_path))
+    assert set(r) == {"studyPath", "report", "study"}
 
 def test_enclosure_study():
     """The study: the exterior as skin, every placed part a keep-out with a
@@ -564,6 +581,19 @@ def test_plug_loads_go_through_the_boards_mount():
     w = {c["name"]: c["loads"][0]["force"] for c in cc}
     assert abs(np.linalg.norm(w["usb-c-wrench-wide"]) - 3500 / 15) < 1e-2, w
     assert [c.get("safetyFactor") for c in cc][-2:] == [1.0, 1.0], cc
+
+
+def test_only_a_button_is_left_to_its_opening_to_hold():
+    """A dev board whose two pin rows stand out through its lid counted as a button its hole stops: nothing was drawn to hold
+    it, and the cap on its shift under the plug named a mount that was not there. Nor does a hole hold what a plug pushes on."""
+    import trimesh
+
+    from loadpath.enclosure import _mounting_items
+    comps = [{"id": i, "mass": 0.001, "through": ["hole"]} for i in ("board", "button", "jack")] + [{"id": "lens", "mass": 0.001}]
+    byid = {c["id"]: c for c in comps}
+    lay = {"meshes": {i: trimesh.creation.box((5, 5, 2)) for i in byid}, "components": {i: {"centre": [0, 0, 0]} for i in byid}}
+    items, others = _mounting_items(list(byid), comps, byid, lambda i: i, lay, {}, {}, "petg", "fdm", {"jack"})
+    assert not others and {it["id"]: it["through"] for it in items} == {"board": False, "button": True, "jack": False, "lens": False}
 
 
 def test_keep_out_insert_from_a_vector_is_one_straight_way_out():
@@ -1030,6 +1060,24 @@ def test_what_a_load_leaves_over_is_carried_by_the_whole_skin(tmp_path):
     assert hand["region"] == "skin" and hand["moment"][1] == pytest.approx(-8 * 38, rel=0.03)       # y: x cross z is -y
     assert study["loadCases"][2]["loads"][-1]["force"] == pytest.approx([-5, 0, 0])
     assert _held_by_hand(study, str(tmp_path)) == {}                                      # and now nothing is left over
+
+
+def test_a_load_whose_stop_was_cut_back_is_still_held(tmp_path):
+    """A watch's board stop lost its top to another part's room, and the load drawn for it met nothing by 0.35 mm: every case
+    with that load was skipped, and its back twisted about the one support (0.91 of 1.5)."""
+    import pytest
+
+    from loadpath.enclosure import _held_by_hand
+    box = {"type": "box", "min": [0, 0, 0], "max": [40, 20, 10]}
+    study = {"name": "b", "material": "pa12", "process": "mjf", "minMember": 1.0, "designSpace": box,
+             "skin": {"thickness": 1.0, "of": box}, "resolution": {"pitch": 1.0}, "goal": {"safetyFactor": 1.5},
+             "supports": [{"shape": {"type": "sphere", "center": [20, 10, 0], "r": 3}}],
+             "preserve": [{"id": "stop", "shape": {"type": "union", "shapes": [
+                 {"type": "box", "min": [30, 8, 0], "max": [32, 12, 6]}, {"type": "box", "min": [30, 2, 0], "max": [32, 3, 2]}]}}],
+             "loadCases": [{"name": "push", "loads": [{"region": "stop", "force": [0, 0, -2],
+                                                       "shape": {"type": "box", "min": [30, 4, 4], "max": [32, 7.7, 7]}}]}]}
+    assert _held_by_hand(study, str(tmp_path))["push"][0] == pytest.approx(2.0)
+    assert "supports" not in study and study["loadCases"][0]["loads"][-1]["region"] == "skin"
 
 
 def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):

@@ -39,7 +39,7 @@ import numpy as np
 
 from .am import parse_build_direction
 from .materials import Material, material_from_spec
-from .shapes import MeshShape, Shape, shape_from_spec, unfolded
+from .shapes import Boolean, MeshShape, Shape, shape_from_spec, unfolded
 
 __all__ = ["Region", "Load", "LoadCase", "Support", "Goal", "Study", "study_from_dict"]
 
@@ -166,6 +166,10 @@ class LoadCase:
     # an impact (ImpactCase): the loads give where and which way it hits,
     # their size comes from the energy, the crusher and the part's own give
     impact: object = None
+    # an enclosure's drop: what lands, as its loads count it (kg): the parts inside, the shell at its bare skin, and the other
+    # half where it came out already (None: not known).
+    # Whoever reads a finished solid puts that one's own weight in first (shells.as_landed)
+    falls: tuple | None = None
 
 
 @dataclass
@@ -997,6 +1001,13 @@ class Study:
         the loads (study `inertiaRelief`)."""
         return bool((self.raw or {}).get("inertiaRelief"))
 
+    @property
+    def balanced(self) -> bool:
+        """The cases are written in balance (`inertiaRelief.balanced`): what one leaves over is an error past what a grid or
+        a mesh makes of its loads (balance.at_rest)."""
+        relief = (self.raw or {}).get("inertiaRelief")
+        return bool(isinstance(relief, dict) and relief.get("balanced"))
+
     # impact cases' loads scaled to the coupled peak force while a part is
     # verified ({case name: factor on the loads as written}; verify_part)
     impact_scale: dict = field(default_factory=dict)
@@ -1065,6 +1076,29 @@ def _stock(d):
     return parse_stock(d["_stock"], d.get("_stockPrinted", "pla"), None, float(d.get("_stockMember", 1.4)))
 
 
+def _open_hole(rid, preserve, keep_out, label) -> None:
+    """Refuse a pin, or what fills a socket, in a hole the drawn material fills: a keep-out that does not cut
+    (bore: false) inside a preserved shape leaves it solid, and the part was held by the walls of a hole it does not
+    have. The robot turret's four dowels were drawn that way (bore: false taken to mean a blind hole)."""
+    hole = next((k for k in keep_out if k.id == rid), None)
+    if hole is None or hole.cuts:
+        return
+    lo, hi = hole.shape.bounds()
+    p = np.stack(np.meshgrid(*(a + (b - a) * (np.arange(16) + 0.5) / 16 for a, b in zip(lo, hi)), indexing="ij"),
+                 -1).reshape(-1, 3)
+    p = p[hole.shape.sdf(p) < 0]
+    solid = np.zeros(len(p), bool)
+    for r in preserve:
+        solid |= r.shape.sdf(p) < 0
+    for k in keep_out:
+        if k.cuts:
+            solid &= ~(k.shape.sdf(p) < 0)
+    if len(p) and solid.mean() > 0.5:    # most of the hole is not there
+        raise ValueError(f"{label}: keepOut {rid!r} has bore: false, so it does not cut the preserved material it is in "
+                         f"and {100 * solid.mean():.0f}% of the hole comes out solid. Set cutsPreserve: true on it (a "
+                         "blind hole: open, and not checked for its closed end), or leave bore out for a through hole")
+
+
 def cuts_of(study, region) -> list:
     """The keep-outs that cut preserved `region` out of the part: every
     cutting keep-out (Region.cuts), but for the skin only the bores."""
@@ -1110,6 +1144,10 @@ def _regions(items, label, base_dir, bounds=None):
             if bounds is None:
                 raise ValueError(f"{label}[{i}].insertFrom needs the design space")
             shape = _assembly_path(shape, item["insertFrom"], bounds, f"{label}[{i}].insertFrom")
+            if item.get("springs") is not None:
+                # a clip's tooth bends aside as the part goes in and comes back over it: it stands in the way in on
+                # purpose, and cut by it the finished part was held by nothing (a speaker's amplifier, #196)
+                shape = Boolean("subtract", [shape, shape_from_spec(item["springs"], base_dir)])
         bore = bool(item.get("bore", True)) and item.get("insertFrom") is None
         cuts = bool(item.get("bore", True)) or item.get("insertFrom") is not None
         out.append(Region(rid, shape, bore, float(wall) if wall is not None else None,
@@ -1127,7 +1165,7 @@ def _retention(rt, i, min_member, design_space, clip, taken, keep_out):
     the space the object sweeps through along each opening: pinned solid, so
     the optimizer designs what carries the load and cannot open the lip.
     Not a load: the lip is function. The object is a keep-out too."""
-    from .shapes import Boolean, Shell, Union, grow, sweep
+    from .shapes import Shell, Union, grow, sweep
 
     if not isinstance(rt, dict) or rt.get("object") is None:
         raise ValueError(f"retain[{i}] is {{'object': shape, 'open': [directions]}}")
@@ -1166,7 +1204,6 @@ def _cut_by_bodies(preserve, keep_out):
     what is drawn seats on a part, never inside it. Bounds first, then the
     exact overlap, so a preserve that only comes near a part is left as it
     is (its shape object unchanged)."""
-    from .shapes import Boolean
     bodies = [(k.body, *k.body.bounds()) for k in keep_out if k.body is not None]
     if not bodies:
         return
@@ -1289,7 +1326,7 @@ def _skin_and_rooms(v, design, base_dir=None):
     port and two of five vents just behind the wall (#283). One with no `depth` is no way through, only what comes off the skin
     (the bead round a port), so its room ends where the skin does: behind it a wall may stand, as in skinribs. What the study
     draws in an opening (a flap's rail, a lip, a mount) stays: a designer put it there."""
-    from .shapes import Boolean, Shell, Union, shrink
+    from .shapes import Shell, Union, shrink
 
     if isinstance(v, (int, float)):
         v = {"thickness": v}
@@ -2140,6 +2177,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             m_ = d.get("material", "pla")
             extra["preload"] *= clamp_retention(_mat(m_[0] if isinstance(m_, list) and m_ else m_), d.get("durability"))
         supports.append(Support(region, shape, fix_t, pin, *caps, push, **extra))
+        if pin or push in ("radial", "normal"):
+            _open_hole(region, preserve, keep_out, f"supports[{i}]")
 
     cases_in = d.get("loadCases")
     if cases_in is None and "loads" in d:
@@ -2222,6 +2261,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
                 raise ValueError(f"loadCases[{ci}].safetyFactor is this case's own factor (> 0), in place of the "
                                  "goal's: a rare crash held to 1.25 beside service loads at 2")
             life["safety_factor"] = float(v)
+        if c.get("falls") is not None:
+            life["falls"] = tuple(None if (v := c["falls"].get(k)) is None else float(v) for k in ("parts", "shell", "other"))
         if c.get("impact") is not None:
             life["impact"] = _impact_case(c["impact"], ci, loads, bool(d.get("inertiaRelief")))
         cases.append(LoadCase(str(c.get("name") or f"case-{ci}"), loads, float(c.get("weight", 1.0)), **life))
@@ -2239,9 +2280,12 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     relief = d.get("inertiaRelief")
     inertia_masses, inertia_bodies = [], []
     if isinstance(relief, dict):
-        unknown = set(relief) - {"masses"}
+        unknown = set(relief) - {"masses", "balanced"}
         if unknown:
-            raise ValueError(f"inertiaRelief takes masses (what the free part carries); unknown: {sorted(unknown)}")
+            raise ValueError(f"inertiaRelief takes masses (what the free part carries) and balanced; unknown: {sorted(unknown)}")
+        if relief.get("balanced") and relief.get("masses"):
+            raise ValueError("inertiaRelief.balanced says the loads need no inertia to balance them: what the part carries "
+                             "pushes on it as a load (loads[].mass), not as inertiaRelief.masses")
         for i, m in enumerate(relief.get("masses") or []):
             label = f"inertiaRelief.masses[{i}]"
             if not isinstance(m, dict) or not isinstance(m.get("mass"), (int, float)) or m["mass"] <= 0:
@@ -2509,7 +2553,6 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     # a load or support given a region and a shape acts on the region's
     # material inside the shape (a drop's shell slice: the skin in the
     # slice, not every node of its box)
-    from .shapes import Boolean
 
     for i, it in enumerate(list(st.supports) + [ld for c in st.load_cases for ld in c.loads]):
         if getattr(it, "region", None) is not None and getattr(it, "shape", None) is not None:

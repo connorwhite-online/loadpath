@@ -6651,6 +6651,30 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Keeping the requested density on each reference comb
+
+With `reference` and no explicit `grid`, `check` applies the
+`refine_grid` minimum to each face. Previously the reference noise
+allowance in mm replaced the station count after the first face. On two
+110 mm planes, 12 stations missed a 10 mm reference wave on the
+second plane entirely. At the requested 89 stations the offset test
+read 3.28° and failed the unchanged 1° limit.
+
+Against `c6beafa2`, checking six reopened four-face Carrera windows
+against their source meshes at minima 12, 33, 65 and 129 matched
+separate face readings in 96 of 96 cases, up from 42. At 65, each
+window went from 67, 16, 16, 16 stations per axis to 67 on all four
+faces. Both windshield ripple readings above 1° fell below the
+limit. The other five windows still failed against the mesh.
+
+Median wall time for all six rose from 196 to 384 ms and from 189 to
+365 ms on repeat. With a fixed `grid=65`, reports matched and timings
+varied (447 to 419 ms, then 365 to 384 ms). Each run used ten alternating
+warm pairs on one logical CPU, excluding STEP input and mesh setup.
+Releasing each face's grids before sampling the next reduced peak
+traced allocations from 24.74 to 19.46 MB for the four-face windshield
+at `grid=513` without a reference.
+
 ### Skipping exterior samples in curvature combs
 
 The regular spline calculation now skips normals, curvatures and rates
@@ -7569,6 +7593,30 @@ interval excludes zero. Two separate cold-start pairs including
 compilation and grid construction took 13.0 → 16.0 s with other
 checks running on the host. All 384 ordinary and 256 mirrored
 reference reports still matched on the reopened windows.
+
+### Reusing a reference triangle’s offset plane
+
+The signed offset uses the plane of the closest triangle, oriented
+by the sum of its three corner normals. When there are at least twice
+as many sites as mesh triangles, compute that normal once for each
+triangle hit in the call. This at least halves the number of plane
+calculations. Every site still uses its own closest point. Skipping
+unused triangles preserves floating-point diagnostics on sparse hits.
+
+On six reopened four-face Carrera windows against their source meshes,
+the automatic grids at minima 12, 33, 65 and 129 gave 547,224 offsets.
+All matched byte for byte against `2eb02462`. At minimum 65, the 24
+grids of 67 × 67 sites needed 3,665 normals instead of 107,736.
+
+At minimum 129 the count fell from 405,600 to 3,710. The median time
+to check all six windows against their meshes at A+ fell from 841 to
+711 ms and from 1,226 to 1,027 ms on a repeat with the starting order
+reversed. Each run used 12 alternating warm pairs on one logical CPU,
+excluding setup. Peak traced allocation for the offset calculation
+fell from 3.38 to 0.98 MB. Small batches still calculate per site.
+At minimum 12, the full checks took 118 to 120 ms in the first run
+and 172 to 173 ms in the second. The mesh checks still flagged five
+windows at minimum 129. The separate sewn join grades stayed A+.
 
 ### Interpolating dense mesh references
 
@@ -9471,6 +9519,33 @@ apply to individual rectangular faces, with no trims or joins.
 returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
+
+Use `ZebraView.image` to change stripe density or light direction while
+keeping the camera fixed. The first RGB still at a new density can reuse
+the shading loop compiled by a previous scan. With a cold loop it uses
+NumPy. Both paths align the lookup table to the phase and recompute
+samples near gray-level transitions with the original RGB arithmetic.
+
+On a reopened Carrera windshield at 960 × 540 with four samples per
+pixel, 12 density changes took 21.54 ms with a warm loop (previously
+34.56 ms) and 31.79 ms with NumPy (previously 34.40 ms). Twelve light
+changes with a warm loop took 88.63 ms, down from 102.36 ms. These are
+medians of 18 alternating pairs on a prepared view, excluding compilation.
+Across six reopened panels and two additional windshield resolutions,
+both paths matched direct RGB shading byte for byte on all 768 images.
+
+When the light changes, `ZebraView` releases the previous angles and
+phase index before projecting new angles. Changing only the stripe
+density keeps the angles. A paused sweep holds its own shader until
+it finishes or is discarded, so it can resume after either change.
+
+On the same windshield at 1920 × 1080 with four samples per pixel,
+rotating the light over six stills reduced peak allocations from
+55.30 to 37.06 MB. Six two-frame sweeps fell from 62.15 to 43.91 MB.
+These `tracemalloc` peaks include the lighting cache and exclude the
+prepared visibility and rays. Median times over 16 alternating pairs
+changed by at most 1% for both rotations. All 1,280 frames checked on
+six reopened panels, including interleaved sweeps, matched direct shading.
 
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.

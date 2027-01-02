@@ -119,6 +119,8 @@ products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
 Edge maxima use the first tied site in probe order. Checked against
 per-edge NumPy reductions on uneven runs and reopened Carrera joins.
+Reusing span boundaries and side probes assumes unchanged oriented joins.
+Checked against fresh sampling on a multi-span quintic and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -2242,9 +2244,9 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     yield from modes(a, bounds[-1], left, ends[1])
 
 
-def _span_probes(sides, t, weight_modes=None):
-    """Probe each face's spans and their common refinement in edge parameters."""
-    probes, spans = [], []
+def _join_spans(sides, weight_modes):
+    """Intervals and special sites independent of the regular edge grid."""
+    intervals, fixed, spans = [], [], []
     for edge, face, ev in sides:
         if not isinstance(ev, _BSplineFace):
             continue
@@ -2252,14 +2254,14 @@ def _span_probes(sides, t, weight_modes=None):
         degree = max(ev.p, ev.q)
         # Splitting a sparse interval moves its interior probes. Keep
         # the previous sites too, so an existing peak cannot disappear.
-        probes.extend(_interval_probes(bounds, degree, t))
+        intervals.append((degree, bounds))
         if extra:
             split = np.unique(np.concatenate((bounds, extra)))
             if len(split) > len(bounds):
-                probes.extend(_interval_probes(split, degree, t))
+                intervals.append((degree, split))
                 bounds = split
         if ev.wrap is None and edge is not None:
-            probes.extend(_side_probes(edge, face, ev, bounds, weight_modes))
+            fixed.extend(_side_probes(edge, face, ev, bounds, weight_modes))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
@@ -2275,7 +2277,20 @@ def _span_probes(sides, t, weight_modes=None):
             gap = np.minimum(cuts - base[i-1], base[i] - cuts)
             new = cuts[gap > np.finfo(float).eps * (base[-1] - base[0])]
             if len(new):
-                probes.extend(_interval_probes(np.union1d(base, new), degree, t))
+                intervals.append((degree, np.union1d(base, new)))
+    return intervals, fixed
+
+
+def _span_probes(sides, t, weight_modes=None, *, inspection=None, index=None):
+    """Probe each face's spans and their common refinement in edge parameters."""
+    if inspection is None:
+        intervals, fixed = _join_spans(sides, weight_modes)
+    else:
+        intervals, fixed = inspection.join_spans(index, sides, weight_modes)
+    # A span sparse at the first grade can be dense at the next.
+    probes = list(fixed)
+    for degree, bounds in intervals:
+        probes.extend(_interval_probes(bounds, degree, t))
     return probes
 
 
@@ -2323,7 +2338,7 @@ def _edge_uses(e, fa, fb, ids):
     return ((e, fa), (other, fb))
 
 
-def _edge_parameters(edges, samples, ev):
+def _edge_parameters(edges, samples, ev, *, inspection=None):
     from OCP.BRep import BRep_Tool
 
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
@@ -2334,7 +2349,7 @@ def _edge_parameters(edges, samples, ev):
         t = t0 + ts * (t1 - t0)
         if ev:
             sides = ((edge, f, ev[i]) for (edge, f), i in zip(_edge_uses(e, fa, fb, ids), ids))
-            extra = _span_probes(sides, t, weight_modes)
+            extra = _span_probes(sides, t, weight_modes, inspection=inspection, index=idx)
             if extra:
                 # Both sides often supply the same two insets. Sort
                 # only the distinct extras and keep the regular grid first.
@@ -5478,11 +5493,11 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 
 
-def _edge_metrics(topology, samples, size, ev):
+def _edge_metrics(topology, samples, size, ev, *, inspection=None):
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
-    params = _edge_parameters(edges, samples, ev)
+    params = _edge_parameters(edges, samples, ev, inspection=inspection)
     S = _edge_samples(topology, samples, ev, params=params)
     rows, info, retry = _measure_edges(S, size, ev, params=params)
     if retry:
@@ -6055,6 +6070,21 @@ class _Inspection:
         self.topology = _topology(self.shape, seams=True)
         self.panels = [_CombFace(f) for f in self.topology[0]]
         self.evaluators = [p.evaluator for p in self.panels]
+        self._spans = {}
+        self._span_bytes = 0
+
+    def join_spans(self, index, sides, weight_modes):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+        # A topology index includes both oriented uses, even on a self-seam.
+        if index in self._spans:
+            return self._spans[index]
+        intervals, fixed = _join_spans(sides, weight_modes)
+        size = sum(bounds.nbytes for _, bounds in intervals) + 8 * len(fixed)
+        if size and self._span_bytes + size <= _BASIS_CACHE_MAX_ENTRY:
+            self._spans[index] = intervals, np.asarray(fixed)
+            self._span_bytes += size
+        return intervals, fixed
 
     @cached_property
     def size(self):
@@ -6456,7 +6486,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     # side effects and still get every original call in order.
     mesh = form if reference is None else reference if form is None else None
     share = _can_share_mesh_samples(mesh)
-    for fi, face in enumerate(faces):
+
+    def measure(fi, face):
+        """Append one reading and return the panel only if it needs a finer grid."""
+        nonlocal size, gap
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
@@ -6492,7 +6525,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     us, vs, uv, inside = local
         kept = inside.size if panel.rectangle else np.count_nonzero(inside)
         if kept < 3:
-            continue
+            return None
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
         D = ends = combs = rates = None
@@ -6650,7 +6683,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 KR = np.where(np.isnan(K), np.nan, KR)
                 KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
                 ref_ = _comb_sections(KR, seg, closed, eps, True)
-                floor = float(getattr(reference, "noise", 0.0))
+                noise = float(getattr(reference, "noise", 0.0))
                 shortest = 2.0 * float(getattr(reference, "resolution", 0.0))
                 if hasattr(reference, "offset"):
                     # what the face adds, read as its distance off the reference: a point comb aliases a
@@ -6658,10 +6691,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest, closed=closed[r])
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest, closed=closed[r])
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest, closed=closed[r])
                                for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
@@ -6696,7 +6729,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
-            continue
+            return None
 
         def location(i):
             xyz = point(i) if point is not None else D[0, 0][i]
@@ -6716,6 +6749,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
         if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+            return panel
+        return None
+
+    # Release the derivative and comb grids before refining this panel
+    # or sampling the next face. Only the small reading survives in out.
+    for fi, face in enumerate(faces):
+        panel = measure(fi, face)
+        if panel is not None:
             # The lobes set a bump's size, and one beside the face's edge can
             # fall within a station or two of it: three windshield fits read
             # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump
@@ -8281,12 +8322,27 @@ class MeshForm:
         X = np.asarray(points, float).reshape(-1, 3)
         return self._offset(X, *self._nearest(X))
 
-    def _offset(self, X, C, t):
+    def _offset_normals(self, t):
+        """Orient each facet's plane using the sum of its corner normals."""
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         fn = np.cross(p1 - p0, p2 - p0)
         n = self.N[self.F[t]].sum(1)
         fn *= np.sign(np.einsum("ij,ij->i", fn, n))[:, None]
         fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+        return fn
+
+    def _offset(self, X, C, t):
+        # Build a lookup only when it at least halves the normal count.
+        # Unselected facets must stay out of the plane calculation.
+        if len(t) >= 2 * len(self.F):
+            used = np.zeros(len(self.F), bool)
+            used[t] = True
+            ids = np.flatnonzero(used)
+            planes = np.empty((len(self.F), 3))
+            planes[ids] = self._offset_normals(ids)
+            fn = planes[t]
+        else:
+            fn = self._offset_normals(t)
         return np.einsum("ij,ij->i", X - C, fn)
 
     @cached_property
@@ -8450,6 +8506,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
     from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
+    # Only an explicitly supplied inspection outlives this check.
+    inspection = shape if isinstance(shape, _Inspection) else None
     # STEP may wrap separate panels or sewn shells in a compound.
     # Keep mixed and oversized assemblies on the per-face path.
     if faces and isinstance(shape, TopoDS_Shape):
@@ -8459,7 +8517,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     if isinstance(shape, _Inspection):
         # Keep the raw topology for oriented pcurves. Each grade still
         # measures its own edge samples, span probes and face grids.
-        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators)
+        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators,
+                                   inspection=inspection)
         info["faces"] = shape.panels
         shape = shape.shape
     elif faces and (panel := _single_panel(shape)) is not None:

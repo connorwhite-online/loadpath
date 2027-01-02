@@ -748,6 +748,16 @@ class Interior:
                 if sup.fix[a]:
                     springs[a::3] += k[a::3]
             held = np.minimum(held, d)
+        self.drift = None
+        if st.balanced:                                     # nothing holds it, and nothing has to: three points stop the drift
+            from .balance import at_rest, three_points
+            from .fem import rigid_body_modes
+            of = m.load(solid.astype(float), (1.0, 0.0, 0.0))[::3]
+            self.drift = of, rigid_body_modes(m.nodes)
+            for c, flats in enumerate(self.flats):
+                f = self.F[:, c] + sum(q["unit"] @ q["even"] for q in flats)
+                self.F[:, c] += at_rest(st.load_cases[c].name, f, m.nodes, of) - f
+            springs[three_points(m.nodes, np.nonzero(of > 0.01 * of.max())[0]).ravel()] = self.material.E * 1e2 * m.dv
         self.springs = springs
         self.counted = held > self.band
         self.skin_solid = solid
@@ -1133,6 +1143,9 @@ class Interior:
         phi, off, dw, dr = self.fill(wall, z, basis)
         u, again = m.solve(phi, self.F, self.springs, off)
         u, held, pushes = self._floor(again, u)
+        if self.drift:                                      # how far the wall goes is read without where the whole part drifted to
+            from .domain import inertia_balance, rigid_free
+            u = rigid_free(u, *self.drift)
         ratio = compression_ratio(self.material)[0]
         nz = sum(b["n"] for b in basis)
         vol = float(phi.sum() * m.dv)
@@ -1216,7 +1229,8 @@ class Interior:
             return fs, fn.ravel(), direct.reshape(phi.shape), (pn, scale, tu * tot_u ** (1 / power)), tu
         with ThreadPoolExecutor(_WORKERS) as pool:
             ends = list(pool.map(norms, range(len(adj))))
-            lam = held(again(np.stack([f for e in ends for f in e[:2]], 1)))
+            rhs = [f if not self.drift else inertia_balance(f, *self.drift)[0] for e in ends for f in e[:2]]     # (rigid_free's transpose)
+            lam = held(again(np.stack(rhs, 1)))
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
@@ -1614,7 +1628,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     # the part is solid where a pocket would be shut inside, as it should be: powder or a core could not leave
     mesh, lost = main_piece(part)
     # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
-    return closed_in_file(mesh) or mesh, lost
+    mesh = closed_in_file(mesh) or mesh
+    # what a cut and a simplifying leave along a straight side is joined end to end with no care for its slope: on a puck's side a
+    # triangle 48 mm long and 0.01 high stood 40 degrees to the face it lies in, and drew a dotted line across it in every picture
+    even = trimesh.Trimesh(mesh.vertices, straightened(np.asarray(mesh.vertices, float), mesh.faces), process=False)
+    return even if closed_in_file(even) is even else mesh, lost
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
@@ -1959,7 +1977,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
+     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": no load made the wall thicker than `wallFrom` has it, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
     them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
@@ -2003,8 +2021,9 @@ _PLAIN = ("region", "shape", "force", "moment", "mass", "gravity", "dynamic", "a
 
 def covers(raw: dict) -> str | None:
     """Why a study is not one for ribs on an even wall, or None where it is: a skin loaded by plain forces and
-    moments. What the wall model does not read (heat, pressure, a load of unknown direction, an impact, a
-    case's own safety factor) is left to the general optimizer rather than left out."""
+    moments. What the wall model does not read (pressure, a load of unknown direction, an impact, a case's own
+    safety factor) is left to the general optimizer rather than left out. A `cooling` block is read on the part that
+    comes out (enclosure.heat_read), and one too hot goes to the optimizer."""
     skin, goal = raw.get("skin"), raw.get("goal") or {}
     if raw.get("structure") == "search":
         return "the study asks for the search"
@@ -2012,7 +2031,7 @@ def covers(raw: dict) -> str | None:
         return "no skin, or no load cases"
     if not goal.get("safetyFactor") or goal.get("volumeFraction") or goal.get("outcomes"):
         return "the goal is not a safety factor"
-    more = [k for k in ("cooling", "feel", "switch", "thermal", "gravity", "durability", "lattice") if raw.get(k)]
+    more = [k for k in ("feel", "switch", "thermal", "gravity", "durability", "lattice") if raw.get(k)]
     if more:
         return f"it has a {more[0]} block"
     for c in raw["loadCases"]:

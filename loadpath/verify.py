@@ -2442,7 +2442,8 @@ def verify_part(study: Study, mesh, *args, **kwargs) -> dict:
     require_one_body(mesh, "the part verify_part analyses", allow=kwargs.pop("allow_bodies", 1))
     study.impact_scale = {}
     try:
-        return _verify_part(study, mesh, *args, **kwargs)
+        from .shells import as_landed
+        return _verify_part(as_landed(study, mesh), mesh, *args, **kwargs)
     finally:
         study.impact_scale = {}
 
@@ -2642,6 +2643,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
     pitch, cg, solid, origin, share = g.pitch, g.cg, g.solid, g.origin, g.share
     hm, bc, fill, band, edges, on_edge = g.hm, g.bc, g.fill, g.band, g.edges, g.on_edge
     support_nodes, fixed = bc.support_nodes, bc.fixed
+    if study.balanced:
+        from .balance import at_rest
+        for case, f in zip(study.load_cases, bc.raw_loads):
+            at_rest(case.name, f, hm.node_xyz)
     if cg is not None:
         report["cutCells"] = g.cut_count
     report["analysisPitch"] = pitch

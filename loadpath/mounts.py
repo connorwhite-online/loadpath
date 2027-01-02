@@ -823,9 +823,10 @@ def _short_of_steps(mesh, view, p, n, e, t, gap):
 _SEAM = "past the seam, against the other half's wall"
 
 
-def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
+def _rib(job, view, part, p, n, w, seat=True, t=None, low=False, under=False):
     """_rib_at with its stop up past the part's centre of mass, or, where
-    something is in the way of that (or `low`), 1 mm up the part's edge."""
+    something is in the way of that (or `low`), 1 mm up the part's edge.
+    under: or as high as what covers it leaves, for a way nothing else closes."""
     got, why = _rib_at(job, view, part, p, n, w, seat, t, low=low)
     # (not for a motor past the seam: it shakes about its middle, and a pendant's on four such stops could turn; it is glued instead)
     if not low and got is None and why in ("another part or its way in", "a clip's room", "an opening beside it", *([_SEAM] if part.kind != "motor" else [])):
@@ -835,8 +836,9 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
             # hangs 0.9 mm under its lid's edge: with no seat below it the board lay on its plug's end alone, 44 mm long)
             got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="seat")
             got = got if got and got["seat"] else None
-    # (a stop alone, for a way nothing else closes: as a first rib round a speaker's cell it took the room its arms need)
-    if not low and not seat and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
+    # (never unasked: as a first rib round a speaker's cell it took the room its arms need, and made deeper, a sound stop of a dev
+    # board came back as one of these, 1.2 mm deep and 3.5 mm free, at 0.08 of its load)
+    if under and not low and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
         got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="under")
     return (got, None) if got is not None else (None, why)
 
@@ -1953,7 +1955,7 @@ def _remade(job, view, part, f, w, t) -> dict | None:
     if f["kind"] == "press":
         h, _ = _press(job, view, part, f["p"], f["n"], w, t=t)
     else:
-        h, _ = _rib(job, view, part, f["p"], f["n"], w, seat=f["seat"], t=t)
+        h, _ = _rib(job, view, part, f["p"], f["n"], w, seat=f["seat"], t=t, under=f["low"] == "under")
     if h is None or not _side_section(h) or any(
             sid != view.shell.id and not _clear_of(h["pts"], o, 0.6) for sid, o in job.fixed_pts.items()):
         return None
@@ -2927,7 +2929,7 @@ def _across(job, ov, part, feats, add, corners=False):
         def tried(s, w, firm, t, slide):
             """(the least margin, the stop) at the nearest place that takes one, or None."""
             f, _why = _try_near(job, ov, part, ed, s, w, slide=slide, taken=[g["at_s"] for g in got],  # noqa: B023
-                                make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t), firm=firm)
+                                make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t, under=True), firm=firm)
             if f is None or any(k != ov.shell.id and not _clear_of(f["pts"], q, 0.6) for k, q in job.fixed_pts.items()):
                 return None
             f["edge"], f["firm"] = ei, firm  # noqa: B023
@@ -3380,12 +3382,13 @@ def _report(job, part, feats, drop, why, home, warnings):
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
     by = "tape" if part.taped and not part.held else part.held
-    bond = (next((f["bond"] for f in feats if f.get("bond")), None) or _bond(job, part, home)) if by in GLUED else None
+    pad = next((f for f in feats if f.get("bond")), None)
+    bond = (pad["bond"] if pad else _bond(job, part, home)) if by in GLUED else None
     tape = None
     if bond:
         # the glue line holds it every way, over its whole patch: read at the ribs' few seats alone, which can stand
         # side by side, a pad of 0.3 g loaded them with 3,100 N
-        cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
+        cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond", "pad": pad and pad["shell"]}) for q in bond["points"]
                for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
             extra.setdefault(name, []).append({"by": f"held:{bond.get('by', by)}", "gap": bond["gap"], "area": round(bond["area"], 1)})
@@ -3562,13 +3565,31 @@ def _box_on(contact, view):
     return {"type": "box", "center": _r(c), "size": _r([2 * x for x in h]), "axes": [_r(n, 6), _r(w, 6)]}
 
 
-def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict | None = None) -> dict:
+SPRINGS = ("clip", "latch")     # the features a part bends aside as it goes in
+_ROUNDED = 0.01                 # mm: a spring's room in the way in, past what an STL rounds its faces by
+
+
+def _pushed_aside(result: dict, left: dict) -> dict:
+    """{part: manifold} of what the part pushes aside on its way in and is then held by. Its way in leaves these uncut."""
+    import manifold3d as m3d
+    out = {}
+    for f in result["features"]:
+        man = left.get((f["part"], _half(f["shell"])))
+        if f["kind"] in SPRINGS and man is not None:
+            s = f["solid"].minkowski_sum(m3d.Manifold.cube((2 * _ROUNDED,) * 3, True))
+            out[f["part"]] = out[f["part"]] + s if f["part"] in out else s
+    return out
+
+
+def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict | None = None,
+               members: dict | None = None) -> dict:
     """Put a `hold` result into a study: each part's features in one
     preserve per half (`mount-<part>` in the half it goes into,
     `mount-<part>-press` in the other), and each load row on
     `mount-<part>` on the features that carry it. home: {part: shell id};
-    trim: {shell id: manifold} the features must stay inside. Returns
-    {region: shell id}."""
+    trim: {shell id: manifold} the features must stay inside. members:
+    {part: [ids that go in with it]}, whose ways in leave its clips be.
+    Returns {region: shell id}."""
     import os
 
     from .shapes import trimesh_from_manifold
@@ -3593,6 +3614,12 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
     held = {p for p in home if f"mount-{p}" in drawn}
     study["preserve"] = [p for p in study.get("preserve") or [] if p.get("id") not in drawn] + list(drawn.values())
     drawn_ids = {p.get("id") for p in study["preserve"]}
+    for pid, man in _pushed_aside(result, left).items():
+        path = os.path.abspath(os.path.join(cad, f"springs-{pid}.stl"))
+        _save(trimesh_from_manifold(man), path)
+        for k in study.get("keepOut") or []:
+            if k.get("id") in (members or {}).get(pid, [pid]):
+                k["springs"] = {"type": "mesh", "path": path}
     # each part's rows, then what its pads pass on to its neighbours
     for lc in study.get("loadCases") or []:
         rows_, todo, given = [], {}, {}
@@ -3639,7 +3666,9 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                         rows_.append({"region": f"mount-{pid}", "force": _r(push, 4), "at": _r(c["p"], 3)})
                     elif c["what"] in ("bond", "wall"):
                         q = np.asarray(c["p"], float)
-                        rows_.append({"region": "skin", "force": _r(push, 4), "shape": {
+                        # (stuck to what is drawn for it, a raised floor or a pad: the wall behind that is out of reach)
+                        rid = name.get((pid, _half(c["pad"])), "skin") if c.get("pad") else "skin"
+                        rows_.append({"region": rid, "force": _r(push, 4), "shape": {
                             "type": "box", "min": _r(q - 1.5), "max": _r(q + 1.5)}})
                     else:
                         o = c["what"].split(":")[1]
@@ -3743,6 +3772,6 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
              mat[0] if isinstance(mat, list) else mat, process, build, float(study.get("minMember") or 0.8),
              float(goal.get("safetyFactor") or 2.0), g)
     home = {p.id: _half(next((s.id for s in shells if p.id in s.home), shells[0].id)) for p in parts if p.holds and not p.external}
-    half = into_study(study, r, out_dir, home, trim)
+    half = into_study(study, r, out_dir, home, trim, {it["id"]: list(it["members"]) for it in items})
     return {"half": half, "result": r, "report": {"parts": r["parts"], "features": rows(r)}, "warnings": r["warnings"],
             "empty": [p for p in home if f"mount-{p}" not in half and not (r["parts"].get(p) or {}).get("caught")]}

@@ -1582,6 +1582,13 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
 
         fine, seats = complete(fine, sdfs.pts, origin, step, o.level, mates, keep_out, preserve, min_member, wall or 0.0,
                                o.blend, domain.pitch)
+    wraps = []
+    if preserve and o.fillet and o.blend > 0 and draft is None:
+        # a drawn mounting plate thinner than a member, carried by the body, has the body round its whole rim
+        from .seatband import wrap
+
+        fine, wraps = wrap(fine, sdfs.pts, origin, step, o.level, preserve, design, keep_out, min_member, wall or 0.0,
+                           o.blend, domain.pitch)
     # One more layer of void all round: marching cubes leaves the surface open
     # wherever the field is solid on the array's edge, and smoothing, the
     # fillet and the closing above can carry it there through the single
@@ -1594,6 +1601,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     mesh = _meshed(fine, origin, step, o.level, min_member if parting is None else None)
     if seats:
         mesh.metadata["seats"] = seats
+    if wraps:
+        mesh.metadata["wrapped"] = wraps
     if parting is not None:
         mesh.metadata["parting"] = parting
     return mesh
@@ -3188,8 +3197,9 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = None
     parting = iso.metadata.get("parting") if iso is not None else None
     info = {"isoTriangles": int(len(iso.faces)) if iso is not None else 0}
-    if iso is not None and iso.metadata.get("seats"):
-        info["seats"] = iso.metadata["seats"]
+    for key in ("seats", "wrapped"):
+        if iso is not None and iso.metadata.get(key):
+            info[key] = iso.metadata[key]
     if bridged:
         info["bridged"] = bridged
     if iso is None:

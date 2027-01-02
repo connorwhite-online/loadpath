@@ -3169,6 +3169,40 @@ def test_zebra_view_shades_a_new_density_in_blocks_without_compiling_or_rounding
         np.testing.assert_array_equal(actual, Q._stripe_gray(density * full, phase))
 
 
+def test_zebra_still_reuses_only_a_warm_scan_kernel_and_keeps_rgb_rounding():
+    from functools import lru_cache
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    block = Q._STRIPE_BINS // 2
+    count, phase = -17.5, -.31
+    cuts = np.arcsin(np.arctanh((np.arange(41., 240.) - 140)/100)/6)
+    edges = (np.r_[cuts, np.pi-cuts] - Q._stripe_phase(phase)) / count
+    # One block entirely on transitions, one mixed block and a direct tail.
+    angles = np.r_[np.resize(edges, block), np.linspace(-np.pi, np.pi, block+7)]
+    angles.flags.writeable = False
+    expected = Q._stripe_gray(count*angles, phase)
+    factory = lru_cache(maxsize=1)(Q._scan_shading_kernel.__wrapped__)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 2*block*angles.itemsize), \
+            patch.object(Q, "_scan_shading_kernel", factory):
+        np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+        assert not factory.cache_info().currsize
+        kernel = factory()
+        if kernel is None:
+            return
+        # A cached dispatcher without compiled signatures is still cold.
+        np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+        assert not kernel.signatures
+        Q._scan_gray(angles.copy(), kernel)
+        signatures = list(kernel.signatures)
+        with patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as bins:
+            np.testing.assert_array_equal(Q._stripe_still(angles, count, phase), expected)
+            assert all(c.args[0].size == 7 for c in bins.call_args_list)
+        assert kernel.signatures == signatures
+        np.testing.assert_array_equal(Q._stripe_still(angles, 2.**40, phase),
+                                      Q._stripe_gray(2.**40*angles, phase))
+
+
 def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
     from unittest.mock import patch
 
@@ -3204,6 +3238,46 @@ def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
         assert index.call_count == 3
         for phase in (0., .5):
             check(2.**45, phase, -angles, cam.up)
+
+
+def test_zebra_view_releases_idle_angles_and_indices_before_replacing_them():
+    from unittest.mock import patch
+    from weakref import ref
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, x*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    list(view.sweep(2, 17.5))
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+    lookup, project = Q._stripe_lookup, Q._stripe_angles
+
+    def reindex(angles, **kw):
+        assert angles is old_angles() and old_shader() is None
+        return lookup(angles, **kw)
+
+    with patch.object(Q, "_stripe_lookup", reindex):
+        pending = view.sweep(2, 42.)
+        next(pending)
+    expected = view.image(42., phase=np.pi)
+    held = ref(view._index[2])
+    # A paused iterator owns its shader through the light change.
+    view.image(23., axis=cam.up)
+    assert held() is not None and old_angles() is not None
+    np.testing.assert_array_equal(next(pending), expected)
+    assert list(pending) == []
+    assert held() is None and old_angles() is None
+
+    view.image(23., axis=cam.up, phase=.1)
+    old_angles = ref(view._last[1])
+    old_shader = ref(view._index[2])
+
+    def relight(rays, axes):
+        assert old_angles() is None and old_shader() is None
+        return project(rays, axes)
+
+    with patch.object(Q, "_stripe_angles", relight):
+        view.image(23., axis=cam.right)
 
 
 def test_zebra_view_scales_angles_in_blocks_when_indexing_a_new_light():

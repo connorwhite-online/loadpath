@@ -337,11 +337,19 @@ def _bends(mesh, ext, reach=1.5, n=1500):
             continue
         # a blend at a rib's foot tilts further across the patch than a gentle bend and the outside's own can, where the inside may
         tilt = np.arccos(np.clip(N[q] @ N[a], -1, 1))
-        turn = np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1)).max()
+        over = np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1))
+        turn = over.max()
         # follow it. One that turns on less than the patch's own radius is a sharp edge, which excuses nothing: the
         # rounding inside it is a blend too (a plain tray's 0.6 mm corners read 10.5% lumpy, #179)
         most = 2 * BEND[1] * reach + (turn if turn < 1.0 else 0.0)
         if ((tilt > most) & (tilt < 1.2)).mean() > 0.02:
+            continue
+        # past a crease of the outside is another face, read from its own side: the crease inside, blunt by 0.06 mm, read as a
+        # bend 1.5 mm either side of it (a room sensor's back beside its 45 degree chamfer, 18% where nothing bends)
+        past = over > 2 * BEND[1] * reach
+        if past.any() and not past.all():
+            ok &= cKDTree(d[past]).query(d)[0] > reach / 3         # (and the blend that runs up to it)
+        if ok.sum() < 14:
             continue
         e1 = np.cross(N[a], np.eye(3)[int(np.argmin(np.abs(N[a])))])
         e1 /= np.linalg.norm(e1)
@@ -658,7 +666,8 @@ def _service(r, base: str) -> dict:
 
     def glued(x):
         x = bare.get(x, x)
-        return (_held(printed[x]) if x in printed else _declared(r, x)) == "glue"
+        # (keeping the lid that is glued on and taking its tray off undoes the same glue)
+        return "glue" in (_held(printed[x]), _held(printed[base])) if x in printed else _declared(r, x) == "glue"
 
     def comes(x, left, slide=False):
         o = [y for y in left if y != x] + [base]
