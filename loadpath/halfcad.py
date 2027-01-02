@@ -12,7 +12,7 @@ STL's grid, has what is drawn where the STL has it, goes no deeper into a part's
   wall thick down to its floor, its edge rounded (`_lining`, as `skinribs.Interior.under`); another recess has the wall round it. Ribs are
   one section, `skinribs._blend`'s legs with curves that end in no curvature, carried along each wall and turned round each corner (`rib`).
 - A mount is its outline's lines and arcs extruded, where that is what it is (`prism`), else its planes and cylinders; levels drawn a few um
-  apart are one (`_levels`). A slot between two that a rib's width does not fit into is filled (`_slots`), as `skinribs.solid` fills it.
+  apart are one (`_levels`). A slot between two that a rib's width does not fit into is filled (`skinribs.between`, for both).
 - Where a mount stands on the wall, a blend of the same section runs along the edge and turns round its outer corners (`blends`). It
   follows the wall round its corner (`Poly.walk`), and two that face each other go half the way each. What stands in a pocket has none.
   BRepFilletAPI makes none of these feet: legs of 0.6 mm by posts 1.2 mm wide, two runs closer than that.
@@ -780,6 +780,7 @@ def build(study, report, notes=None):
     """{"sharp": the half with no fillet, "room": Poly, "mounts": [solids], "cuts": [solids], "half"}."""
     from .shapes import MeshShape, trimesh_from_manifold
     from .sharp import exact_manifold
+    from .skinribs import between
     from .step import shape_to_trimesh
     notes = [] if notes is None else notes
     raw = study.raw["skin"]
@@ -808,7 +809,8 @@ def build(study, report, notes=None):
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     deep, ports = _recesses(study, ext, E, wall)
     lined = [_grown(q, wall) for m in deep for q in drawn(m, notes)]
-    meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
+    stand = [m.shape for m in study.preserve if m.id != "skin"]
+    meshes = [_tm(m) for m in stand] + between(stand, [k.shape for k in study.keep_out if k.opening not in ("cut", "air") and not k.bore], b)
     flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
     levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
     # (as the mounts below are drawn: 1e-5 mm off the side it touches, an arc ended 0.003 mm short of it)
@@ -846,10 +848,8 @@ def build(study, report, notes=None):
     mounts = [q for qs in each for q in qs]
     # what stands in a pocket behind the skin keeps its edges (skinribs.solid: a fillet there was cut off at the pocket's sides)
     bare = [q for m, qs in zip(meshes, each) if _in_pocket(m, ext, skin, into) for q in qs]
-    slots = [q for m in _slots(each, [r for k in study.keep_out if not (k.opening or k.bore) for r in _hull_box(k.shape)], b)
-             for q in _all(_bool("common", m, [body]), "solid")]
-    mounts += slots + [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
-    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "slots": slots, "lined": lined, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
+    mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
+    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
 
 
 def _in_pocket(m, ext, skin, into):
@@ -912,34 +912,6 @@ def _spots(f, at=(0.5, 0.3, 0.7, 0.1, 0.9)):
                 if x.IsNormalDefined():
                     n = x.Normal()
                     yield _p3(x.Value()), np.array([n.X(), n.Y(), n.Z()]) * (-1 if f.Orientation() == TopAbs_REVERSED else 1)
-
-
-def _hull_box(shape):
-    return [_box(*(np.asarray(q, float) for q in shape.bounds()))]
-
-
-def _slots(groups, rooms, b):
-    """What fills a slot between two parts drawn apart that is narrower than a rib (`b`) and holds over half a cube of that, as
-    skinribs.solid's `joined_up` does: no powder leaves it. Where the flat of one looks at the flat of another, no part's room between."""
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-    from OCP.gp import gp_Vec
-    flats = []
-    for i, qs in enumerate(groups):
-        for q in qs:
-            for f in _all(q, "face"):
-                if _type(f) == "GeomAbs_Plane" and area(f) * b > 0.5 * b ** 3 and (got := _amid(f)) is not None:
-                    flats.append((i, f, *got))
-    out = []
-    for k, (i, f, p, n) in enumerate(flats):
-        for j, g, q, m in flats[k + 1:]:
-            gap = float((q - p) @ n)
-            if i == j or n @ m > -1 + 1e-6 or not 1e-3 < gap < b or area(f) * gap < 0.5 * b ** 3:
-                continue
-            one, two = (BRepPrimAPI_MakePrism(x, gp_Vec(*(float(z) for z in gap * w))).Shape() for x, w in ((f, n), (g, m)))
-            for s in _all(_bool("common", one, [two]), "solid"):
-                if volume(s) > 0.5 * b ** 3 and all(volume(_bool("common", s, [r])) < 1e-3 for r in rooms):
-                    out.append(_solidify(s))
-    return out
 
 
 def _curve(e) -> str:
@@ -1084,8 +1056,8 @@ def _run(f, past=None, by=0.0):
 
 
 def read_feet(shape, wall_at, r, room=None, bare=None):
-    """The Feet of `shape`: the edges where something meets what it stands on, by `wall_at`(point): 0 a part drawn, 1 a port's lining or what
-    fills a slot, 2 the wall. Two of one kind meet with no fillet: the wall in its own corners, two parts as drawn. `room`: the Poly the wall is on, which a blend
+    """The Feet of `shape`: the edges where something meets what it stands on, by `wall_at`(point): 0 a part drawn (and what fills a slot between two), 1 a port's lining,
+    2 the wall. Two of one kind meet with no fillet: the wall in its own corners, two parts as drawn. `room`: the Poly the wall is on, which a blend
     follows round its corner. `bare`(point): of what stands there none has a fillet."""
     out, at = [], _inside(shape)
 
@@ -1508,7 +1480,7 @@ def half(study, report, notes=None):
     """The half as a solid, blended, cut, and what was left without a blend."""
     b = build(study, report, notes)
     s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
-    poly, lining = b["poly"].moved(b["wall"]).on, _on_any(b["lined"] + b["slots"])
+    poly, lining = b["poly"].moved(b["wall"]).on, _on_any(b["lined"])
     add, left = blends(read_feet(s, lambda p: 2 if poly(p) else int(lining(p)), 0.5 * b["wall"], b["poly"].moved(b["wall"]), _on_any(b["bare"])))
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]

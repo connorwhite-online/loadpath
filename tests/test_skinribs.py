@@ -954,3 +954,14 @@ def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
     block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
     got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
     assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)
+
+
+def test_a_slot_between_two_drawn_shapes_is_filled_flush_where_a_ribs_width_does_not_fit():
+    """Read off the grid the fill under a desk hub's snap hook ended 0.07 mm short of the hook's own edge (#270)."""
+    from loadpath.shapes import Box
+    from loadpath.skinribs import between
+    one, near, far = Box([0, 0, 0], [3, 2, 1]), Box([1, 0, 1.6], [5, 2, 2]), Box([0, 0, 3.0], [3, 2, 4])
+    got = sorted(between([one, near, far], [], 1.2), key=lambda q: q.volume)
+    assert [q.volume for q in got] == pytest.approx([2 * 2 * 0.6, 2 * 2 * 1.0], abs=1e-5)
+    np.testing.assert_allclose(got[0].bounds, [[1, 0, 1], [3, 2, 1.6]], atol=1e-5)       # its sides are theirs
+    assert not between([one, near], [Box([1.5, 0.5, 1.2], [2, 1, 1.4])], 1.2)               # a part's room between
