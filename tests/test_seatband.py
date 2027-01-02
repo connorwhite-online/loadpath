@@ -5,7 +5,7 @@ import pytest
 
 from loadpath.mate import mated_faces
 from loadpath.reconstruct import _meshed
-from loadpath.seatband import complete, wrap
+from loadpath.seatband import _bridged, complete, wrap
 from loadpath.seatread import rims, seats
 from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
 from loadpath.spec import study_from_dict
@@ -127,3 +127,20 @@ def test_a_plate_mostly_bare_stays_as_drawn():
     s, fine, P, origin = _plate(-6.0)
     out, rows = wrap(fine, P, origin, STEP, 0.5, [r.shape for r in s.preserve], s.design_space, (), MEMBER, pitch=2 * STEP)
     assert rows == [] and out is fine
+
+
+@pytest.mark.parametrize("member, filled", [(4.0, True), (1.6, False)])
+def test_a_shallow_hollow_where_a_run_on_leaves_the_edge_is_filled_and_a_deep_one_is_a_shape(member, filled):
+    # a 20 mm disc and a slab that runs 2 mm past it on one side: the straight line over the corner is 1.8 mm off the disc
+    w = np.arange(-30.0, 30.0, 0.5)
+    x, y = np.meshgrid(w, w, indexing="ij")
+    edge = np.hypot(x, y) - 20.0
+    box = np.maximum(np.abs(x + 12.5) - 12.5, np.abs(y) - 22.0)
+    body = np.minimum(edge, box)
+    line, near = _bridged(edge < 0, body < 0, edge, body, edge - body, member, 0.5)
+    i, j = np.searchsorted(w, 1.0), np.searchsorted(w, 20.5)
+    assert body[i, j] > 0
+    assert (line[i, j] < 0 and near[i, j] > 0.9) == filled
+    if filled:      # and nothing past the line, nor on the disc's far side
+        assert line[i, np.searchsorted(w, 23.0)] > 0
+    assert near[np.searchsorted(w, 20.0), np.searchsorted(w, 0.0)] == 0
