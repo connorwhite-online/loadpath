@@ -208,7 +208,7 @@ def test_assembly_steps_read_in_order():
 
 
 def test_a_product_that_only_goes_together_with_a_tilt():
-    """The desk hub (evals/products.py): its board is longer than the door
+    """The hub with a door drawn by hand (evals/products.py): its board is longer than the door
     under it and its connector reaches out through a port, so no straight
     slides put it in. It is placed with a tilted way in that cuts nothing
     from the skin, and enclosure.json says how in numbered steps; with
@@ -216,7 +216,7 @@ def test_a_product_that_only_goes_together_with_a_tilt():
     from loadpath.evals.products import write
     from loadpath.motion import Turn, legs_from_spec
     d = tempfile.mkdtemp()
-    brief = json.load(open(write("desk-hub", d)))
+    brief = json.load(open(write("hub-door", d)))
     out = tempfile.mkdtemp()
     r = enclosure(brief, d, out)
     st, rep = r["study"], r["report"]
