@@ -100,6 +100,8 @@ The last column is of 2026-12-31 with corners, rims and chamfers read side by si
 | 2027-01-02 | puck, main 57b520ef, run locally in 22 min | 11 of 11 | 90 of 90 inside, 1.61 and 6.16 of 1.5. All four hooks cut open: 0.63 mm round roots. Every corner looked at close up; nothing found. The wiring rows assume solder pads 1.5 and 2.0 mm wide. Not printed |
 | 2027-01-02 | pendant, main f97726aa, run locally | 10 of 11, then 11 | 6.26 and 3.80 of 1.5; 111 of 111 inside. The run itself failed `interior` only because `ribs` returned nothing for a part with no ribs; read again on 4389519e it passes. Not finished to the eye: small spurs at the ring ends and a wavy top on the motor's pad, which no row reads |
 | 2027-01-02 | Ubo, main ce57433b, stopped at 200 min on GitHub | 5 of 11 | All three parts placed. Two catches stood behind its open front with no wall to hang from, so their pull touched nothing and the base went to the slow optimizer. Fixed in 83612dee |
+| 2027-01-02 | puck, main 15d8508d, run locally in 23 min | 10 of 11 | 1.64 and 6.01 of 1.5; 91 of 92 inside. One stepped holder in each front corner where there were two ribs and a stop, and rounded post feet. New and right to fail: the low ribs in those corners curl up the wall (`sags`, six places) |
+| 2027-01-02 | watch, on GitHub | 5 of 11 | The right button found no place: its hole was read 0.69 mm high, and the step that corrects a misread opening took the button's own word for it. Fixed in f06fe8eb |
 
 The rows before `8 of 11` were scored out of nine, before `detail` and `edges`. The puck of those rows had a square port and a box for a socket, our own
 drawing's fault; `edges` fails all six of its snap pockets and the port. It has since been redrawn with a real USB-C receptacle.
