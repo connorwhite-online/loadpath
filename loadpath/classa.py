@@ -461,6 +461,8 @@ Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
 Open-arc ripple fits were checked against NumPy least squares on
 reopened Carrera panels and rank-deficient sections.
+Reference arc lengths were checked on reparameterized planes and
+against Gauss integration of STEP tangents on six Carrera windows.
 Intact rings were checked against periodic offsets and their integrated
 curvature profiles under rotations of the STEP seam.
 Bumps across a trimmed seam were checked against the same open arc
@@ -6525,6 +6527,19 @@ def _can_share_mesh_samples(form):
     return type(form) is MeshForm and "offset" not in vars(form)
 
 
+def _reference_steps(points, tangents, speed, along):
+    """Integrate speed on each spline interval, symmetrically in its two ends."""
+    # Simpson's rule on the cubic Hermite interpolant. The midpoint
+    # derivative times 2h/3 is the chord less h/6 times the end tangents.
+    w = np.diff(along) / 6.
+    middle = np.diff(points, axis=1)
+    middle -= w[:, None] * (tangents[:, :-1] + tangents[:, 1:])
+    lengths = np.empty_like(speed)
+    lengths[:, :-1] = w * (speed[:, :-1] + speed[:, 1:]) + np.sqrt(_dot(middle, middle))
+    lengths[:, -1] = 0.  # no outgoing interval, even at a repeated endpoint
+    return lengths
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
                   bracket_turns=False, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
     """Without a size, return only the checks needed to screen candidate faces.
@@ -6705,7 +6720,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 cv = max(cv, size ** 4 * float(energy))
             # All walks and ripple tests read the same directional lengths.
             # Rebuilding this grid for each row would cost cubic work.
-            seg = SP * h
+            if reference is not None and isinstance(e, _BSplineFace):
+                # A tilt in space should not become a ripple just because
+                # the spline traverses the same line at varying speed.
+                seg = _reference_steps(points, tangents, SP, along)
+            else:
+                seg = SP * h
             if not checks_only and form is None and reference is None:
                 # Both directions compete for one marker on this face and grid.
                 value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump, np.inf)

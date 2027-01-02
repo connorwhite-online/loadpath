@@ -6631,6 +6631,38 @@ def test_mirrored_mesh_comb_samples_each_side_once():
         assert flip.call_count == 6  # point, tangent and offset point per direction
 
 
+def test_reference_steps_on_a_cubic_with_known_arclength():
+    # The speed of (t, t², 2t³/3) is 1 + 2t². The midpoint
+    # contribution matters even though both end speeds are exact.
+    t = np.array([0., .1, .4, .5, 1.])
+    p = np.column_stack((t, t**2, 2*t**3/3))
+    d = np.column_stack((np.ones_like(t), 2*t, 2*t**2))
+    speed = 1 + 2*t**2
+    expected = np.diff(t + 2*t**3/3)
+    for step in (1, -1):
+        points = p[None, ::step]
+        tangents = step * d[None, ::step]
+        lengths, = C._reference_steps(points, tangents, speed[None, ::step], step*t[::step])
+        np.testing.assert_allclose(lengths[:-1], expected[::step], rtol=1e-14, atol=0.)
+
+
+def test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane():
+    # The signed offset is linear in distance. Measuring each interval
+    # at its first speed alone gives 1.09° one way and 0.79° in reverse.
+    net = np.array([[[x, y, 0.] for y in np.linspace(0., 40., 4)]
+                    for x in (0., 6.25, 18.75, 100.)])
+
+    def tilted(points, tangents):
+        return np.zeros(len(points))
+
+    tilted.offset = lambda p: .004*p[:, 0]
+    for poles in (net, net[::-1]):
+        for panel in (SU.Surface(poles, 2, 3), SU.Surface(poles.swapaxes(0, 1), 3, 2)):
+            m, = C.face_metrics(panel.face(), size=110., reference=tilted)
+            assert not m["singular"] and not m["wiggle"]
+            assert m["ripple"]["deg"] < 1e-10
+
+
 def test_open_ripple_batches_keep_each_arc_fit_and_crest():
     from unittest.mock import patch
 
@@ -7439,6 +7471,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
+         test_reference_steps_on_a_cubic_with_known_arclength,
+         test_reference_ripple_ignores_parameter_speed_on_a_tilted_plane,
          test_open_ripple_batches_keep_each_arc_fit_and_crest, test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_closed_ripple_follows_the_crest_through_every_seam, test_closed_reference_ripple_on_a_reopened_cylinder,

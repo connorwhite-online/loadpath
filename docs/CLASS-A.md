@@ -7801,6 +7801,42 @@ calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
 
+### Measuring distance on a reference comb
+
+In a spline comparison with a reference, estimate each station interval
+from both positions and both parameter derivatives. On a flat 100 × 40 mm
+panel with quadratic X poles at 0, 6.25, 18.75 and 100 mm, the exact
+offset from a tilted plane is just 0.004 X. Using only the speed at the
+start of each interval gave a 1.093° ripple on the default grid. Reversing
+the parameter gave 0.787°. Both now read below 10⁻¹⁰° after STEP readback.
+Adding a 10 µm cosine of period 40 mm at grid 25 gave 1.119° before and
+0.718° after, matching the reading from the exact station distances.
+
+Interpolate the endpoints and tangents by a cubic Hermite curve on each
+interval. Apply Simpson's rule to its speed. For step h, chord vector D
+and endpoint derivatives A and B, the length estimate is
+`h (|A| + |B|) / 6 + |D − h (A + B) / 6|`. Share it across the face,
+form and reference walks and ripple fit. Gaps still break the section.
+This uses the existing stations and assumes a smooth interval between
+them. A coarse fixed grid can miss features between samples.
+
+Compared with `ef65064a`, on six reopened Carrera windows at grid minima
+12, 33, 65 and 129, the maximum distance error across 1,082,592 intervals
+fell from 0.17225 to 0.00000483 mm or less. The largest error in the peak
+ripple angle fell from 0.01468° to below 0.000000226°. The comparison
+used 12-point Gauss integration of OpenCascade D1 speeds and a separate
+quadratic fit and crossing search at the same stations. All 78 nonzero
+peak readings moved closer. The same 76 of 96 face checks failed at
+the same points. The reference extremum count on one door face changed
+from zero to one, matching a replay with six-point Gauss lengths.
+
+On one logical CPU, detailed reference grading at minimum grid 129
+took a median 1.1% longer within 24 warm pairs against `ef65064a`.
+Repeating 24 pairs after the station spacing change on `d80f02d8`
+gave the same readings and a 6.9% median increase (537 → 562 ms
+across the two runs). Peak traced memory rose from 5.98 to 6.45 MB.
+The surfaces, joins and ordinary grades were unchanged.
+
 ### Fitting the trend on open reference sections
 
 Complete open sections can share the setup for a quadratic fit. Each
