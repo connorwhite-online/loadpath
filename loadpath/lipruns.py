@@ -213,6 +213,8 @@ def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None,
             took.append(_stretch(line, cut, 0, len(on) + 1, wall + 0.5 * w, 0.5 * w + 0.3, lo, hi))
     for c in took:
         lip, others = lip - c, [q - c for q in others]
+    # (a square end within a hundredth of the cut that made the break left the corner in slivers, the lip's whole height: a desk hub's)
+    lip = lip.simplify(5e-3)
     # (a crumb no longer than it is thick guides nothing, as in shells._lip_mesh)
     left = [q for q in lip.decompose() if q.volume() > w ** 3]
     return (sum(left[1:], left[0]) if left else None), others, stands

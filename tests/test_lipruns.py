@@ -37,6 +37,8 @@ def test_every_piece_ends_square_and_no_stub_is_left(cut):
             assert np.ptp(tip[:, 1 - along]) == pytest.approx(W, abs=0.06)                   # one flat across the whole thickness
     assert (lip ^ room).volume() > 0.4 * lip.volume()                                        # its room goes with it
     assert made([{"type": "box", "min": [-40, -40, -9], "max": [40, 16, 9]}])[1] is not None
+    # nothing under five thousandths is left where two cuts nearly meet (a strip 0.01 mm wide stood up a desk hub's lip's corner)
+    assert lip.simplify(5e-3).num_tri() > 0.97 * lip.num_tri()
 
 
 def test_it_says_where_each_end_is_and_a_bite_there_is_seen():
