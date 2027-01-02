@@ -687,10 +687,18 @@ def _valleys(face, wider, deep):
             if off(p + 0.02 * m, [face]) < 1e-5:             # (the outline's own way there: an outer corner)
                 continue
             r = deep / (1 - np.sqrt(0.5 * (1 - t @ u)))      # (what it is between two straight sides)
-            fill = None
-            for _ in range(6):
-                more = _all(_bool("cut", wider(wider(face, r), -r), [face]), "face")
-                fill = min(more, key=lambda f: off(p, [f]), default=None)
+            fill, good, none = None, 0.0, np.inf
+            for _ in range(10):
+                if r >= none:
+                    if none - good < 0.02:
+                        break
+                    r = 0.5 * (good + none)
+                out_ = wider(face, r)
+                if not _all(out_, "edge"):
+                    none = r                         # (beside a stop 0.8 mm high no disc of 0.73 mm fits: as wide as one does)
+                    continue
+                more = _all(_bool("cut", wider(out_, -r), [face]), "face")
+                fill, good = min(more, key=lambda f: off(p, [f]), default=None), r
                 if fill is None:
                     break
                 mid = [x for x in (_middle(e) for e in _all(fill, "edge")) if off(x, edges) > 1e-4]
