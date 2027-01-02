@@ -1229,6 +1229,19 @@ def test_a_wall_gives_with_the_stop_that_stands_on_it():
     assert not gone(18.0, ribs=[{**r, "d": -x} for r in ribs])
 
 
+def test_places_near_each_other_on_a_wall_are_one():
+    """Three places within 3 mm at one end of a board's side, one at its other side's other end, a stop across each end: a push
+    off centre goes to the three as to one."""
+    x, y = np.eye(3)[0], np.eye(3)[1]
+    far = [{"p": np.array([-25.0, 50, 0]), "d": -x, "what": "stop"}, {"p": np.array([18.0, 60, 0]), "d": y, "what": "stop"},
+           {"p": np.array([-18.0, 0, 0]), "d": -y, "what": "stop"}]
+    at = lambda q, **k: {"p": np.array([25.0, q, 0]), "d": x, **k}
+    took = lambda cs: float(mounts.reactions(cs + far, 10 * x, [0, 0, 0])["f"][:len(cs)].sum())
+    one = took([at(10.0, what="stop")])
+    assert took([at(9.0, what="stop"), at(10.0, what="wall", near=4.0), at(11.0, what="wall", near=4.0)]) == pytest.approx(one, rel=0.02)
+    assert took([at(9.0, what="stop"), at(10.0, what="wall"), at(11.0, what="wall")]) > 1.05 * one
+
+
 def test_two_holders_closer_than_a_wall_become_one():
     """Round a pendant's board, posts and magnets' cups each drawn alone stood 0 to 0.4 mm apart."""
     from types import SimpleNamespace

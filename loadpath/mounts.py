@@ -365,7 +365,11 @@ def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None)
     wedged against each other, where 0.6 N and friction hold it.
 
     shy: one number a contact, 1 for equals: where more than one sharing
-    balances the load, a contact takes less the higher its number."""
+    balances the load, a contact takes less the higher its number.
+
+    Places on a wall (`near`, mm) that lie as near each other, or a stop that stands there, give together: n of them are one
+    place, not n as stiff. A room sensor's side wall took 31 N from its plug pushed sideways with three places there counted
+    as three, and 29 as one (#290)."""
     from scipy.optimize import nnls
 
     F = np.asarray(force, float)
@@ -389,6 +393,11 @@ def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None)
     # a whisper of regularization shares a load evenly between equals
     eps = 1e-3
     each = np.ones(n) if shy is None else np.asarray(shy, float)
+    near = np.array([c.get("near", 0.0) for c in contacts])
+    if near.any():
+        P, E = np.array([c["p"] for c in contacts], float), np.array([c["d"] for c in contacts], float)
+        apart = np.linalg.norm(P[:, None] - P[None], axis=2)
+        each = each * np.sqrt(((apart <= np.maximum(near[:, None], near[None])) & (E @ E.T > 0.9)).sum(axis=1))
     f, _ = nnls(np.vstack([A, eps * np.diag(np.tile(each, len(D) // n))]), np.concatenate([b, np.zeros(len(D))]))
     return {"f": f.reshape(-1, n).sum(axis=0) * f0, "left": float(np.linalg.norm(A @ f - b)),
             "push": -(f[:, None] * D).reshape(-1, n, 3).sum(axis=0) * f0}
@@ -1375,14 +1384,28 @@ def _home_ribs(job, view, part, drop_g):
             got = near
     bars = sum(not _firm(view, f) for f in got[2]) if view.shell.ports and part.kind != "motor" else 0
     weak = bool(got[2]) and got[1] < 1.0 and part.kind != "motor"
+    loads = _loads_of(job, part, drop_g)
     for beside in (False, True) if weak and part.loads else (False,) if bars or weak else ():
         new = _rounds(job, view, part, drop_g, beside=beside, corners=True)
         on = sum(not _firm(view, f) for f in new[2]) if view.shell.ports else 0
-        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and new[1] > got[1] + 0.02):
+        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and new[1] > got[1] + 0.02) \
+                and (weak or _at_one_place(job, view, part, new[2], loads) <= 1.1 * _at_one_place(job, view, part, got[2], loads)):
             got, bars = new, on
         if got[1] >= 1.0:
             break
     return got[2], got[3]
+
+
+def _at_one_place(job, view, part, feats, loads) -> float:
+    """N: the most any load puts on one place of a side wall, by a stop on it and by the part against the wall within 4 skins."""
+    cs = [c for f in feats for c in _rib_contacts(view, f)]
+    cs += _screwed(view, part) + _walled(job, view, part, cs) + _pressed(job, view, part)
+    side = [i for i, c in enumerate(cs) if c.get("what") in ("stop", "wall")]
+    if not side:
+        return 0.0
+    P, D = np.array([cs[i]["p"] for i in side]), np.array([cs[i]["d"] for i in side])
+    by = (np.linalg.norm(P[:, None] - P[None], axis=2) <= 4.0 * job.skin) & (D @ D.T > 0.9)
+    return max((float((by @ reactions(cs, F, at, mu=FRICTION)["f"][side]).max()) for _n, F, at in loads), default=0.0)
 
 
 def _on_walls(job, view, part, feats, drop_g) -> float:
@@ -1522,6 +1545,8 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
         feats = got
     # one beside an opening stands on the bar between two slots. It goes where the others, sized for its share, hold the
     # part without it: a room sensor's cable, pulled out, broke such a bar at 0.68 of the 1.5 asked
+    # Not where its share then lands on one place of another wall (a tenth more is let): the same board, pushed at its plug,
+    # lost the stop across its far end and turned against one side wall with 29 N instead of 20
     # So does one of two that have grown too near each other to leave the slit between them open
     def crowd(f):
         return _crowds(job, f["p"], f["n"], [g for g in feats if g is not f], f["t"])
@@ -1534,7 +1559,8 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False):
                 or any(not any(float(c["d"] @ q["d"]) > 0.7 for q in lefts(rest)[1]) for c in _rib_contacts(view, f)):
             continue
         got = _size_ribs(job, view, part, rest, loads)
-        if margin(got) >= min(1.0, margin(feats)):
+        if margin(got) >= min(1.0, margin(feats)) and (
+                crowd(f) or _at_one_place(job, view, part, got, loads) <= 1.1 * _at_one_place(job, view, part, feats, loads)):
             feats = got
     # and where both are needed, one moves along until the slit is open
     for f in list(feats):
@@ -1595,14 +1621,14 @@ def _walled(job, view, part, ribs=()) -> list:
             at = _on_wall(job, part, d, min(_BOND, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)))["drawn"]))
             # (a neighbour nearer than the wall is the stop there, and `_report` says what it takes)
             if at is not None and not any(g < at[1] for _o, g in _beside(job, part, d, reach=0.5)):
-                on += [{"p": q, "d": d, "what": "wall", "gap": at[1]} for q in at[0]]
+                on += [{"p": q, "d": d, "what": "wall", "gap": at[1], "near": 4.0 * job.skin} for q in at[0]]
     return [c for c in job.leans[part.id] if not _behind(c, ribs, 4.0 * job.skin)]
 
 
 def _behind(wall, ribs, near) -> bool:
     """A place on the wall the part does not get to: between two of its own stops that way which stand nearer, or within `near` of
     one. The wall goes with the stop that stands on it: a room sensor's, pushed 0.11 mm by the one at its board's corner, had gone
-    0.13 mm 2 mm along and 0.12 at 4 (wallfem.py), and the board stayed 0.2 off it. Counted in, it took 19 N there beside the stop's 10."""
+    0.13 mm 2 mm along and 0.12 at 4 (wallfem.py)."""
     same = [c for c in ribs if c["what"] == "stop" and "gap" in c and c["d"] @ wall["d"] > 0.9 and c["gap"] < wall["gap"] - 0.05]
     if not same:
         return False
