@@ -436,6 +436,21 @@ def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
     assert (way is not None) == clear and (not clear or way[0]["turn"] == 15.0)
 
 
+@pytest.mark.parametrize("gives, ledge, past", [(1.5, False, True), (0.3, False, False), (1.5, True, False)])
+def test_a_component_comes_out_past_the_clips_planned_for_it(gives, ledge, past):
+    # a 30 x 20 x 2 board in a tray, a 5 mm wide barb 0.8 mm over its edge: out when the clip gives that and nothing else is over it
+    from loadpath.interior import _Reading
+    from loadpath.waysin import _snap_way
+    solid = box((34, 24, 2), (-2, -12, -2.1)) + box((1.6, 5, 5), (-2, -2.5, -2)) + box((2.4, 5, 1), (-1.6, -2.5, 2.3))
+    if ledge:
+        solid += box((1.6, 5, 5), (30.4, -2.5, -2)) + box((2.4, 5, 1), (29.2, -2.5, 2.3))
+    p = {"parts": [{"id": "tray", "shape": tm(solid), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "board", "mass": 0.003, "shape": tm(box((30, 20, 2), (0, -10, 0))),
+                         "clips": [{"in": "base", "at": [0.0, 0.0, 2.3], "faces": [-1.0, 0.0, 0.0], "width": 5.0, "gives": gives}]}]}
+    way = _snap_way(_Reading(p, None), "board", ["tray"])
+    assert (way is not None) == past and (not past or (way[0]["toward"] == "+z" and 0.5 < way[0]["past"] < 1.3))
+
+
 @pytest.mark.parametrize("kind, free, verdict", [("coin-cell", 0.7, "warn"), ("coin-cell", 0.4, "fail"), ("coin-cell", 2.0, "fail"),
                                                  ("pouch-cell", 0.7, "fail"), ("coin-cell", None, "fail")])
 def test_a_planned_foam_pad_stops_a_hard_cell_and_is_a_warning(kind, free, verdict):

@@ -442,7 +442,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
-    comps, plans = [], _planned(out_dir)
+    comps, plans, clips = [], _planned(out_dir), _clips(out_dir)
     for k in study.get("keepOut") or []:
         c = said.get(k.get("id"), {} if not said else None)
         if c is None or not k.get("body"):
@@ -455,6 +455,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
                                            "tolerance", "growth", "joint", "watts", "maxTemp", "role") if a in c},
                       **({"pads": pads} if pads else {}),
+                      **({"clips": clips[k["id"]]} if k["id"] in clips else {}),
                       **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
@@ -518,6 +519,19 @@ def _planned(out_dir) -> dict:
     r = json.load(open(p)) if os.path.exists(p) else {}
     h = r.get("holding") or (r.get("split") or {}).get("holding") or {}
     return h.get("parts") or {}
+
+
+def _clips(out_dir) -> dict:
+    """{component: its planned clips over an edge, [{"in", "at", "faces", "width", "gives"}]}. `gives` is the bend mounts.py
+    sized the arm for, times what its strain has to spare: linear, as that strain is."""
+    p = os.path.join(out_dir, "enclosure.json")
+    r = json.load(open(p)) if os.path.exists(p) else {}
+    out = {}
+    for f in ((r.get("holding") or (r.get("split") or {}).get("holding") or {}).get("features") or []):
+        sf = [c["sf"] / c["target"] for c in f.get("checks") or [] if c["id"] == "strain"]
+        if f.get("kind") == "clip" and f.get("width") and f.get("at") and sf:
+            out.setdefault(f["part"], []).append({**{k: f[k] for k in ("in", "at", "faces", "width")}, "gives": round(f["bends"] * min(sf), 2)})
+    return out
 
 
 def _pads(plan: dict) -> dict:

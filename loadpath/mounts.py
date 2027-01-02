@@ -3476,7 +3476,7 @@ def rows(result: dict) -> list:
                     "faces": _r(v.world(np.array([f["n"][0], f["n"][1], 0.0])), 3),
                     "stops": sorted({_axis_name(c["d"]) for c in f["contacts"]}),
                     "thickness": round(f["t"], 2), "depth": round(f["w"], 2), "gap": f["gap"], "loadN": f.get("load"),
-                    **({"length": round(f["L"], 2), "bends": round(f["y"], 2), "pushN": None if f.get("push") is None
+                    **({"length": round(f["L"], 2), "width": round(f["width"], 2), "bends": round(f["y"], 2), "pushN": None if f.get("push") is None
                         else round(float(f["push"]), 1)} if f["kind"] in ("clip", "latch") else {}),
                     **({"arms": f["arms"]} if f.get("arms") else {}),
                     "checks": f.get("checks", []) + ([f["side"]] if f.get("side") else [])})

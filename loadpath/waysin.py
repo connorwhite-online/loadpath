@@ -698,6 +698,8 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
         way = snap_way(r, x)
         if way is not None:
             return way if way and ok(way) else None
+    if x in r.groups and any(r.comps[i].d.get("clips") for i in r.members(x) if i in r.comps):
+        return _clip_way(r, x, others, ok)
     from .dfm_reference import limits
     from .snapfit import allowable_strain
     printed = {b.id: b for b in r.parts}
@@ -727,6 +729,30 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
     far = max(0.67 * e * L["xyz".index(way[1])] ** 2 for e, L in give)
     out = [{"past": round(deep[way], 2), "toward": way, "gives": far}]
     return out if deep[way] <= far and ok(out) else None
+
+
+def _clip_way(r, x, others, ok):
+    """The straight pull of a component past the clips its design planned (mounts.py), when nothing else of `others` stands
+    over it that way: every blocked cell lies at a clip, within its width along the edge and its bend across it. What the
+    clip that bends least gives is what there is to pass the deepest of them."""
+    clips = [c for i in r.members(x) if i in r.comps for c in r.comps[i].d.get("clips") or []]
+    for k in (2, 0, 1):
+        c = r.cols(x, k).inner()
+        for side in (-1, 1):
+            cells = np.unique(np.concatenate([c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))] for o in others]))
+            uv, free, gives = np.stack(c.uv(cells), axis=1), np.ones(len(cells), bool), []
+            for q in clips:
+                d, n = uv - np.take(q["at"], [(k + 1) % 3, (k + 2) % 3]), np.take(q["faces"], [(k + 1) % 3, (k + 2) % 3])
+                here = (np.abs(d @ n) <= q["gives"] + r.h) & (np.abs(d @ [-n[1], n[0]]) <= q["width"] / 2 + 2 * r.h)
+                free &= ~here
+                gives += [q["gives"]] if here.any() else []
+            if not gives or free.any():
+                continue
+            way = ("+" if side > 0 else "-") + "xyz"[k]
+            out = [{"past": round(_undercuts(r, x, others)[way], 2), "toward": way, "gives": min(gives)}]
+            if out[0]["past"] <= min(gives) and ok(out):
+                return out
+    return None
 
 
 def _undercuts(r, x, others) -> dict:
