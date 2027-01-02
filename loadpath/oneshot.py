@@ -838,6 +838,8 @@ def score(out, brief, clock=None, base="."):
     sf = {k: (h.get("verify") or {}).get("safetyFactor") for k, h in halves.items()}
     rows["strength"] = {"ok": bool(sf) and all(v is not None and v >= 0.98 * goal for v in sf.values()),
                         "value": ", ".join(f"{k} {v:.2f}" if v is not None else f"{k} not read" for k, v in sf.items()) or "not read", "goal": goal}
+    if rows["strength"]["ok"] and min(sf.values()) < goal:                     # (the 2 % the enclosure's own verdict allows)
+        rows["strength"]["value"] += ", short of the goal by under 2 %"
     rows["interior"] = {"ok": bool(inside.get("ok")), "value": f"{inside.get('passed', 0)} of {inside.get('judged', 0)}",
                         "fails": [f"{m['id']}: {r['subject']}: {r.get('why', '')}" for m in inside.get("measures", []) for r in m["rows"] if r["verdict"] == "fail"]}
     making = {}
