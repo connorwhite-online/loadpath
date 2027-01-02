@@ -829,7 +829,7 @@ def _said(T, w):
 
 def _alone(T, q):
     """{rod: it, lying clear, or None; loose: whether only a hand keeps it at its bend; L: mm of it that found a place; wrong: at full length;
-    cap: the most the room holds of it, where that is less}, or None when there is no way for it at all."""
+    cap: the most the room holds of it, where that is less; way: the shortest it has}, or None when there is no way for it at all."""
     from .wires import _resample
     short = T.way(q, via=q.raw.get("via"))
     if short is None or len(short) < 2 or not np.linalg.norm(np.diff(short, axis=0), axis=1).sum() > 0:
@@ -837,7 +837,7 @@ def _alone(T, q):
     one = Together.__new__(Together)
     one.__dict__.update(T.__dict__)
     one.leads = [q]
-    got = {"rod": None, "loose": False, "L": 0.0, "wrong": None, "cap": None}
+    got = {"rod": None, "loose": False, "L": 0.0, "wrong": None, "cap": None, "way": short}
 
     def lies(p, held=False):
         S, clean, rest = one.settle([p])
@@ -907,7 +907,7 @@ def rows(r, wires=None) -> list:
         return out
     rooms = Rooms(r, have)
     T = Together(r, leads, rooms)
-    lie = {}
+    lie, ways = {}, {}
     for q in T.leads:
         q.at = T.ends(q)
         subject = f"{q.id}: its length"
@@ -933,6 +933,7 @@ def rows(r, wires=None) -> list:
             out.append(_row(subject, None, "unmeasured", "no way for it was found in the closed product" if q.given else
                             "no way for it was found in the closed product from any place of its parts, or they touch: say where its ends are (`at`, `direction`)", **q.said))
             continue
+        ways[q.id] = got["way"] if got["rod"] is None else got["rod"].x
         say, wrong, L = {"limit": {"min": q.length}, "at": _at((got["wrong"] or [[q.at[0][0]] * 4])[0][3]), **q.said}, got["wrong"], got["L"]
         if got["rod"] is not None:
             lie[q.id] = got["rod"]
@@ -945,6 +946,13 @@ def rows(r, wires=None) -> list:
             out.append(_row(subject, L, no, f"{why}, and the room it can get to holds {got['cap']:.0f} at the very most", fix="a shorter lead, or room for a loop of it", **say))
         else:
             out.append(_row(subject, L, "unmeasured", why + "".join("; at full length " + _said(T, w) for w in wrong[:1]), **say))
+    # a doorway for one is shut to two whether or not a place was found for the whole of each
+    shut = [(a, b, c) for i, a in enumerate(T.leads) for b in T.leads[i + 1:] if a.id in ways and b.id in ways and (c := cut(T, a, b, ways)) is not None]
+    for a, b, (at, far) in shut:
+        out.append(_row(f"{a.id} with {b.id}", far, "fail", f"both have to go through one place, where their middles get no farther apart than {far:.1f} mm and "
+                        f"they are {a.r + b.r:.1f} together", limit={"min": round(a.r + b.r, 2)}, at=_at(at), fix="a wider way, or a second one", **a.said))
+    if shut:
+        return out
     T.lost = [q.id for q in T.leads if q.id not in lie] + lost
     T.leads = [q for q in T.leads if q.id in lie]
     if T.leads:
@@ -963,16 +971,11 @@ def _lying(T, lie):
     if loose:                                               # said in its own row
         wrong = []
     if len(T.leads) > 1:
-        both = [(a, b, c) for i, a in enumerate(T.leads) for b in T.leads[i + 1:] if (c := cut(T, a, b, {k: v.x for k, v in lie.items()})) is not None]
-        for a, b, (at, far) in both:
-            out.append(_row(f"{a.id} with {b.id}", far, "fail", f"both have to go through one place, where their middles get no farther apart than {far:.1f} mm and "
-                            f"they are {a.r + b.r:.1f} together", limit={"min": round(a.r + b.r, 2)}, at=_at(at), fix="a wider way, or a second one", **a.said))
-        if not both:
-            ok = rest and not wrong
-            out.append(_row("the leads together", len(T.leads), "pass" if ok and not T.lost else "unmeasured", f"{len(T.leads)} lie at once, clear of each other" + (f"; not counted in: {', '.join(T.lost)}, with no place known" if T.lost else "") if ok else
-                            "each has a place by itself and together none was found: " + (f"{wrong[0][0].id}: {_said(T, wrong[0])}" if wrong else "they do not come to rest"),
-                            unit="leads", **({} if ok or not wrong else {"at": _at(wrong[0][3])}), **T.leads[0].said))
-        if both or not ok:
+        ok = rest and not wrong
+        out.append(_row("the leads together", len(T.leads), "pass" if ok and not T.lost else "unmeasured", f"{len(T.leads)} lie at once, clear of each other" + (f"; not counted in: {', '.join(T.lost)}, with no place known" if T.lost else "") if ok else
+                        "each has a place by itself and together none was found: " + (f"{wrong[0][0].id}: {_said(T, wrong[0])}" if wrong else "they do not come to rest"),
+                        unit="leads", **({} if ok or not wrong else {"at": _at(wrong[0][3])}), **T.leads[0].said))
+        if not ok:
             return out
     pulled = lambda: [(q, e, k.end_load(e)[0], q.at[e][1], _set(q, k)) for q, k in zip(T.leads, S.rods) for e in (0, -1)]      # noqa: E731
     pulls = pulled()
