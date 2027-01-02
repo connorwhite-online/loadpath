@@ -8322,12 +8322,27 @@ class MeshForm:
         X = np.asarray(points, float).reshape(-1, 3)
         return self._offset(X, *self._nearest(X))
 
-    def _offset(self, X, C, t):
+    def _offset_normals(self, t):
+        """Orient each facet's plane using the sum of its corner normals."""
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         fn = np.cross(p1 - p0, p2 - p0)
         n = self.N[self.F[t]].sum(1)
         fn *= np.sign(np.einsum("ij,ij->i", fn, n))[:, None]
         fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+        return fn
+
+    def _offset(self, X, C, t):
+        # Build a lookup only when it at least halves the normal count.
+        # Unselected facets must stay out of the plane calculation.
+        if len(t) >= 2 * len(self.F):
+            used = np.zeros(len(self.F), bool)
+            used[t] = True
+            ids = np.flatnonzero(used)
+            planes = np.empty((len(self.F), 3))
+            planes[ids] = self._offset_normals(ids)
+            fn = planes[t]
+        else:
+            fn = self._offset_normals(t)
         return np.einsum("ij,ij->i", X - C, fn)
 
     @cached_property

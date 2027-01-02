@@ -7594,6 +7594,30 @@ compilation and grid construction took 13.0 → 16.0 s with other
 checks running on the host. All 384 ordinary and 256 mirrored
 reference reports still matched on the reopened windows.
 
+### Reusing a reference triangle’s offset plane
+
+The signed offset uses the plane of the closest triangle, oriented
+by the sum of its three corner normals. When there are at least twice
+as many sites as mesh triangles, compute that normal once for each
+triangle hit in the call. This at least halves the number of plane
+calculations. Every site still uses its own closest point. Skipping
+unused triangles preserves floating-point diagnostics on sparse hits.
+
+On six reopened four-face Carrera windows against their source meshes,
+the automatic grids at minima 12, 33, 65 and 129 gave 547,224 offsets.
+All matched byte for byte against `2eb02462`. At minimum 65, the 24
+grids of 67 × 67 sites needed 3,665 normals instead of 107,736.
+
+At minimum 129 the count fell from 405,600 to 3,710. The median time
+to check all six windows against their meshes at A+ fell from 841 to
+711 ms and from 1,226 to 1,027 ms on a repeat with the starting order
+reversed. Each run used 12 alternating warm pairs on one logical CPU,
+excluding setup. Peak traced allocation for the offset calculation
+fell from 3.38 to 0.98 MB. Small batches still calculate per site.
+At minimum 12, the full checks took 118 to 120 ms in the first run
+and 172 to 173 ms in the second. The mesh checks still flagged five
+windows at minimum 129. The separate sewn join grades stayed A+.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB

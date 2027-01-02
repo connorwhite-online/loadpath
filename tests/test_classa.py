@@ -5920,6 +5920,30 @@ def test_mesh_form_thin_facets_keep_their_feet_and_field_in_each_order():
                     np.testing.assert_allclose(np.diag(field[0]), weights, rtol=0., atol=1e-15)
 
 
+def test_mesh_form_reuses_only_the_selected_offset_planes():
+    from unittest.mock import patch
+
+    # The first and third facets have winding opposite their supplied
+    # normals. The last facet is a segment and has no offset plane.
+    V = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+                  [2., 0., 0.], [2., 1., 0.], [2., 0., 1.]])
+    N = np.repeat([[0., 0., 1.], [-1., 0., 0.]], 3, axis=0)
+    mesh = C.MeshForm(V, [[0, 2, 1], [1, 2, 3], [3, 4, 5], [0, 0, 1]], N)
+    ids = np.array([2, 0, 3, 2, 0, 2, 0, 2])
+    feet = V[[3, 0, 1, 4, 2, 5, 1, 3]]
+    points = feet + np.array([[.5, 0., 0.], [0., 0., .25], [0., 0., 1.],
+                              [-.25, 0., 0.], [0., 0., -.5], [1., 0., 0.],
+                              [0., 0., .75], [-.5, 0., 0.]])
+    expected = np.array([-.5, .25, 0., .25, -.5, -1., .75, .5])
+    with patch.object(mesh, "_offset_normals", wraps=mesh._offset_normals) as normals:
+        np.testing.assert_array_equal(mesh._offset(points, feet, ids), expected)
+        normals.assert_called_once()
+        np.testing.assert_array_equal(normals.call_args.args[0], [0, 2, 3])
+    np.testing.assert_array_equal(mesh._offset(points[:-1], feet[:-1], ids[:-1]), expected[:-1])
+    mesh.N *= -1
+    np.testing.assert_array_equal(mesh._offset(points, feet, ids), -expected)
+
+
 def test_mesh_form_fallback_searches_past_nearby_centroids():
     from unittest.mock import patch
     from loadpath import closestjit
@@ -7225,7 +7249,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
-         test_mesh_form_fallback_searches_past_nearby_centroids,
+         test_mesh_form_reuses_only_the_selected_offset_planes, test_mesh_form_fallback_searches_past_nearby_centroids,
          test_mesh_form_prefers_a_plane_only_at_equal_distance,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_reference_noise_keeps_the_station_minimum_on_every_face,
