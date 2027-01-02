@@ -2902,6 +2902,37 @@ def _designed(sp, design, pitches=None, iterations=None, nonlinear=None, on_prog
     return {"passes": bool(rep["passes"])}
 
 
+def heat_read(sp: str, design: str, pitches=None, on_progress=None) -> str | None:
+    """A ribbed wall's temperatures against its study's `cooling` block, on the delivered mesh and the two grids a cooling
+    design is itself read on (cooling.delivered_readings), put in its report. None where each holds, or which do not."""
+    import trimesh
+
+    from .cooling import _grid_change, delivered_readings
+    from .domain import build_domain
+    from .spec import study_from_dict
+
+    raw = json.load(open(sp))
+    study = study_from_dict(raw, os.path.dirname(os.path.abspath(sp)))
+    part, rep = _delivered(design, raw["name"])
+    cb = study.raw["cooling"]
+    at = (pitches or cb.get("pitches") or [study.pitch or build_domain(study, None).pitch])[-1]
+    grids = cb.get("verifyPitches") or [0.7 * float(at), 0.5 * float(at)]
+    if on_progress is not None:
+        on_progress({"stage": "verify", "check": f"temperatures of the ribbed wall at {[round(p, 3) for p in grids]} mm"})
+    got = delivered_readings(study, trimesh.load(part, force="mesh"), grids)
+    last, heat = got[-1], {"delivered": got, "deliveredOk": bool(got[-1]["ok"]), "ok": bool(got[-1]["ok"])}
+    if len(got) > 1:
+        heat["gridChange"] = _grid_change(got[-2], last)
+    with open(os.path.join(design, "report.json"), "w") as fh:
+        from .__main__ import _jsonable
+        json.dump(_jsonable({**rep, "cooling": heat, "passes": bool(rep.get("passes", True) and heat["ok"])}), fh, indent=1, default=float)
+    if heat["ok"]:
+        return None
+    hot = [(c["component"], c) for c in last["components"] if not c["ok"]]
+    hot += [("the skin", last["skin"])] if not (last.get("skin") or {}).get("ok", True) else []
+    return "the ribbed wall runs too hot: " + ", ".join(f"{k} {c['temperature']:.1f} C of {c['maxTemp']:g}" for k, c in hot)
+
+
 _PROGRESS = "@loadpath-progress "
 
 
@@ -2956,7 +2987,7 @@ def _child(job_path: str):
     from .halfstep import deliver as _step
     from .skinribs import design as _ribbed
 
-    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface, "step": _step,
+    fn = {"design": _designed, "ribs": _ribbed, "heat": heat_read, "check": check_delivered, "surface": delivered_surface, "step": _step,
           "closed feel": _closed_feel}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
@@ -3021,7 +3052,7 @@ def _headline(out: dict) -> tuple[bool, str]:
     return not bad, said + "".join(f"; {x}" for x in s)
 
 
-def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
+def _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches=None) -> str | None:
     """The half designed as ribs on an even wall (skinribs.design), or why not."""
     from .skinribs import covers
 
@@ -3037,7 +3068,10 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
                 if on_progress is not None:
                     on_progress({"stage": "design", "message": f"{raw['name']}: once more, because the {exc}"}, None)
                 _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
-            return None
+            if not raw.get("cooling"):
+                return None
+            if (why := _fresh("heat", sp, design, pitches=pitches, on_progress=on_progress)) is None:
+                return None
         except _Killed:
             raise
         except (ValueError, RuntimeError) as exc:
@@ -3130,12 +3164,12 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
                      quick: bool = False, nonlinear: bool | None = None, on_progress=None) -> dict:
     """Design what run_enclosure wrote and check it as delivered. `r` is
     run_enclosure's result. The design follows the study's blocks: `switch`
-    (switch.py), `feel` (feel.py), `cooling` (cooling.py, designed together
-    with any switch or feel block; its load cases checked on the part), else
+    (switch.py), `feel` (feel.py), each with any `cooling` block, else
     ribs on an even wall (skinribs.py: the lighter of a plain rib grid and
-    ribs sized to the loads, both confirmed on tetrahedra), and where those
-    do not hold, do not cover the loads, or the study says
-    `structure: "search"`, `run` for strength and stiffness. A split exterior is two studies, base
+    ribs sized to the loads, both confirmed on tetrahedra; `cooling` read on
+    what comes out, heat_read), and where those do not hold, run too hot, do
+    not cover the loads, or the study says `structure: "search"`, the search:
+    cooling.py with a `cooling` block, `run` for strength and stiffness. A split exterior is two studies, base
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, retention, interior, summary, ok}: `ok` needs the interior
@@ -3161,14 +3195,15 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         t0 = time.time()
         code, why = 0, None
         try:
-            if raw.get("cooling") or raw.get("feel") or raw.get("switch"):
+            if (feels := bool(raw.get("feel") or raw.get("switch"))) or \
+                    (why := _ribs(sp, raw, out_dir, design, half, quick, on_progress, pitches)) is not None and raw.get("cooling"):
                 # in a process of its own, as the check after it: what the
                 # design leaves allocated (factor pools, meshes) stayed in
                 # the process, and the speaker's delivered check (11.9 GB
                 # alone) was killed beside it
                 _fresh("design", sp, design, pitches=pitches, iterations=iterations, nonlinear=nonlinear,
                        on_progress=on_progress)
-            elif (why := _ribs(sp, raw, out_dir, design, half, quick, on_progress)) is not None:
+            elif not feels and why is not None:
                 argv = ["run", sp, "--out", design, "--viewer", "none"] + \
                     (["--time-limit", str(time_limit)] if time_limit else []) + (["--quick"] if quick else [])
                 # each design in a process of its own, a single part as well as each half: what a run leaves

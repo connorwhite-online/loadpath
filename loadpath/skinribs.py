@@ -2007,8 +2007,9 @@ _PLAIN = ("region", "shape", "force", "moment", "mass", "gravity", "dynamic", "a
 
 def covers(raw: dict) -> str | None:
     """Why a study is not one for ribs on an even wall, or None where it is: a skin loaded by plain forces and
-    moments. What the wall model does not read (heat, pressure, a load of unknown direction, an impact, a
-    case's own safety factor) is left to the general optimizer rather than left out."""
+    moments. What the wall model does not read (pressure, a load of unknown direction, an impact, a case's own
+    safety factor) is left to the general optimizer rather than left out. A `cooling` block is read on the part that
+    comes out (enclosure.heat_read), and one too hot goes to the optimizer."""
     skin, goal = raw.get("skin"), raw.get("goal") or {}
     if raw.get("structure") == "search":
         return "the study asks for the search"
@@ -2016,7 +2017,7 @@ def covers(raw: dict) -> str | None:
         return "no skin, or no load cases"
     if not goal.get("safetyFactor") or goal.get("volumeFraction") or goal.get("outcomes"):
         return "the goal is not a safety factor"
-    more = [k for k in ("cooling", "feel", "switch", "thermal", "gravity", "durability", "lattice") if raw.get(k)]
+    more = [k for k in ("feel", "switch", "thermal", "gravity", "durability", "lattice") if raw.get(k)]
     if more:
         return f"it has a {more[0]} block"
     for c in raw["loadCases"]:

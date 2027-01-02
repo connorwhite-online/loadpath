@@ -362,9 +362,13 @@ starts from (one wall, one grid of ribs of one height), then ribs whose
 height follows the load, and the lighter one that holds is kept. The wall
 is never thinner than the process makes, rib width, draft and root fillets
 follow the process too, and every solid is read on tetrahedra before it
-counts. Where that cannot hold the loads, or the study has a `switch`,
-`feel` or thermal block or says `structure: "search"`, `run` designs the
-interior freely instead, and the output says why. Then
+counts. With a `cooling` block, every temperature is then read on that
+finished wall against its limit. Where the wall runs too hot or cannot hold
+the loads, or the study has a `switch`, `feel` or `thermal` block or says
+`structure: "search"`, the interior is designed freely instead, and the
+output says why
+([a desk hub with a 0.4 W board, both ways](images/interiors/warm-hub-wall.png)).
+Then
 `out/checks.json` reads the delivered part the way the designer and the
 engineer would:
 
