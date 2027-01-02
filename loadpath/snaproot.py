@@ -4,7 +4,8 @@ How sharply a snap's arm meets what it hangs from, read off the finished solid, 
 A hook bends about its root, and the face it catches with is the one that stretches. Where that face meets the wall in a
 square corner the strain piles up there, past anything the beam formula or a solve smoothed over the arm's thickness says;
 it is where printed hooks break. `radius` is the largest disc that rolls through that corner without leaving a gap
-(a morphological closing of the section through the catch), so a fillet, a chamfer and facets all get a number.
+(a morphological closing of the section through the catch), so a fillet and facets get a number; a chamfer
+reads up to 1.7 times its size, the fillet that clears its corner by as much.
 
 `rise(r / t)` is the factor on the beam's strain: Peterson's stepped flat bar in bending, widest step (Norton, Machine Design,
 fig. E-10: 0.9072 (r/d)^-0.3333). Checked 2027-01-02 on our own plane-stress solves of an arm on a rim with the tip pushed a
@@ -35,7 +36,7 @@ def needed(use: float) -> float:
 
 def radius(solid, at, bend, along, thick: float, tall: float, most: float | None = None) -> tuple | None:
     """(the root's radius, the arm's own thickness past its barb) in mm, of the arm through `at` whose tip bends toward `bend` and which
-    runs off along `along`; the radius is read up to `most` (default the thickness); `thick` is about how thick it is. None where the stretched face runs on with no wall to meet."""
+    runs off along `along`; the radius is read up to `most` (default that thickness); `thick` is about how thick it is. None where the stretched face runs on with no wall to meet."""
     from shapely.geometry import Point, Polygon, box
     bend, along = (np.asarray(q, float) / np.linalg.norm(q) for q in (bend, along))
     T = np.zeros((3, 4))
@@ -55,12 +56,14 @@ def radius(solid, at, bend, along, thick: float, tall: float, most: float | None
         return None
     face = min(getattr(face, "geoms", [face]), key=lambda q: abs(q.bounds[2]))
     x, own = face.bounds[0], face.bounds[2] - face.bounds[0]
-    most = float(most or thick)
+    most = float(most or own)
     # the corner lies on the stretched side of the arm's face, the first one met going away from the catch
     near = arm.intersection(box(x - 8.0 * thick, past - 4.0 * most, x + 4.0 * thick, past + 60.0 * thick))
 
+    # further in than its own thickness it is twice as thick and strains a quarter as much: a corner there is another
+    # feature's (a pendant's wall met a board's stop 1.2 mm behind its 0.87 mm)
     def filled(rho):
-        look = box(x - 2.5 * most, max(past, 0.5 * tall + 1.1 * rho), x + 0.02 * thick, past + 40.0 * thick)       # (the barb's corner fills too)
+        look = box(x - own, max(past, 0.5 * tall + 1.1 * rho), x + 0.02 * thick, past + 40.0 * thick)       # (the barb's corner fills too)
         got = near.buffer(rho, quad_segs=32).buffer(-rho, quad_segs=32).difference(near).intersection(look)
         bits = [q for q in getattr(got, "geoms", [got]) if q.area > SLIGHT * rho * rho]
         return bool(bits)

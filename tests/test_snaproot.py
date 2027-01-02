@@ -32,6 +32,12 @@ def test_a_small_step_in_a_long_wall_is_no_root():
     assert read(hook(step=0.8)) is None
 
 
+def test_a_corner_where_the_arm_is_already_twice_as_thick_is_not_its_root():
+    import manifold3d as m3
+    k = hook(1.0) + m3.Manifold.cube((6, 6, 5)).translate((-9, -3, -1.5))          # another feature's square corner, 3 mm behind its face
+    assert read(k)[0] == pytest.approx(1.0, abs=0.01)
+
+
 def test_what_radius_a_strain_needs_is_the_one_whose_notch_it_bears():
     for use in (0.5, 0.8, 1.0):
         assert use * rise(needed(use)) == pytest.approx(1.0)

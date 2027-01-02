@@ -903,6 +903,7 @@ def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
     assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)
 
 
+
 def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
     """A slanted face 60 mm long stays drawn: turned without a limit, a room sensor's side lost a wedge 1.5 mm deep and 40 long."""
     from loadpath.narrowband import straightened
@@ -911,3 +912,12 @@ def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
     volume = lambda F: float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6)
     assert volume(straightened(V, F)) > volume(F) + 100
     assert volume(straightened(V, F, move=0.05)) == pytest.approx(volume(F), abs=1e-6)
+
+
+def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
+    """A Raspberry Pi case's half was refused as several bodies for flakes of 0.0003 mm^3 its cuts had left."""
+    import trimesh
+    from loadpath.skinribs import _undusted
+    block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
+    got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
+    assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)

@@ -1107,3 +1107,14 @@ def test_a_hand_closing_a_case_presses_over_the_hook_on_wall_that_faces_it():
     ball = Sphere([0, 0, 0], 30)
     r = _pressed_at(ball, ball, [29.5, 0, 0], [0, 0, 1.0])
     assert np.degrees(np.arccos(r[2] / np.linalg.norm(r))) == pytest.approx(21.8, abs=2.5) and r[0] > 9
+
+
+def test_a_part_that_only_keeps_its_place_beside_another_gets_a_holder_of_its_own():
+    """A pendant's four magnets were placed with its charging contact, 1.5 mm off it: nothing was drawn to hold them."""
+    import trimesh
+    from loadpath.enclosure import _apart
+    block = lambda x: trimesh.creation.box((4, 4, 4)).apply_translation((x, 0, 0))
+    by = {"board": {}, "chip": {"installedOn": "board"}, "near": {"installedOn": "board"}, "far": {"installedOn": "board"},
+          "wired": {"installedOn": "board", "joint": {"by": "solder"}}}
+    at = {"board": 0, "chip": 4, "near": 5, "far": 5.5, "wired": 9}
+    assert _apart(by, {k: block(x) for k, x in at.items()}) == {"far": "board"}

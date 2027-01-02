@@ -754,6 +754,15 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})"
                              + (f". {growth['say']}" if growth else ""))
 
+    # what only keeps its place beside another part is not carried by it: from here on it is held by the housing
+    for cid, on in _apart(byid, pr["best"]["meshes"]).items():
+        byid[cid].pop("installedOn")
+        order.insert(order.index(root(on)), cid)
+        for lay in pr["layouts"]:
+            lay["components"][cid]["group"] = cid
+    b = {**b, "components": [{k: v for k, v in c.items() if k != "installedOn" or byid.get(c.get("id"), c).get("installedOn")}
+                             for c in b.get("components") or []]}
+
     rest = _axis_vec(b.get("rest", "-z"))
 
     # 2-3. per layout (best first): assembly paths, then mounts where they
@@ -1279,6 +1288,21 @@ def _turns(leg) -> bool:
 def _process_kind(study):
     from .fits import _process_of
     return _process_of(study)[0]
+
+
+def _apart(byid: dict, meshes: dict) -> dict:
+    """{component: what it was said to be installed on} where the two do not meet, within the thickest layer that could stick them
+    together (fastened.LAYER), and no `joint` says what else does. Four magnets that find a pendant's charger were placed with its
+    contact, 1.5 mm off it, so nothing was drawn to hold them."""
+    from .fastened import LAYER
+    from .shapes import manifold_from_trimesh
+    out = {}
+    solid = {i: manifold_from_trimesh(m) for i, m in meshes.items()}
+    for i, c in byid.items():
+        on = c.get("installedOn")
+        if on in solid and i in solid and not c.get("joint") and not c.get("external") and solid[i].min_gap(solid[on], 2 * LAYER) > LAYER:
+            out[i] = on
+    return out
 
 
 def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, process=None, plugged=()):
