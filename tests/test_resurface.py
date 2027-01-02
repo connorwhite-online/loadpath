@@ -3136,11 +3136,14 @@ def test_panel_inspection_reuses_faces_but_resamples_each_grade():
     shell = panel._split(face, lines)
     with patch.object(classa, "_face_eval", wraps=classa._face_eval) as evaluate, \
             patch.object(classa, "part_size", wraps=classa.part_size) as size, \
+            patch.object(classa, "_span_bounds", wraps=classa._span_bounds) as bounds, \
+            patch.object(classa, "_side_probes", wraps=classa._side_probes) as sides, \
             patch.object(classa, "_edge_samples", wraps=classa._edge_samples) as samples:
         inspection = classa._Inspection(shell)
         grade = panel._grade(inspection, lines)
         mapped = panel._PanelMap(inspection, frame, lines)
     assert evaluate.call_count == 4 and size.call_count == 1
+    assert bounds.call_count == sides.call_count == 8  # two sides of four joins
     assert [call.args[1] for call in samples.call_args_list] == [12, 36]
 
     fresh = classa.check(shell, crease_deg=180., samples=36, grid=36)

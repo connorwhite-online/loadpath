@@ -1881,17 +1881,19 @@ five exports and routine checks took 1.247 → 1.272 s over 20 pairs
 
 For one unchanged STEP shell, keep the topology, part size and face
 evaluators through both grades and the deviation map. Release them after
-that panel. Each grade still recomputes the curvature combs, edge samples
-and knot-span probes. Refining only the face grid could miss a join that
-passes at 12 edge samples and fails at 36. On the joined windshield the
-two passes still used 282 and 295 edge sites including span probes.
+that panel. For each join, keep both sides’ knot crossings, their common
+refinement and probes for speed and weight extrema. Each grade still
+counts regular sites per span, adds probes to sparse intervals and
+measures the edge samples and face combs anew. Refining only the face
+grid could miss a join that passes at 12 edge samples and fails at 36.
 
-Compare the joined polish command above with `d53b1dd4`. Per four-face
-window, topology walks fell from three to one, size calculations from two
-to one and face evaluator constructions from 20 to four. Across the five
-windows, 24 alternating warm pairs on one logical CPU with one BLAS thread
-gave median times of 155 → 113 ms for both grades and map setup on reopened
-shells. STEP export and checks together took 213 → 169 ms. The full batch
+In the earlier comparison with `d53b1dd4`, the joined windshield used
+282 and 295 edge sites. Per four-face window, topology walks fell from
+three to one, size calculations from two to one and face evaluator
+constructions from 20 to four. Across the five windows, 24 alternating
+warm pairs on one logical CPU with one BLAS thread gave median times
+of 155 → 113 ms for both grades and map setup on reopened shells.
+STEP export and checks together took 213 → 169 ms. The full batch
 with one GLB decode took 833 → 783 ms (6.0% less, 95% bootstrap interval
 2.0–9.9% less, resampling adjacent pairs of opposite order).
 
@@ -1899,6 +1901,26 @@ All five STEP data sections and all four benchmark zebras matched byte
 for byte. Positions and normals matched exactly on 640 × 640 independent
 cell centres per window. All four joins per window still graded A+ at
 72 samples per edge. The wiper control still failed the distance gate.
+
+Compared with `1e1d6a6e` on the joined polish command, the two grades
+prepared each oriented side once, cutting 80 preparations to 40 across
+five windows. The windshield used 373 then 394 edge sites including
+span probes. All probe parameters and detailed grades matched at
+12, 36, 72, 13 and 12 stations in sequence. The retained arrays used
+128–448 bytes per window. Joins that would exceed 2 MiB of arrays per
+inspection are recomputed. Only an explicit `_Inspection` retains them.
+
+Across five reopened shells on one logical CPU and one BLAS thread,
+median time to construct both grids of edge parameters fell from
+11.77 to 7.65 ms (200 alternating warm pairs). Both grades together
+including inspection setup took 147.3 → 143.4 ms (80 pairs, paired
+change −1.7%, 95% bootstrap interval −7.6% to +4.3%). The full batch
+with one GLB decode took 1.074 → 1.097 s (24 pairs, +1.1%, interval
+−7.6% to +4.5%). Only parameter setup showed a clear saving.
+
+All STEP data sections and nine images matched byte for byte. Positions
+and normals matched exactly on a shifted 768² grid and 200,000 fresh
+rays per window (PCG64 seed 24801 in benchmark order).
 
 ## From a concept silhouette
 

@@ -119,6 +119,8 @@ products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
 Edge maxima use the first tied site in probe order. Checked against
 per-edge NumPy reductions on uneven runs and reopened Carrera joins.
+Reusing span boundaries and side probes assumes unchanged oriented joins.
+Checked against fresh sampling on a multi-span quintic and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -2242,9 +2244,9 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     yield from modes(a, bounds[-1], left, ends[1])
 
 
-def _span_probes(sides, t, weight_modes=None):
-    """Probe each face's spans and their common refinement in edge parameters."""
-    probes, spans = [], []
+def _join_spans(sides, weight_modes):
+    """Intervals and special sites independent of the regular edge grid."""
+    intervals, fixed, spans = [], [], []
     for edge, face, ev in sides:
         if not isinstance(ev, _BSplineFace):
             continue
@@ -2252,14 +2254,14 @@ def _span_probes(sides, t, weight_modes=None):
         degree = max(ev.p, ev.q)
         # Splitting a sparse interval moves its interior probes. Keep
         # the previous sites too, so an existing peak cannot disappear.
-        probes.extend(_interval_probes(bounds, degree, t))
+        intervals.append((degree, bounds))
         if extra:
             split = np.unique(np.concatenate((bounds, extra)))
             if len(split) > len(bounds):
-                probes.extend(_interval_probes(split, degree, t))
+                intervals.append((degree, split))
                 bounds = split
         if ev.wrap is None and edge is not None:
-            probes.extend(_side_probes(edge, face, ev, bounds, weight_modes))
+            fixed.extend(_side_probes(edge, face, ev, bounds, weight_modes))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
@@ -2275,7 +2277,20 @@ def _span_probes(sides, t, weight_modes=None):
             gap = np.minimum(cuts - base[i-1], base[i] - cuts)
             new = cuts[gap > np.finfo(float).eps * (base[-1] - base[0])]
             if len(new):
-                probes.extend(_interval_probes(np.union1d(base, new), degree, t))
+                intervals.append((degree, np.union1d(base, new)))
+    return intervals, fixed
+
+
+def _span_probes(sides, t, weight_modes=None, *, inspection=None, index=None):
+    """Probe each face's spans and their common refinement in edge parameters."""
+    if inspection is None:
+        intervals, fixed = _join_spans(sides, weight_modes)
+    else:
+        intervals, fixed = inspection.join_spans(index, sides, weight_modes)
+    # A span sparse at the first grade can be dense at the next.
+    probes = list(fixed)
+    for degree, bounds in intervals:
+        probes.extend(_interval_probes(bounds, degree, t))
     return probes
 
 
@@ -2323,7 +2338,7 @@ def _edge_uses(e, fa, fb, ids):
     return ((e, fa), (other, fb))
 
 
-def _edge_parameters(edges, samples, ev):
+def _edge_parameters(edges, samples, ev, *, inspection=None):
     from OCP.BRep import BRep_Tool
 
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
@@ -2334,7 +2349,7 @@ def _edge_parameters(edges, samples, ev):
         t = t0 + ts * (t1 - t0)
         if ev:
             sides = ((edge, f, ev[i]) for (edge, f), i in zip(_edge_uses(e, fa, fb, ids), ids))
-            extra = _span_probes(sides, t, weight_modes)
+            extra = _span_probes(sides, t, weight_modes, inspection=inspection, index=idx)
             if extra:
                 # Both sides often supply the same two insets. Sort
                 # only the distinct extras and keep the regular grid first.
@@ -5478,11 +5493,11 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 
 
-def _edge_metrics(topology, samples, size, ev):
+def _edge_metrics(topology, samples, size, ev, *, inspection=None):
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
-    params = _edge_parameters(edges, samples, ev)
+    params = _edge_parameters(edges, samples, ev, inspection=inspection)
     S = _edge_samples(topology, samples, ev, params=params)
     rows, info, retry = _measure_edges(S, size, ev, params=params)
     if retry:
@@ -6055,6 +6070,21 @@ class _Inspection:
         self.topology = _topology(self.shape, seams=True)
         self.panels = [_CombFace(f) for f in self.topology[0]]
         self.evaluators = [p.evaluator for p in self.panels]
+        self._spans = {}
+        self._span_bytes = 0
+
+    def join_spans(self, index, sides, weight_modes):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+        # A topology index includes both oriented uses, even on a self-seam.
+        if index in self._spans:
+            return self._spans[index]
+        intervals, fixed = _join_spans(sides, weight_modes)
+        size = sum(bounds.nbytes for _, bounds in intervals) + 8 * len(fixed)
+        if size and self._span_bytes + size <= _BASIS_CACHE_MAX_ENTRY:
+            self._spans[index] = intervals, np.asarray(fixed)
+            self._span_bytes += size
+        return intervals, fixed
 
     @cached_property
     def size(self):
@@ -8461,6 +8491,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
     from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
+    # Only an explicitly supplied inspection outlives this check.
+    inspection = shape if isinstance(shape, _Inspection) else None
     # STEP may wrap separate panels or sewn shells in a compound.
     # Keep mixed and oversized assemblies on the per-face path.
     if faces and isinstance(shape, TopoDS_Shape):
@@ -8470,7 +8502,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
     if isinstance(shape, _Inspection):
         # Keep the raw topology for oriented pcurves. Each grade still
         # measures its own edge samples, span probes and face grids.
-        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators)
+        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators,
+                                   inspection=inspection)
         info["faces"] = shape.panels
         shape = shape.shape
     elif faces and (panel := _single_panel(shape)) is not None:

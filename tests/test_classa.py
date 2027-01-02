@@ -433,6 +433,27 @@ def _slope_join(degree, interior, slopes):
     return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
 
 
+def test_join_spans_resample_sparse_intervals_and_coincident_knots():
+    from unittest.mock import patch
+
+    # Each quarter span needs extra sites at 12 but not at 36.
+    # At 13 the regular grid itself includes the central knot.
+    shell = _slope_join(5, [.25, .5], {3: .01})
+    fresh = C._Inspection(shell)
+    expected = {n: C._edge_parameters(fresh.topology[1], n, fresh.evaluators)[0]
+                for n in (12, 13, 36)}
+    for budget, calls in [(0, 4), (SU._BASIS_CACHE_MAX_ENTRY, 1)]:
+        inspection = C._Inspection(shell)
+        edges, ev = inspection.topology[1], inspection.evaluators
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(C, "_join_spans", wraps=C._join_spans) as prepare:
+            for n in (12, 13, 36, 12):
+                actual, = C._edge_parameters(edges, n, ev, inspection=inspection)
+                np.testing.assert_array_equal(actual, expected[n])
+                assert np.count_nonzero(actual == .5) == 1
+        assert prepare.call_count == calls
+
+
 def test_panel_grade_resamples_a_join_that_passes_the_coarse_grid():
     from loadpath import panel
 
@@ -992,6 +1013,10 @@ def test_rational_speed_can_hide_an_interior_curvature_break():
         assert edge["pointJump"] == [.8 if reverse else .2, 0., 0.]
         assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
         assert report["class"] == "none"
+        # Reusing the finer grid's geometry must preserve the weight peak.
+        inspection = C._Inspection(shell)
+        C.check(inspection, samples=36, faces=False)
+        assert C.check(inspection, detail=True, faces=False)["edges"] == report["edges"]
 
 
 def test_turning_weight_probes_match_scalar_spline_on_clipped_pieces():
@@ -7050,6 +7075,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_join_spans_resample_sparse_intervals_and_coincident_knots,
          test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval,
