@@ -962,3 +962,21 @@ def test_no_room_is_kept_for_a_lip_that_is_gone(tmp_path):
     for f in ("lip", "lip-room"):
         got = manifold_from_trimesh(trimesh.load(tmp_path / "cad" / f"{f}.stl"))
         assert len(got.decompose()) == 2 and got.slice(1.0).area() > 30, f
+
+
+@pytest.mark.parametrize("at", [0.72, 0.7199999, 1 / 3, 2.1234567])
+def test_a_lip_trimmed_beside_a_rib_stays_on_its_root(at):
+    """What stands past the cut and the root below it are trimmed apart and put back together in one plane. Rounded differently they
+    touched there and were two: a desk hub's base lost the two stretches of lip between its ribs, 10% of it."""
+    import manifold3d as m3d
+
+    from loadpath.shells import _no_slivers
+    # one solid: a lip 1.2 thick on a root 1.9 deep, along x
+    sec = m3d.CrossSection([[(0, at - 1.5), (1.9, at - 1.5), (1.9, at), (1.2, at), (1.2, at + 1.66), (0, at + 1.66)]])
+    whole = sec.extrude(60.0).transform(np.array([[0, 0, 1.0, 0], [1.0, 0, 0, 0], [0, 1.0, 0, 0]]))
+    ribs = [m3d.Manifold.cube((2, 5, 6)).translate((x, -1, at - 3)) for x in (20.3, 30.3)]
+    m = whole - ribs[0] - ribs[1]
+    got = _no_slivers(m, whole, np.array([0, 0, 1.0]), 1.2, (at, at + 1.66))
+    big = [q for q in got.decompose() if q.volume() > 0.01]
+    assert len(whole.decompose()) == 1 and len(big) == 3, [q.volume() for q in big]
+    assert m.volume() - 2.5 < got.volume() <= m.volume() + 1e-3

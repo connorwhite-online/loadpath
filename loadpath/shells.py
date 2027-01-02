@@ -2246,8 +2246,11 @@ def _no_slivers(m, whole, n, w, over):
     root = (near - thin(low, over[0]))
     for d in (0.15 * w, -0.3 * w, 0.15 * w):    # (no steps, no hairs)
         root = root.offset(d, m3d.JoinType.Round, 2.0, 48)
+    # (the two meet in one plane, which the turn back and the file round each its own way: a desk hub's lip came apart there, and the
+    # two stretches that stood only on their root were left out of its base. What is in both runs through it)
     return ((up ^ keep.extrude(hi - over[0]).translate((0.0, 0.0, over[0])))
-            + (up ^ root.extrude(over[0] - lo).translate((0.0, 0.0, lo)))).transform(np.linalg.inv(T)[:3])
+            + (up ^ root.extrude(over[0] - lo).translate((0.0, 0.0, lo)))
+            + (up ^ (keep ^ root).extrude(0.2).translate((0.0, 0.0, over[0] - 0.1)))).transform(np.linalg.inv(T)[:3])
 
 
 def _free_lip(C, lip_height):
