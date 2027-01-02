@@ -1152,3 +1152,20 @@ def test_a_slot_between_two_drawn_shapes_is_filled_flush_where_a_ribs_width_does
     assert [q.volume for q in got] == pytest.approx([2 * 2 * 0.6, 2 * 2 * 1.0], abs=1e-5)
     np.testing.assert_allclose(got[0].bounds, [[1, 0, 1], [3, 2, 1.6]], atol=1e-5)       # its sides are theirs
     assert not between([one, near], [Box([1.5, 0.5, 1.2], [2, 1, 1.4])], 1.2)               # a part's room between
+
+
+def test_a_face_right_on_the_grids_nodes_is_not_bitten():
+    """A lining ends 1.2 mm in, on a node of a grid of 0.3, its distance good to a rounding, and a shallow groove runs beside it: a dev
+    board's lid came out with bites all along its pin slot. The corner is the same at every step along the groove."""
+    from loadpath.narrowband import narrowband_mc
+    from loadpath.skinribs import _untied
+    rng = np.random.default_rng(0)
+
+    def room(P):
+        return np.maximum(P[:, 2] - 1.2 + 1e-7 * rng.standard_normal(len(P)), np.minimum(P[:, 0] - 4.43, P[:, 2] - 1.07))
+
+    def rows(field):
+        V = np.asarray(narrowband_mc(field, np.zeros(3), np.array([30, 30, 10]), 0.3, lipschitz=1.5)[0])
+        V = V[(V[:, 2] > 0.8) & (V[:, 2] < 1.6) & (np.abs(V[:, 0] - 4.5) < 1.5)]
+        return {tuple(map(tuple, np.unique(np.round(V[np.abs(V[:, 1] - 0.3 * k) < 1e-6][:, [0, 2]], 2), axis=0))) for k in range(5, 25)}
+    assert len(rows(_untied(room, 3e-4))) == 1 < len(rows(room))

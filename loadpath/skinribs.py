@@ -1587,6 +1587,15 @@ def between(shapes, rooms, b: float) -> list:
     return out
 
 
+def _untied(field, least: float):
+    """`field` with no value nearer to nothing than `least`: a face that lies right on the grid's nodes is the room's side all along.
+    Its nodes read 0 give or take a rounding, in and out by turns, and a dev board's lid came out bitten along its pin slot."""
+    def read(P):
+        v = field(P)
+        return np.where(np.abs(v) < least, least, v)
+    return read
+
+
 def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = None):
     """The part (trimesh): the exterior itself, less its openings, less the room inside.
 
@@ -1891,7 +1900,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             # marching cubes now and then pinches two sheets together at a node; the grid is moved a little
             step = pitch * (1.0 - 0.037 * tries)
             dims = np.ceil((hi - lo) / step).astype(int) + 7
-            V, F, _ = narrowband_mc((reached if it.one_way else joined_up)(lo - 3 * step, dims, step), lo - 3 * step, dims, step, lipschitz=2.5)
+            V, F, _ = narrowband_mc(_untied((reached if it.one_way else joined_up)(lo - 3 * step, dims, step), 1e-3 * step),
+                                    lo - 3 * step, dims, step, lipschitz=2.5)
             room = trimesh.Trimesh(V, straightened(np.asarray(V, float), F), process=False)
             if room.volume < 0:
                 room.invert()
