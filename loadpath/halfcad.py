@@ -382,7 +382,59 @@ def build(study, report, notes=None):
     lined = [_grown(q, wall) for m in _recesses(study, ext, E, wall) for q in drawn(m, notes)]
     room = _bool("cut", room, lined)
     mounts = [q for m in study.preserve if m.id != "skin" for q in drawn(_tm(m.shape), notes)]
+    mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
     return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "poly": hull, "wall": wall, "far": far}
+
+
+def _bridges(mounts, room, wall, gap):
+    """What fills the gaps under `gap` between a mount and the wall it is drawn along: no powder leaves them, and skinribs.solid's fillet
+    shuts them. The face that looks at the wall, carried on into it."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Vec
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    from OCP.BRep import BRep_Tool
+    at, out = _inside(room), []
+    for m in mounts:
+        for f in _all(m, "face"):
+            got = _amid(f)
+            if got is None:
+                continue
+            p, n = got
+            if not at(p + 1e-4 * n):
+                continue
+            far = next((x for x in np.arange(0.01, gap + 0.01, 0.01) if not at(p + x * n)), None)
+            if far is not None and area(f) > 0.25 * wall * wall:
+                out += _all(BRepPrimAPI_MakePrism(f, gp_Vec(*(float(q) for q in (far + 0.3 * wall) * n))).Shape(), "solid")
+    return [_solidify(q) for q in out]
+
+
+def _amid(f):
+    """(a point well inside a face, the outward normal there)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+    from OCP.gp import gp_Pnt2d
+    from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
+    s, k = BRepAdaptor_Surface(f), BRepTopAdaptor_FClass2d(f, 1e-7)
+    for t in (0.5, 0.35, 0.65, 0.2, 0.8):
+        for q in (0.5, 0.35, 0.65, 0.2, 0.8):
+            u = s.FirstUParameter() + t * (s.LastUParameter() - s.FirstUParameter())
+            v = s.FirstVParameter() + q * (s.LastVParameter() - s.FirstVParameter())
+            if k.Perform(gp_Pnt2d(u, v)) == TopAbs_IN:
+                x = BRepLProp_SLProps(s, u, v, 1, 1e-6)
+                if not x.IsNormalDefined():
+                    return None
+                a, n = x.Value(), x.Normal()
+                return np.array([a.X(), a.Y(), a.Z()]), np.array([n.X(), n.Y(), n.Z()]) * (-1 if f.Orientation() == TopAbs_REVERSED else 1)
+    return None
+
+
+def area(shape) -> float:
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    g = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, g)
+    return float(g.Mass())
 
 
 def sharp(b):
@@ -589,7 +641,32 @@ def blends(feet_):
             for g in good:
                 if f is not g and f.w @ g.w > 0.999 and f.m @ g.m > 0.999 and meet(f, g) is not None:
                     f.legs = g.legs = [min(a, b) for a, b in zip(f.legs, g.legs)]
-    out = []
+    out, least = [], {}
+    corners = []
+    for i, f in enumerate(good):
+        for g in good[i + 1:]:
+            p = meet(f, g)
+            if p is None or f.circle or g.circle or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999:
+                continue
+            if (f.a + f.b - 2 * p) @ g.m > 0:                # an outer corner: one foot runs off behind the other's face
+                continue
+            corners.append((f, g, p))
+    for _ in range(40):                                      # the same legs on both sides of a corner, or the turn round it ends in a step
+        before = [tuple(f.legs) for f in good]
+        for f, g, p in corners:
+            f.legs = g.legs = [min(a, b) for a, b in zip(f.legs, g.legs)]
+        if before == [tuple(f.legs) for f in good]:
+            bad = 0
+            for f, g, p in corners:
+                x = np.cross(f.tw, g.tw)
+                angle = float(np.arctan2(np.linalg.norm(x), f.tw @ g.tw))
+                try:
+                    least[id(f), id(g)] = _revolved(_blade(p, f.tw, f.tm, f.legs), p, x / np.linalg.norm(x), angle)
+                except Exception:  # noqa: BLE001 - OpenCascade turns no section whose end it takes for a pole's (0.35 by 0.3 mm): a hair less does
+                    f.legs, bad = [0.985 * f.legs[0], 0.99 * f.legs[1]], bad + 1
+            if not bad:
+                break
+    out += least.values()
     for f in good:
         if f.circle:
             o, x, angle = f.circle
@@ -598,36 +675,51 @@ def blends(feet_):
             out.append(_revolved(_blade(f.a, tw, tm, f.legs), o, x, angle))
         else:
             out.append(_solidify(BRepPrimAPI_MakePrism(_blade(f.a, f.tw, f.tm, f.legs), gp_Vec(*(float(q) for q in f.b - f.a))).Shape()))
-    for i, f in enumerate(good):
-        for g in good[i + 1:]:
-            p = meet(f, g)
-            if p is None or f.circle or g.circle or f.w @ g.w < 0.9999 or abs(f.m @ g.m) > 0.999:
-                continue
-            away = f.a + f.b - 2 * p                         # an outer corner: one foot runs off behind the other's face
-            if away @ g.m > 0:
-                continue
-            x = np.cross(f.tw, g.tw)
-            angle = float(np.arctan2(np.linalg.norm(x), f.tw @ g.tw))
-            out.append(_revolved(_blade(p, f.tw, f.tm, [min(a, b) for a, b in zip(f.legs, g.legs)]), p, x / np.linalg.norm(x), angle))
     return out, left
+
+
+def _joined(shape, add):
+    """`shape` with `add` on it, or None where OpenCascade makes no sound solid of it."""
+    from .step import shape_valid
+    t = _bool("fuse", shape, add)
+    more = volume(t) - volume(shape)
+    return t if shape_valid(t) and len(_all(t, "solid")) == 1 and -1e-4 < more < sum(map(volume, add)) + 1e-3 else None
+
+
+def _touching(solids, gap=1e-3):
+    """The solids in groups whose boxes touch."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from scipy.sparse.csgraph import connected_components
+    B = []
+    for q in solids:
+        b = Bnd_Box()
+        BRepBndLib.AddOptimal_s(q, b)
+        lo, hi = b.CornerMin(), b.CornerMax()
+        B.append([[lo.X(), lo.Y(), lo.Z()], [hi.X(), hi.Y(), hi.Z()]])
+    if not B:
+        return []
+    B = np.array(B)
+    near = (B[:, None, 0] < B[None, :, 1] + gap).all(-1)
+    _, c = connected_components(near & near.T, directed=False)
+    return [[solids[i] for i in np.flatnonzero(c == k)] for k in range(c.max() + 1)]
 
 
 def half(study, report, notes=None):
     """The half as a solid, blended, cut, and what was left without a blend."""
-    from .step import shape_valid
     b = build(study, report, notes)
     s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
     add, left = blends(read_feet(s, _on(b["room"]), 0.5 * b["wall"]))
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]
-    whole = _bool("fuse", s, add)
-    if not (shape_valid(whole) and len(_all(whole, "solid")) == 1):
-        whole = s
-        for q in add:
-            t = _bool("fuse", whole, [q])
-            if shape_valid(t) and len(_all(t, "solid")) == 1 and -1e-4 < volume(t) - volume(whole) < volume(q) + 1e-3:
-                whole = t
-            else:
+    whole = s
+    for group in _touching(add):
+        t = _joined(whole, group)
+        for q in [] if t is not None else group:
+            if (one := _joined(whole, [q])) is None:
                 left.append(q)
+            else:
+                whole = one
+        whole = t or whole
     out = _unify(_bool("cut", whole, b["cuts"]))
     return out, left, b
