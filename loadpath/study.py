@@ -512,6 +512,19 @@ def _settled(study: Study, o, cc: dict, band: float) -> dict:
     return cc
 
 
+def _measured_weak(study: Study, o) -> bool:
+    """Whether the tets measured `o` under the goal's safety factor, on their finest mesh and before anything is taken
+    off for not having settled.
+
+    Such a part is not handed to the voxel grid. The robot turret's coarse case went out at 145.6 g on a voxel 2.11
+    (2.07 mm cells) for a goal of 2 with the tets at 1.59: on finer grids the voxels read that part 1.58 (1.88 mm) and
+    1.57 (1.26 mm), the tets 1.54 and 1.58. The printed hook is the other kind: tets 2.55 for 2.5 on the finest mesh, counted
+    as 2.39 because unsettled, where the voxels settle at 2.72 (0.58 mm)."""
+    c = o.report["confirm"]
+    read = (c.get("convergence") or {}).get("read", c["safetyFactor"])
+    return read < study.goal.safety_factor
+
+
 def _margin(study: Study, report: dict) -> float | None:
     g = study.goal
     ms = []
@@ -4495,8 +4508,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         # voxel grid missed a peak in geometry the search cannot change (the robot arm's turret:
                         # SF 1.20 on the wall of a bolt's driver access, 1.3 mm from the bore that holds it, and
                         # three steps up to 0.24 left it at 230 g). One heavier part, read on tets too, tells them
-                        # apart: when that falls short as well, the pick is delivered on its voxel reading and the
-                        # tet one goes out as a warning. The heavier part is one the search already has, or a step.
+                        # apart: when that falls short as well, a part whose tet reading is at the target but had not
+                        # settled (counted lower for it) goes to the voxel reading, the tet one going out as a
+                        # warning. A part the tets measured under the target fails (_measured_weak). The heavier part is one the search already has, or a step.
                         up = [q for q in outcomes if q.passes and q is not o and q.volume_fraction > o.volume_fraction]
                         if up:
                             up = min(up, key=lambda q: q.volume_fraction)
@@ -4510,11 +4524,16 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                             confirms += 1
                             mu = tet_confirm(up)
                         if mu is None or mu < 1.0:
-                            for q in (o, up):
-                                if q and getattr(q, "tet_k", None) is not None:
-                                    untet(q)
-                            voxel_confirm = True
-                            break
+                            # the voxel grid may settle only what the tets left open
+                            read = [q for q in (o, up) if q and getattr(q, "tet_k", None) is not None]
+                            still = [q for q in read if not _measured_weak(study, q)]
+                            for q in still:
+                                untet(q)
+                            if still or mu is None:
+                                voxel_confirm = True
+                                break
+                            # both measured too weak: the search goes on from the heavier, on tets
+                            o, mt = up, mu
                     k = o.tet_k
                     for q in outcomes:
                         calibrate(q, k)
