@@ -204,17 +204,25 @@ def body_kept_out(study, mates, centers, pitch, taken) -> None:
                              "way out of the part, into the body the load comes through. Keep that body out (keepOut)")
 
 
+class MatedFace(tuple):
+    """(shape, the point of the face over the shape's middle, the way into the body). `joint`: the strength of the tape or
+    glue that holds the body there over the part's own, None where the body only rests."""
+
+    joint = None
+
+
 def mated_faces(study) -> list:
-    """[(shape, the point of the face over the shape's middle, the way into
-    the body)], each once. Assumed flat: the face is where the shape ends on
-    the body's side."""
+    """[MatedFace], each once. Assumed flat: the face is where the shape ends on the body's side."""
     out, seen = [], set()
     for ld in mated_loads(study).values():
         sh, top, way = _face_of(study, ld)
         key = tuple(np.round(np.r_[top, way, np.ravel(sh.bounds())], 6))
         if key not in seen:
             seen.add(key)
-            out.append((sh, top, way))
+            face = MatedFace((sh, top, way))
+            if ld.mate_strength is not None:
+                face.joint = float(ld.mate_strength) / float(study.material.strength)
+            out.append(face)
     return out
 
 

@@ -189,3 +189,16 @@ def test_a_strand_between_two_feet_becomes_a_member():
     # two feet with nothing between them are left as the search made them
     apart = field(legs)
     assert np.array_equal(complete(apart, P, origin, STEP, 0.5, face, member=MEMBER, pitch=2 * STEP)[0], apart)
+
+    # held there by tape, the two are one pad: convex, as deep as a cell at least
+    from loadpath.mate import MatedFace
+    taped = MatedFace(face[0])
+    taped.joint = 0.01
+    one = complete(apart, P, origin, STEP, 0.5, [taped], member=MEMBER, pitch=2 * STEP)[0] >= 0.5
+    top = one[:, :, np.searchsorted(ax[2], -STEP)]
+    assert top[len(ax[0]) // 2].sum() * STEP > 2 * MEMBER and not (one & (ax[2] > STEP)).any()
+    assert one[len(ax[0]) // 2].any(0).sum() * STEP >= MEMBER - STEP
+    # but not where they stand so far apart that it would be mostly new plate
+    far = field(np.hypot(np.abs(x) - 17.0, y + z) - 4.0)
+    a, b = (complete(far, P, origin, STEP, 0.5, f, member=MEMBER, pitch=2 * STEP)[0] for f in ([taped], face))
+    assert np.array_equal(a, b)

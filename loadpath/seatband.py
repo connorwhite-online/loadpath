@@ -27,6 +27,12 @@ contact narrower than the minimum member, or than two of the grid's cells where 
 deep (`_strands`): the grid cannot hold less, and the strand pulled the feet's edges in to meet it (a light's mount on a handlebar,
 2027-01-02: 2.2 mm wide and 1.7 mm deep on cells of 2.4 mm).
 
+A body held by tape or glue (`mateStrength`) gets one pad: the feet's outline is filled to its convex hull, corners rounded to a member, where
+the feet already cover over half of that (`_pad`). The joint holds by its area, tape is cut as one piece, and it peels from the corners a
+hollow makes. On that mount two scalloped feet became one clean flange with 1.3x the area for 2% of the weight. The pad is as deep as the
+joint at its strength can bend it over the widest hollow, a strip held at both ends (t = s sqrt(q / 2S)), and no less than a member or a
+cell. Assumed: feet further apart than that are meant to be apart; the strength is the material's, not its layer bond's.
+
 `wrap` does the same for a mounting plate that was drawn. A flat piece thinner than the minimum member is no member by itself: the body
 carries it. Where the body covers over half of its back, it stopped a hair short of the rim on one side and ran past it on the other, and
 the bare disc stuck out of the skin with a sharp edge (that arm's shoulder hub, 4 mm thick, 5 mm members). There the body goes round the
@@ -94,6 +100,10 @@ def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k,
     deep = float(np.median(there))
     plate = np.mean(np.abs(there - deep) < 0.5 * member) >= 0.5
     if not plate:
+        joint = getattr(face, "joint", None)
+        pad = _pad(touch, room, joint, member, strand or member, step) if joint else None
+        if pad is not None:
+            return {"pad": pad[0], "deep": pad[1], "u": u, "v": v, "a": a, "b": b, "top": top, "way": way}
         ties = _strands(touch, strand or member, step)
         return {"ties": [[top + (u[0] + i * step) * a + (v[0] + j * step) * b for i, j in t] for t in ties]} if ties else None
     # no boss drawn behind the face stands out of the plate, by its back or by its edge: `cover` over it. Past its edge the
@@ -162,6 +172,51 @@ def _strands(touch, member, step) -> list:
             i, j = np.unravel_index(np.argmin(d), d.shape)
             out.append((one[i], other[j]))
     return out
+
+
+def _pad(touch, room, joint, member, strand, step):
+    """(signed distance to the convex outline of the feet over the face's plane, the pad's depth), or None."""
+    from scipy.spatial import ConvexHull
+
+    r = 0.5 * strand
+    foot = edt(~(edt(touch) * step >= r)) * step <= r            # without whiskers of contact narrower than the grid can hold
+    at = np.argwhere(foot & touch)
+    if len(np.unique(at[:, 0])) < 3 or len(np.unique(at[:, 1])) < 3:
+        return None
+    eq = ConvexHull(at).equations
+    grid = np.stack(np.indices(touch.shape), -1).reshape(-1, 2)
+    hull = (grid @ eq[:, :2].T + eq[:, 2]).max(1).reshape(touch.shape)
+    hull = _signed((hull < 0) & (room < 0), step)                # (a face is drawn 0.1 mm thick: `room` is no depth inside it)
+    if touch[hull < 0].sum() * 2 < (hull < 0).sum():
+        return None
+    inner = hull < -strand                                       # in by a member and out again: round corners
+    if not inner.any():
+        return None
+    hollow = (hull < 0) & ~touch
+    span = 2.0 * float(edt(hollow).max()) * step if hollow.any() else 0.0
+    return _signed(inner, step) - strand, max(member, 0.5 * strand, span * np.sqrt(0.5 * joint))
+
+
+def _padded(out, pts, step, level, s, k):
+    """The field with the pad of `s`, its back edge round, in a fillet to what stands on it."""
+    from .reconstruct import _field_distance, _g2_union
+
+    rel = pts - s["top"]
+    h = -(rel @ s["way"])
+    pu, pv = rel @ s["a"], rel @ s["b"]
+    near = np.flatnonzero((h > -2.0 * step) & (h < s["deep"] + 3.0 * k) & (pu > s["u"][0]) & (pu < s["u"][-1])
+                          & (pv > s["v"][0]) & (pv < s["v"][-1]))
+    h, r = h[near], 0.5 * s["deep"]
+    uv = np.stack([(pu[near] - s["u"][0]) / step, (pv[near] - s["v"][0]) / step])
+    e = ndimage.map_coordinates(s["pad"], uv, order=1, mode="nearest") + r
+    f = h - s["deep"] + r
+    plate = np.hypot(np.maximum(e, 0.0), np.maximum(f, 0.0)) + np.minimum(np.maximum(e, f), 0.0) - r
+    dist = _field_distance(out, step, level).ravel()[near]
+    got = np.minimum(np.maximum(_g2_union(dist, plate, k), -h), dist)
+    moved = got < dist - 1e-6
+    flat = out.ravel().copy()
+    flat[near[moved]] = np.clip(level - got[moved] / (4.0 * step), 0.0, 1.0)
+    return flat.reshape(out.shape)
 
 
 def _tie(out, pts, step, level, s, way, member, k):
@@ -428,6 +483,9 @@ def complete(fine, pts, origin, step, level, mates, keep_out=(), preserve=(), me
     for face in mates:
         s = _seat(out, origin, step, level, face, keep_out, preserve, member, cover, k, design, strand)
         if s is None:
+            continue
+        if "pad" in s:
+            out = _padded(out, pts, step, level, s, k)
             continue
         if "ties" in s:
             out = _tie(out, pts, step, level, s, face[2], strand, k)
