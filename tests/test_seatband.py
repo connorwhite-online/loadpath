@@ -1,0 +1,91 @@
+# ci-group: study
+"""The plate behind a seat comes out whole (seatband.py), a torn one is read as torn (seatread.py), and a hole that stays solid is said."""
+import numpy as np
+import pytest
+
+from loadpath.mate import mated_faces
+from loadpath.reconstruct import _meshed
+from loadpath.seatband import complete
+from loadpath.seatread import seats
+from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+from loadpath.spec import study_from_dict
+from loadpath.verify import _union, filled_clearances, filled_warnings
+
+STEP, MEMBER = 0.6, 4.0
+
+
+def _study(**insert):
+    """A body sits on a 10 to 20 mm ring, over a bore and a screw boss."""
+    cyl = {"type": "cylinder", "p0": [15, 0, -4], "p1": [15, 0, 0]}
+    return study_from_dict({
+        "name": "seat", "material": "pa12", "minMember": MEMBER,
+        "designSpace": {"type": "box", "min": [-26, -26, -24], "max": [26, 26, 0]},
+        "preserve": [{"id": "boss", "shape": {**cyl, "r": 2.5}}],
+        "keepOut": [{"id": "bore", "shape": {"type": "cylinder", "p0": [0, 0, -30], "p1": [0, 0, 5], "r": 10}},
+                    {"id": "insert", "shape": {**cyl, "r": 1.2}, **insert}],
+        "supports": [{"shape": {"type": "box", "min": [-26, -26, -24.1], "max": [26, 26, -23.9]}}],
+        "loadCases": [{"name": "push", "loads": [{"shape": {"type": "tube", "center": [0, 0, 0], "axis": "z", "rInner": 10,
+                                                            "r": 20, "length": 0.1}, "force": [0, 0, -50], "mate": "+z"}]}],
+        "goal": {"volumeFraction": 0.2}, "resolution": {"pitch": 2 * STEP}})
+
+
+def _grown(torn=True, rib=True):
+    """(field, points, origin): a ring of plate with a wandering edge and a dimpled back, and a rib standing on it."""
+    ax = [np.arange(a, b, STEP) for a, b in ((-27, 27), (-27, 27), (-26, 3))]
+    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    x, y, z = P.T
+    r, t = np.hypot(x, y), np.arctan2(y, x)
+    wob = np.sin(9 * t) if torn else 0.0
+    d = np.max([10.6 + 1.0 * wob - r, r - 19.0 - 1.0 * wob, z, -6.0 + 0.9 * wob * np.cos(r) - z], axis=0)
+    if rib:
+        d = np.minimum(d, np.max([np.abs(y) - 3.0, -x + 11.0, x - 24.0, z, -24.0 - z], axis=0))
+    return np.clip(0.5 - d / (4 * STEP), 0, 1).reshape([len(a) for a in ax]), P, np.array([a[0] for a in ax])
+
+
+def _part(study, fine, origin):
+    m = manifold_from_trimesh(_meshed(fine, origin, STEP, 0.5, MEMBER)) ^ _union(study.design_space)
+    return trimesh_from_manifold(m - _union([k.shape for k in study.keep_out]))
+
+
+@pytest.fixture(scope="module")
+def made():
+    s = _study(cutsPreserve=True)
+    fine, P, origin = _grown()
+    out, rows = complete(fine, P, origin, STEP, 0.5, mated_faces(s), [k.shape for k in s.keep_out],
+                         [r.shape for r in s.preserve], MEMBER, pitch=2 * STEP)
+    return s, _part(s, fine, origin), _part(s, out, origin), rows, fine, out
+
+
+def test_a_torn_dimpled_plate_comes_out_whole(made):
+    pytest.importorskip("embreex")
+    s, before, after, rows, *_ = made
+    (was,), (now,) = seats(s, before), seats(s, after)
+    assert not was["ok"] and {w.split(":")[0] for w in was["why"]} == {"ragged edge", "dimples"}
+    assert now["ok"], now
+    assert len(rows) == 1 and abs(rows[0]["depth"] - 6.0) < 0.5
+    assert abs(now["back"] - was["back"]) < 0.5        # as thick as the search made it
+
+
+def test_a_rib_on_the_back_is_left_standing(made):
+    *_, fine, out = made
+    k = [int(round((c - o) / STEP)) for c, o in zip((15, 0, -16), (-27, -27, -26))]
+    at = tuple(slice(i - 2, i + 3) for i in k)
+    assert np.allclose(out[at], fine[at]) and out[tuple(k)] > 0.5
+
+
+def test_a_face_held_at_spots_is_not_covered():
+    s = _study(cutsPreserve=True)
+    fine, P, origin = _grown(torn=False, rib=False)
+    x, y, _ = P.T
+    spots = (np.abs(np.abs(np.arctan2(y, x)) - np.pi / 2) < 0.35).reshape(fine.shape)
+    out, _ = complete(fine * spots, P, origin, STEP, 0.5, mated_faces(s), [k.shape for k in s.keep_out],
+                      [r.shape for r in s.preserve], MEMBER, pitch=2 * STEP)
+    bare = np.flatnonzero((np.abs(y) < 3) & (np.hypot(x, y) > 11) & (np.hypot(x, y) < 19))
+    assert out.ravel()[bare].max() < 0.5
+
+
+def test_a_hole_that_stays_solid_is_said():
+    (row,) = filled_clearances(_study(bore=False))
+    assert row["keepOut"] == "insert" and row["by"] == "boss" and row["share"] > 0.99
+    assert "cutsPreserve" in filled_warnings([row])[0]
+    assert filled_clearances(_study(bore=False, cutsPreserve=True)) == [] == filled_clearances(_study())

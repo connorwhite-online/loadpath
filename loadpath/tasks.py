@@ -244,6 +244,11 @@ def check_study(raw, base_dir: str | None = None) -> dict:
         from .machine_elements import standalone_warnings
         warnings += standalone_warnings(s)
     warnings += _preserve_cut(s)
+    try:
+        from .verify import filled_clearances, filled_warnings
+        warnings += filled_warnings(filled_clearances(s))
+    except (ValueError, RuntimeError, ImportError):
+        pass    # a shape with no exact solid: the run says so itself
     notes += _resting_supports(s)
     notes += _glued_faces(s, warnings)
     warnings += _glued_bores(s)
