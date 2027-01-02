@@ -894,6 +894,19 @@ def test_a_lip_leaves_a_part_its_play():
     assert got.volume() == pytest.approx(lip.volume() - 2.0 * 10 * 3.5, rel=0.01)   # (its thin root with it)
 
 
+def test_a_lips_sharp_end_does_not_stay_without_the_lip():
+    # a watch's 3.5 mm lip ended in points; a part took all of it but those, two blades 0.4 mm thick
+    import manifold3d as m3d
+
+    from loadpath.shells import _no_slivers
+    wedge = m3d.CrossSection([[(0, 0), (12, -8.4), (12, 8.4)]]).extrude(6).translate((0, 0, -2))
+    gone = wedge - m3d.Manifold.cube((20, 20, 20)).translate((0.7, -10, -10))
+    part = wedge - m3d.Manifold.cube((20, 20, 20)).translate((11.5, -10, -10))
+    assert _no_slivers(gone, wedge, [0, 0, 1.0], 3.0, (0.0, 4.0)).is_empty()
+    kept = _no_slivers(part, wedge, [0, 0, 1.0], 3.0, (0.0, 4.0))
+    assert kept.bounding_box()[0] < 1.0 and kept.volume() > 0.9 * part.volume()
+
+
 def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
     """Its points came off a picture, all at one height; as a curved cut it was offered no snap in the lip."""
     import trimesh

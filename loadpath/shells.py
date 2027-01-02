@@ -2225,6 +2225,9 @@ def _no_slivers(m, whole, n, w, over):
             out = out + (c - opened(c) - corners(c0).offset(0.02, m3d.JoinType.Miter, 2.0))
         return out
     keep = up.slice(0.5 * sum(over)) - thin(*over)
+    # (a corner stays on the lip it is the corner of: a watch's 3.5 mm lip left two blades 0.4 mm thick standing, each once a
+    # sharp end of it, and a drop's push on one met nothing on tetrahedra, which mesh no such blade)
+    keep = sum((q for q in keep.decompose() if not q.offset(-r, m3d.JoinType.Miter, 4.0).is_empty()), m3d.CrossSection())
     if keep.is_empty():
         return m3d.Manifold()
     lo, hi = up.bounding_box()[2] - 1.0, up.bounding_box()[5] + 1.0

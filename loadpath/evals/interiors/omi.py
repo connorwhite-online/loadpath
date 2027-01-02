@@ -16,6 +16,8 @@ its cell read 82 of 88). The maker's bill of materials gives that cell 6 mm of A
 3.0 mm wide and 0.1 thick goes from the charging ring down past the board's notch to a board-to-board plug under it (J1, ST-BTB-K3570606). The motor's own tail stands through the
 board. From the light in the floor to the
 cell under the contact board that stack has 0.1 mm of play in all, hence its margin.
+The light is glued into the case, and the board over it stands where the maker has it: carried by the board, as the brief had it until
+2027-01-02, the light held the board to 0.04 mm in its own hole.
 The leads and the flex are bent to shape and keep it, which wires.py's springy rod does not (it refused the board every place): the brief gives
 them as the parts' own, `joint`, and only the maker's own interior below has them as wires.
 Left out as bodies: the silicone band, the charging flex, the cell's leads, the acoustic meshes, and the board's six spring pins (they touch the
@@ -67,9 +69,8 @@ def build():
             {"id": "contact", "shape": "contact.stl", "mass": 0.0003, "place": "given", "held": "glue",
              "joint": {"by": "plug", "to": "board", "lead": FLEX["length"], "source": "its own flex, folded before it goes in"}},
             *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "place": "given", "held": "glue"} for k in mags],
-            {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "rotate": "z", "margin": 0.02},
-            {"id": "light", "kind": "light-pipe", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.02, "held": "glue",
-             "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}},
+            {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "place": "given", "margin": 0.02},
+            {"id": "light", "kind": "light-pipe", "shape": "light.stl", "mass": 0.0001, "margin": 0.02, "place": "given", "held": "glue"},
             {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "installedOn": "board", "margin": 0.02,
              "joint": {"by": "solder", "to": "board", "lead": min(q[-1] for q in LEADS), "source": "its two leads, bent to shape: " + DRAWN}},
             {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1, "joint": "solder"}],

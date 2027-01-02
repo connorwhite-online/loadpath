@@ -675,6 +675,15 @@ def _area_shares(pts, faces, nodes):
     return w / w.sum()
 
 
+def _where(shape) -> str:
+    """Where a load's region is, for the message that nothing was there: which of 40 loads of a drop it was took an hour to find."""
+    try:
+        lo, hi = shape.bounds()
+        return f", at [{', '.join(f'{0.5 * (a + b):.1f}' for a, b in zip(lo, hi))}]"
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        return ""
+
+
 def _face_shares(pts, faces, shape, tol, most=60):
     """(vertices, shares) of a force spread evenly over the part of the
     surface within `tol` of `shape`, where no vertex is: every triangle is
@@ -809,7 +818,7 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 nodes, share = _face_shares(pts, faces, shape, tol)
             if len(nodes) == 0:
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
-                                 + (f" (on {ld.region!r})" if ld.region else ""))
+                                 + (f" (on {ld.region!r})" if ld.region else "") + _where(shape))
             nodes_all.append(nodes)
             if getattr(ld, "mate", None) is not None:
                 # through a stiff body: the whole wrench on whatever the part put there (mate.py)
