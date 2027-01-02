@@ -1146,7 +1146,7 @@ def build(study, report, notes=None, smooth=True):
     mounts = [q for qs in each for q in qs]
     # what stands in a pocket behind the skin keeps its edges (skinribs.solid: a fillet there was cut off at the pocket's sides)
     bare = [q for m, qs in zip(meshes, each) if _in_pocket(m, ext, skin, into) for q in qs]
-    mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall, b) for q in _all(_bool("common", m, [body]), "solid")]
+    mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall, b, inner, far) for q in _all(_bool("common", m, [body]), "solid")]
     return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "bare": bare, "lined": lined, "poly": hull, "inner": inner, "wall": wall, "far": far, "unmade": unmade}
 
 
@@ -1157,10 +1157,11 @@ def _in_pocket(m, ext, skin, into):
     return bool(len(P)) and any((np.asarray(k.shape.sdf(P)) < 0.1).all() for k, _ in into if (-np.asarray(ext.sdf(np.asarray(_.vertices))) > skin - 0.05).all())
 
 
-def _bridges(mounts, room, wall, gap, b):
+def _bridges(mounts, room, wall, gap, b, poly=None, within=None):
     """What fills the gaps under `gap` between a mount and the wall it is drawn along: no powder leaves them, and skinribs.solid's fillet
     shuts them; and one that a rib's width (`b`) does not go into, from half a cube of that, as its `joined_up` does (behind a stop whose
-    back leans off the wall, up to 0.4 mm: left open at one end of it). The face that looks at the wall, carried on into it."""
+    back leans off the wall, up to 0.4 mm: left open at one end of it). The face that looks at the wall, carried on into it. And where a
+    slope runs into one of the room's flats (`poly`'s), what is between the two as far as the half goes (the box `within`)."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
@@ -1196,6 +1197,14 @@ def _bridges(mounts, room, wall, gap, b):
                     w = BRepBuilderAPI_MakePolygon(*(_p(q) for q in (P[0], P[1], P[1] + e, P[0] + e)), True).Wire()
                     turn = _turn(P[0] - o, x, 1e-3) + o - _p3(c.Value(u0 + 1e-3, v0))
                     out.append(_revolved(BRepBuilderAPI_MakeFace(w, True).Face(), o, x if np.linalg.norm(turn) < 1e-5 * r else -x, u1 - u0))
+            elif poly is not None and _type(f) == "GeomAbs_Plane":
+                # (a groove that runs out to nothing where a slope meets the wall, nowhere as wide as a rib: a desk hub's post had its
+                # arm's underside at 50 degrees to the wall, 0.9 mm open at the parting face)
+                spots = [q for q, _ in _spots(f, FINE) if within is None or ((q > within[0]) & (q < within[1])).all()]
+                for N, D in zip(poly.N, poly.D) if spots else ():
+                    off = D - np.array(spots) @ N
+                    if 0.3 < n @ N < 0.98 and off.min() < 0.0 < off.max() < b and all(at(q) for q in np.array(spots)[off > 0.01]):
+                        out += _all(BRepPrimAPI_MakePrism(f, gp_Vec(*(float(q) for q in (off.max() + 0.3 * wall) * N))).Shape(), "solid")
     return [_solidify(q) for q in out]
 
 
