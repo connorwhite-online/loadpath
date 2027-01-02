@@ -1,0 +1,7 @@
+{"stage": "confirmed", "volumeFraction": 0.0625, "margin": 1.2046476048932493, "method": "tet", "case": "bell-crank", "t": 290}
+{"stage": "confirmed", "volumeFraction": 0.053438864393628736, "margin": 1.615700834833284, "method": "tet", "case": "bell-crank", "t": 359}
+{"stage": "confirmed", "volumeFraction": 0.03406696904449957, "margin": 0.44662486636689774, "method": "tet", "case": "bell-crank", "t": 406}
+{"stage": "confirmed", "volumeFraction": 0.04375291671906416, "margin": 0.6189952626905475, "method": "tet", "case": "bell-crank", "t": 499}
+{"stage": "confirmed", "volumeFraction": 0.048595890556346444, "margin": 1.1926126949708198, "method": "tet", "case": "bell-crank", "t": 603}
+{"stage": "confirmed", "volumeFraction": 0.0499477669266794, "margin": 1.30453655424274, "method": "tet", "case": "bell-crank", "t": 836}
+{"stage": "confirmed", "volumeFraction": 0.04259799186482221, "margin": 1.0132828177522513, "method": "tet", "case": "bell-crank", "t": 953}
