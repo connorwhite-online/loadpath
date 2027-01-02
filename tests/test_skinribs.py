@@ -717,6 +717,12 @@ def test_a_pocket_a_part_stands_in_keeps_its_side_walls():
     raw["skin"]["openings"] += [{"shape": pocket, "inward": "+z", "depth": 1.4}]
     at = [[9.6, 0.0, 1.5]]
     assert Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4).under(np.array(at))[0] == pytest.approx(1.5, abs=0.03)
+    # a board behind it, in the room, does not stand in it: a dev board's port got a wall of its own 0.65 mm into the board. Nor
+    # does a socket that only passes it on its way in
+    nose = {"id": "nose", "bore": False, "body": True, "insertFrom": "-x", "shape": {"type": "box", "min": [-8, -2, 0.5], "max": [-2, 2, 3]}}
+    behind = {"id": "board", "bore": False, "body": True, "insertFrom": "+z", "shape": {"type": "box", "min": [-12, -9, 1.8], "max": [12, 9, 3.4]}}
+    it = Interior(study_from_dict(dict(raw, keepOut=[nose, behind])), 1.2, 1.2, cell=2.4)
+    assert it.under(np.array(at))[0] == pytest.approx(1.5, abs=0.03)
     raw["keepOut"] = (raw.get("keepOut") or []) + [{"id": "display", "bore": False, "shape": {"type": "box", "min": [-8.8, -7.8, 0], "max": [8.8, 7.8, 1.8]}}]
     it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
     assert it.under(np.array(at))[0] == pytest.approx(0.6, abs=0.03)

@@ -358,15 +358,21 @@ class Interior:
         return bool(((D > 0.1) & (D < skin - 0.1)).any())
 
     def _filling(self, o, q):
-        """(whether the parts that stand in an opening cover over half its mouth, whether one of them comes up to the
-        outside, within a wall, and closes it: a display in its window, not a socket behind its port)."""
+        """(whether the parts that stand in an opening, where the exterior is drawn hollow, cover over half its mouth; whether one
+        of them comes up to the outside, within a wall, and closes it: a display in its window, not a socket behind its port).
+        Only the hollow counts for the first: a cut goes on through the wall, and a board's edge behind it, in the room, made
+        a pocket of a dev board's port, whose sides got a wall of their own 0.65 mm into that board."""
         import trimesh
 
+        from .shapes import shape_from_spec
         from .sharp import exact_manifold
         from .spec import _leg_direction
         lo, hi = (np.asarray(b, float) for b in q.bounds())
-        near = [k.shape for k in self.study.keep_out if not k.bore and not k.opening and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)
-                and (np.asarray(k.shape.bounds()[0]) < hi).all() and (np.asarray(k.shape.bounds()[1]) > lo).all()]
+        # a part where it sits, not its way in: a socket's nose, swept down through a cover's half of its port, filled that
+        sits = {str(k.get("id")): k["shape"] for k in self.study.raw.get("keepOut") or [] if k.get("body") and k.get("insertFrom")}
+        near = [shape_from_spec(sits[str(k.id)], self.study.base_dir) if str(k.id) in sits else k.shape for k in self.study.keep_out
+                if not k.bore and not k.opening and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)]
+        near = [b for b in near if (np.asarray(b.bounds()[0]) < hi).all() and (np.asarray(b.bounds()[1]) > lo).all()]
         if not near:
             return False, False
         d = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
@@ -375,11 +381,13 @@ class Interior:
         got = [(exact_manifold(b) ^ m) for b in near]
         flat = [g.transform(turn).project() for g in got]
         full = 0.5 * m.transform(turn).project().area()
+        ext = exact_manifold(self.ext)
+        hollow = [(g - ext).transform(turn).project() for g in got]
 
         def out(b):
             return float(max(np.where(d < 0, b[1], b[0]) @ -d for b in [np.reshape(b, (2, 3))]))
         mouth = min(out([lo, hi]), out(self.ext.bounds()))
-        return sum(flat[1:], flat[0]).area() > full, any(
+        return sum(hollow[1:], hollow[0]).area() > full, any(
             f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
 
     def _lined(self, o, q):
