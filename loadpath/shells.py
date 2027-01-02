@@ -1616,6 +1616,8 @@ def _side_room(item, ext, t, n, holes, build) -> list:
 
 def _lip_grid(ext, cut, t, c, h, step=0.15) -> tuple:
     """(U, V, `_across` over them): the grid a lip `h` tall is drawn on. Most of the lip's time: one serves the lip, its room and what is read of it."""
+    from .capture import _exact
+    _exact(ext, t + c + 3 * step)                            # (off its faces, as the lip is: on cells its line went round a corner in steps)
     (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=2 * step)
     U, V = np.arange(u0, u1 + step, step), np.arange(v0, v1 + step, step)
     return U, V, _across(ext, cut, t, c, h, U, V)

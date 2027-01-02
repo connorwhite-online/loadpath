@@ -169,25 +169,26 @@ def _square(line, on, w: float) -> None:
                 on[side[:bent[-1] + 1 if bent[-1] < len(first) - 1 else m]] = False
 
 
-def _off_curve(line, on, w: float, gap: float) -> None:
+def _off_curve(line, on, before, w: float, gap: float) -> None:
     """Take back from `on` each stretch's end that stands where the inner wall already turns into a corner, to where that wall is flat.
-    `gap`: mm from the lip to the wall. The wall's corner is a curve that begins EASE - 1 of its radius before the round would
-    (halfcad.Room): a desk hub's lip ended 0.2 mm into it, and its foot met the wall in a crease of 6 degrees."""
+    `gap`: mm from the lip to the wall; `before`: the places before an opening. The wall's corner is a curve that begins EASE - 1 of its
+    radius before the round would (halfcad.Room): a desk hub's lip ended 0.2 mm into it, and its foot met the wall in a crease of 6 degrees."""
     from .halfcad import EASE
-    at = math.radians(20.0)
+    a = math.radians(20.0)
     for i, n in line.runs(on) if not on.all() else []:
         k = np.arange(i, i + n) % len(on)
         for side, way in ((k, -1), (k[::-1], 1)):
             inner = line.N[side[min(int(2 * w / line.ds), n - 1)]]             # (the way out of the flat it stands along)
             out = (side[0] + way * np.arange(int(8 * w / line.ds))) % len(on)
-            turn = np.arccos(np.clip(line.N[out] @ inner, -1.0, 1.0))
-            far = np.flatnonzero(turn > 2 * at)
-            if not len(far) or ((line.P[out[far[0]]] - line.P[out[0]]) @ inner) > 0:   # (no corner ahead, or one that turns outward)
+            turn = np.maximum.accumulate(np.arccos(np.clip(line.N[out] @ inner, -1.0, 1.0)))
+            b = min(0.75 * float(turn[-1]), math.radians(70.0))                # (over most of the corner: a grid's line turns in steps)
+            there = out[int(np.argmax(turn > b))]
+            if b < 2 * a or before[there] or (line.P[there] - line.P[out[0]]) @ inner > 0:          # (none ahead, an opening's side, or a turn outward)
                 continue
-            s = [float(np.interp(a, np.maximum.accumulate(turn[:far[0] + 1]), np.arange(far[0] + 1) * line.ds)) for a in (at, 2 * at)]
-            r = (s[1] - s[0]) / at + 0.5 * w + gap
-            back = (EASE - 1.0) * r + 0.1 - (s[0] - (s[1] - s[0]))             # (0.1: two places of the line)
-            if back > 0 and r < 8 * w:
+            s = np.interp([a, b], turn, np.arange(len(out)) * line.ds)
+            r = float(s[1] - s[0]) / (b - a)                                   # the line's own radius there, and where it begins to turn
+            back = (EASE - 1.0) * (r + 0.5 * w + gap) + 0.1 - (s[0] - r * a)   # (0.1: two places of the line)
+            if back > 0 and r < 6 * w:
                 on[side[:int(math.ceil(back / line.ds))]] = False
 
 
@@ -219,7 +220,7 @@ def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None,
         before = _faces(line, mouths, cut, w, h, wall) if mouths else np.zeros(len(line.P), bool)
         on = _whole(line, plans, w, foot) & ~before
         _square(line, on, w)
-        _off_curve(line, on, w, gap)
+        _off_curve(line, on, before, w, gap)
         near = on | (_whole(line, with_, w) & ~before) if joined is not None else on
         for i, n in line.runs(near):
             if n < len(near) and n * line.ds < shortest(h, w) - 1e-6:

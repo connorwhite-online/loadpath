@@ -275,6 +275,17 @@ def test_what_is_delivered_is_the_construction_or_else_the_stls_own(tmp_path, ha
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))
     assert r["ok"] and r["from"] == "construction" and r["path"].endswith("half.step"), r
     assert sorted(q.name for q in design.iterdir()) == ["half.step", "half.stl", "report.json"]
+    # and its STL is that solid's own faces, closed, with no blend left in facets of the grid
+    import trimesh
+
+    from loadpath.sharp import mesh_distance
+    from loadpath.step import read_step, shape_to_trimesh
+    stl, solid = trimesh.load(design / "half.stl"), shape_to_trimesh(read_step(r["path"]), deflection=0.002, angle=0.1)
+    assert stl.is_watertight and r["stl"]["triangles"] == len(stl.faces) and np.abs(mesh_distance(solid, stl.triangles_center, cap=1.0)).max() < 0.02
+    def steepest(m):                                                         # the sharpest turn that is no edge (a blend's facets; an edge turns 45)
+        turn = np.degrees(m.face_adjacency_angles)
+        return turn[turn < 40].max()
+    assert steepest(stl) < 15 < steepest(mesh)
     # a mesh the construction does not match (here a wall cut thinner than it says) has the file read off it
     (design / "report.json").write_text(json.dumps({**report, "wall": 1.8}))
     r = halfstep.deliver(str(tmp_path / "half.study.json"), str(design))
@@ -286,17 +297,22 @@ def test_what_is_delivered_is_the_construction_or_else_the_stls_own(tmp_path, ha
 
 
 def test_a_blend_that_comes_to_a_point_is_read_by_more_than_its_last_digits():
-    """1e-12 mm off the tip of a corner's blend its curvature across is rounding over its width squared, 1e11 stripes at some places of a part
-    and none at others. A true break along the same edge still counts."""
+    """Two faces of a desk hub's base as its STEP read back: the blend round a post's corner and the run beside it. 3 um off the blend's tip,
+    where it is 1e-8 mm wide, points right to the last digit read as 300 stripes, at 5 of the base's 12 corners and at none of the others.
+    A true break along the same edge still counts."""
+    import os
+
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepTools import BRepTools
+    from OCP.TopoDS import TopoDS_Shape
+
     from loadpath.classa import check
-    I = np.eye(3)
-    for p in (np.array([-3.424, -15.8, -0.78]), np.array([31.275, -15.8, -0.78]), np.array([6.729, 15.8, -0.78])):
-        def joined(bent):
-            one, two = -I[0], -I[2]
-            c, legs, tm = halfcad._corner(p, one, two, np.sign(p[1]) * -I[1], [0.6, 0.6]), [0.6, 0.6], np.sign(p[1]) * -I[1]
-            f = halfcad.Foot()
-            f.a, f.b, f.tw, f.tm, f.legs, f.circle = p, p + 4.5 * I[0], two, tm, legs, None
-            run = halfcad._run(f) if not bent else [halfcad._revolved(halfcad._blade(p, two, tm, legs), p - 3.0 * I[2], I[1], 0.5)]
-            return halfcad._all(halfcad._bool("fuse", c, run), "solid")[0]
-        assert check(joined(False), faces=False)["counts"]["fail"]["kink"] == 0
-        assert check(joined(True), faces=False)["counts"]["fail"]["kink"] >= 1
+    tip = TopoDS_Shape()
+    assert BRepTools.Read_s(tip, os.path.join(os.path.dirname(__file__), "data", "blend-tip.brep"), BRep_Builder())
+    got = check(tip, faces=False)["counts"]
+    assert got["graded"] == 1 and got["fail"]["kink"] == 0, got
+    I, legs = np.eye(3), [0.6, 0.6]
+    p, two, tm = np.array([6.729, 15.8, -0.78]), -I[2], -I[1]
+    bent = [halfcad._revolved(halfcad._blade(p, two, tm, legs), p - 3.0 * I[2], I[1], 0.5)]
+    s = halfcad._all(halfcad._bool("fuse", halfcad._corner(p, -I[0], two, tm, legs), bent), "solid")[0]
+    assert check(s, faces=False)["counts"]["fail"]["kink"] >= 1
