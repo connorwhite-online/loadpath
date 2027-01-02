@@ -988,8 +988,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
                 else:
                     ls.append({**tgt, "force": _r(mi * 9.81 * ge * d, 3)})
                 total += mi * 9.81 * ge
-            # the floor holds the shell back on that face
-            ls.append({"shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
+            # the floor holds the shell back on that face: on its skin. On the bare slab, as deep as the crush, it ran
+            # through the open interior and that was pinned solid: a worn pod's cover came out 4 mm thick on the face
+            ls.append({"region": "skin", "shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
             ls += _drop_spin(pts, -total * d, at_floor, 9.81 * ge * d)
             shell_kg = sum(q[0] for q in shell_slices)
             cases.append({"name": nm or f"drop{f}", "loads": ls,
@@ -1003,8 +1004,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         c0 = np.asarray(sq.get("at", centre), float)
         p1, p2 = _surface_point(exterior, c0, d), _surface_point(exterior, c0, -d)
         cases.append({"name": sq.get("name", f"squeeze-{a}" + (f"-{i}" if i else "")), "loads": [
-            {"shape": {"type": "sphere", "center": _r(p1), "r": r}, "force": _r(-F * d, 3)},
-            {"shape": {"type": "sphere", "center": _r(p2), "r": r}, "force": _r(F * d, 3)}],
+            {"region": "skin", "shape": {"type": "sphere", "center": _r(p1), "r": r}, "force": _r(-F * d, 3)},
+            {"region": "skin", "shape": {"type": "sphere", "center": _r(p2), "r": r}, "force": _r(F * d, 3)}],
             # a grip against the product's own weight (useloads.py) goes up with the shell, as a landing does
             **({"falls": {"parts": round(held, 6), "shell": round(kg - held, 6)}} if use and sq.get("name") == "lift" and kg > held else {})})
     for i, pz in enumerate(_listify(loads.get("press"))):
@@ -1020,9 +1021,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             at = full
         p = _surface_point(exterior, at, n) if exterior.sdf(at[None])[0] <= 0 else at
         cases.append({"name": pz.get("name", f"press-{i}"), "loads": [
-            {"shape": {"type": "sphere", "center": _r(p), "r": float(pz.get("radius", 5.0))},
+            {"region": "skin", "shape": {"type": "sphere", "center": _r(p), "r": float(pz.get("radius", 5.0))},
              "force": _r(-F * n, 3)},
-            {"shape": face_slab(_axis_name(-n), t_skin + 0.5), "force": _r(F * n, 3)}]})
+            {"region": "skin", "shape": face_slab(_axis_name(-n), t_skin + 0.5), "force": _r(F * n, 3)}]})
     # connectors: a plug pushed in, pulled out and levered sideways
     # (connectors.py), into the mount the socket's board sits on, the hand
     # holding the face across from the port
