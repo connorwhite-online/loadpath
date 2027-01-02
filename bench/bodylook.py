@@ -21,23 +21,31 @@ from loadpath.raster import Camera
 from loadpath.surfacequality import zebra_image
 
 
-def ends(mesh, tool, inward, at, skin):
-    """[{"depth", "width", "height", "offRound", "worst", "open"}], mm: the hole left in `mesh` inside a window 1 mm round the cut, at depths through the wall."""
-    from shapely.geometry import LineString, Point, box
+def ends(parts, tool, inward, at, skin):
+    """[{"depth", "width", "height", "offRound", "worst", "open"}], mm: the hole left in the `parts` together inside a window 3 mm round the cut, at depths through the wall."""
+    from shapely.geometry import LineString, Point, Polygon, box
     from shapely.ops import unary_union
     ax, sign = "xyz".index(inward[1]), 1.0 if inward[0] == "+" else -1.0
     flat = [k for k in range(3) if k != ax]
-    lo, hi = tool.bounds[0][flat] - 1.0, tool.bounds[1][flat] + 1.0
+    lo, hi = tool.bounds[0][flat] - 3.0, tool.bounds[1][flat] + 3.0
     mid, out = (lo + hi) / 2, []
     for f in np.linspace(0.05, 0.95, 10):
         z = at + sign * f * skin
-        sec = mesh.section(np.eye(3)[ax], np.eye(3)[ax] * z)
+        solid = []
+        for m in parts:
+            sec = m.section(np.eye(3)[ax], np.eye(3)[ax] * z)
+            if sec is not None:
+                # (even-odd over the loops, each half by itself: the two halves' rims lie on each other)
+                loops = [Polygon(q[:, flat]).buffer(0) for q in sec.discrete if len(q) > 3]
+                one = Polygon()
+                for g in loops:
+                    one = one.symmetric_difference(g)
+                solid.append(one.buffer(1e-3))
         row = {"depth": round(float(f * skin), 2)}
         out.append(row)
-        if sec is None:
+        if not solid:
             continue
-        p2, T = sec.to_2D(to_2D=_plane(ax, flat, z))
-        solid = unary_union(list(p2.polygons_full)) if len(p2.polygons_full) else box(0, 0, 0, 0)
+        solid = unary_union(solid)
         hole = box(*lo, *hi).difference(solid)
         hole = [g for g in getattr(hole, "geoms", [hole]) if g.contains(Point(mid))]
         if not hole:
@@ -55,13 +63,6 @@ def ends(mesh, tool, inward, at, skin):
         slot = LineString([np.subtract(c, d), np.add(c, d) + 1e-6]).buffer(r, quad_segs=64)
         row.update(width=round(w, 2), height=round(t, 2), offRound=round(float(h.exterior.hausdorff_distance(slot.exterior)), 3))
     return out
-
-
-def _plane(ax, flat, z):
-    T = np.zeros((4, 4))
-    T[0, flat[0]] = T[1, flat[1]] = T[2, ax] = T[3, 3] = 1.0
-    T[2, 3] = -z
-    return T
 
 
 def cameras(ext, seam):
@@ -112,12 +113,11 @@ def main(d, out, halves=None):
             z = zebra_image(m, Camera(position=eye, look_at=target, up=up, fov=40, width=900, height=700), smooth=0)
             Image.fromarray(z).save(os.path.join(out, "zebra-" + s["id"].replace(" ", "-") + ".png"))
     study = json.load(open(os.path.join(d, min((f for f in os.listdir(d) if f.endswith(".study.json")), key=len))))
-    both = trimesh.util.concatenate(list(parts.values()))
     rows = {}
     skin = brief.get("skin", 1.0)
     for o in _openings(study, d, ext, product, brief):
         if o["tool"] is not None and o["for"]:
-            rows[o["id"]] = ends(both, o["tool"], o["inward"], o["at"], float(skin["thickness"] if isinstance(skin, dict) else skin))
+            rows[o["id"]] = ends(list(parts.values()), o["tool"], o["inward"], o["at"], float(skin["thickness"] if isinstance(skin, dict) else skin))
             print(o["id"], "for", o["for"], "at", round(o["at"], 2))
             for r in rows[o["id"]]:
                 print("  ", r)
