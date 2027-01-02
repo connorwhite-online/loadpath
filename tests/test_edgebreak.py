@@ -82,3 +82,15 @@ def test_a_smooth_step_is_made_of_the_part_with_its_edges_sharp(tmp_path):
     cut.metadata["unbroken"] = whole
     r = export_step(cut, str(tmp_path / "dome.step"), surface="smooth")
     assert r["valid"] and r["meshVolume"] == pytest.approx(whole.volume, rel=1e-4) and cut.volume < whole.volume - 0.5
+
+
+def test_an_edge_that_turns_a_corner_is_two_edges():
+    from loadpath.edgebreak import _corners
+
+    side = np.linspace([0.0, 0, 0], [10.0, 0, 0], 21)[:-1]
+    square = np.vstack([side, side[:, [1, 0, 2]] + [10, 0, 0], [10, 10, 0] - side, [0, 10, 0] - side[:, [1, 0, 2]]])
+    cut = _corners([*range(80), 0], square, 0.5)
+    assert sorted(tuple(sorted((c[0], c[-1]))) for c in cut) == [(0, 20), (0, 60), (20, 40), (40, 60)]
+    assert sum(len(c) - 1 for c in cut) == 80
+    a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    assert len(_corners([*range(60), 0], np.stack([np.cos(a), np.sin(a), 0 * a], 1), 0.5)) == 1     # an M2 screw's hole is one
