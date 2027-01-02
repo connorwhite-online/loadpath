@@ -968,7 +968,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     rays = RayMeshIntersector(org_mesh)
     G1 = N - 1 == gpatch.D                          # patches held to one normal along every shared side
-    cn = gpatch.corner_normals(V, np.asarray(mesh.faces, np.int64), lab) if G1 else None
+    cn = gpatch.surface_normals(V, np.asarray(mesh.faces, np.int64), lab) if G1 else None
 
     def normal_at(P):
         """The surface's normals at points on it, smooth across facets and
@@ -1125,7 +1125,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             two = [(i, k) for i in np.flatnonzero(seam) for k in (0, 1) if (es[i][0], la[es[i]][k]) in reg]
             node = np.array([[reg[(q, la[es[i]][k])] for q in es[i]] for i, k in [(i, 0) for i in ins] + two])
             Ca = np.concatenate([C[ins], C[[i for i, _ in two]]])
-            W = gpatch.corner_shape(node, rn, Ca, np.concatenate([S, np.full((len(two), n, 3), np.nan)]))
+            W = gpatch.corner_shape(node, rn, Ca, np.concatenate([S, np.full((len(two), n, 3), np.nan)]), points=P[ins])
             C[ins], end = gpatch.settle(C[ins], node[:len(ins)], rn, W)
             for i, x in zip(ins, gpatch.along(C[ins], S, end)):
                 along[es[i]] = x
@@ -1163,7 +1163,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 hn.append(along[e][x] if e in along else np.full((gpatch.K, 3), np.nan))
         both = lambda a, b: np.concatenate([a, b])
         W = gpatch.corner_shape(both(node, hnode), nn, both(C, halves), both(S[:, ::2], hn),
-                                np.r_[np.ones(m), np.full(len(halves), SIDE)])
+                                np.r_[np.ones(m), np.full(len(halves), SIDE)], points=P)
         C, end = gpatch.settle(C, node, nn, W)
         return C, gpatch.along(C, S, end)
 
