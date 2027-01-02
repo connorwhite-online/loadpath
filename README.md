@@ -80,10 +80,6 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Dimensioned drawings from a STEP** *(new)*. Datums, sections, hole callouts and a title block, on the SO-ARM101 under-arm part by TheRobotStudio (Apache-2.0).
 
-<p align="center"><img src="docs/images/scan/handlebar-mount.png" width="640"></p>
-
-**Start from what you have** *(new)*. A scan, STEP, KiCad board or URDF becomes the design space.
-
 <p align="center"><img src="docs/images/readme/wires-handheld.png" width="560"></p>
 
 **Cables and wires** *(new)*. Two leads routed inside a handheld shell, each bent no tighter than its allowed radius (4.6 mm against 4.2, 3.4 against 2.8) with the pull on its connector checked.
@@ -96,7 +92,7 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Surfacing, with grades** *(early work)*. Zebra checks on Porsche 911 panels (model by Karol Miklas via PlayCanvas, CC BY-SA 4.0; no affiliation). In the left column, both doors fail their grade. Grades cover panel interiors only, not seams between panels.
 
-Also: printed hinges and snaps, [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [multi-material](docs/MULTIMATERIAL.md).
+Also: a scan, STEP, KiCad board or URDF as the design space, printed hinges and snaps, [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [multi-material](docs/MULTIMATERIAL.md).
 
 <!-- new capability tiles go here: one picture, one plain line, a status word -->
 
