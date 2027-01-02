@@ -361,7 +361,7 @@ behind these numbers are in [docs/BENCHMARKS.md](BENCHMARKS.md#wall-time-against
 | Case (full tier, alone) | loadpath on Nov 6 | Now | Mass |
 | --- | --- | --- | --- |
 | Robot-arm wrist yoke | 4520 s | 1810 s | 15.8 g (runs spread 13.9-15.8 g) |
-| Robot turret | over 2 h (stopped) | 4718 s | 140.9 g |
+| Robot turret | over 2 h (stopped) | 4718 s | withheld (strength under recheck) |
 | Generated bracket (corpus 1) | over 2 h (stopped) | 1867 s | 46.5 g |
 
 ## Case studies

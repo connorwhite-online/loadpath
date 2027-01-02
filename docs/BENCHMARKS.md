@@ -399,7 +399,7 @@ cache, against the 05a4346 baseline:
 | Case | Utilization | massAtTarget | Time s (baseline) | Probe |
 | --- | --- | --- | --- | --- |
 | Wrist yoke | 0.23 | 15.0 g (18.3), -18% | 1744 (1597) | constrained 15.9 g beats search 18.3 g |
-| Turret | 0.24 | 123.3 g (125.6), -1.8% | 2466 (2694) | ran the box, 134.8 g, search kept |
+| Turret | 0.24 | weight withheld (strength under recheck) | 2466 (2694) | ran the box, 134.8 g, search kept |
 | corpus-link-3 | 0.26 | 29.0 g, 0% | 1401 (1449) | stopped early: a 29.8 g part failed |
 | MBB beam | 0.17 this run | 14.2 g, +1.6% | 950 (985) | below the cut: full constrained run, search kept |
 | Motor mount | 0.20 | 18.8 g, 0% | 50 | no passing search part to compare |
@@ -527,7 +527,7 @@ Full tier, 4-core box, against full.json and the e796a1b run:
 | Wrist yoke, alone | 0.30, probe forced on | 15.1 g (13.9; search 17.2) | 3357 (7464) | settled after 2 parts |
 | MBB beam | 0.21 | 15.0 g, +3.0% (noise) | 2409 (2518) | probe stopped: a 17.0 g part failed |
 | corpus-link-0 | 0.20 | 27.2 g (search 27.4) | 1593 | probe ran its bisection out inside the box |
-| Turret | 0.15 this run | 140.9 g, +0.3% | 5126 (4629) | below the cut: full constrained run, search kept |
+| Turret | 0.15 this run | weight withheld | 5126 (4629) | below the cut: full constrained run, search kept |
 | Motor mount | 0.22 | 20.7 g, -5.7% | 102 (117) | no passing search part to compare |
 | corpus-link-3 | 0.34 | 29.2 g | 1033 | above the band: search only |
 
@@ -634,7 +634,7 @@ The two cases that ran past the 2 h limit before now finish (each alone):
 
 | Case | Whole case | What happened |
 | --- | --- | --- |
-| robot-turret | 4718 s | search 140.9 g (utilization 0.15); 5 constrained parts, ~770 s each, best passing 163 g: search kept |
+| robot-turret | 4718 s | search part (weight withheld, strength under recheck; utilization 0.15); 5 constrained parts, ~770 s each: search kept |
 | corpus-bracket-1 | 1867 s | constrained 46.5 g (massAtTarget 40.6) against search 144.7 g, two parts (~250 s each) |
 
 Part times
@@ -671,7 +671,7 @@ the run, and each PARDISO call timed by its caller).
 | Case | Before | After | What moved |
 | --- | --- | --- | --- |
 | printed-hook | 3113 s, 37.6 g | 1534 s, 32.7 g | its three pitch starts side by side (search 1474 s -> 774 s); the constrained probe drew one part where it had drawn three |
-| robot-turret | 1955 s, 138.8 g | 2309 s, 126.1 g | search 354 s -> 340 s on the same four parts; then a different draw (below) |
+| robot-turret | 1955 s | 2309 s | search 354 s -> 340 s on the same four parts; then a different draw (below) |
 
 - **The turret's time**: 31% is the main process waiting on a tet confirm (fTetWild 120-130 s a part on
   about 1.7 cores, then the P2 solve), 27% PARDISO, the rest Python. Its constrained phase is three
@@ -814,7 +814,7 @@ workstation). What is published, and how loadpath compares on a 4-core,
 | Fusion 360 generative design | "3-4 hours or longer is normal" for a study; guides give 30 min to several hours, 2-8 h for complex studies; one Autodesk customer story cites four hours | [Make:](https://makezine.com/article/maker-news/how-to-use-ai-to-build-optimized-models-in-fusion-360-generative-design/), [arched.ai](https://arched.ai/resources/autodesk-generative-design), [Oregon State capstone](https://events.engineering.oregonstate.edu/node/165) (studies bucketed 1-2, 2-7, 7+ h) |
 | nTop topology optimization | No published timings. Its docs default to 200 iterations (250+ with feature-size constraints); GPU acceleration in nTop 3.x is for geometry and previews | [nTop support](https://support.ntop.com/hc/en-us/articles/360048490154-Understanding-the-Optimization-settings), [Fabbaloo](https://www.fabbaloo.com/news/ntopologys-gpu-acceleration) |
 | Academic GPU topology optimization | 65.5M elements in about 2 h on one GPU, 3 h 10 min on 48 CPU cores | [CMAME 2023 via hgpu.org](https://hgpu.org/?p=28174) |
-| loadpath, full eval tier | Median case about 19 min, quickest under 2 min, the 140 g robot turret 77 min; each case is a whole search (several outcomes, each meshed, voxel-verified and tet-confirmed) | `loadpath/evals/baselines/full.json` (2026-11-04, older code, two cases at a time) and the rows above |
+| loadpath, full eval tier | Median case about 19 min, quickest under 2 min, the robot turret 77 min; each case is a whole search (several outcomes, each meshed, voxel-verified and tet-confirmed) | `loadpath/evals/baselines/full.json` (2026-11-04, older code, two cases at a time) and the rows above |
 
 What this does and does not say. A loadpath full-tier case and a Fusion study
 are both "requirements in, several checked candidates out", and loadpath's
