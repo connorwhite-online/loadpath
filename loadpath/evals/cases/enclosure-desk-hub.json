@@ -14,9 +14,7 @@
     }
    },
    "timeLimit": 8,
-   "interior": {
-    "shelves": 1
-   }
+   "interior": {}
   },
   "brief": {
    "resolution": {
