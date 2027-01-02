@@ -178,8 +178,24 @@ clipped under the lid's tongue, one 2 mm shorter than its ends are apart, and a 
 multisensor's 40 mm sensor cable and the band pod's motor leads have a place; Omi's three leads (0.1 to 0.2 mm too thick at the worst sizes), TinyWATCH's cell lead and flat
 and the band pod's cell leads are undecided. It adds 4 to 24 s of one core a product.
 
-`room` asked of leads those makers fit (sizes assumed): the multisensor's air-sensor plug and its lead and TinyWATCH's cell lead pass; Omi's cell and
-motor leads and TinyWATCH's display flat are undecided, too close for the 0.2 mm grid. None fails. A U.FL, flat-cable or Qwiic socket has not been tried on a maker's product.
+`room` asked of leads those makers fit (sizes assumed): all pass on Omi (3), TinyWATCH (2) and the multisensor (1). TinyWATCH's display flat was undecided
+until 2027-01-01: its `exterior` draws the window as a pocket, so the flat behind the display began outside. A lead with less than a 0.2 mm cell to spare is now
+settled on the surfaces themselves (`passage.py`), and a fail says how wide a lead could be.
+
+Sockets on products people can buy (`python -m loadpath.evals.interiors.plugs --faults`, 2027-01-01, calculated, nobody has tried a plug):
+
+| family | product | read | what it means |
+|---|---|---|---|
+| Qwiic (JST SH, 4 ways) | Ubo Pod, the socket inside | passes; only tweezers fit beside the plug | the maker's own use |
+| | Ubo Pod, the socket outside | fails at the worst sizes | the hole is 7.0 mm wide, as is the plug with its flange (SHR-04V-S-B): drawn to the line, nothing left for tolerance |
+| | RTK Postcard, both | fail as drawn | the windows are the socket's own outline, 6.0 mm wide: a 7.0 mm flange does not pass, and the plug without one (5.0 x 2.8) touches all round |
+| 0.5 mm flat cable | Ubo Pod, the card reader's socket (Hirose FH19C) | goes in, bends away at 3 mm; the lever is undecided | no finger reaches it with the side board on the Pi, a small one does with it off; the maker gives no length for the cable |
+| | TinyWATCH, the display's flat | passes | its lead only: how it is plugged is not read |
+| U.FL | RTK Postcard, its optional aerial | fits, goes on, and its cable (4.5 mm bend) has one of four ways out; the tool is undecided | the housing's roof stops the 5 mm tool, so it goes on before the board goes in |
+
+One fault put in by hand for each (a rib before the Qwiic plug, a part over the flat's lever, a wall 1.2 mm from its mouth, a roof on the U.FL) is caught. A rib of the case over the lever
+is undecided, since the board can come off the stack. No product
+sold with a U.FL plugged in was found with open CAD of both housing and board, so U.FL stands on an option its maker describes. The lever's 2.8 mm is the FH12's.
 
 Closing on products people build. The snaps of the multisensor, Near-DAP, Omi and loadpath's own two split shells are all found, 2 to 5 catches 0.36 to
 0.83 mm deep, and none fails. Two parts fail along one way across and stand, at the +-0.3 mm we have to assume for desktop FDM: the Pi 3 case's

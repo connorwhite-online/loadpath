@@ -2297,6 +2297,32 @@
     "enclosure",
     "fit"
    ]
+  },
+  {
+   "id": "rtk-postcard-housing-step",
+   "name": "SparkFun RTK Postcard with Portability Shield in its housing",
+   "url": "https://raw.githubusercontent.com/sparkfun/SparkFun_RTK_Postcard/main/docs/assets/3d_model/enclosure/enclosure.step",
+   "licence": "CC-BY-SA-4.0",
+   "units": "mm",
+   "kind": "GNSS receiver's housing and its two boards",
+   "publicOk": true,
+   "sha256": "cffc3d3d8b172913e0681ae0f7d47d20501b0deddd34f80e620528bffd7a8dd2",
+   "bytes": 28120657,
+   "pinned": "2027-01-01",
+   "realSizeMm": [
+    50.8,
+    52.5,
+    22.5
+   ],
+   "note": "evals/interiors/plugs.py; the repository's LICENSE.md puts its hardware under CC-BY-SA-4.0",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
   }
  ],
  "cases": [
