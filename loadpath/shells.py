@@ -3480,6 +3480,25 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         warnings += w_
     res = study.get("resolution") or {}
     reach = 0.5 * float(res.get("pitch") or study.get("minMember") or 1.0)
+    # what a hand asks of the closed product, on the half that carries it (splittargets.py)
+    asked, seat_load, targets = {"base": {}, "cover": {}}, None, []
+    if study.get("feel") or study.get("switch"):
+        from . import splittargets
+
+        def side_of(spec):
+            return _region_side(spec, C, base_dir)
+        if study.get("feel"):
+            rims = {sd: _on_wall(_rim(ext, C, sd), {"skin": skin}) for sd in halves}
+            got, targets = splittargets.feel_of_halves(study, halves, ext, held_in, side_of, rims, base_dir)
+            for sd, b_ in got.items():
+                asked[sd]["feel"] = b_
+        if study.get("switch"):
+            host = (mounting or {}).get("switch")
+            seat = next((f"mount-{it['id']}" for it in (mounting or {}).get("items") or [] if host in (it.get("members") or [it["id"]])), None)
+            got, seat_load, rows_ = splittargets.switch_of_halves(study, halves, ext, held_in, side_of, seat)
+            targets += rows_
+            for sd, b_ in got.items():
+                asked[sd]["switch"] = b_
     for side in ("base", "cover"):
         region_spec = C.half_spec(ext, side)
         region = shape_from_spec(region_spec)
@@ -3491,7 +3510,13 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             sk["openings"] = list(sk.get("openings") or []) + gates[side]
         h = {k: copy.deepcopy(v) for k, v in study.items()
              if k not in ("designSpace", "skin", "preserve", "keepOut", "supports", "loadCases", "fasteners",
-                          "name", "description")}
+                          "name", "description", "feel", "switch")}
+        h.update(asked[side])
+        if (study.get("feel") or study.get("switch")) and not asked[side]:
+            # nobody feels this half: it is sized by its loads, not by the plastic its targets may use
+            goal_ = {k: v for k, v in (h.get("goal") or {}).items() if k != "volumeFraction"}
+            goal_.setdefault("safetyFactor", 2.0)          # (enclosure.py's own, where a brief gives none)
+            h["goal"] = goal_
         h["name"] = f"{study.get('name', 'part')}-{side}"
         h["description"] = (f"{side} of {study.get('name', 'the part')}, split along {C.label()} "
                             f"(loadpath split); the cover comes off toward {C.name()}")
@@ -3676,6 +3701,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 on = _through_mount(lost, cid, comps, ids, lcs, h)
                 warnings.append(f"capture {cid}: no stop on the {side} for {case['load']}: {why}; the plug's force goes "
                                 + (f"through the solder joints to {on}" if on else "to the other half's mounts"))
+        if seat_load and seat_load["half"] == side:
+            lcs.append(copy.deepcopy(seat_load["case"]))
+            if seat_load["limit"] and isinstance(h.get("goal"), dict) and h["goal"].get("safetyFactor") is not None:
+                h["goal"]["clearances"] = list(h["goal"].get("clearances") or []) + [copy.deepcopy(seat_load["limit"])]
         lcs += copy.deepcopy(pad_cases[side])
         if pad_limits[side] and isinstance(h.get("goal"), dict) and \
                 (h["goal"].get("safetyFactor") is not None or h["goal"].get("maxDeflection") is not None):
@@ -3737,6 +3766,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                                                     for sn in snaps]},
               **({"holding": holding} if holding else {}),
               **({"seam": J["seam"]} if J["seam"] else {}),
+              **({"targets": targets} if targets else {}),
               "exteriorChanges": exterior_changes, "clearance": round(c_fit, 3), "tolerance": J["tolerance"],
               "loadsThroughSeam": transferred, "capture": cap_report, "warnings": warnings, "lint": lint_rows,
               "seconds": round(time.time() - t0, 1)}

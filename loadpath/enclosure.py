@@ -751,7 +751,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     sk0 = sk
     # mounts.py draws to the exterior's own wall: with the designer's own
     # inside parts, or a push pad's seat, the cradles hang on those instead
-    ribs = not fixed and not b.get("switch")
+    # (a split push pad has no such seat: its base is drawn like any other's)
+    ribs = not fixed and (bool(split) or not b.get("switch"))
     a_order = [o for o in order if not byid[o].get("external")]
     for li, lay in enumerate(pr["layouts"][:2]):
         comp_shapes = {cid: _GridShape(MeshShape(m)) for cid, m in lay["meshes"].items()}
@@ -1131,8 +1132,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
               "minMember": min_member,
               "components": [{"id": c["id"], "shape": comp_specs[c["id"]],
                               **{k: c[k] for k in ("role", "installedOn", "external", "clearance") if k in c},
-                              **({"insertFrom": path_of(c["id"]), "fixed": True}
-                                 if path_of(c["id"]) is not None and not c.get("installedOn") else {})}
+                              # (a split product's ways in are found with the cover off, shells.py)
+                              **({"insertFrom": path_of(c["id"]) or _axis_name(-rest), "fixed": True}
+                                 if (split or path_of(c["id"]) is not None) and not c.get("installedOn") else {})}
                              for c in comps if c["id"] in comp_specs],
               "assembly": order, "switch": b["switch"], "rest": _axis_name(rest),
               "fixed": [{"id": p["id"], "shape": p["shape"]} for p in preserve]}
@@ -1164,7 +1166,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             made = {"preserve": [{"id": k, "shape": v["shape"]} for k, v in got.items()]}
             _localize(made, out_dir)
             return {r_["id"]: r_["shape"] for r_ in made["preserve"]}, w_
-        mounting = {"items": items, "others": others, "cradles": cradles}
+        mounting = {"items": items, "others": others, "cradles": cradles,
+                    "switch": ((b.get("switch") or {}).get("component") or next((c["id"] for c in comps if c.get("role") == "switch"), None))
+                    if b.get("switch") else None}
         study["keepOut"] += [{k: v for k, v in r_.items() if k != "gap"} for r_ in _mt.rooms(
             items, b.get("material", "pa12"), _process_kind(study), None, out_dir,
             {k["id"]: k.get("insertFrom") for k in study["keepOut"]
@@ -2931,7 +2935,8 @@ def _child(job_path: str):
     from .halfstep import deliver as _step
     from .skinribs import design as _ribbed
 
-    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface, "step": _step}[job["what"]]
+    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface, "step": _step,
+          "closed feel": _closed_feel}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
         kw["on_progress"] = _progress_line
@@ -2946,6 +2951,27 @@ def _child(job_path: str):
         json.dump(_jsonable(out), fh, default=float)
 
 
+def _closed_feel(study_path: str, parts: dict, apart: dict) -> list:
+    """What a hand squeezes, read on the delivered halves together (splittargets.read_closed)."""
+    import trimesh
+
+    from .spec import study_from_dict
+    from .splittargets import read_closed
+    st = study_from_dict(json.load(open(study_path)), os.path.dirname(os.path.abspath(study_path)))
+    return read_closed(st, {k: trimesh.load(v, force="mesh") for k, v in parts.items()}, apart)
+
+
+def _squeezed_apart(parts: dict, out_dir: str) -> dict:
+    """{squeeze: [N/mm of each delivered half by itself]}, from the halves' own reports."""
+    out = {}
+    for half in parts:
+        with open(os.path.join(out_dir, f"design-{half}", "report.json")) as fh:
+            for row in json.load(fh).get("feel") or []:
+                if row["kind"] == "squeeze":
+                    out.setdefault(row["name"], []).append(float((row.get("delivered") or row["directions"])[0]["stiffness"]))
+    return out
+
+
 def _headline(out: dict) -> tuple[bool, str]:
     """(ok, one sentence) of checks.json: what failed, the interior included."""
     bad = [f"{k}: {v.get('error') or v.get('summary') or 'failed'}" for k, v in out["parts"].items() if not v.get("ok")]
@@ -2956,6 +2982,10 @@ def _headline(out: dict) -> tuple[bool, str]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
     if not out.get("closure", {"ok": True})["ok"]:
         bad.append(f"the snap over the outer wall: {out['closure']['why']}")
+    for q in out.get("closedFeel") or []:
+        if not q["ok"]:
+            bad.append(f"{q['name']} on the closed product: " + (q.get("why") or f"{q['apart']:.3g} N/mm where the joint slides, "
+                       f"{q['joined']:.3g} where it does not, of {q['window']} asked"))
     i = out["interior"]
     if not i["ok"]:
         bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
@@ -3072,6 +3102,15 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         except Exception as exc:                      # a check that cannot run has not passed
             out["closure"] = {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
         out["ok"] = bool(out["ok"] and out["closure"]["ok"])
+    if (r["report"].get("split") or {}).get("targets") and len(parts) == 2:
+        # a grip is shared between the halves to design them: read on the two together, as the hand finds them
+        try:
+            apart = _squeezed_apart(parts, out_dir)
+            if apart:
+                out["closedFeel"] = _fresh("closed feel", r["studyPath"], {h: p["part"] for h, p in parts.items()}, apart)
+        except Exception as exc:                      # noqa: BLE001 - a check that cannot run has not passed
+            out["closedFeel"] = [{"name": "grip", "ok": False, "why": f"not read: {type(exc).__name__}: {exc}"}]
+        out["ok"] = bool(out["ok"] and all(q["ok"] for q in out.get("closedFeel") or []))
     # every component held once the product is closed (retention.py): always
     # run, on the delivered parts together, and part of `ok`
     try:
