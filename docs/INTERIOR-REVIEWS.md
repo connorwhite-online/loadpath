@@ -260,3 +260,13 @@ two parts where the maker's three have 2.34. By eye: round cups for the magnets,
 on the wall, every hole like the maker's, and nothing inside meets plastic where it should not. The miss is ours: the board has no play up
 and down between the base's ledges and the contact glued in the cover, where the maker's own case, scored the same way, has 0.23 mm (#166).
 The maker's scores 106 of 110.
+
+**The watch a third time, 88 of 95, not ready** (2027-01-02, 31b88f08): back 5.24 g at 5.48, front 1.94 g at 2.56. By eye the back is a clean
+ribbed tray. The front is an even wall with its button clips standing free, but its window frame is cut back 0.46 mm beside the USB socket, to
+an edge 0.4 mm thick on the face that is looked at. The cut lets the board in: it slides 0.3 mm aside and goes out through the window, which
+is the maker's way too, and the maker's frame is whole there. At the worst sizes that way is still 0.5 mm short, so the score says it does not
+go together (#166). Also left: 0.11 mm of play at the two left buttons where 0.36 is needed, which the exterior sets; the USB socket 1.9 mm in,
+as the maker's is; and 6.5 mm2 of support in the back that no tool reaches. The seventh miss was the brief's: the strap groove's edge had teeth,
+traced on a grid where the maker's runs clean. The maker's own faces are kept since 0de801f0; not yet run again.
+
+![the watch's front: from inside, the window's cut edge, and the clips](images/interiors/watch-2jan-front.png)
