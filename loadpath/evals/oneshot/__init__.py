@@ -58,6 +58,17 @@ def _camera(lo, hi, view):
     return (mid + dist * d, mid, u), d, px
 
 
+def _plug(end, T):
+    """A cable's end, {at, direction}, turned with the part it is on."""
+    way = end.get("direction")
+    if "at" in end:
+        end["at"] = (T[:3, :3] @ end["at"]).round(4).tolist()
+    if isinstance(way, str):
+        end["direction"] = _turned(way)
+    elif way is not None:
+        end["direction"] = (T[:3, :3] @ way).round(6).tolist()
+
+
 def _mouth(cutter, face, box):
     """Four corners of an opening on the outside, and how round it is (`marks.round`)."""
     ax, side = "xyz".index(face[1]), face[0] == "+"
@@ -173,6 +184,8 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
         for k in ("against", "insertFrom"):
             if isinstance(c.get(k), str):
                 c[k] = name_of(c[k])
+        for end in c.get("ports", []) if quarter else []:
+            _plug(end, T)
         to = c.get("alignTo")
         if to:
             to["face"] = name_of(to["face"])
