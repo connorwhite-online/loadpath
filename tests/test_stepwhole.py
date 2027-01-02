@@ -209,3 +209,22 @@ def test_flats_cut_by_an_imported_body_are_planes_and_a_step_under_the_sewing_is
     a = m3d.Manifold.cube([5, 5, 2]) + m3d.Manifold.cube([5, 5, 2.01]).translate([10, 0, 0])
     far = trimesh_from_manifold(a)
     assert brep.one_flat(far, [*own, *flats])[0] is far
+
+
+def test_a_needle_of_the_patch_layout_is_not_cut_at_its_own_corner():
+    """The long side of a needle, cut beside its third corner, put two corners of the layout on one point (the arm link's
+    smooth STEP was no solid there): the side goes to the other diagonal, or the needle to the region across the seam."""
+    from loadpath import brep
+
+    CV = np.array([[0, 0, 0], [10, 0, 0], [5, .2, 0], [5, -6, 0], [5, 6, 0]], float)
+    F = np.array([[0, 1, 2], [1, 0, 3], [2, 1, 4], [0, 2, 4]])
+    cut = {(0, 1): (np.array([5, 0, 0.]), 10.0, 0, 1)}
+    G, lab, gone = brep.needles(CV, F, np.zeros(4, int), cut, 0)
+    area = np.cross(CV[G[:, 1]] - CV[G[:, 0]], CV[G[:, 2]] - CV[G[:, 0]])[:, 2] / 2
+    assert gone == {(0, 1)} and sorted(map(tuple, np.sort(G[:2], axis=1))) == [(0, 2, 3), (1, 2, 3)]
+    assert (area > 5).all() and area.sum() == pytest.approx(60)
+    # a seam through the corner itself: nothing left of the needle's own region
+    G, lab, gone = brep.needles(CV, F, np.array([6, 5, 6, 6]), {(0, 1): (CV[2], 10.0, 0, 1)}, 5)
+    assert lab.tolist() == [5, 5, 6, 6] and (G == F).all() and gone == {(0, 1)}
+    # a fair triangle is cut as before
+    assert brep.needles(CV, F, np.zeros(4, int), {(2, 4): (np.array([5, 3, 0.]), 6.0, 2, 3)}, 0)[2] == set()

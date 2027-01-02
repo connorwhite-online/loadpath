@@ -535,6 +535,39 @@ def _vertex_sets(F, lab, n):
     return K, pairs, nl, h, one
 
 
+def needles(CV, F, lab, cuts, O):
+    """Coarse triangles whose long side runs past their own third corner, before the sides in `cuts` ({(a, b): (point,
+    length, the triangle either side)}) are cut: cut there, the new vertex fell on that corner and the patches either side
+    lay on each other (the arm link's smooth STEP was no solid). Returns (faces, labels, cuts not to make): the long side
+    goes to the other diagonal, or, on a seam of two organic regions, the triangle joins the region across it, since the
+    seam through its corner leaves it nothing of its own."""
+    F, lab, gone, used = F.copy(), lab.copy(), set(), set()
+    M = int(F.max()) + 1
+    have = {int(min(f[k], f[k - 1])) * M + int(max(f[k], f[k - 1])) for f in F for k in range(3)}
+    for e, (q, length, *ts) in cuts.items():
+        c, d = (next(int(x) for x in F[t] if x not in e) for t in ts) if not used & set(ts) else (-1, -1)
+        if c == d:
+            continue
+        off = np.linalg.norm(CV[[c, d]] - q, axis=1)
+        k = int(np.argmin(off))
+        if lab[ts[0]] != lab[ts[1]]:
+            if off[k] < 1e-9 and min(lab[ts[0]], lab[ts[1]]) >= O:
+                lab[ts[k]] = lab[ts[1 - k]]
+                gone.add(e)
+        elif off[k] < ASPECT * length:
+            gone.add(e)
+            if min(c, d) * M + max(c, d) in have:
+                continue
+            a, b = e
+            f = [int(x) for x in F[ts[0]]]
+            if f[(f.index(a) + 1) % 3] != b:
+                a, b = b, a
+            F[ts[0]], F[ts[1]] = [c, a, d], [c, d, b]
+            have.add(min(c, d) * M + max(c, d))
+            used |= set(ts)
+    return F, lab, gone
+
+
 def _edge_faces(F):
     """(edges a<b, face on each side): closed manifold, so each edge has two."""
     a = np.r_[F[:, 0], F[:, 1], F[:, 2]]
@@ -1312,7 +1345,14 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             shells.append(TopoDS.Shell(ex.Current()))
             ex.Next()
         if not shells or sew.NbFreeEdges():
-            raise RuntimeError(f"patches did not close ({len(shells)} shells, {sew.NbFreeEdges()} free edges)")
+            from OCP.BRepAdaptor import BRepAdaptor_Curve
+
+            at = []
+            for k in range(1, min(sew.NbFreeEdges(), 3) + 1):
+                c = BRepAdaptor_Curve(sew.FreeEdge(k))
+                q = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()))
+                at.append([round(x, 2) for x in (q.X(), q.Y(), q.Z())])
+            raise RuntimeError(f"patches did not close ({len(shells)} shells, {sew.NbFreeEdges()} free edges{f', at {at}' if at else ''})")
         # more than one shell: sealed voids inside (a sandwich's skin round
         # its lattice), the biggest is the outside
         size = [abs(_volume(BRepBuilderAPI_MakeSolid(sh).Solid())) for sh in shells]
@@ -1447,7 +1487,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         """The coarse mesh with those edges cut at their middle on the
         surface (a seam's at its mesh vertex), triangles split to match."""
         nonlocal CV, vid, F, flab
-        mid = {}
+        mid, cuts = {}, {}
         kq = {int(k): (int(a), int(b)) for k, a, b in zip(ckey, cf0, cf1)}
         for e in split:
             P = poly[e]
@@ -1463,6 +1503,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 w = 0.5 * d[-1]
                 j = min(max(int(np.searchsorted(d, w)), 1), len(P) - 1)
                 q = P[j - 1] + (P[j] - P[j - 1]) * (w - d[j - 1]) / max(d[j] - d[j - 1], 1e-300)
+            cuts[e] = (q, d[-1], g0, g1)
+        F, flab, gone = needles(CV, F, flab, cuts, O)
+        for e, (q, *_) in cuts.items():
+            if e in gone:
+                continue
             dd, vi = vtree.query(q)
             mid[e] = (q, int(vi) if dd < 1e-9 else -1)
         idx = {}
