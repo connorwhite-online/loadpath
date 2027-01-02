@@ -107,6 +107,7 @@ under the same `format`.
 | `slots` | powder-bed parts: air between two ribs of one part, narrower than the thinner of them and deeper than it is wide, with nothing in it, unless the same gap is wider than the ribs above its blended foot; listed and not judged for other processes | none |
 | `teeth` | sharp edges that turn to and fro five times or more in a row by over 0.25 mm: steps of a grid | none |
 | `sags` | a rib's free edge that bends one way for 4 mm or more while it leaves the outside: it hangs or curls | none |
+| `ribs` | each flat rib, web and inner wall: its top, ends and foot against a smooth line, its sides against a flat; each round boss or hole that stands clear against a circle (corners are not read) | 0.05 mm, over it warns |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
 | `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); all leads at their own lengths: a place for the whole of each, clear of the others, the last part home on them as they spring up, and what they pull on each joint ([leadset.py](../loadpath/leadset.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
@@ -142,6 +143,7 @@ in `loadpath.interior.SOURCES` and in each report.
 | most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
 | moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
 | lumpy inner face | 15% | a choice: six makers' walls read 0 to 6%, an exact tray with filleted ribs up to 8%, our lumpy ones 18 to 45%. What the flats of a mesh can add to a bend is taken off first. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
+| a rib off its line | 0.05 mm | a choice, a fifth of what a printed face can be out; seven ribbed halves of ours read up to 0.077 (#223) |
 | idle shelf | 3 thicknesses | the ribs' own limit (HLH Rapid) |
 | a pouch cell's growth | 10% of its thickness | Jauch, Guide to the Design of Lithium Polymer Batteries, 02-2019 |
 | battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |

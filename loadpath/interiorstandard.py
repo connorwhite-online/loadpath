@@ -54,6 +54,11 @@ behind it. `interior.grade` runs these on the same columns as its own.
   the wall it stands on or a straight line, its corners and fillets shorter than that
   (read on two pucks' ribs: sags on the one seen to hang like cloth, none once level). Makers' CAD, a
   watch and a room sensor: none;
+- `ribs`: each flat rib, web and inner wall, found by its two faces lying back
+  to back: its top and ends and its root against a smooth line (a cubic over 3
+  mm), its sides in sections against the same, by no more than TRUE; and each
+  round boss or hole that stands clear, against a circle. Corners, and what is
+  within 2 mm of one, are not read, nor a curved wall.
 - `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
   cantilever pushed sideways at its tip with 10 N from its weakest side: the
   sections of the part across the way it opens, followed from each tip down to
@@ -106,6 +111,7 @@ BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed
 STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
 SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
 TOOTH = 0.25                # mm: what a printed face can be out, as BEND; a mesh's own diagonals across an edge make 0.2
+TRUE = 0.05                 # mm a rib may stray: a choice, a fifth of what a printed face can be out (docs/INTERIOR.md)
 SOFT = 200.0                # MPa: rubber-like (TPU 95A is about 30 to 70); such a wall is meant to give
 
 
@@ -1062,6 +1068,208 @@ def sags(r) -> dict:
                          unit="mm", limit={"max": 0}, at=got[0][1] if got else None,
                          fix="give each rib one height, and end it in a straight line"))
     return _measure("sags", title, rows, ("process",))
+
+
+def _strays(line, closed: bool, span=1.5, step=0.1):
+    """(mm, at) the farthest a polyline (n, 2) lies off a smooth line through it: a cubic through what is within `span`
+    of each point along it. Read between its corners, where it turns by 20 degrees within 2 mm (a steep notch by itself
+    reads as two); None where no stretch between two is 2 `span` long."""
+    d = np.linalg.norm(np.diff(line, axis=0), axis=1)
+    s = np.r_[0.0, np.cumsum(d)]
+    keep = np.r_[True, d > 1e-9]
+    line, s = line[keep], s[keep]
+    if s[-1] < 2 * span:
+        return None
+    n = int(s[-1] / step)
+    at = np.linspace(0.0, s[-1], n + 1)
+    p = np.stack([np.interp(at, s, line[:, i]) for i in range(2)], 1)
+    if closed:
+        p = np.concatenate([p[:-1], p[:-1], p[:-1]])
+    if len(p) < 4.0 / step:
+        return None
+    # the way it runs over the millimetre before each point and after it
+    k, i = int(round(1.0 / step)), np.arange(len(p))
+    lo, hi = np.maximum(i - k, 0), np.minimum(i + k, len(p) - 1)
+    a, b = p - p[lo], p[hi] - p
+    turn = np.where(np.minimum(i - lo, hi - i) < 3, 0.0, np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(1))))
+    bent = np.convolve(turn > np.radians(20.0), np.ones(2 * k + 1), "same") > 0
+    w = int(round(span / step))
+    u = np.arange(-w, w + 1) / w
+    B = np.linalg.pinv(np.vander(u, 4))[-1]                                   # the fit's value at the middle, as weights
+    fit = np.stack([np.convolve(p[:, i], B[::-1], "valid") for i in range(2)], 1)
+    # square to the way it runs there
+    along = p[2 * w:] - p[:-2 * w]
+    along /= np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-9)
+    e = p[w:-w] - fit
+    off = np.abs(e[:, 0] * along[:, 1] - e[:, 1] * along[:, 0])
+    clear = np.convolve(bent, np.ones(2 * w + 1), "valid") == 0
+    if closed:
+        m = len(p) // 3
+        mid = np.arange(len(off)) + w
+        clear &= (mid >= m) & (mid < 2 * m)
+    if not clear.any():
+        return None
+    i = int(np.argmax(np.where(clear, off, -1.0)))
+    return float(off[i]), p[i + w]
+
+
+def _plates(mesh, least=6.0):
+    """The flat ribs and webs of a part: [{n (unit), at (mm along n of its middle), wide}], from its flat faces that
+    lie back to back, 0.4 to 3 mm of plastic between them, each at least `least` mm^2."""
+    m, a = mesh, mesh.area_faces
+    n = m.face_normals
+    d = np.einsum("ij,ij->i", n, m.triangles_center)
+    first = np.sign(n[np.arange(len(n)), np.argmax(np.abs(n) > 0.05, axis=1)])       # a face and the one it backs share a key
+    key = np.column_stack([np.round(n * first[:, None], 2), np.round(d * first / 0.05), first])
+    _, tag = np.unique(key, axis=0, return_inverse=True)
+    tag = tag.ravel()
+    area = np.bincount(tag, a)
+    faces = []
+    for i in np.flatnonzero(area > 0.5 * least):
+        q = tag == i
+        faces.append((np.average(n[q] * first[q, None], axis=0, weights=a[q]), float(np.average(d[q] * first[q], weights=a[q])), first[q][0], float(area[i])))
+    out = []
+    for v, x, sign, ar in sorted((f for f in faces if f[2] > 0), key=lambda f: -f[3]):
+        back = [(x - y, ar2) for v2, y, s2, ar2 in faces if s2 < 0 and v @ v2 > 0.9998 and 0.4 < x - y < 3.0]
+        for wide, ar2 in back:
+            c = x - 0.5 * wide
+            if ar + ar2 > least and not any(abs(v @ o["n"]) > 0.9998 and abs(c - o["at"]) < 0.1 and abs(wide - o["wide"]) < 0.2 for o in out):
+                out.append({"n": v / np.linalg.norm(v), "at": c, "wide": wide})
+    return out
+
+
+def trued(mesh, outside=None) -> list[dict]:
+    """How far the flat ribs, webs and walls of a part, and the round bosses and holes that stand clear, stray from the
+    shape they are meant to have: [{kind, line, of, face, wide, long, at}], mm. `line`: a rib's top and ends, along its
+    middle and 0.05 mm inside each side, and its root, 0.1 mm outside each side, against a smooth line (`_strays`).
+    `face`: its sides in sections every 1.5 mm both ways, against the same; a boss's sections against one circle.
+    A wall with a side on `outside`, the product's own surface, is as flat as that was drawn, and is left to `smooth`."""
+    import manifold3d as m3d
+    import shapely
+
+    from .shapes import manifold_from_trimesh
+    man = manifold_from_trimesh(mesh)
+
+    def section(cut, z):
+        out = shapely.Polygon()
+        for q in sorted((shapely.Polygon(q) for q in cut.slice(float(z)).to_polygons() if len(q) > 2), key=lambda q: -q.area):
+            out = out.symmetric_difference(q.buffer(0))
+        return out
+
+    def strays(edge):
+        edge = shapely.line_merge(edge) if edge.geom_type == "MultiLineString" else edge
+        got = [_strays(np.asarray(q.coords), q.is_closed) for q in getattr(edge, "geoms", [edge]) if q.geom_type in ("LineString", "LinearRing") and q.length > 0]
+        return [q for q in got if q is not None]
+    if outside is not None:
+        import trimesh
+        from scipy.spatial import cKDTree
+        skin, f = trimesh.sample.sample_surface(outside, int(np.clip(8 * outside.area, 20000, 400000)), seed=0)
+        tree, up = cKDTree(skin), outside.face_normals[f]
+
+        def off(P):
+            d, i = tree.query(P)
+            return np.where(d < 1.0, np.abs(np.einsum("ij,ij->i", P - skin[i], up[i])), d)
+    out = []
+    for q in _plates(mesh):
+        n, c, w = q["n"], q["at"], q["wide"]
+        u = np.eye(3)[int(np.argmin(np.abs(n)))]
+        u = u - (u @ n) * n
+        u /= np.linalg.norm(u)
+        R = np.stack([u, np.cross(n, u), n])
+        cut = man.transform(np.c_[R, np.zeros(3)])
+        box = np.array(cut.bounding_box()).reshape(2, 3)
+        cut = cut ^ m3d.Manifold.cube([*(box[1] - box[0] + 2)[:2], w + 3.0]).translate([*(box[0] - 1)[:2], c - 0.5 * w - 1.5])
+        mid, lo, hi, under, over = (section(cut, c + s) for s in (0.0, -0.35 * w, 0.35 * w, -0.5 * w - 0.5, 0.5 * w + 0.5))
+        past = shapely.union_all([under, over])
+        # (a rib that runs out on a wall is no swelling of the wall: what goes on from what stands there, down to 0.1 mm,
+        # and is no wider than a rib)
+        low = [q for s in (-0.5 * w - 0.1, 0.5 * w + 0.1) for t in [section(cut, c + s)] for q in getattr(t, "geoms", [t])]
+        tail = shapely.union_all([q.difference(q.buffer(-1.5).buffer(1.5)) for q in low if q.intersects(past)]).buffer(0.3)
+        # the plate itself: what stands between two faces, away from the walls and the ribs it meets
+        plate = mid.intersection(lo).intersection(hi).difference(past.buffer(0.3)).buffer(-0.35 * w).buffer(0.35 * w)
+        for p in getattr(plate, "geoms", [plate]):
+            if p.is_empty or p.area < 4.0:
+                continue
+            if outside is not None:
+                g = np.stack(np.meshgrid(*[np.linspace(p.bounds[i], p.bounds[i + 2], 7) for i in (0, 1)]), -1).reshape(-1, 2)
+                g = np.vstack([g[shapely.contains_xy(p, g[:, 0], g[:, 1])], p.representative_point().coords])
+                if any(np.median(off(np.c_[g, np.full(len(g), c + s)] @ R)) < 0.3 for s in (-0.5 * w, 0.5 * w)):
+                    continue
+            away, rows = p.buffer(0.45 * w + 0.35).difference(past.buffer(0.6)), []
+            for s in (0.0, 0.5 * w - 0.05, 0.05 - 0.5 * w):
+                got = section(cut, c + s) if s else mid
+                rows += [("top", d, [*x, c + s]) for d, x in strays(got.boundary.intersection(away))]
+            foot = p.buffer(0.6).intersection(mid.buffer(-0.3))
+            for s in (0.5 * w + 0.1, -0.5 * w - 0.1):
+                rows += [("root", d, [*x, c + s]) for d, x in strays(section(cut, c + s).boundary.intersection(foot))]
+            faces, b, flat = [], p.bounds, p.buffer(-0.5).difference(tail)
+            slab = m3d.Manifold.cube([b[2] - b[0], b[3] - b[1], w + 2.0]).translate([b[0], b[1], c - 0.5 * w - 1.0])
+            part = cut ^ slab
+            for k in (0, 1):
+                turned = part.rotate([90, 0, 0] if k else [0, -90, 0])      # its plane becomes a line of the section
+                for x in np.arange(b[k] + 0.75, b[k + 2] - 0.4, 1.5):
+                    on = flat.intersection(shapely.LineString([(x, b[1] - 1), (x, b[3] + 1)] if k == 0 else [(b[0] - 1, x), (b[2] + 1, x)]))
+                    if on.length < 4.0:
+                        continue
+                    got = section(turned, x).boundary
+                    for piece in getattr(on, "geoms", [on]):
+                        e = np.sort(np.asarray(piece.coords)[:, 1 - k])
+                        near, far = -c - 0.5 * w - 0.4, -c + 0.5 * w + 0.4
+                        zone = shapely.box(e[0], near, e[1], far) if k else shapely.box(near, e[0], far, e[1])
+                        faces += [(d, [y[0], x, -y[1]] if k else [x, y[1], -y[0]]) for d, y in strays(got.intersection(zone))]
+            if not rows and not faces:
+                continue
+            top = max(rows, key=lambda r: r[1], default=("top", 0.0, [*p.representative_point().coords[0], c]))
+            face = max(faces, key=lambda r: r[0], default=(0.0, top[2]))
+            at = top[2] if top[1] >= face[0] else face[1]
+            out.append({"kind": "rib", "line": round(top[1], 3), "of": top[0], "face": round(face[0], 3), "wide": round(w, 2),
+                        "long": round(math.hypot(b[2] - b[0], b[3] - b[1]), 1), "at": [round(float(t), 1) for t in R.T @ np.array(at)]})
+    return out + _round(man)
+
+
+def _round(man, step=1.0) -> list[dict]:
+    """The round bosses and holes along the axes that stand clear for 3 mm or more, as `trued` lists them."""
+    out, box = [], np.array(man.bounding_box()).reshape(2, 3)
+    for k, turn in enumerate(([0, -90, 0], [90, 0, 0], [0, 0, 0])):               # (as above: k's planes level, seen as (-z, y), (x, -z), (x, y))
+        turned, seen = man.rotate(turn), {}
+        for z in np.arange(box[0, k] + 0.5 * step, box[1, k], step):
+            for p in turned.slice(float(z)).to_polygons():
+                p = np.asarray(p)
+                if len(p) < 8 or not 1.5 < np.ptp(p[:, 0]) < 20 or abs(np.ptp(p[:, 0]) - np.ptp(p[:, 1])) > 0.5:
+                    continue
+                c = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p * p).sum(1), rcond=None)[0]
+                r = math.sqrt(max(c[2] + c[0] ** 2 + c[1] ** 2, 0.0))
+                off = np.abs(np.linalg.norm(p - c[:2], axis=1) - r)
+                if np.median(off) < 0.03 and off.max() < 0.6:                # (a shape that is only near round is off all along)
+                    near = next((q for q in seen if math.hypot(q[0] - c[0], q[1] - c[1]) < 0.2 and abs(q[2] - r) < 0.2), None)
+                    seen.setdefault(near or (c[0], c[1], r), []).append((float(off.max()), float(z)))
+        for (x, y, r), rows in seen.items():
+            if len(rows) * step < 3.0:
+                continue
+            d, z = max(rows)
+            at = [[z, y, -x], [x, z, -y], [x, y, z]][k]
+            out.append({"kind": "round", "line": 0.0, "of": "top", "face": round(d, 3), "wide": round(2 * r, 2), "long": round(len(rows) * step, 1),
+                        "at": [round(float(t), 1) for t in at]})
+    return out
+
+
+def ribs(r) -> dict:
+    """The ribs and webs of each part run true. A warning, not a fail, until the shared cases have been read with it."""
+    from .interior import _measure, _mesh_of, _row
+    rows = []
+    ext = None if r.p.get("exterior") is None else _mesh_of(r.p["exterior"], r.base)
+    for b in r.parts:
+        got = trued(b.mesh, ext)
+        if not got:
+            continue
+        w = max(got, key=lambda q: max(q["line"], q["face"]))
+        off, bad = max(w["line"], w["face"]), [q for q in got if max(q["line"], q["face"]) > TRUE]
+        what = "its sides" if w["face"] >= w["line"] else "its foot" if w["of"] == "root" else "its edge"
+        rows.append(_row(b.id, off, "warn" if bad else "pass", f"{len(got)} ribs, webs and bosses, none off its line or its flat by more than {off:.2f} mm" if not bad else
+                         f"{len(bad)} of {len(got)} ribs, webs and bosses run off true; the worst is {off:.2f} mm out along {what}",
+                         limit={"max": TRUE}, at=w["at"], ribs=sorted(bad, key=lambda q: -max(q["line"], q["face"]))[:10],
+                         fix="draw the rib's outline and its faces; these are the steps of the grid it was made on"))
+    return _measure("ribs", "Ribs run true", rows, ("process",))
 
 
 def posts(r) -> dict:
