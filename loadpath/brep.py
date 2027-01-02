@@ -1890,7 +1890,9 @@ def _forward(solid, tries=20):
 
 def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     """Organic triangles matched in pairs across an edge inside one region,
-    best-shaped quads first: [(i, j)]. A pair must be convex, with corner
+    as many as will go, best-shaped quads first: [(i, j)]: one left over is
+    cut in three, and its patches, a sixth of a pair's, take after the
+    facets and ripple. A pair must be convex, with corner
     angles under `angle_max` degrees and the two normals within ~60 degrees.
     `leave`: the direction each edge's curve leaves its first vertex in, for
     those that are curves (else the chord's)."""
@@ -1917,14 +1919,78 @@ def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
     good = ((np.einsum("ij,ij->i", n[f0], n[f1]) > cos_min) & (ang.max(axis=1) < angle_max)
             & ((turn > 0).all(axis=1) | (turn < 0).all(axis=1)))
     score = np.abs(ang - 90.0).max(axis=1)
-    used = np.zeros(len(F), bool)
-    out = []
-    for k in np.flatnonzero(good)[np.argsort(score[good], kind="stable")]:
-        i, j = int(f0[k]), int(f1[k])
-        if not used[i] and not used[j]:
-            used[i] = used[j] = True
-            out.append((i, j))
-    return out
+    k = np.flatnonzero(good)[np.argsort(score[good], kind="stable")]
+    return _matched(list(zip(f0[k].tolist(), f1[k].tolist())))
+
+
+def _matched(E):
+    """As many of the pairs E [(i, j)], best first, as can be had with
+    nothing in two of them. Taking the best that is left over and over strands
+    a quarter of a layout's triangles between pairs; each of those then looks for
+    a chain of pairs to shift along (Edmonds' blossom search, nearest first,
+    so the rest stay as they were)."""
+    to, mate = {}, {}
+    for i, j in E:
+        to.setdefault(i, []).append(j)
+        to.setdefault(j, []).append(i)
+        if i not in mate and j not in mate:
+            mate[i], mate[j] = j, i
+    dead = set()                                    # a search that failed: no later one gets through it either
+    for root in [i for i in to if i not in mate]:
+        if root in mate:
+            continue
+        up, base, outer, queue = {}, {}, {root}, [root]
+        at = lambda v: base.get(v, v)
+
+        def meet(a, b):
+            seen = set()
+            while True:
+                a = at(a)
+                seen.add(a)
+                if a == root:
+                    break
+                a = up[mate[a]]
+            while at(b) not in seen:
+                b = up[mate[at(b)]]
+            return at(b)
+
+        def round_to(v, top, child, loop):
+            while at(v) != top:
+                loop |= {at(v), at(mate[v])}
+                up[v] = child
+                child = mate[v]
+                v = up[child]
+
+        end = None
+        for v in queue:                             # (grows as it goes)
+            for w in to[v]:
+                if w in dead or at(v) == at(w) or mate.get(v) == w:
+                    continue
+                if w == root or (w in mate and mate[w] in up):
+                    top, loop = meet(v, w), set()
+                    round_to(v, top, w, loop)
+                    round_to(w, top, v, loop)
+                    for x in {*up, *outer, *(mate[y] for y in up if y in mate)}:
+                        if at(x) in loop:
+                            base[x] = top
+                            if x not in outer:
+                                outer.add(x)
+                                queue.append(x)
+                elif w not in up:
+                    up[w] = v
+                    if w not in mate:
+                        end = w
+                        break
+                    outer.add(mate[w])
+                    queue.append(mate[w])
+            if end is not None:
+                break
+        if end is None:
+            dead |= outer | set(up)
+        while end is not None:
+            v = up[end]
+            mate[end], mate[v], end = v, end, mate.get(v)
+    return [(i, j) for i, j in E if mate.get(i) == j]
 
 
 def _uv(s, P, ref=None):

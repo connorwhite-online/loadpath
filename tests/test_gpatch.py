@@ -94,6 +94,20 @@ def test_bending_a_curves_ends_keeps_its_middle_on_the_surface():
     assert off[1] < 0.002 and off[1] < off[0] / 2, off
 
 
+def test_every_triangle_that_can_have_a_partner_gets_one():
+    # taking the best pair that is left strands 0 and 5 at the ends of a strip, and a search that forgets a ring of
+    # five can be turned round misses the last pair of the second
+    from loadpath.brep import _matched
+
+    strip = [(1, 2), (3, 4), (0, 1), (2, 3), (4, 5)]
+    assert sorted(_matched(strip)) == [(0, 1), (2, 3), (4, 5)]
+    ring = [(1, 2), (3, 4), (0, 1), (0, 4), (2, 3), (2, 5), (0, 6), (6, 7)]
+    assert len(_matched(ring)) == 4
+    sphere = trimesh.creation.icosphere(3)
+    got = _matched([tuple(e) for e in sphere.face_adjacency.tolist()])
+    assert len(got) == len(sphere.faces) / 2 == len({x for p in got for x in p}) / 2
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 
