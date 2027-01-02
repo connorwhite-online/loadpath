@@ -11,7 +11,7 @@ import pytest
 import scipy.sparse.linalg as spla
 
 from loadpath import crosscheck as cc
-from loadpath import tetsolve
+from loadpath import meshops, tetsolve
 
 
 def _block(n=(10, 4, 4), h=1.0):
@@ -227,8 +227,13 @@ def test_large_checks_of_one_run_take_turns(monkeypatch, tmp_path):
     assert free()
     with cc._turn(50_000):
         assert free()
+    monkeypatch.setenv("LOADPATH_THREADS", "1")
+    monkeypatch.setenv("LOADPATH_TURN_THREADS", "2")
     with cc._turn(50_000, seated=True):     # (its factor: 1.5 GB)
-        assert not free()
+        assert not free() and cc._threads() == 2
+    assert cc._threads() == 1
+    monkeypatch.setenv("LOADPATH_THREADS", "64")
+    meshops._cap_threads()              # (numba's own number again, for the tests after)
 
 
 def test_a_solve_repeats_to_the_bit():

@@ -230,7 +230,28 @@ def _turn(n_tets: int, seated: bool = False):
 
             make_room()
             fcntl.flock(fh, fcntl.LOCK_EX)
+        with _turn_threads():
+            yield
+
+
+@contextlib.contextmanager
+def _turn_threads():
+    """The cores of a turn: the process's own and those the run's shares leave over (study._share_cores: three searches
+    on four cores have one each). The same number every turn, so a check repeats. The shelf bracket at 162k tets: 199 s
+    on one core, 153 on two, the same safety factor to the last digit."""
+    from . import meshops
+
+    had, turn = os.environ.get("LOADPATH_THREADS"), os.environ.get("LOADPATH_TURN_THREADS")
+    if not had or not turn or had == turn:
         yield
+        return
+    os.environ["LOADPATH_THREADS"] = turn
+    meshops._cap_threads()
+    try:
+        yield
+    finally:
+        os.environ["LOADPATH_THREADS"] = had
+        meshops._cap_threads()
 
 
 def memory_budget(volume: float | None = None, size: float | None = None) -> float:

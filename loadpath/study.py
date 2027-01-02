@@ -1431,12 +1431,15 @@ def _share_cores(workers: int):
     if workers <= 1:
         yield
         return
-    saved = {k: os.environ.get(k) for k in ("LOADPATH_THREADS", "LOADPATH_TET_PREFETCH")}
+    saved = {k: os.environ.get(k) for k in ("LOADPATH_THREADS", "LOADPATH_TURN_THREADS", "LOADPATH_TET_PREFETCH")}
     from .crosscheck import share_turns
 
     share_turns()
     have = int(saved["LOADPATH_THREADS"] or (os.cpu_count() or 1))
-    os.environ["LOADPATH_THREADS"] = str(max(1, have // workers))
+    each = max(1, have // workers)
+    os.environ["LOADPATH_THREADS"] = str(each)
+    # a large tet check has its turn with the cores the others' shares leave over (crosscheck._turn)
+    os.environ["LOADPATH_TURN_THREADS"] = str(max(each, have - (workers - 1) * each))
     os.environ["LOADPATH_TET_PREFETCH"] = "0"
     try:
         yield
