@@ -916,6 +916,17 @@ def test_a_side_chopped_up_by_sockets_still_has_edges():
     assert len(mounts._edges(np.array([[0, 0], [40, 0], [40, 4], [44, 4], [44, 30], [0, 30.0]]))) == 4
 
 
+def test_a_side_cut_by_an_antenna_notch_is_tried_on_both_pieces():
+    """A room sensor's board has 7.6 mm of its side at the solid corner, past the notch: the long piece alone put its stops
+    on the bar between two rows of slots, which a pull on the cable broke (0.68 of the 1.5 asked)."""
+    P = np.array([[-20, 0], [-12.4, 0], [-12.4, 5], [-7, 5], [-7, 0], [20, 0], [26, 8], [26, 60], [-26, 60], [-26, 8.0]])
+    low = [e for e in mounts._edges(P) if e["n"][1] < -0.9]
+    assert sorted(round(e["L"], 1) for e in low) == [7.6, 27.0]
+    assert all(abs(mounts._on(e, 0.0)[0][1]) < 1e-9 for e in low)
+    # wherever the outline starts
+    assert len(mounts._edges(np.roll(P, 1, axis=0))) == len(mounts._edges(np.roll(P, 4, axis=0))) == len(mounts._edges(P))
+
+
 def test_a_motor_gets_no_low_stop_where_the_seam_takes_the_tall_one(monkeypatch):
     """A pendant's motor stood on four stops 1 mm up its rim instead of its glued pad, and could still turn about its middle."""
     asked = []

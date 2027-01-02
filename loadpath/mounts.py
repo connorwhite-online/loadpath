@@ -49,7 +49,8 @@ What sets each number:
   among ribs. A pouch cell with a board over it is taped to its floor, raised
   under it where it stands clear (`_land`), and nothing presses on it.
 - *A side stop* stands where the wall behind it is whole (`_firm`), not on the
-  bar between two air slots.
+  bar between two air slots; one with no such place is left out where the
+  others hold the part. A side cut by a notch is tried on every piece.
 - *Clips and latches* are sized by strain (snapfit.py) and then by the load
   they hold.
 
@@ -225,8 +226,34 @@ def _edges(P):
                 t = (Q[i] - P[i]) / L[i]
                 if (m := np.array([t[1], -t[0]])) @ n < -0.9:
                     out.append({"kind": "edge", "p": P[i], "t": t, "n": m, "L": float(L[i])})
-        return out
+        return out + _rest_of_side(P, out)
     return [{"kind": "round", "ring": P, "seg": L, "L": total}]
+
+
+def _rest_of_side(P, edges, off=0.05, least=3.0):
+    """The other straights, from 3 mm, on the line of an edge: a notch for its antenna cuts a board's side in two, and a
+    stop may stand on either piece. off: how far the outline's own simplifying moves a point, so one line as drawn."""
+    out = []
+    for e in edges:
+        x, y = (P - e["p"]) @ e["t"], (P - e["p"]) @ e["n"]
+        on = np.abs(y) <= off
+        if on.all():
+            continue
+        k0 = int(np.nonzero(~on)[0][0])                       # (from a point off the line, so no run wraps round)
+        runs, run = [], []
+        for i in (np.arange(len(P) + 1) + k0) % len(P):
+            if on[i]:
+                run.append(i)
+            elif run:
+                runs.append(run)
+                run = []
+        for r in runs:
+            a, b = x[r[0]], x[r[-1]]
+            if b - a >= least and not any(f["n"] @ e["n"] > 0.99 and abs((f["p"] - e["p"]) @ e["n"]) <= off
+                                          and min(b, f0 + f["L"]) - max(a, f0) > 0.0
+                                          for f in [*edges, *out] for f0 in [float((f["p"] - e["p"]) @ e["t"])]):
+                out.append({"kind": "edge", "p": P[r[0]], "t": e["t"], "n": e["n"], "L": float(b - a)})
+    return out
 
 
 def _on(edge, s):
@@ -1189,6 +1216,19 @@ def _ribs_round(job, view, part, drop_g, more):
         if (margin(got), -sum(margin([f]) < 1.0 for f in got)) <= (now, -sum(margin([f]) < 1.0 for f in feats)):
             break
         feats = got
+    # one beside an opening stands on the bar between two slots. It goes where the others, sized for its share, hold the
+    # part without it: a room sensor's cable, pulled out, broke such a bar at 0.68 of the 1.5 asked
+    for at in [(f["edge"], f["at_s"]) for f in feats if view.shell.ports and not _firm(view, f)]:
+        f = next((f for f in feats if (f["edge"], f["at_s"]) == at), None)
+        if f is None:
+            continue
+        rest = [dict(g) for g in feats if g is not f]
+        if not rest or any(x > max(0.05, y + 0.01) for x, y in zip(lefts(rest)[0], lefts(feats)[0])) \
+                or any(not any(float(c["d"] @ q["d"]) > 0.7 for q in lefts(rest)[1]) for c in _rib_contacts(view, f)):
+            continue
+        got = _size_ribs(job, view, part, rest, loads)
+        if margin(got) >= min(1.0, margin(feats)):
+            feats = got
     # a stop as high as the centre of mass that is too weak standing there gives way to one at the part's own edge, if the
     # rest still keep the part from tipping over it: a dev board's pin headers put its middle 4 mm up, and fingers 8.4 mm
     # high, 3 of them free above the wall, bent at 1.13 of the 1.5 where stops 1 mm up the board carry 2.4. What it tips
