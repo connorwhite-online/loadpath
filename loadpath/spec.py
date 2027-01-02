@@ -114,9 +114,12 @@ class Region:
     # preserve only: the shape as given, before the bodies cut it (verify
     # says what each drawn shape lost, and to which part)
     uncut: "Shape | None" = None
-    # keepOut only: the room of one of the skin's openings (_opening_rooms),
-    # not a region the study lists: no bore, and nothing drawn is cut by it
-    opening: bool = False
+    # keepOut only: room that belongs to one of the skin's openings and is
+    # not listed by the study: no bore, and nothing drawn is cut by it. "cut":
+    # the opening as deep as it is drawn (_skin_and_rooms); "part": on from
+    # there to the part behind it; "air": what the air needs to get round
+    # whatever stands behind it (_behind_openings). "" is any other region
+    opening: str = ""
 
 
 @dataclass
@@ -1279,7 +1282,7 @@ def _skin(v, design, base_dir=None):
 
 
 def _skin_and_rooms(v, design, base_dir=None):
-    """(_skin's thickness, its shape, and per opening the room nothing may be grown in).
+    """(_skin's thickness, its shape, per opening the room nothing may be grown in, and the exterior it lines).
 
     The room of an opening is the cut it makes, as deep as it is drawn: what comes through it (a plug, a cap, air, light)
     meets material there wherever it came from. Only the skin was taken off, so a searched interior grew back across a USB-C
@@ -1331,8 +1334,91 @@ def _skin_and_rooms(v, design, base_dir=None):
         lo, hi = part.bounds()
         rooms = [r if np.all(np.asarray(h.bounds()[0]) < hi) and np.all(np.asarray(h.bounds()[1]) > lo) else None
                  for r, h in zip(rooms, holes)]                    # (None: it opens into the other half)
-        return float(t), Boolean("intersect", [Shell(ds, inner), part]), rooms
-    return float(t), Shell(ds, inner), rooms
+        return float(t), Boolean("intersect", [Shell(ds, inner), part]), rooms, ds
+    return float(t), Shell(ds, inner), rooms, ds
+
+
+def _behind_openings(openings, rooms, keep_out, exterior) -> list:
+    """Per opening of a skin, (the room behind it as deep as it is drawn, why), or (None, "").
+
+    An opening drawn a skin deep ends 0.2 mm behind the wall, and a searched interior stood a wall 3 mm thick right there:
+    every reading of the opening passed, over the whole of a USB-C port (#283). What has to be free follows from what comes
+    through it:
+    - something stands in half of it or more, or goes in by it (a socket, a button's cap, a board on its way in, a clear
+      zone): that is a keep-out of its own, and nothing is added;
+    - a part lies behind it, seen through half of it or more (an LED, a button or a camera on a board): "part", straight on
+      to the part;
+    - else air, and light: "air". Whatever stands behind a hole lets all its air by when the gap round its edge is as large as
+      the hole, perimeter x h = area, so h = area / perimeter (a poppet valve's curtain: a quarter of a round hole's diameter, half
+      the width of a long slot). That is enough for a wall across the whole of it, which a search may grow; a rib b wide needs b / 2.
+    An opening that takes half of its side or more is that side left open, a tray's top, not a hole in a wall.
+    Not known here: how far a plug reaches in where the study has no part at the port. Nothing in it says that a plug comes, so such a
+    port gets what air needs, and no more."""
+    import manifold3d as m3d
+
+    from .shapes import MeshShape, Sweep, TurnSweep, Union, trimesh_from_manifold
+    from .sharp import exact_manifold
+    none, out = (None, ""), []
+    if all(r is None or o.get("depth") is None for o, r in zip(openings, rooms)):
+        return [none] * len(rooms)
+    bodies = [exact_manifold(k.body) for k in keep_out if k.body is not None]
+    # (the solid of a way in takes seconds to make, 16 s for a watch's parts: a straight leg is read off what it moves)
+    stands, comes, todo = list(bodies), [], [k.shape for k in keep_out]
+    while todo:
+        q = todo.pop()
+        if isinstance(q, Union):
+            todo += q.shapes
+        elif isinstance(q, Sweep):
+            comes.append((exact_manifold(q.base), np.asarray(q.direction, float)))
+        elif not isinstance(q, TurnSweep):
+            stands.append(exact_manifold(q))
+    for o, room in zip(openings, rooms):
+        if room is None or o.get("depth") is None:
+            out.append(none)
+            continue
+        inward = _leg_direction(o.get("inward", "+z"), "skin.openings[].inward")
+        R = _frame(inward)
+        T, back = np.hstack([R, np.zeros((3, 1))]), np.hstack([R.T, np.zeros((3, 1))])
+        cut = exact_manifold(room)
+        box = np.asarray(cut.bounding_box(), float)
+        seen = cut.transform(T).project()
+        taken = m3d.CrossSection()
+        for q in stands:
+            b = np.asarray(q.bounding_box(), float)
+            if (b[:3] < box[3:]).all() and (b[3:] > box[:3]).all():
+                taken += (q ^ cut).transform(T).project()
+        for q, way in comes:
+            if way @ R[2] < -0.999:                     # out the way the opening lets in: all of it comes through here
+                taken += q.transform(T).project() ^ seen
+        # (by its outline, filled: a receptacle is a hollow shell round its mouth, and the plug goes in there)
+        rings = [np.asarray(q) for q in taken.to_polygons()]
+        rings = [q for q in rings if np.sum(q[:, 0] * np.roll(q[:, 1], -1) - q[:, 1] * np.roll(q[:, 0], -1)) > 0]
+        if rings and (m3d.CrossSection(rings, m3d.FillRule.NonZero) ^ seen).area() >= 0.5 * seen.area():
+            out.append(none)
+            continue
+        cut, whole = cut.transform(T), exact_manifold(exterior).transform(T)
+        high = whole.bounding_box()
+        # (its outline is no smaller than its volume over its height: most openings need no more than that)
+        if seen.area() >= 0.5 * whole.volume() / (high[5] - high[2]) and seen.area() >= 0.5 * whole.project().area():
+            out.append(none)
+            continue
+        end = cut.bounding_box()[5]
+        ahead = m3d.Manifold.extrude(seen, max(float(high[5]) - end, 0.0) + 1.0).translate((0.0, 0.0, end))
+        gaps, add = [], m3d.Manifold()
+        for b in bodies:
+            hit = b.transform(T) ^ ahead
+            if not hit.is_empty() and hit.project().area() >= 0.5 * seen.area():
+                gaps.append(float(hit.bounding_box()[2]) - end)
+        to = min(gaps, default=0.0)
+        for b in cut.decompose():
+            z = float(b.bounding_box()[5])
+            s = b.slice(z - 1e-3)
+            edge = sum(float(np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1).sum()) for q in s.to_polygons())
+            if s.area() > 1e-6:
+                add += m3d.Manifold.extrude(s, to + end - z if to > 0 else s.area() / edge).translate((0.0, 0.0, z))
+        out.append(none if add.is_empty() else (MeshShape(trimesh_from_manifold(add.transform(back)), "behind an opening"),
+                                                "part" if to > 0 else "air"))
+    return out
 
 
 def skin_openings(openings, exterior, base_dir=None) -> list:
@@ -2336,12 +2422,14 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             # a pressure vessel's cavity is closed on purpose
             r.bore = r.bore and r.id not in pressurized
     if d.get("skin") is not None and d.get("skin") != "solid":    # "solid": a part drawn whole (build)
-        t, shape, rooms = _skin_and_rooms(d["skin"], design_space, base_dir)
+        t, shape, rooms, lined = _skin_and_rooms(d["skin"], design_space, base_dir)
         names = [f"skin-opening-{i}" for i in range(len(rooms))]
         for rid in ["skin", *names]:
             if rid in taken:
                 raise ValueError(f"region id {rid!r} is taken; it names the design space's skin" + " or an opening in it" * (rid != "skin"))
-        keep_out += [Region(n, r, bore=False, cuts=False, opening=True) for n, r in zip(names, rooms) if r is not None]
+        behind = _behind_openings((d["skin"].get("openings") or []) if rooms else [], rooms, keep_out, lined)
+        keep_out += [Region(n, r, bore=False, cuts=False, opening="cut") for n, r in zip(names, rooms) if r is not None]
+        keep_out += [Region(f"{n}-behind", r, bore=False, cuts=False, opening=why) for n, (r, why) in zip(names, behind) if r is not None]
         preserve.append(Region("skin", shape))
         shells.append(("skin", t))
     from .durability import durability_from_spec

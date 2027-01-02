@@ -41,9 +41,14 @@ used to set the limit: the six openings of Near-DAP read under 0.001 mm; the Pi 
 brief draws a box round what its maker made otherwise (corners rounded, 0.20 to 0.32 mm out; a sill 0.25 mm higher; slots that run
 on over the roof's edge), which is the brief's error. Its vents and sockets that turn a corner are where that rule above comes from.
 
+What stands behind an opening (`behind`, read for a study, whose keep-outs say which openings nothing else stands in): a wall across
+the whole of a port half a millimetre behind it leaves its outline exact. What goes through the part it covers has to get out round its
+edge, by a gap as high as it stands off, and that gap is as large as what it covers from its area over its edge on (a poppet valve's
+curtain, pi D h = pi D^2 / 4 at h = D / 4; half a long rib's width). Nearer, it shuts that much of the hole. Not seen: the turn itself costs
+pressure too, whether the air finds its way on from there, and what is drawn behind a vent (a mount, a shelf), which is taken as meant.
+
 What it does not see: a vent over an edge that ends too far along the second wall (enclosure.exterior_check reads the outside there);
-a hole of another shape behind an edge that is right, material past the opening's own depth, and, where no
-exterior is given, a torn mouth.
+a hole of another shape behind an edge that is right, and, where no exterior is given, a torn mouth.
 """
 from __future__ import annotations
 
@@ -255,6 +260,38 @@ def read(parts: dict, hole, solid, inward, accuracy: float | None, seen=True, dr
     return out
 
 
+def behind(part, cut, inward) -> dict:
+    """What of `part` (a Manifold) stands so close behind the opening `cut` (a Manifold, as deep as it is drawn) that it shuts some of it:
+    {"ok", "short" mm it stands too near, "off" mm it stands off, "shut": share of the opening it covers, "at"}."""
+    from .spec import _frame, _polygons
+    R = _frame(inward)
+    T = np.hstack([R, np.zeros((3, 1))])
+    P, best, every = part.transform(T), {"ok": True, "short": 0.0}, 0.0
+    bodies = [b for b in cut.transform(T).decompose() if b.volume() > SPECK]
+    for b in bodies:
+        end = float(b.bounding_box()[5])
+        hole = _many(_polys(_polygons(b.slice(end - 1e-3))))
+        if hole.is_empty:
+            continue
+        every += hole.area
+        far = max(q.area / q.length for q in _polys(hole))       # of a wall across the whole of it: nothing has to be farther
+        seen = _many([])
+        for off in np.arange(0.0, far, min(FILE, far / 4)):
+            new = _polygons(P.slice(end + off + 1e-3)).intersection(hole)
+            if new.is_empty or seen.covers(new):
+                continue
+            seen = _many([seen, new])
+            for q in _polys(seen):
+                short = min(q.area / q.length, far) - off
+                if short > max(best["short"], FILE):             # what is under the file's own error is rounding
+                    p = q.representative_point()
+                    best = {"ok": False, "short": round(short, 2), "off": round(float(off), 2), "shut": q.area,
+                            "at": [round(float(x), 2) for x in R.T @ np.array([p.x, p.y, end + off])]}
+    if "shut" in best:
+        best["shut"] = round(best["shut"] / every, 3)
+    return best
+
+
 ROUND_ENDED = ("usb-c",)       # connectors whose shell ends in half circles (USB-IF, Type-C specification), whatever box stands for them
 
 
@@ -418,6 +455,17 @@ def of_study(study, part, kept=None, fittings=None) -> list[dict]:
                         fittings=fittings)
         for r in rows:
             r.pop("cut", None)
+        behind_ = {k.id for k in study.keep_out if k.opening in ("air", "part")}
+        # (read only where what was drawn is known: a designer's own shelf behind a vent is meant)
+        cuts = {k.id.rsplit("-", 1)[1]: k.shape for k in study.keep_out
+                if k.opening == "cut" and f"{k.id}-behind" in behind_ and kept is not None}
+        grown = part - kept if cuts else part
+        for i, o in enumerate(given):
+            row = next((r for r in rows if r["id"] == o["id"]), None)
+            if str(i) in cuts and row is not None and row["ok"] is not False:
+                b = behind(grown, exact_manifold(cuts[str(i)]), row["inward"])
+                if not b["ok"]:
+                    row |= {"ok": False, "kind": "behind", "behind": b, "at": b["at"], "lost": [b["at"]]}
     return rows + bores(study, part, kept, acc, cutter)
 
 
@@ -427,6 +475,9 @@ def said(r: dict) -> str:
         return f"not read: {r.get('why')}"
     if r["ok"]:
         return f"within {max(r['worst'], 0.001):.3f} mm of the outline drawn, {r['sections']} sections"
+    if r["kind"] == "behind":
+        b = r["behind"]
+        return f"open as drawn, but material stands {b['off']:.1f} mm behind it over {100 * b['shut']:.0f}% of it, {b['short']:.1f} mm too near to let by what comes through"
     n = f"{len(r['lost'])} of {r['bodies']}: " if r.get("bodies", 1) > 1 else ""
     least = "at least " if r["kind"] == "beyond" and r["worst"] >= r["reach"] - 0.01 else ""
     what = "material stands in the hole" if r["kind"] == "into" else "wall is missing beside the hole"

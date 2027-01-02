@@ -2520,7 +2520,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         (about 5 s of the robot upper arm's 33 s check) into their own
         dict, merged where they always stood."""
         design = _union(study.design_space + [r.shape for r in study.preserve])
-        keep = _union([r.shape for r in study.keep_out])
+        # (the room behind a vent is the search's: a rib may cross there, featureshape.behind reads whether the air gets by)
+        keep = _union([r.shape for r in study.keep_out if r.opening != "air"])
         envelope = design - keep if keep is not None else design
         env_vol = float(envelope.volume())
         report["designSpaceMass"] = env_vol * mat.density / 1000.0

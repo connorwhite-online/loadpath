@@ -94,7 +94,9 @@ def drawn_failures(report: dict) -> list[str]:
                        f"({g['missing']:.1f} mm^3): what is drawn must arrive as drawn")
     from .featureshape import said
     for g in (report.get("drawn") or {}).get("features") or []:
-        if g.get("ok") is False:
+        if g.get("ok") is False and g.get("kind") == "behind":
+            out.append(f"{g['id']!r} is covered from behind: {said(g)}")
+        elif g.get("ok") is False:
             out.append(f"{g['id']!r} did not keep its shape: {said(g)} (limit {g['limit']:.2f} mm)")
     ext = report.get("exterior")
     if ext and ext.get("untouched") is False:

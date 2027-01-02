@@ -284,7 +284,7 @@ class Interior:
         # bore), and the study's own skin to a bore alone, as in `run` (spec.Region.cuts)
         keep, taken, bore = (np.full(shape, 1e3) for _ in range(3))
         for k in study.keep_out:
-            if k.opening:                      # `cut` has the openings, through whatever wall this is
+            if k.opening in ("cut", "air"):    # `cut` has the openings, a wall past the skin: twice what a rib needs there
                 continue
             d = on(_exact(k.shape, 2.0), pad=6.0)
             keep = np.minimum(keep, d)
@@ -1389,7 +1389,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def behind(k):
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
             (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
-    kept_out = [k for k in st.keep_out if not k.opening]             # (`opened` has the openings)
+    kept_out = [k for k in st.keep_out if k.opening not in ("cut", "air")]   # (`opened` has the openings)
     exact = [k for k in kept_out if behind(k)]
     rooms = [k.shape for k in kept_out if k not in exact]
     # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through

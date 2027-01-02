@@ -431,8 +431,10 @@ def _keep_out_reason(r) -> str:
     if getattr(r, "wall", None):
         return (f"a pressurized passage: kept open, with {r.wall:g} mm of wall pinned round it to hold the "
                 "pressure")
-    if getattr(r, "opening", False):
-        return "an opening in the skin: no new material may stand in it, as deep as it is drawn"
+    if getattr(r, "opening", ""):
+        return {"cut": "an opening in the skin: no new material may stand in it, as deep as it is drawn",
+                "part": "from an opening in the skin to the part behind it: no new material may stand between them",
+                "air": "behind an opening in the skin: the room its air needs to get round what stands there"}[r.opening]
     if not getattr(r, "bore", True):
         return ("a clearance volume (a moving part's or a component's space): no material may enter it, and it "
                 "may end against material")
