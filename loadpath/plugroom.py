@@ -211,12 +211,8 @@ def _member(r, i, k):
     return c[i, k]
 
 
-def _accuracy(b):
-    from .dfm_reference import material_entry
-    if b.d.get("accuracy") is not None:
-        return float(b.d["accuracy"])
-    of = lambda key, sub: b.d[key].get(sub) if isinstance(b.d.get(key), dict) else b.d.get(key)      # noqa: E731
-    return float(material_entry(of("material", "name"), of("process", "type"))["accuracy"])
+def _accuracy(r, b):
+    return r.accuracy_of(b)[0]
 
 
 def _in(r, box, i, grow, toward=None):
@@ -250,7 +246,7 @@ class _Scene:
         self.r = r
         self.group = next(g for g, ids in r.groups.items() if plug.id in ids)
         self.own = set(r.groups[self.group]) - {plug.id}
-        self.made = {b.id: _accuracy(b) for b in r.parts}
+        self.made = {b.id: _accuracy(r, b) for b in r.parts}
         self.tol = {i: float(b.d.get("tolerance", 0.2)) for i, b in r.comps.items()}
         self.mine = max(self.tol[i] for i in r.groups[self.group])
         self.plug = plug
@@ -608,7 +604,7 @@ class _Space:
             ext = trimesh.util.concatenate([b.mesh for b in r.parts]).convex_hull
             self.assumed = "no `exterior`, so inside is what a sheet stretched round the parts would hold"
         self.inside = self.fill(Columns.of(ext, 2, r.frame))
-        self.made = {b.id: _accuracy(b) for b in r.parts}
+        self.made = {b.id: _accuracy(r, b) for b in r.parts}
         self.tol = {i: float(b.d.get("tolerance", 0.2)) for i, b in r.comps.items()}
         self.body = {i: self.fill(_member(r, i, 2)) for i in [*self.made, *r.comps]}
         self.plugs = {q.id: q for q in plugs_}

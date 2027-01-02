@@ -265,7 +265,7 @@ is read with the as-printed stiffness factor fitted without it.
 | Dataset | Tests | Median | Range | Unsafe |
 | --- | --- | --- | --- | --- |
 | Notched PLA plates, breaking load ([Ahmed and Susmel 2018](https://eprints.whiterose.ac.uk/id/eprint/123322)) | 11, and 1 calibration | 0.57 | 0.52-0.90 | 0 |
-| Bars in bending, strength ([BASF Ultrafuse](https://www.farnell.com/datasheets/2913587.pdf) and UltiMaker data sheets) | 17 | 0.55 | 0.32-0.64 | 0 |
+| Bars in bending, strength ([BASF Ultrafuse](https://www.farnell.com/datasheets/2913587.pdf) and UltiMaker data sheets) | 17 | 0.56 | 0.32-0.66 | 0 |
 | The same bars, modulus | 17 | 0.99 | 0.85-1.50 | |
 | PLA bars in bending at five nozzle temperatures, strength ([Rivera-López et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11243908/)) | 5 | 0.83 | 0.71-0.90 | 0 |
 | The same bars, modulus | 5 | 1.32 | 1.23-1.48 | |

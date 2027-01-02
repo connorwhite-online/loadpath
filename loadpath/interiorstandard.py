@@ -49,6 +49,11 @@ behind it. `interior.grade` runs these on the same columns as its own.
   are listed and not judged.
 - `teeth`: sharp edges that run to and fro five times or more in a row, by
   more than TOOTH: grid steps the smoothing did not reach. Makers' CAD: none.
+- `sags`: the free edge of a rib that hangs or curls: for 4 mm or more it bends
+  one way while it also leaves the outside by over 0.4 mm. A rib's top is level off
+  the wall it stands on or a straight line, its corners and fillets shorter than that
+  (read on two pucks' ribs: sags on the one seen to hang like cloth, none once level). Makers' CAD, a
+  watch and a room sensor: none;
 - `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
   cantilever pushed sideways at its tip with 10 N from its weakest side: the
   sections of the part across the way it opens, followed from each tip down to
@@ -210,8 +215,30 @@ def seams(r) -> dict:
                          unit="directions", limit={"min": 5, "within": round(top, 3)},
                          slides={d: round(x, 3) if math.isfinite(x) else None for d, x in slides.items()},
                          fix="a lip or a tongue that reaches past the seam into the other part"))
+        rows += _along_the_seam(r, b, base)
     from .closing import closing_rows
     return _measure("seams", title, rows + closing_rows(r), ("process", "geometry"))
+
+
+def _along_the_seam(r, b, base) -> list:
+    """How much of the seam one part covers behind the other's wall, and in how many pieces (`lipruns.around`). No limit: makers
+    butt two halves with one hook (12%) and overlap them all round. What fails is a lip the design drew (the product's `lip`)
+    that is left in stubs: shorter than carries a push at one place as well as the rest of it (`lipruns.shortest`)."""
+    from . import lipruns
+    from .closing import _off, _solid
+    from .interior import _row
+    A, B = _solid(b.mesh), _solid(base.mesh)
+    got = lipruns.around(A, B, "xyz".index(_off(A, B)["way"][1])) if A is not None and B is not None else None
+    if got is None:
+        return []
+    lip, p = r.p.get("lip") or {}, got["pieces"]
+    # (what stands taller than the lip is a hook or a rib)
+    stubs = [q for q in p if lip.get("height") and q["tall"] <= 1.1 * lip["height"] and q["length"] < lipruns.shortest(q["tall"], lip["width"]) - 0.3]
+    why = f"one part stands behind the other's wall round {100 * got['cover']:.0f}% of the seam, in {len(p)} piece(s)"
+    if stubs:
+        why += f"; {len(stubs)} of them a stub of the lip, {min(q['length'] for q in stubs):.1f} mm long"
+    return [_row(f"{b.id} on {base.id}", len(p), "fail" if stubs else "pass" if lip else "info", why, unit="pieces", around=got["around"],
+                 cover=got["cover"], pieces=p, **({"fix": "end the lip before it, or carry it past what cuts it"} if stubs else {}))]
 
 
 def lumps(r) -> dict:
@@ -465,6 +492,28 @@ def open_rows(r) -> list[dict]:
     return rows + shape_rows(r)
 
 
+def _behind(r, o):
+    """The space behind a part that fills the opening `o` but for SHUT of it (a watch's display in its window), a Manifold,
+    or None: what stands there is the next part's seat. It is neither seen nor in the way of anything that passes."""
+    import manifold3d as m3d
+    from .interior import _mesh_of
+    from .shapes import manifold_from_trimesh
+    from .spec import _frame, _leg_direction
+    R = _frame(_leg_direction(o["inward"], f"opening {o.get('id')}"))
+    T = np.hstack([R, np.zeros((3, 1))])
+    hole = manifold_from_trimesh(_mesh_of(o["shape"], r.base)).transform(T)
+    wide = hole.project()
+    deep = None
+    for b in r.comps.values():
+        q = manifold_from_trimesh(b.mesh).transform(T) ^ hole
+        if q.volume() > 0 and (q.project() ^ wide).area() >= (1 - SHUT / 100) * wide.area():
+            z = q.bounding_box()[5]
+            deep = z if deep is None else min(deep, z)
+    if deep is None:
+        return None
+    return wide.offset(5.0, m3d.JoinType.Round).extrude(1e3).translate((0, 0, deep)).transform(np.hstack([R.T, np.zeros((3, 1))]))
+
+
 def shape_rows(r) -> list[dict]:
     """Each opening's outline in the housing against the one drawn, and a square one in front of a round-ended part."""
     from . import featureshape as fs
@@ -477,7 +526,7 @@ def shape_rows(r) -> list[dict]:
     ext = _mesh_of(r.p["exterior"], r.base) if r.p.get("exterior") is not None else None
     try:
         got = fs.openings({b.id: manifold_from_trimesh(b.mesh) for b in r.parts},
-                          [{**o, "shape": _mesh_of(o["shape"], r.base)} for o in given], ext, acc)
+                          [{**o, "shape": _mesh_of(o["shape"], r.base), "behind": _behind(r, o)} for o in given], ext, acc)
     except ValueError as e:                            # a mesh that is not closed has no exact section
         return [_row(f"{o.get('id')}: shape", None, "unmeasured", str(e)) for o in given]
     rows = []
@@ -787,8 +836,29 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
     return tips
 
 
+def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
+    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within a cell's width of where it was
+    one cell back (45 degrees), so a gap that ends at the ribs' tops goes no further."""
+    at, got, edge = {}, set(patch.tolist()), list(patch)
+    for a, q in enumerate(cell.tolist()):
+        at.setdefault(q, []).append(a)
+    for _ in range(steps):
+        new = []
+        for a in edge:
+            u, v = divmod(int(cell[a]), nv)
+            for q in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
+                for e in at.get(q[0] * nv + q[1], ()) if 0 <= q[1] < nv else ():
+                    if e not in got and abs(lo[e] - lo[a]) <= h and abs(hi[e] - hi[a]) <= h:
+                        got.add(e)
+                        new.append(e)
+        edge = new
+    return np.array(sorted(got))
+
+
 def _slots(r, b) -> list[dict]:
-    """The narrow air gaps of a part, widest patch first (see `slots`)."""
+    """The narrow air gaps of a part, widest patch first (see `slots`). Only the foot of a gap, where both ribs' blends run in
+    under a gap wider than the ribs, is none: powder falls out of what opens upward (read on sections of the 67 mm puck,
+    1.2 mm ribs 2.0 apart, 1.1 at the floor)."""
     from scipy import ndimage
 
     from .interior import TOUCH, Columns, _shared
@@ -798,6 +868,7 @@ def _slots(r, b) -> list[dict]:
         i = np.flatnonzero(c.cell[1:] == c.cell[:-1])
         wide, side = c.lo[i + 1] - c.hi[i], np.minimum((c.hi - c.lo)[i], (c.hi - c.lo)[i + 1])
         ok = (wide > TOUCH) & (wide < side)
+        every, thick, kept = (c.cell[i], c.hi[i], c.lo[i + 1]), side, np.flatnonzero(ok)
         i, wide, side = i[ok], wide[ok], side[ok]
         air = Columns(k, c.u0, c.v0, c.h, c.nu, c.nv, c.cell[i], c.hi[i], c.lo[i + 1])
         free = np.ones(len(i), bool)                    # a lip's groove or a seat has its part in it
@@ -805,7 +876,7 @@ def _slots(r, b) -> list[dict]:
             free &= _shared(air, r.cols(o, k))[0] <= TOUCH
         if not free.any():
             continue
-        air, wide, side = air.take(free), wide[free], side[free]
+        air, wide, side, kept = air.take(free), wide[free], side[free], kept[free]
         m = air.mask()
         lab, n = ndimage.label(m)
         own, deep = lab.ravel()[air.cell], (2 * c.h * ndimage.distance_transform_edt(m) - c.h).ravel()[air.cell]
@@ -813,6 +884,9 @@ def _slots(r, b) -> list[dict]:
             j = np.flatnonzero(own == q)
             w, d = float(np.median(wide[j])), float(deep[j].max())
             if d > w + c.h:
+                g = _along(c.nv, c.h, *every, kept[j], int(math.ceil(d / c.h)))
+                if np.median((every[2] - every[1])[g]) >= np.median(thick[g]):
+                    continue
                 a = j[len(j) // 2]
                 out.append({"width": round(w, 2), "depth": round(d, 2), "area": round(len(j) * c.h ** 2, 1),
                             "beside": round(float(np.median(side[j])), 2),
@@ -857,6 +931,29 @@ def _straightened(p, tol):
     return p[sorted(keep)]
 
 
+def _runs(p, turn=30.0, most=2.0, least=5) -> list[tuple]:
+    """`_teeth` of one straightened edge line `p`."""
+    out = []
+    if len(p) < least + 2:
+        return out
+    d = np.diff(p, axis=0)
+    n = np.linalg.norm(d, axis=1)
+    x = np.cross(d[:-1], d[1:]) / (n[:-1] * n[1:])[:, None]
+    bent = (np.linalg.norm(x, axis=1) > np.sin(np.radians(turn))) & (n[:-1] < most) & (n[1:] < most)
+    # (about one normal, within 45 degrees: round the corners of a pendant's stepped 1 mm stop an edge turns about three)
+    size = np.linalg.norm(x, axis=1)
+    back = bent[:-1] & bent[1:] & (np.einsum("ij,ij->i", x[:-1], x[1:]) < -np.sqrt(0.5) * size[:-1] * size[1:])
+    run = 0
+    for j, yes in enumerate(np.r_[back, False]):
+        if yes:
+            run += 1
+            continue
+        if run + 1 >= least:
+            out.append((run + 1, float(n[j - run:j + 2].sum()), [round(float(q), 1) for q in p[j - run // 2]]))
+        run = 0
+    return out
+
+
 def _teeth(mesh, sharp=25.0, turn=30.0, most=2.0, least=5) -> list[tuple]:
     """[(teeth, mm long, at)] of the ragged runs of a mesh's sharp edges:
     each edge line, straightened to TOOTH, turning back `least` times or more
@@ -887,21 +984,7 @@ def _teeth(mesh, sharp=25.0, turn=30.0, most=2.0, least=5) -> list[tuple]:
             continue
         used[i] = True
         p = _straightened(v[walk(b, a)[::-1][:-2] + walk(a, b)], TOOTH)
-        if len(p) < least + 2:
-            continue
-        d = np.diff(p, axis=0)
-        n = np.linalg.norm(d, axis=1)
-        x = np.cross(d[:-1], d[1:]) / (n[:-1] * n[1:])[:, None]
-        bent = (np.linalg.norm(x, axis=1) > np.sin(np.radians(turn))) & (n[:-1] < most) & (n[1:] < most)
-        back = bent[:-1] & bent[1:] & (np.einsum("ij,ij->i", x[:-1], x[1:]) < 0)
-        run = 0
-        for j, yes in enumerate(np.r_[back, False]):
-            if yes:
-                run += 1
-                continue
-            if run + 1 >= least:
-                out.append((run + 1, float(n[j - run:j + 2].sum()), [round(float(q), 1) for q in p[j - run // 2]]))
-            run = 0
+        out += _runs(p, turn, most, least)
     return sorted(out, key=lambda q: -q[1])
 
 
@@ -917,6 +1000,63 @@ def teeth(r) -> dict:
                          limit={"max": 0}, at=got[0][2] if got else None,
                          fix="draw the edge as a line; the teeth are steps of the grid it was made on"))
     return _measure("teeth", "Edges run clean", rows, ("process",))
+
+
+def _sags(mesh, ext, step: float = 1.0, leave: float = 0.4, least: float = 4.0) -> list[tuple]:
+    """[(mm long, at)] of the runs of thin ribs' free edges, on sections `step` apart, that bend slowly one way (over
+    1 mm at most a radius of 30 and at least of 2) while their height off `ext`, the outside, changes by over `leave`."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    near = cKDTree(trimesh.sample.sample_surface(ext, 200000, seed=0)[0])
+    out, du, k = [], 0.25, 4
+    for a in range(3):
+        o = [i for i in range(3) if i != a]
+        for c in np.arange(mesh.bounds[0][a] + 0.5 * step, mesh.bounds[1][a], step):
+            sec = mesh.section(plane_normal=np.eye(3)[a], plane_origin=np.eye(3)[a] * c)
+            for line in sec.discrete if sec is not None else []:
+                p = line[:, o]
+                at = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+                if at[-1] < 2 * least or np.linalg.norm(p[0] - p[-1]) > 1e-3:
+                    continue
+                n = int(at[-1] / du)
+                P = np.full((n, 3), float(c))
+                for i, j in enumerate(o):
+                    P[:, j] = np.interp(np.arange(n) * at[-1] / n, at, p[:, i])
+                q, h = P[:, o], near.query(P)[0]
+                f, b = np.roll(q, -k, 0) - q, q - np.roll(q, k, 0)
+                turn = np.arctan2(f[:, 0] * b[:, 1] - f[:, 1] * b[:, 0], (f * b).sum(1))
+                turn = (turn + np.roll(turn, 1) + np.roll(turn, -1)) / 3
+                way = np.where((np.abs(turn) > 0.03) & (np.abs(turn) < 0.45) & (h > 1.0), np.sign(turn), 0)
+                cut = np.r_[0, np.nonzero(np.diff(way))[0] + 1, n]
+                for i, j in zip(cut[:-1], cut[1:]):
+                    if not way[i] or (j - i) * du < least or np.ptp(h[i:j]) < leave:
+                        continue
+                    m = (i + j) // 2
+                    t = (f[m] + b[m]) / np.linalg.norm(f[m] + b[m])
+                    # a rib: just inside its edge, there is air 2 mm to either side
+                    inside = np.repeat(P[m][None], 6, 0)
+                    inside[:3, o] += 0.4 * np.array([-t[1], t[0]])
+                    inside[3:, o] -= 0.4 * np.array([-t[1], t[0]])
+                    inside[:, a] += np.tile([0.0, -2.0, 2.0], 2)
+                    if any(x[0] and not x[1] and not x[2] for x in mesh.contains(inside).reshape(2, 3)):
+                        out.append(((j - i) * du, [round(float(x), 1) for x in P[m]]))
+    return sorted(out, key=lambda x: -x[0])
+
+
+def sags(r) -> dict:
+    """Ribs whose free edge hangs or curls."""
+    from .interior import _measure, _mesh_of, _row
+    title, rows = "Ribs run level or straight", []
+    if r.p.get("exterior") is None:
+        return _measure("sags", title, [_row("ribs", None, "info", "no `exterior` given to read them against")], ())
+    ext = _mesh_of(r.p["exterior"], r.base)
+    for b in r.parts:
+        got = _sags(b.mesh, ext)
+        rows.append(_row(b.id, max((q[0] for q in got), default=0.0), "fail" if got else "pass", "every rib's edge is level or a straight line"
+                         if not got else f"a rib's edge hangs or curls in {len(got)} place{'s' if len(got) > 1 else ''}, the longest {got[0][0]:.0f} mm",
+                         unit="mm", limit={"max": 0}, at=got[0][1] if got else None,
+                         fix="give each rib one height, and end it in a straight line"))
+    return _measure("sags", title, rows, ("process",))
 
 
 def posts(r) -> dict:

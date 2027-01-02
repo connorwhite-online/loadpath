@@ -88,6 +88,24 @@ def test_a_product_that_lists_no_wires_is_not_finished_whatever_was_assumed_for_
     assert bodies._wiring({"components": cell}, {"rows": [{"verdict": "fail", "subject": "lead", "why": "no way"}]})["verdict"] == "fail"
 
 
+def test_a_product_whose_every_part_is_read_and_joined_already_needs_no_lead():
+    from loadpath import wiringneeds as W
+
+    def read(comps, **more):
+        said = W.no_lead(comps, W.needs(comps))
+        return bodies._wiring({"components": comps}, {"rows": [{"verdict": "pass", "subject": "wires", "why": "", "noLead": said}]})
+    board = {"id": "board", "watts": 0.4}
+    usb = {"id": "connector", "installedOn": "board", "connector": "usb-c"}
+    hub = read([board, usb])
+    assert hub["verdict"] == "pass" and hub["says"] == "no lead is needed: board takes current, with connector soldered to board"
+    assert read([board, usb, {"id": "cell", "kind": "battery"}])["verdict"] == "unmeasured"                       # a cell nobody joined
+    assert read([{"id": "cell", "kind": "battery"}])["verdict"] == "unmeasured"                                   # and one that feeds nothing
+    assert read([board, usb, {"id": "cell", "kind": "battery", "joint": "spring"}])["verdict"] == "pass"
+    assert read([board, usb, {"id": "thing"}])["verdict"] == "unmeasured"                                         # nobody can tell what it is
+    assert read([board, usb, {"id": "thing", "external": True}])["verdict"] == "unmeasured"                       # nor whether it is fed from outside
+    assert read([board, usb, {"id": "thing", "joint": "none"}])["verdict"] == "pass"
+
+
 def test_the_six_answers_of_a_fit_show_the_worst_part_and_how_many():
     part = dict.fromkeys(("in", "seats", "held", "linesUp", "room", "closes"), "n/a")
     fit = {"verdict": "fail", "parts": {"board": {**part, "in": "pass", "held": "fail"}, "cell": {**part, "in": "undecided", "held": "pass"}}}

@@ -9777,16 +9777,28 @@ timings include building the 480 KiB index and exclude creating the
 snapshot. All pixels matched. Alternating the density on every call
 showed no clear speed change.
 
-Scan sweeps share the RGB renderer's compiled loop for shifting indices,
-looking up shades and finding uncertain samples. These samples still use
+Scan sweeps share the RGB renderer's compiled loop for looking up
+shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space
 serves all offsets and frames. Without Numba, the lookup uses NumPy.
 
-For a NumPy sweep or cached still with at least 65,536 indexed
-samples, the renderer shifts the gray table once per frame. It moves
-the bins that need exact shading by the same offset. Each strip can
-then read its original indices directly. Shorter scans still share
-the fixed table and shift the indices when needed.
+Both paths align the gray table and the bins that need exact shading
+once per frame. Each strip can then read its original indices directly.
+Scans with fewer than 65,536 indexed samples and RGB sweeps with
+angles that need 64-bit indices before wrapping use a wider guard
+around transitions. The renderer caches two adjacent turns of this
+fixed table and takes a one-turn slice at the frame's phase. The
+extra turn costs 64 KiB per process when first needed.
+
+Against `9515d9b6`, a 240-frame sweep on the reopened Carrera
+windshield at 1920 × 1080 took 2.878 → 2.775 s in regular mode and
+3.004 → 2.775 s in compact mode. These are wall-time medians over
+six alternating warm pairs per mode on one logical CPU, including
+setup and playback with four rotated samples per pixel, a 35° light
+and 145 stripes. A cached 48-frame RGB sweep at 640 × 320 with
+72.5 stripes took 18.70 → 17.71 ms (12 pairs, playback only).
+Across six reopened windows, all 6,006 grayscale frames per mode
+and 468 RGB frames matched direct shading with NumPy and Numba.
 
 Against `33e594e2`, replaying a 24-frame sweep on a cached Carrera
 windshield scan took 417 → 334 ms at 1280 × 720 (10 pairs) and
@@ -12456,6 +12468,37 @@ windshield, 65 U sections took 2.52 → 0.88 s and 2.87 → 1.10 s in
 12 pairs per run. The corresponding V sections were slightly slower
 at 629 → 644 ms and 716 → 731 ms. Short windows below the
 2,048-interval cutoff skip this comparison.
+
+#### When the added curvature spans more than the form
+
+A long section with a local bump can pass the form comparison without
+another walk. Subtract the same Hermite trend at the centre and its
+two flanking extrema. Include zero at the start. Their range is a
+lower bound on the full sampled range of added curvature. With endpoint
+curvatures A and B, slopes a and b and arc length w, the cubic lies
+between the smallest and largest of its Bernstein controls A,
+A + wa/3, B − wb/3 and B. The normalized stations stay in [0, 1]
+even after rounding on a nondecreasing arc. Pad both ends with the
+existing rounding guard. Only a strict separation skips the curvature
+comparison. The swing, offset penalty and tie order stay the same.
+
+On the two-axis Carrera windshield from `e28a19f2`, 2,976 windows
+reached these checks on the 102 walks described above. The new bound
+settled 227 in favour of the added curvature. The block comparison
+ruled out 2,717 as form. All 227 decisions matched the full sampled
+comparison. Repeating the search without either bound kept every
+score and first winning station. Six dome STEP examples gave another
+1,004 such decisions across 240 walks, including a narrow dent.
+
+After the other checks finished, 17 local U sections in both
+directions took 222 → 209 ms at 65,537 stations, 441 → 413 ms at
+131,073 and 978 → 875 ms at 262,145. These are median elapsed times
+over 24, 16 and 12 alternating warm pairs on one Xeon 8573C logical
+CPU, including derivatives. Over the whole windshield at 65,537
+stations, 65 sections took 811 → 775 ms along U and 505 → 448 ms
+along V. Full-span U was faster in only five of eight pairs. The
+gain depends on how often the added range clears the bound. The
+default face check took 16.23 → 16.39 ms across 32 pairs.
 
 #### Choosing when to compare curvature ranges
 

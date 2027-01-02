@@ -649,7 +649,10 @@ class MeshShape(Shape):
             return out
         for s in range(0, len(p), chunk):
             q = p[s:s + chunk]
-            c, d, tid = closest_point(self.mesh, q)
+            # one thread at a time on a mesh's rtree: two threads' queries on one tree corrupt memory (the segfault in
+            # tests/test_skinribs.py on GitHub, where libigl is not installed and narrowband threads meet here)
+            with _RTREE_LOCK:
+                c, d, tid = closest_point(self.mesh, q)
             sign = np.sign(g[s:s + chunk])
             near = np.minimum(np.abs(g[s:s + chunk]), d) < 1.5 * cell
             if near.any():
@@ -713,6 +716,9 @@ class MeshShape(Shape):
         if self.path is None:
             raise ValueError("an in-memory mesh shape has no JSON form")
         return {"type": "mesh", "path": self.path}
+
+
+_RTREE_LOCK = threading.Lock()
 
 
 _AXES = {"x": [1.0, 0.0, 0.0], "y": [0.0, 1.0, 0.0], "z": [0.0, 0.0, 1.0]}

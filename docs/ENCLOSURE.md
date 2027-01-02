@@ -125,6 +125,22 @@ it out, a number sets the seconds. When placement missed a layout that
 exists, it says that too: everything fits the form as drawn
 (`formgrowth.py`, `jointfit.py`).
 
+How small a form still holds a brief's parts is the same question the other
+way round: `python -m loadpath.evals.shrink brief.json` takes lengths out,
+4 mm and doubling, then halved, until a part has no place or a rule is broken.
+Ports, radii, placed parts and press points stay as drawn, and every clearance,
+socket, press line and way in is read off the solids each time. Only
+the layout is run: no wall, rib or strength.
+
+| product | drawn, mm | smallest, mm | volume, cm3 | what stops it |
+|---|---|---|---|---|
+| remote | 150 x 44 x 22 | 124 x 44 x 21 | 134.4 to 104.9 (78%) | the board's length, the battery holder's height |
+| band pod | 42 x 30 x 15 | 42 x 30 x 12 | 15.9 to 12.2 (77%) | the board under the cell; x and y are curved all along |
+| desk hub | 70 x 34 x 18 | 61 x 33 x 11 | 40.2 to 19.6 (49%) | the board's way in, then the wall's curve |
+| smart button | 56 x 56 x 17 | as drawn | 33.3 | round and domed: no straight length to take out |
+
+(2027-01-01, to 1 mm, each axis alone and then together.)
+
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
 
@@ -210,6 +226,9 @@ from how the part goes in:
 - *Above it*, ribs from the other half that come down over the same places,
   so a squeeze goes through the part's edge and not across a board. In a
   one-piece shell, a clip that springs over the edge instead.
+- *Behind a part that slid into its port*, a finger it holds bent aside on its
+  way in, and that springs in behind it once it is home
+  ([picture](images/interiors/slid-board-fingers.png)).
 - *A cell under a board*, nothing that presses on it: tape on the floor under
   it, raised where the cell stands clear of it, listed for you to buy.
 
@@ -506,10 +525,11 @@ nothing about how they are held. The run took 16 minutes on four cores
   one does not open again; slope them or use screws where it must.
 
 Each half is also written as a STEP solid beside its STL (`halfstep.py`; not by `--quick`). Its flat walls,
-ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at, no point farther
-than 0.03 mm from the STL. The fillets, what the optimizer grew and an
-outside that curves freely are still facets. `checks.json` says how many under
-`parts.<half>.step`, or why no file was written.
+ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at. Rounded corners are
+spheres, a turned outside is one surface, and a straight rib's top and feet are one smooth face at the profile the rib was drawn at.
+No corner of the STL is farther than 0.03 mm from it; between corners a curved face stands over the STL's own facets by as much as
+they cut inside the curve (`ownFacets`, at most 0.1 mm at a rib's top). Where ribs cross or end on a mount, what the optimizer grew,
+and an outside that curves freely are still facets. `checks.json` says how many under `parts.<half>.step`, or why no file was written.
 
 `checks.json` reads the delivered halves, not the optimizer's grid:
 

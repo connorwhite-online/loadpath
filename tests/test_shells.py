@@ -894,6 +894,19 @@ def test_a_lip_leaves_a_part_its_play():
     assert got.volume() == pytest.approx(lip.volume() - 2.0 * 10 * 3.5, rel=0.01)   # (its thin root with it)
 
 
+def test_a_lips_sharp_end_does_not_stay_without_the_lip():
+    # a watch's 3.5 mm lip ended in points; a part took all of it but those, two blades 0.4 mm thick
+    import manifold3d as m3d
+
+    from loadpath.shells import _no_slivers
+    wedge = m3d.CrossSection([[(0, 0), (12, -8.4), (12, 8.4)]]).extrude(6).translate((0, 0, -2))
+    gone = wedge - m3d.Manifold.cube((20, 20, 20)).translate((0.7, -10, -10))
+    part = wedge - m3d.Manifold.cube((20, 20, 20)).translate((11.5, -10, -10))
+    assert _no_slivers(gone, wedge, [0, 0, 1.0], 3.0, (0.0, 4.0)).is_empty()
+    kept = _no_slivers(part, wedge, [0, 0, 1.0], 3.0, (0.0, 4.0))
+    assert kept.bounding_box()[0] < 1.0 and kept.volume() > 0.9 * part.volume()
+
+
 def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
     """Its points came off a picture, all at one height; as a curved cut it was offered no snap in the lip."""
     import trimesh
@@ -931,3 +944,55 @@ def test_a_rib_across_the_lip_at_a_slant_leaves_no_wedge(tmp_path):
         assert tips[0].area() < 0.2 and tips[1].area() > 0.5, [q.area() for q in tips]
         assert (raw - c).area() < 3.0
     assert got.bounding_box()[0] == pytest.approx(-20, abs=0.01) and (got ^ rib).volume() < 1e-3
+
+
+def test_no_room_is_kept_for_a_lip_that_is_gone(tmp_path):
+    """Between a pendant's two motor ribs the lip went, and 0.4 mm of the room for it stayed and notched both."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    (tmp_path / "cad").mkdir()
+    lip = m3d.Manifold.cube([40, 1, 4]).translate([-20, 0, -2])
+    for f, q in (("lip", lip), ("lip-room", m3d.Manifold.cube([41, 1.6, 4.3]).translate([-20.5, -0.3, -2.3]))):
+        trimesh_from_manifold(q).export(tmp_path / "cad" / f"{f}.stl")
+    ribs = [m3d.Manifold.cube([1.2, 6, 9], True).translate([x, 0, 0]) for x in (-0.8, 0.8)]
+    shells._break_lip(str(tmp_path), lambda m, more: ribs, "ribs", (np.array([0, 0, 1.0]), 1.0, (0.0, 2.0)))
+    for f in ("lip", "lip-room"):
+        got = manifold_from_trimesh(trimesh.load(tmp_path / "cad" / f"{f}.stl"))
+        assert len(got.decompose()) == 2 and got.slice(1.0).area() > 30, f
+
+
+@pytest.mark.parametrize("at", [0.72, 0.7199999, 1 / 3, 2.1234567])
+def test_a_lip_trimmed_beside_a_rib_stays_on_its_root(at):
+    """What stands past the cut and the root below it are trimmed apart and put back together in one plane. Rounded differently they
+    touched there and were two: a desk hub's base lost the two stretches of lip between its ribs, 10% of it."""
+    import manifold3d as m3d
+
+    from loadpath.shells import _no_slivers
+    # one solid: a lip 1.2 thick on a root 1.9 deep, along x
+    sec = m3d.CrossSection([[(0, at - 1.5), (1.9, at - 1.5), (1.9, at), (1.2, at), (1.2, at + 1.66), (0, at + 1.66)]])
+    whole = sec.extrude(60.0).transform(np.array([[0, 0, 1.0, 0], [1.0, 0, 0, 0], [0, 1.0, 0, 0]]))
+    ribs = [m3d.Manifold.cube((2, 5, 6)).translate((x, -1, at - 3)) for x in (20.3, 30.3)]
+    m = whole - ribs[0] - ribs[1]
+    got = _no_slivers(m, whole, np.array([0, 0, 1.0]), 1.2, (at, at + 1.66))
+    big = [q for q in got.decompose() if q.volume() > 0.01]
+    assert len(whole.decompose()) == 1 and len(big) == 3, [q.volume() for q in big]
+    assert m.volume() - 2.5 < got.volume() <= m.volume() + 1e-3
+
+
+def test_a_groove_just_under_the_cut_leaves_no_film_in_the_cover():
+    """A watch's front had a flap 2.7 mm wide and 0.3 thick along each end: the top of the wall round the strap's channel in its back."""
+    import manifold3d as m3d
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    groove = m3d.Manifold.cylinder(60, 4, circular_segments=96).rotate([0, 90, 0]).translate([-30, 7, 6])
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 20, 20]).translate([-20, -10, 0]) - groove))
+    high, low = (shells._Cut.plane([0, 0, 1], z) for z in (11.0, 13.0))
+    film = manifold_from_trimesh(shells._seam_film(ext, high, 1.2, 1.2, "cover"))      # the wall round it is up to z 11.2
+    lo, hi = film.bounding_box()[:3], film.bounding_box()[3:]
+    assert lo[0] < -18 and hi[0] > 18 and lo[1] == pytest.approx(5.4, abs=0.3) and hi[1] == pytest.approx(8.4, abs=0.4)
+    assert lo[2] < 11.0 and 11.2 < hi[2] < 11.5
+    assert shells._seam_film(ext, high, 1.2, 1.2, "base") is None and shells._seam_film(ext, low, 1.2, 1.2, "cover") is None

@@ -421,15 +421,16 @@ def test_parts_already_in_move_up_for_one_that_is_short_of_room():
     assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345
 
 
-def _through_the_roof(mouth, straight=True):
-    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first."""
+def _through_the_roof(mouth, straight=True, early=0.0):
+    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first.
+    early: how far before the opening the grid says the slide may stop."""
     def access(gid, sdf, bounds, placed):
         lo, hi = bounds
         over = [max(hi[a] - mouth, 0.0) + min(lo[a] + mouth, 0.0) for a in (0, 1)]
         return [{"toward": ("-" if v > 0 else "+") + "xy"[a], "length": abs(v)} for a, v in enumerate(over) if abs(v) > 1e-6] + ["+z"]
     if straight:
         access.straight = lambda gid, pts, sdf, bounds, placed, d, need: bool(
-            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - need)
+            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - early - need)
     return access
 
 
@@ -443,6 +444,10 @@ def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
     assert was[0] > 25.0
     now = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
     assert abs(now[0]) + 7.0 <= 18.0 and abs(now[2]) > 5.0       # in the clear of the opening, still on a wall
+    # the grid may stop the slide the better part of a cell too soon: a change to how openings are cut moved it by 0.2 mm,
+    # and the speaker's cell was back under the rim
+    soon = _place(ext, [hot, cell], access=_through_the_roof(18.0, early=1.2))["components"]["cell"]["centre"]
+    assert abs(soon[0]) + 7.0 <= 16.8
     # 1 W in the search's 0.1 W/mK is 13 K at the far end and 20 K here: a limit only the far end keeps is worth the slide
     cell = {**cell, "maxTemp": 41.0}
     kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
@@ -520,3 +525,28 @@ def test_what_a_rule_holds_stays_where_it_is_when_the_rest_are_fitted_at_once():
     x = {k: float(t[0]) for k, (_, t) in got.items()}
     assert (x["p1"] - 1.0) * (x["p2"] - 1.0) < 0 and abs(x["p1"] - 1.0) >= 15.3 - 0.02 and abs(x["p2"] - 1.0) >= 16.3 - 0.02
     assert ask([(28, 34, 16)] * 3, {}) is None
+
+
+def _cell_beside_motor(x, pitch):
+    """A cell that asks for 1.8 mm and a motor that asks for 0.5 under one roof, 4 mm rounded: what the layout says of each."""
+    comps = [{"id": "cell", "size": [22, 16, 4], "against": "+z", "margin": 1.8, "rotate": "none", "mass": 0.006},
+             {"id": "motor", "size": [6, 6, 6], "against": "+z", "near": ["cell"], "margin": 0.5, "rotate": "none", "mass": 0.001}]
+    return _place(m3d.Manifold.batch_hull([m3d.Manifold.sphere(4, 40).translate((a * x, 9 * b, 4 * c)) for a in (-1, 1)
+                                           for b in (-1, 1) for c in (-1, 1)]), comps, pitch=pitch)["components"]
+
+
+def test_each_part_keeps_the_clearance_it_asked_for_whichever_went_in_first():
+    """The cell goes in first; the motor was put 0.99 mm from it, its own 0.5 kept."""
+    lay = _cell_beside_motor(16, 0.7)
+    assert lay["motor"]["roomToParts"]["cell"] >= 1.79, lay["motor"]["roomToParts"]
+
+
+def test_a_part_is_moved_only_the_way_that_makes_room():
+    t, w = placement._ease(lambda p: p[:, 2], np.zeros((1, 3)), np.zeros(3), 0.3, np.eye(3), 1.0)
+    assert w >= 0.3 and np.abs(t[:2]).max() < 1e-6, t
+
+
+def test_a_part_against_a_side_is_not_left_short_of_its_clearance_there():
+    """Pushed up on distances read between a grid's nodes the cell came to 1.76 mm off the roof, and the way down was shut to it."""
+    lay = _cell_beside_motor(15.5, 0.7)
+    assert lay["cell"]["roomToSkin"] >= 1.79 and lay["motor"]["roomToSkin"] >= 0.49, lay["cell"]["roomToSkin"]

@@ -1,13 +1,12 @@
 {
  "name": "enclosure-desk-hub",
- "description": "A desk USB hub, one piece of rigid PA12 (SLS): the board is longer than the service door under it and its connector has to reach out through the port in the end wall, so no straight slide puts it in. It goes in nose first at a tilt and is laid flat (motion.py); with tilting off (tilt: 0) the board has no way in and the case fails. A 200 g drop on its base and its top, an 80 N squeeze.",
+ "description": "A desk USB hub in rigid PA12 (SLS), a base and a cover that loadpath splits it into and closes with what its planner picks: a board held in every direction, its USB-C out through the port in the end wall. A 200 g drop on its base and its top, an 80 N squeeze.",
  "hosted": false,
  "enclosure": {
   "product": "desk-hub"
  },
  "expect": {
   "minSafetyFactor": 1.5,
-  "minTilt": 5,
   "coarse": {
    "brief": {
     "resolution": {
@@ -15,10 +14,7 @@
     }
    },
    "timeLimit": 8,
-   "interior": {
-    "holding": 1,
-    "assembly": 1
-   }
+   "interior": {}
   },
   "brief": {
    "resolution": {

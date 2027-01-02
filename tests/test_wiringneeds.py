@@ -17,7 +17,7 @@ def c(i, on=None, kind=None, **more):
 
 
 # Each product as loadpath/evals had it on 2026-12-31, with no wires, and the connections its maker makes, (part, board). The list was
-# written first. Sources: each module of loadpath/evals/interiors; the last six are generic (evals/products.py).
+# written first. Sources: each module of loadpath/evals/interiors; the last seven are generic (evals/products.py).
 BY_HAND = {
     "tinywatch": ([c("board"), c("usbc", "board"), c("battery", kind="pouch-cell"), c("button-right"), c("button-left"), c("button-low"),
                    c("display", external=True)], ["battery", "display"]),
@@ -32,7 +32,8 @@ BY_HAND = {
     "speaker": ([c("driver", watts=0.5), c("cell"), c("amp", watts=1.0), c("usbc", "amp"), c("cover", external=True)], ["driver", "cell"]),
     "tool-grip": ([c("motor"), c("cell"), c("trigger"), c("board")], ["motor", "cell", "trigger"]),
     "smart-button": ([c("back", role="seat", external=True), c("switch", "back", role="switch"), c("board", "back"), c("cell")], ["switch", "cell"]),
-    "desk-hub": ([c("board", watts=0.4), c("connector", "board"), c("foot", external=True)], []),
+    "desk-hub": ([c("board", watts=0.4), c("connector", "board")], []),
+    "hub-door": ([c("board", watts=0.4), c("connector", "board"), c("foot", external=True)], []),
 }
 
 
@@ -126,7 +127,10 @@ def test_a_joint_is_one_word_and_is_looked_for_in_the_shapes():
 def test_nothing_to_wire_passes_with_one_row():
     m = read([BOARD])
     assert m["verdict"] == "pass" and len(m["rows"]) == 1
+    assert m["rows"][0]["noLead"] == "no lead is needed: board takes current, and nothing else does"
+    assert not any(q.get("noLead") for q in read([BOARD, CELL])["rows"])
     m = read([BOARD, {**CELL, "id": "thing"}])
+    assert not any(q.get("noLead") for q in m["rows"])
     assert m["verdict"] == "unmeasured" and "kind" in said(m, "thing: connected")["why"]
     assert read([BOARD, {**CELL, "id": "thing", "joint": "none"}])["verdict"] == "pass"
 

@@ -199,5 +199,18 @@ was as good as any other. It now goes where its maker put it (7fdd59b0), and one
 
 ![a snap's strap, before and after](images/interiors/devboard-snap-strap.png)
 
-57 of 60 was the score of a block. A part the designer gave up on should say so louder than a count does. None of these has been run again in
-full since its fix.
+57 of 60 was the score of a block. A part the designer gave up on now fails and says which load met nothing (799832f8).
+
+**The dev board case again, in full (6eefc8a3): a good inside, not finished.** An even 1.2 mm tray with four snaps and eight small stops, 5.3 cm3 of
+plastic where the maker's has 8.1, outside as the maker's, safety 1.83 and 1.69 of 1.5, 59 of 61. Left: the straps are 0.8 mm where a filament
+part needs 1.0, the USB-C hole is a rectangle as the maker's is, and the lid can slide 0.45 mm one way along the box and 0.80 the other
+before its lip stops it (the maker's: 0.3 to 0.4 both ways), which would show as a step at the seam. The day after, its lid stops 0.44 mm each way.
+
+**The pendant again, in full (cd7c61da): 97 of 99, 1.48 g, safety over 8.** Both halves are plain 0.8 mm shells with short stops, and the
+light sits in the case. Left: the motor can swing until its far edge is 2.9 mm off, and the cell stands against the charging contact
+as the brief draws them, with none of the 0.36 mm two printed parts want (the maker's stack has 0.1). By eye, the ribs behind the motor were
+notched by a hair of room kept for a lip that was not there (bd99775e). The score also called the corners of a stepped stop a saw edge,
+which they are not; the puck's real ones still fail.
+
+**The watch's back gave up again** and went to the slow optimizer: its lip, cut by the parts beside it, was left as two blades 0.4 mm thick, and
+a drop landed on one (cd7c61da). The watch, the Raspberry Pi computer and the room sensor have not been run again yet.

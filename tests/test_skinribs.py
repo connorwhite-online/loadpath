@@ -113,7 +113,7 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]
-    ribs = Ribs(1.2, 1.2, tray.planes, [q.reshape(b["shape"]) for q, b in zip(z, tray.bases)])
+    ribs = Ribs(1.2, 1.2, tray.planes, tray.high(np.ravel(z), tray.bases))
     mesh, shut = solid(tray, ribs, pitch=0.36)
     assert mesh.is_watertight and shut < 1.0                       # no pocket closed in behind a rib
     assert mesh.volume == pytest.approx(phi.sum() * tray.model.dv, rel=0.05)
@@ -147,6 +147,8 @@ def test_sized_ribs_are_lighter_than_a_grid_of_equal_ones():
     best = size(it, symmetry=axes, iterations=14)
     assert best["worst"] < 1.02 and max(plain["stress"]) <= 1.0
     assert best["mass"] < plain["mass"]
+    # each rib is level, and there is none lower than it is wide
+    assert all(h == 0 or h >= it.width for h in best["ribs"].heights) and max(best["ribs"].heights) > it.width
 
 
 def test_making_follows_the_process():

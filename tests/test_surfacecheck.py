@@ -1349,6 +1349,28 @@ def test_zebra_scan_numpy_sweep_reuses_compact_indices_without_shifting():
             np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
 
 
+def test_zebra_scan_short_sweeps_wrap_the_guard_table_without_copying_bins():
+    from unittest.mock import patch
+
+    bins = np.arange(Q._STRIPE_BINS, dtype=np.uint16)
+    source = np.linspace(-9., 9., 8193)
+    indexed = Q._scan_patterns([(slice(0, source.size), source)])
+    (_, _, ids), = indexed[0]
+    scratch = Q._scan_scratch(indexed, 1 << 20)
+    for phase in (0., -1/Q._PHASE_SCALE, .5/Q._PHASE_SCALE, -.31, np.nextafter(2*np.pi, 0.)):
+        table = Q._stripe_window(phase)
+        assert np.shares_memory(table, Q._stripe_table())
+        np.testing.assert_array_equal(table, Q._stripe_table()[bins + Q._stripe_shift(phase)])
+        with patch.object(Q, "_scan_lookup", wraps=Q._scan_lookup) as lookup:
+            (_, gray), = Q._scan_frame_samples(indexed, phase, None, None)
+            assert lookup.call_args.args[1] is ids
+        expected = Q._scan_direct(source + phase)
+        np.testing.assert_array_equal(gray, expected)
+        if scratch is not None:
+            (_, compiled), = Q._scan_frame_samples(indexed, phase, scratch, None)
+            np.testing.assert_array_equal(compiled, expected)
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.
@@ -2378,6 +2400,23 @@ def test_zebra_sweep_reuses_only_constant_gray_intervals():
     distant = turns * 2.**44
     for i, gray in enumerate(Q._sweep_grays(distant, 3)):
         np.testing.assert_array_equal(gray, Q._stripe_gray(distant, 2*np.pi*i/3))
+
+
+def test_zebra_rgb_sweep_aligned_tables_match_direct_across_index_widths():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Both index widths cross zero and wrap inside a short final block.
+    bins = np.arange(Q._STRIPE_BINS + 7, dtype=float)
+    near = (bins - .5) / Q._PHASE_SCALE
+    wide = near - (2**16 * 2*np.pi)
+    for kernels in (Q._sweep_kernels(), (None, None)):
+        with patch.object(Q, "_sweep_kernels", return_value=kernels), \
+                patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", Q._STRIPE_BINS * 8):
+            for pattern in (near, wide):
+                shade = Q._stripe_lookup(pattern)
+                for phase in (1/Q._PHASE_SCALE, -.27, np.nextafter(2*np.pi, 0.)):
+                    np.testing.assert_array_equal(shade(phase), Q._stripe_gray(pattern, phase))
 
 
 def test_zebra_sweep_can_recheck_every_sample_in_a_lookup_block():

@@ -166,12 +166,19 @@ Every joint sits inside the skin.
   the halves up across the seam and hides the light gap. Its width is the
   thinnest wall the process makes (`minMember`), or more where the lighter
   half leaning on it in a drop on its edge would bend it past the goal.
-  Its height is that width past the joints' play. `split.json` gives the
-  load, the length that carries it and the safety factor. It is meshed on
+  Its height is that width past the joints' play. It is meshed on
   a 0.15 mm grid into `cad/lip.stl`, and the cover keeps `cad/lip-room.stl`
   clear. There is none where a part, or its way in, would leave it thinner
-  than the process prints. The lip breaks wherever a snap, a screw post or a rib from the
-  cover sits. A lip that does not come out closed stops the split by name.
+  than the process prints. It breaks where a snap, a screw post, an opening
+  or a rib from the cover sits, and then it is put in order
+  (`lipruns.py`): each piece ends square across the wall, none turns in
+  along the side of an opening, and a piece
+  shorter than twice its height is left out, because its root carries a
+  push at one place worse than a long lip's does. `split.json` gives the
+  `pieces`, their `runs` in mm, where they end (`ends`, which the `edges` check
+  reads), the share of the seam they `cover`, and the safety factor in a drop on any edge, read on the pieces that are left;
+  `open` lists the ways a push meets no lip at all. A lip that does not
+  come out closed stops the split by name.
 - **Snaps.** A cantilever beam carries a barb with a lead-in and a square
   return, which springs under a ledge on the other half's inner wall. The
   beam is sized so its strain while the barb passes the ledge,

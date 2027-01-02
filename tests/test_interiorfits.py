@@ -84,7 +84,8 @@ def test_one_side_is_half_the_seat_and_leaves_growth_out():
     gap, _ = side_gap({"id": "lipo"}, (30, 20, 4), "pa12", "sls", goal="rss")
     assert gap == pytest.approx([math.hypot(0.3, 1.0) / 2, math.hypot(0.3, 0.5) / 2, math.hypot(0.3, 0.3) / 2], abs=6e-4)
     gap, why = side_gap({"id": "board"}, (30, 20, 1.6), "tpu88a", "sls")
-    assert gap == [0.5] * 3 and "soft" in why
+    assert gap == pytest.approx([side_gap({"id": "board"}, (30, 20, 1.6), "pa12", "sls")[0][0]] * 2 + [gap[2]])
+    assert "Sculpteo" in why                                       # +-0.3 mm, published for this powder
     assert "no published accuracy" in side_gap({"id": "board"}, (30, 20, 1.6), "vero", "jetting")[1]
 
 
@@ -165,13 +166,33 @@ def test_a_port_wider_than_its_opening_is_not_judged_by_its_outline():
 
 def test_a_wall_with_no_published_accuracy_is_asked_for():
     p = tray()
-    p["parts"][0]["material"] = "tpu88a"                           # its +-1.8 mm is a soft wall giving, not an error
-    rep = product_fits(p)
-    q = _at(rep, "board along x")
-    assert q["verdict"] == "unmeasured" and "accuracy" in q["why"] and rep["passes"] is not True
     p["parts"][0].update(process="jetting", material="vero")
     with pytest.raises(ValueError, match="give `accuracy`"):
         product_fits(p)
+
+
+def test_one_accuracy_for_a_soft_shell_everywhere():
+    """#285: the bureau's 1.8 was asked of a seat as 1.8 mm by interior.py and called unreadable here. One sourced figure, and a
+    hard plastic's own is untouched."""
+    from loadpath.dfm_reference import FACES, MATERIALS
+    from loadpath.interior import _Reading
+    assert wall_accuracy("tpu88a", {"type": "sls"})[0] == 0.3 and wall_accuracy("tpu88a", "sls", size=200)[0] == pytest.approx(0.6)
+    assert wall_accuracy("tpu88a", "mjf")[0] == 1.0 and wall_accuracy("tpu88a", "sls", 0.7)[0] == 0.7
+    for m, by in MATERIALS.items():
+        for k, e in by.items():
+            if m not in FACES:
+                assert wall_accuracy(m, k, size=500)[0] == e["accuracy"], (m, k)
+    p = tray()
+    p["parts"][0]["material"] = "tpu88a"
+    r = _Reading(p, None)
+    assert r.accuracy()[0] == wall_accuracy("tpu88a", "sls")[0]
+    assert _at(product_fits(p), "board along x")["verdict"] != "unmeasured"
+    # a part too big for its soft opening is still too big
+    p = tray(play=-2.0)
+    p["parts"][0]["material"] = "tpu88a"
+    from loadpath.interior import grade
+    m = {q["id"]: q for q in grade(p)["measures"]}["clearance"]
+    assert any(q["verdict"] == "fail" and q["subject"].startswith("board") for q in m["rows"]), m["rows"]
 
 
 def test_the_command_reads_a_product(tmp_path):

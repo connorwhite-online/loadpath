@@ -230,7 +230,28 @@ def _turn(n_tets: int, seated: bool = False):
 
             make_room()
             fcntl.flock(fh, fcntl.LOCK_EX)
+        with _turn_threads():
+            yield
+
+
+@contextlib.contextmanager
+def _turn_threads():
+    """The cores of a turn: the process's own and those the run's shares leave over (study._share_cores: three searches
+    on four cores have one each). The same number every turn, so a check repeats. The shelf bracket at 162k tets: 199 s
+    on one core, 153 on two, the same safety factor to the last digit."""
+    from . import meshops
+
+    had, turn = os.environ.get("LOADPATH_THREADS"), os.environ.get("LOADPATH_TURN_THREADS")
+    if not had or not turn or had == turn:
         yield
+        return
+    os.environ["LOADPATH_THREADS"] = turn
+    meshops._cap_threads()
+    try:
+        yield
+    finally:
+        os.environ["LOADPATH_THREADS"] = had
+        meshops._cap_threads()
 
 
 def memory_budget(volume: float | None = None, size: float | None = None) -> float:
@@ -675,6 +696,15 @@ def _area_shares(pts, faces, nodes):
     return w / w.sum()
 
 
+def _where(shape) -> str:
+    """Where a load's region is, for the message that nothing was there: which of 40 loads of a drop it was took an hour to find."""
+    try:
+        lo, hi = shape.bounds()
+        return f", at [{', '.join(f'{0.5 * (a + b):.1f}' for a, b in zip(lo, hi))}]"
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        return ""
+
+
 def _face_shares(pts, faces, shape, tol, most=60):
     """(vertices, shares) of a force spread evenly over the part of the
     surface within `tol` of `shape`, where no vertex is: every triangle is
@@ -809,7 +839,7 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 nodes, share = _face_shares(pts, faces, shape, tol)
             if len(nodes) == 0:
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
-                                 + (f" (on {ld.region!r})" if ld.region else ""))
+                                 + (f" (on {ld.region!r})" if ld.region else "") + _where(shape))
             nodes_all.append(nodes)
             if getattr(ld, "mate", None) is not None:
                 # through a stiff body: the whole wrench on whatever the part put there (mate.py)

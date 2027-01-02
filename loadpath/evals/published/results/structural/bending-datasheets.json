@@ -4,9 +4,9 @@
   {
    "quantity": "flexuralStrength",
    "tests": 17,
-   "median": 0.547,
-   "lowest": 0.315,
-   "highest": 0.642,
+   "median": 0.559,
+   "lowest": 0.322,
+   "highest": 0.656,
    "unsafe": 0
   },
   {
@@ -25,8 +25,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 56.6,
-   "predicted": 36.31,
-   "ratio": 0.642,
+   "predicted": 37.15,
+   "ratio": 0.656,
    "unsafe": false
   },
   {
@@ -45,8 +45,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 58.3,
-   "predicted": 36.41,
-   "ratio": 0.625,
+   "predicted": 37.25,
+   "ratio": 0.639,
    "unsafe": false
   },
   {
@@ -65,8 +65,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 38.59,
-   "predicted": 21.23,
-   "ratio": 0.55,
+   "predicted": 21.71,
+   "ratio": 0.563,
    "unsafe": false
   },
   {
@@ -85,8 +85,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 98.0,
-   "predicted": 34.75,
-   "ratio": 0.355,
+   "predicted": 35.54,
+   "ratio": 0.363,
    "unsafe": false
   },
   {
@@ -105,8 +105,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 105,
-   "predicted": 34.81,
-   "ratio": 0.332,
+   "predicted": 35.61,
+   "ratio": 0.339,
    "unsafe": false
   },
   {
@@ -125,8 +125,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 54.9,
-   "predicted": 21.11,
-   "ratio": 0.385,
+   "predicted": 21.59,
+   "ratio": 0.393,
    "unsafe": false
   },
   {
@@ -145,8 +145,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 66.9,
-   "predicted": 38.66,
-   "ratio": 0.578,
+   "predicted": 39.55,
+   "ratio": 0.591,
    "unsafe": false
   },
   {
@@ -165,8 +165,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 65.4,
-   "predicted": 38.73,
-   "ratio": 0.592,
+   "predicted": 39.62,
+   "ratio": 0.606,
    "unsafe": false
   },
   {
@@ -185,8 +185,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 30.2,
-   "predicted": 14.65,
-   "ratio": 0.485,
+   "predicted": 14.98,
+   "ratio": 0.496,
    "unsafe": false
   },
   {
@@ -205,8 +205,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 66.7,
-   "predicted": 33.45,
-   "ratio": 0.502,
+   "predicted": 34.22,
+   "ratio": 0.513,
    "unsafe": false
   },
   {
@@ -225,8 +225,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 76.1,
-   "predicted": 33.51,
-   "ratio": 0.44,
+   "predicted": 34.28,
+   "ratio": 0.451,
    "unsafe": false
   },
   {
@@ -245,8 +245,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 54.4,
-   "predicted": 17.14,
-   "ratio": 0.315,
+   "predicted": 17.53,
+   "ratio": 0.322,
    "unsafe": false
   },
   {
@@ -265,8 +265,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 73,
-   "predicted": 40.05,
-   "ratio": 0.549,
+   "predicted": 40.97,
+   "ratio": 0.561,
    "unsafe": false
   },
   {
@@ -285,8 +285,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 51,
-   "predicted": 27.87,
-   "ratio": 0.547,
+   "predicted": 28.5,
+   "ratio": 0.559,
    "unsafe": false
   },
   {
@@ -305,8 +305,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 78.9,
-   "predicted": 46.28,
-   "ratio": 0.587,
+   "predicted": 47.33,
+   "ratio": 0.6,
    "unsafe": false
   },
   {
@@ -325,8 +325,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 75.8,
-   "predicted": 46.35,
-   "ratio": 0.612,
+   "predicted": 47.42,
+   "ratio": 0.626,
    "unsafe": false
   },
   {
@@ -345,8 +345,8 @@
    "quantity": "flexuralStrength",
    "unit": "MPa",
    "measured": 50,
-   "predicted": 18.93,
-   "ratio": 0.379,
+   "predicted": 19.36,
+   "ratio": 0.387,
    "unsafe": false
   },
   {
@@ -367,7 +367,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -385,7 +385,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -394,7 +394,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -412,7 +412,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -421,7 +421,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -439,7 +439,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -448,7 +448,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -466,7 +466,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -475,7 +475,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -484,7 +484,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -493,7 +493,7 @@
    "limitedBy": "in-plane",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65
@@ -511,7 +511,7 @@
    "limitedBy": "layer bond",
    "at": [
     40.0,
-    3.9,
+    3.25,
     -0.27
    ],
    "pitch": 0.65

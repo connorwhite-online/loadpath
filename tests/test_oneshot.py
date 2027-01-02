@@ -40,6 +40,15 @@ def test_a_round_mouth_and_the_quarter_turn():
         assert np.allclose(bench.TURN[:3, :3] @ v, e[bench._turned(k)])
 
 
+def test_a_plug_turns_with_the_part_it_is_on():
+    """The room sensor's air sensor kept its socket 18 mm outside itself after the quarter turn, and no cable could be laid."""
+    a, b = {"at": [-12.8, 31.0, 34.0], "direction": "-x"}, {"at": [1.0, 2.0, 3.0], "direction": [0.0, 1.0, 0.0]}
+    for end in (a, b):
+        bench._plug(end, bench.TURN)
+    assert a == {"at": [-31.0, -12.8, 34.0], "direction": "-y"}
+    assert b == {"at": [-2.0, 1.0, 3.0], "direction": [-1.0, 0.0, 0.0]}
+
+
 def test_a_port_the_picture_does_not_show_counts_against_the_result(tmp_path):
     """Nothing is delivered: every row but the outside is missing, and the unseen port is named."""
     import json

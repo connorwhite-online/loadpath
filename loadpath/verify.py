@@ -217,6 +217,46 @@ def _averaged() -> bool:
 from .reading import short_of  # noqa: E402
 
 
+def _read_points(mesh, node_xyz, enode, fill):
+    """Where each node's stress is read: at the node, or, for a node of a
+    cut cell that lies outside the part, at the nearest point of its surface.
+
+    A ball centred outside the surface holds only the outermost skin of the
+    part, whose stress is higher than what the ball holds at the surface
+    (where crosscheck reads it): up to a cell further out, so the answer
+    followed the grid. On a PLA robot-arm base mount (#133) the layer bond
+    read a safety factor of 1.75 and 1.90 at 0.53 and 0.39 mm cells, from
+    nodes 0.17 and 0.33 mm outside; the nodes inside read 2.13 at 0.39 mm,
+    the tetrahedra 2.14, 2.15 and 2.13 at 1.0, 0.7 and 0.55 mm.
+
+    The short ball only. reading.Wide, the long kernel printed PLA and ABS are
+    read over in plane, keeps the nodes: it over-averages a bar in bending on
+    some grids as it is (0.59 to 0.73 of the outer-fibre stress on four grids,
+    0.60 on tetrahedra, where its bound is 2/3), and moved to the surface it
+    read published PLA bars 14% over what broke them."""
+    if mesh is None or fill is None or os.environ.get("LOADPATH_READ_AT_NODES", "0") == "1":
+        return node_xyz
+    from .sharp import mesh_distance
+
+    cut = np.unique(enode[(np.asarray(fill) > 0) & (np.asarray(fill) < 1)])
+    if not len(cut):
+        return node_xyz
+    p = node_xyz[cut]
+    # the triangles the distance searches, split to some 100,000 over the part (the same for its every grid, so they
+    # are split once): at the default 0.5 mm a robot turret's skin is 3 million, 0.8 GB and 14 s
+    edge = max(0.5, 2.0 * float(np.sqrt(mesh.area / 6e4)))
+    d = mesh_distance(mesh, p, edge=edge, signed=True)
+    out = d > 0
+    cut, p, d = cut[out], p[out], d[out]
+    if not len(cut):
+        return node_xyz
+    e = 1e-4                    # mm: the distance's gradient, which points away from the nearest surface point
+    g = np.stack([mesh_distance(mesh, p + e * ax, edge=edge, signed=True) - d for ax in np.eye(3)], axis=1) / e
+    at = node_xyz.copy()
+    at[cut] = p - d[:, None] * g
+    return at
+
+
 class _MaterialAverage:
     """Nodal stress tensors averaged over the material within `radius` of
     each node, on a voxel or cut-cell grid: the stress that is read against
@@ -243,7 +283,7 @@ class _MaterialAverage:
     Built once per grid as one sparse operator; apply with ()."""
 
     def __init__(self, node_xyz, enode, fill, pitch: float, radius: float, reach: float | None = None, caps=None,
-                 across=None):
+                 across=None, mesh=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -285,15 +325,16 @@ class _MaterialAverage:
             w = wb
         from .stressops import ball_pairs
 
+        read_at = _read_points(mesh, node_xyz, enode, fill)
         # each node's samples within the radius (stressops: the pairs
         # cKDTree finds, on all cores)
-        got = ball_pairs(node_xyz, xs, radius)
+        got = ball_pairs(read_at, xs, radius)
         if got is not None:
             ptr, col = got
             itype = np.int32 if max(len(col), len(xs)) < 2 ** 31 else np.int64
             a = sp.csr_matrix((w[col], col.astype(itype), ptr.astype(itype)), shape=(n, len(xs)))
         else:
-            pairs = cKDTree(node_xyz).sparse_distance_matrix(cKDTree(xs), radius, output_type="coo_matrix")
+            pairs = cKDTree(read_at).sparse_distance_matrix(cKDTree(xs), radius, output_type="coo_matrix")
             a = sp.csr_matrix((w[pairs.col], (pairs.row, pairs.col)), shape=(n, len(xs)))
         tot = np.asarray(a.sum(axis=1)).ravel()
         # (a node whose ball holds no sample, at the tip of a sliver: its own value)
@@ -1054,7 +1095,7 @@ def _submodel_box(study, mesh, hm, u, center, half, pitch, mat, contact_xyz, ban
 
         # (read as the global grid reads it: over the material's own length)
         sg = _MaterialAverage(sm.node_xyz, sm.enode, cgrid.fill if cgrid is not None else None, pitch,
-                              stress_radius(study, pitch)[0])(sg)
+                              stress_radius(study, pitch)[0], mesh=mesh)(sg)
     vm = equivalent_stress(sg, ratio)
     if case is not None and fp.any():
         # over the global grid's reach: a finer staircase is no smoother
@@ -2224,7 +2265,7 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
         from .crosscheck import stress_radius
 
         radius = stress_radius(study, g.pitch)[0]
-        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, radius)
+        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, radius, mesh=mesh)
     else:
         radius = None
 
@@ -2732,7 +2773,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         from .am import raster_across, raster_normal
         n_r = raster_normal(study.process) if study.process is not None else None
         return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius, reach, ring_caps(bc.inserts, hm.node_xyz),
-                                None if n_r is None else (n_r, raster_across(study.process)))
+                                None if n_r is None else (n_r, raster_across(study.process)), mesh=mesh)
 
     from .pools import pool
 

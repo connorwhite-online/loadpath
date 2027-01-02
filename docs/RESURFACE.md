@@ -1213,6 +1213,39 @@ interval +30.9% to +65.0%). Median wall time for one decode, five
 exports and checks rose from 739 to 791 ms. The batch change was
 inconclusive (−2.7% to +13.9% resampling adjacent pairs together).
 
+### Reusing contacts between repair endpoints
+
+The roof turn correction and the rear glass subcell correction both
+try a second projection at twice the jerk weight. Within one repair
+the origin and bounds stay fixed. As in the quarter-cell refit, use
+only the first endpoint's binding indices and signs to predict the
+second set. Rebuild the rows in the new metric, refactor and check
+all bounds. If the prediction fails, retry from the free net. Discard
+the contacts before the next correction.
+
+Against `6eb27c7f` on the joined polish command, the second projection
+scanned the 2,409 roof constraints 46 → 7 times and the 11,729 rear
+glass constraints 31 → 11 times. Both endpoints of each repair found
+the same signed contacts as fresh QR at every pivot. Rounding changed
+the interpolated control heights by less than 10⁻¹² mm. In 600 small
+synthetic repairs, 7 of 591 contact predictions needed a restart.
+The results agreed with bounded least squares within 4 × 10⁻¹⁴ in
+normalized height units.
+
+All five STEP data sections and nine PNGs matched byte for byte.
+Reopened positions and normals matched on 768² cell centres and
+200,000 independent rays per window (PCG64 seed 24501 in benchmark
+order). Roof and rear glass each retained A+ through 389 stations
+and passed 270,336 additional curvature walks.
+
+On one logical CPU with one BLAS thread, replaying both repairs took
+19.60 → 12.92 ms median CPU time across 120 alternating warm pairs
+(median paired reduction 35.6%, 95% interval 30.6–37.7%, resampling
+adjacent pairs of opposite order). Including one decode, five fits,
+STEP exports and routine checks, the batch took 1.150 → 1.114 s
+median wall time over 24 warm pairs. The full batch result was
+inconclusive (−1.2%, interval −14.0% to +5.6%).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the

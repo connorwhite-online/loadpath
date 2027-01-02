@@ -64,6 +64,12 @@ def test_the_lip_stays_stiff_and_the_teeth_catch_it():
         strap, tooth = (shape_from_spec(half[q][f"snap-{i}-{k}"], out).to_manifold() for q, k in ((sn["hookOn"], "hook"), (other, "ledge")))
         assert (strap ^ tooth).volume() < 1e-3
         assert (strap ^ tooth.translate((0, 0, up * 0.6))).volume() > 0.05, "the tooth lifts out past the strap"
+        # along the seam it meets the window's side after the halves' own clearance, not after the corner's radius besides
+        w = np.cross([0.0, 0.0, 1.0], sn["gives"]["teeth"][i - 1]["inward"])
+        room = r["report"]["clearance"]
+        for way in (1.0, -1.0):
+            assert (strap ^ tooth.translate(tuple(way * (room - 0.1) * w))).volume() < 1e-3
+            assert (strap ^ tooth.translate(tuple(way * (room + 0.15) * w))).volume() > 1e-2
 
 
 def test_a_half_too_thin_to_solve_is_passed_over(monkeypatch):
