@@ -15,6 +15,8 @@ A prototype (#270): `write` makes the file and says how it stands to the deliver
 """
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 
 FLAT = 1e-3        # mm: how near a drawn corner is to the line or circle it belongs to
@@ -38,10 +40,12 @@ def _d(v):
 
 
 def _all(shape, kind):
+    from OCP.OCP.collections import (
+        IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as Map,
+    )
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SOLID
     from OCP.TopExp import TopExp
     from OCP.TopoDS import TopoDS
-    from OCP.OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as Map
     m = Map()
     TopExp.MapShapes_s(shape, {"edge": TopAbs_EDGE, "face": TopAbs_FACE, "solid": TopAbs_SOLID}[kind], m)
     cast = {"edge": TopoDS.Edge, "face": TopoDS.Face, "solid": TopoDS.Solid}[kind]
@@ -119,8 +123,8 @@ class Poly:
 
     def solid(self):
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
-        from scipy.spatial import HalfspaceIntersection
         from scipy.optimize import linprog
+        from scipy.spatial import HalfspaceIntersection
         n = len(self.N)
         r = linprog([0, 0, 0, -1], np.c_[self.N, np.ones(n)], self.D, bounds=[(None, None)] * 3 + [(0, None)])
         if not r.success or r.x[3] <= 0:
@@ -162,7 +166,12 @@ def _ends(e):
 
 
 def _sewn(polys):
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakePolygon,
+        BRepBuilderAPI_MakeSolid,
+        BRepBuilderAPI_Sewing,
+    )
     from OCP.BRepLib import BRepLib
     from OCP.TopAbs import TopAbs_SHELL
     from OCP.TopExp import TopExp_Explorer
@@ -267,7 +276,7 @@ def _arcs(P, tol=2e-3):
         else:
             c, r, _ = circle(Q[i:best + 1])
             runs = (i, best) if best - i < n else (i, i + n // 2, best)         # (a whole circle in two)
-            for g, h in zip(runs, runs[1:]):
+            for g, h in pairwise(runs):
                 m = (Q[(g + h) // 2] if h - g > 1 else 0.5 * (Q[g] + Q[h])) - c
                 out.append(("arc", Q[g], c + m * r / np.linalg.norm(m), Q[h]))
             i = best
@@ -276,7 +285,11 @@ def _arcs(P, tol=2e-3):
 
 def prism(mesh, axis=None):
     """`mesh` as an extruded outline of lines and arcs, or None where it is none."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeWire,
+    )
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.GC import GC_MakeArcOfCircle
     from OCP.gp import gp_Vec
@@ -295,7 +308,8 @@ def prism(mesh, axis=None):
         v = np.cross(w, u)
         faces = []
         for L in _loops(mesh, w, lo):
-            up = lambda q: _p(q[0] * u + q[1] * v + lo * w)
+            def up(q, u=u, v=v, low=lo * w):
+                return _p(q[0] * u + q[1] * v + low)
             mk = BRepBuilderAPI_MakeWire()
             for s in _arcs(np.c_[L @ u, L @ v]):
                 mk.Add(BRepBuilderAPI_MakeEdge(up(s[1]), up(s[2])).Edge() if s[0] == "line" else
@@ -360,7 +374,11 @@ def rib_profile(b, high, r):
 def rib(room, axis, at, high, b, r):
     """[solids] of one rib that runs all round the `room` (Poly) in the plane `axis` = `at`: one section, carried along each flat of the wall
     and turned round each rounded corner."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeWire,
+    )
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.Geom import Geom_BezierCurve
     from OCP.gp import gp_Vec
@@ -496,6 +514,7 @@ def build(study, report, notes=None):
     """{"sharp": the half with no fillet, "room": Poly, "mounts": [solids], "cuts": [solids], "half"}."""
     from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
     from .sharp import exact_manifold
+    from .step import shape_to_trimesh
     notes = [] if notes is None else notes
     raw = study.raw["skin"]
     wall, b = float(report["wall"]), float(report["ribWidth"])
@@ -524,6 +543,18 @@ def build(study, report, notes=None):
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     lined = [_grown(q, wall) for m in _recesses(study, ext, E, wall) for q in drawn(m, notes)]
     room = _bool("cut", room, lined)
+    unmade = ["where a rib meets the wall round a recess it ends there: skinribs takes it over"] if ribs and lined else []
+    # a room that goes into the wall, behind the study's own skin, is cut as drawn before the mounts go in (a snap's pocket)
+    shell = exact_manifold(half) - exact_manifold(MeshShape(shape_to_trimesh(hull.moved(wall).solid(), deflection=0.01, angle=0.2).convex_hull))
+    into = [(k, _tm(k.shape)) for k in study.keep_out if not (k.opening or k.bore or getattr(k, "body", None))]
+    skin = float((raw.get("thickness") if isinstance(raw, dict) else raw) or wall)
+    for k, m in into:
+        if (shell ^ exact_manifold(k.shape)).volume() < 1e-2:
+            continue
+        if (-np.asarray(ext.sdf(np.asarray(m.vertices))) > skin - 0.05).all():
+            body = _bool("cut", body, drawn(m, notes))
+        else:
+            unmade.append(f"what {k.id} takes of the wall")
     meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
     flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
     levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
@@ -539,17 +570,17 @@ def build(study, report, notes=None):
     cut += [q for k in study.keep_out if k.cuts and k.bore for q in drawn(_tm(k.shape), notes)]
     mounts = [q for m in meshes for q in drawn(_snapped(m, levels), notes)]
     mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
-    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "poly": hull, "wall": wall, "far": far}
+    return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "poly": hull, "wall": wall, "far": far, "unmade": unmade}
 
 
 def _bridges(mounts, room, wall, gap):
     """What fills the gaps under `gap` between a mount and the wall it is drawn along: no powder leaves them, and skinribs.solid's fillet
     shuts them. The face that looks at the wall, carried on into it."""
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-    from OCP.gp import gp_Vec
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+    from OCP.gp import gp_Vec
     at, out = _inside(room), []
     for m in mounts:
         for f in _all(m, "face"):
@@ -626,7 +657,9 @@ def _normals(e, faces):
 
 def _by_edge(shape):
     """[(edge, [its two faces])]."""
-    from OCP.OCP.collections import IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher as Map
+    from OCP.OCP.collections import (
+        IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher as Map,
+    )
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
     from OCP.TopExp import TopExp
     from OCP.TopoDS import TopoDS
@@ -730,7 +763,11 @@ LEAST = 0.12       # mm: a blend with a shorter leg than this is left out: the s
 def _blade(v, tw, tm, legs):
     """The section of a blend: a face between the corner `v` and a curve with no curvature at its ends, where it lies on the wall and on the
     mount. Its middle is where the parabola `skinribs._blend` draws has it."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepBuilderAPI import (
+        BRepBuilderAPI_MakeEdge,
+        BRepBuilderAPI_MakeFace,
+        BRepBuilderAPI_MakeWire,
+    )
     from OCP.Geom import Geom_BezierCurve
     from OCP.OCP.collections import Array1_gp_Pnt
     A, B = legs[0] * tw, legs[1] * tm
@@ -886,7 +923,7 @@ def half(study, report, notes=None):
 def write(study, mesh, report: dict, path: str, name=None) -> dict:
     """The half as a STEP file built from its construction, and how it stands to the delivered `mesh`: {"ok", "faces", "volume",
     "meshVolume", "cornersOff": mm the farthest corner of the STL is off it, "cornersOver": the share of them over 2 TOL, "plain": the feet
-    (and blends) left without one, "seconds", "why"}. Nothing delivers this yet: see the module's docstring."""
+    (and blends) left without one, "unmade": what of the construction is not built here, "seconds", "why"}. Nothing delivers this yet: see the module's docstring."""
     import time
 
     from .halfstep import TOL
@@ -894,11 +931,11 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
     from .step import shape_to_trimesh, shape_valid, write_step
     t0, out = time.time(), {"ok": False, "meshVolume": round(float(mesh.volume), 3)}
     try:
-        shape, left, _ = half(study, report)
+        shape, left, b = half(study, report)
     except Exception as exc:  # noqa: BLE001 - whatever OpenCascade or the recognition stops at, there is no CAD half
         return {**out, "why": f"{type(exc).__name__}: {exc}"}
     d = np.abs(mesh_distance(shape_to_trimesh(shape, deflection=0.005, angle=0.15), mesh.vertices, cap=2.0))
-    out.update(volume=round(volume(shape), 3), faces=len(_all(shape, "face")), plain=len(left), cornersOff=round(float(d.max()), 4),
+    out.update(volume=round(volume(shape), 3), faces=len(_all(shape, "face")), plain=len(left), unmade=b["unmade"], cornersOff=round(float(d.max()), 4),
                cornersOver=round(float((d > 2 * TOL).mean()), 4))
     if not (shape_valid(shape) and len(_all(shape, "solid")) == 1):
         out["why"] = "not one valid solid"
