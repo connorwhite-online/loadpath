@@ -1445,3 +1445,16 @@ def test_a_window_its_part_closes_is_neither_a_hole_nor_a_wall():
     got = shells._open_ports({"skin": skin}, solids, ext, 1.2, None)
     at = [[round(float(np.mean([b[0] for b in c.bounds()]))) for c in row] for row in got]
     assert at == [[14], [0], [-14]]
+
+
+@pytest.mark.parametrize("gap, by", [(0.4, "pad:display"), (0.1, None)])
+def test_a_display_stops_nothing_hard(gap, by):
+    """Its glass takes no point load: a watch's board leaned on it. Foam on its back, which spreads the load, or nothing."""
+    from loadpath.shapes import MeshShape
+    part = mounts.Part("lamp", _box([-6, -6, -2], [6, 6, 2]), mass=0.01, kind="part")
+    screen = mounts.Part("display", _box([-12, -12, 2 + gap], [12, 12, 4 + gap]), mass=0.01, kind=mounts.part_kind({"id": "display"}), holds=False)
+    job = mounts._Job(MeshShape(_box([-20, -20, -12], [20, 20, 12])), [part, screen],
+                      [mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.full(len(p), 1.0), home={"lamp"})], 1.2, "pa12", "mjf", None, 1.2, 1.5)
+    part.pads = {}
+    got = mounts._report(job, part, [], {"+z": 300.0}, {}, job.views["base"].shell, [])
+    assert [q["by"] for q in got["stops"]["+z"]] == ([by] if by else []) and ("+z" in got["open"]) == (by is None)

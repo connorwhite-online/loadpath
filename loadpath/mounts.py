@@ -108,7 +108,7 @@ def _axis_name(d) -> str:
 
 def part_kind(c: dict) -> str:
     """What a component is, for how it may be held: its `kind`, else what
-    its id says ("battery", "cell", "board", "pcb"), else "part"."""
+    its id says ("battery", "cell", "board", "pcb", "display"), else "part"."""
     if c.get("kind"):
         k = str(c["kind"])
         return "battery" if k == "pouch-cell" else k
@@ -120,6 +120,8 @@ def part_kind(c: dict) -> str:
         return "battery"
     if c.get("kicad") or any(w in s for w in ("board", "pcb")):
         return "board"
+    if any(w in s for w in ("display", "screen", "lcd", "oled")):
+        return "display"
     return "motor" if "motor" in s else "part"
 
 
@@ -3737,10 +3739,12 @@ def _report(job, part, feats, drop, why, home, warnings):
             continue
         if part.taped and not part.held:
             continue                                   # (its tape, below: no foam, which would press on it)
-        near = _beside(job, part, d)
+        # (a display's glass takes no point load: only foam, which spreads it, may lie on its back, where there is room for some)
+        near = [(o, g) for o, g in _beside(job, part, d) if job.parts[o].kind != "display" or g >= 0.3 and not part.held]
         reach = _may_travel(job, part, d)
-        got = [{"by": f"part:{o}", "gap": g} for o, g in near if g <= reach]
-        o, g = min(near, key=lambda x: x[1], default=(None, 0.0))
+        hard = [(o, g) for o, g in near if job.parts[o].kind != "display"]
+        got = [{"by": f"part:{o}", "gap": g} for o, g in hard if g <= reach]
+        o, g = min(hard, key=lambda x: x[1], default=(None, 0.0))
         at = _on_wall(job, part, d, reach) if not mine else None
         if at is not None and (not got or at[1] <= g):
             # a button's flange behind its hole, or its stem in it: the skin itself is the stop, met before any neighbour
