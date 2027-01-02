@@ -1601,14 +1601,16 @@ def _broadest(job, f) -> float:
 def _wider(job, view, part, f, t, mates=()):
     """Rib f made `t` wide, or None: where it stands, or, with something in the way on one side (a pin row, a socket), grown to
     the other alone, along its edge and clear of the others on it."""
-    g, ed = _resized(job, view, part, f, f["w"], t), f.get("ed")
+    g, ed, rest = _resized(job, view, part, f, f["w"], t), f.get("ed"), [q for q in mates if q is not f]
+    if g is not None and _crowds(job, f["p"], f["n"], rest, t) and not _crowds(job, f["p"], f["n"], rest, f["t"]):
+        g = None                                       # (a slit too narrow to make, beside the next one)
     if g is not None or ed is None or job.process != "moulding" and min(f["w"], t) > THICK:
         return g
     for d in (0.5 * (t - f["t"]), t - f["t"]):
         for sg in (1.0, -1.0):
             x = f["at_s"] + sg * d
-            if (ed["kind"] == "edge" and not 0.5 * t <= x <= ed["L"] - 0.5 * t) or any(
-                    q is not f and q["edge"] == f["edge"] and _apart(ed, q["at_s"], x) < 0.5 * (t + q["t"]) + 1.5 * job.t for q in mates):
+            if (ed["kind"] == "edge" and not 0.5 * t <= x <= ed["L"] - 0.5 * t) or _crowds(job, *_on(ed, x), rest, t) or any(
+                    q["edge"] == f["edge"] and _apart(ed, q["at_s"], x) < 0.5 * (t + q["t"]) + 1.5 * job.t for q in rest):
                 continue
             g, _why = _rib(job, view, part, *_on(ed, x), float(f["w"]), seat=f["seat"], t=t, low=f["low"])
             if g is not None and g["seat"] == f["seat"]:
