@@ -22,13 +22,14 @@ drawn arcs that meet a flat, the designer's own rounds and their offset):
 
     half    joins of halfstep's file   joins here      faces            MB             farthest from the STL
     cover   322 / 2,752 / 142          0 / 2 / 132     207              2.7 -> 0.25    0.13 mm   delivered
-    base    229 / 3,214 / 136 (kept)   0 / 48 / 151    383              3.5 -> 0.66    0.66 mm   not delivered: see below
+    base    229 / 3,214 / 136 (kept)   4 / 53 / 162    395              3.5 -> 0.69    0.46 mm   not delivered: see below
 
-The base misses by one thing: the narrow valley between the press ribs beside the port and the port's round lining, which `skinribs.solid`
-fills and this does not. At the corners of its lip it is the STL that is 0.45 mm off its own drawing, read on a third of its grid. On the
-base's own facets crosscheck reads a safety factor of 1.85 where the STL's are 1.86.
+What keeps the base out: where the press ribs beside the port meet its round lining, the valley `skinribs.solid` fills is filled here with
+another curve (0.40 mm off the half read on a 0.1 mm grid), a slot's fill ends square where that one rounds it (0.10 mm of a drawn top),
+and a step of 0.04 mm is left at the parting face there. At the corners of its lip it is the STL that is 0.45 mm off its own drawing, read on
+a third of its grid. On the base's own facets, before those valleys were filled, crosscheck reads a safety factor of 1.85, the STL's 1.86.
 
-Not built as skinribs.solid has it: that valley; a rib going on over the wall round a recess (it ends there, and the half is refused), the
+Not built as skinribs.solid has it: a rib going on over the wall round a recess (it ends there, and the half is refused), the
 round in plan where two ribs cross (a sharp inside corner; 0.28 mm), a rib keeping clear of a part's room, draft. A blend that turns a mount's
 corner meets its straight runs in the same tangent plane but not with the same curvature.
 """
@@ -380,15 +381,30 @@ def _tangent(segs, tol):
     return [tuple(s) for s in segs]
 
 
-def prism(mesh, axis=None):
-    """`mesh` as an extruded outline of lines and arcs, or None where it is none."""
+def _outline(L, w):
+    """The face within the loop of points `L`, flat across `w`, its sides lines and arcs; or None."""
     from OCP.BRepBuilderAPI import (
         BRepBuilderAPI_MakeEdge,
         BRepBuilderAPI_MakeFace,
         BRepBuilderAPI_MakeWire,
     )
-    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.GC import GC_MakeArcOfCircle
+    u = np.cross(w, np.eye(3)[np.argmin(np.abs(w))])
+    u /= np.linalg.norm(u)
+    v, low = np.cross(w, u), (L[0] @ w) * w
+
+    def up(q):
+        return _p(q[0] * u + q[1] * v + low)
+    mk = BRepBuilderAPI_MakeWire()
+    for s in _arcs(np.c_[L @ u, L @ v]):
+        mk.Add(BRepBuilderAPI_MakeEdge(up(s[1]), up(s[2])).Edge() if s[0] == "line" else
+               BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(up(s[1]), up(s[2]), up(s[3])).Value()).Edge())
+    return BRepBuilderAPI_MakeFace(mk.Wire(), True).Face() if mk.IsDone() else None
+
+
+def prism(mesh, axis=None):
+    """`mesh` as an extruded outline of lines and arcs, or None where it is none."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.gp import gp_Vec
     N, A = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces)
     V = np.asarray(mesh.vertices)
@@ -401,21 +417,12 @@ def prism(mesh, axis=None):
         caps = t[np.asarray(mesh.faces)[(c > 0.5) & (A > 1e-6)]]           # (a side may be cut in lengths)
         if (np.minimum(caps - lo, hi - caps) > 1e-3).any():
             continue
-        u = np.cross(w, np.eye(3)[np.argmin(np.abs(w))])
-        u /= np.linalg.norm(u)
-        v = np.cross(w, u)
         faces = []
         for L in _loops(mesh, w, lo):
-            def up(q, u=u, v=v, low=lo * w):
-                return _p(q[0] * u + q[1] * v + low)
-            mk = BRepBuilderAPI_MakeWire()
-            for s in _arcs(np.c_[L @ u, L @ v]):
-                mk.Add(BRepBuilderAPI_MakeEdge(up(s[1]), up(s[2])).Edge() if s[0] == "line" else
-                       BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(up(s[1]), up(s[2]), up(s[3])).Value()).Edge())
-            if not mk.IsDone():
+            f = _outline(L, w)
+            if f is None:
                 return None
-            f = BRepBuilderAPI_MakeFace(mk.Wire(), True)
-            faces.append(f.Face())
+            faces.append(f)
         faces = [BRepPrimAPI_MakePrism(f, gp_Vec(*(float(q) for q in (hi - lo) * w))).Shape() for f in faces]
         faces.sort(key=lambda s: -abs(volume(s)))
         out = _bool("cut", faces[0], faces[1:]) if len(faces) > 1 else faces[0]
@@ -596,9 +603,10 @@ def _recesses(study, ext, mesh, wall):
     return [trimesh_from_manifold(q) for q in left.decompose() if q.volume() > 0.05], [(_tm(port), *floor) for _, port, *floor in it.lined]
 
 
-def _lining(port, axis, sign, floor, wall, floors):
+def _lining(port, axis, sign, floor, wall, floors, beside=(), b=0.0):
     """[solids]: the wall round a port drawn hollow: its outline a wall wider, from outside to the port's floor, where its edge is rounded as
-    a rib's top is. The floor is the drawn one of `floors` where that is within `near` of what was read."""
+    a rib's top is. The floor is the drawn one of `floors` where that is near what was read. Between it and a part `beside` that stands
+    on the same wall, what a disc as wide as a rib (`b`) does not go into is the lining's too, as in `skinribs.solid`."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
@@ -616,12 +624,21 @@ def _lining(port, axis, sign, floor, wall, floors):
         if p is None:
             raise RuntimeError("a lined port that is no outline carried straight on")
         cap = max((f for f in _all(p, "face") if (q := _amid(f)) is not None and q[1] @ w > 0.999), key=area)
-        mk = BRepOffsetAPI_MakeOffset(cap, GeomAbs_Arc)
-        mk.Perform(float(wall))
-        wire = TopoDS.Wire(TopExp_Explorer(mk.Shape(), TopAbs_WIRE).Current())
-        here = float(_amid(cap)[0] @ w)
-        face = BRepBuilderAPI_MakeFace(wire, True).Face()
-        start = float((np.asarray(m.vertices) @ w).min())
+        def wider(f, t):
+            mk = BRepOffsetAPI_MakeOffset(f, GeomAbs_Arc)
+            mk.Perform(float(t))
+            return BRepBuilderAPI_MakeFace(TopoDS.Wire(TopExp_Explorer(mk.Shape(), TopAbs_WIRE).Current()), True).Face()
+        face, here, start = wider(cap, wall), float(_amid(cap)[0] @ w), float((np.asarray(m.vertices) @ w).min())
+        for q in beside:
+            # (its outline a little way under the floor, and at the wall: the less of the two is there all the way)
+            cut = [_section(q, w, sign * at - x, here) for x in (0.02, 0.5 * wall)]
+            if None in cut or volume(_bool("common", _slab(face, w), [_slab(wider(min(cut, key=area), b), w)])) < 1e-4:
+                continue
+            both = _all(_joined_flat(face, min(cut, key=area)), "face")
+            if len(both) == 1:
+                # (the arc whose middle is where the blend of that leg has it)
+                r = 0.25 * 0.5 * wall / (np.sqrt(2) - 1) * np.sqrt(2)
+                face = wider(wider(both[0], r), -r)
         face = _moved(face, (start - here) * w)
         s = _solidify(BRepPrimAPI_MakePrism(face, gp_Vec(*(float(q) for q in (sign * at - start) * w))).Shape())
         # its edge at the floor: what the rounding takes off, along each line and round each arc
@@ -640,6 +657,35 @@ def _lining(port, axis, sign, floor, wall, floors):
         s = _bool("cut", s, off)
         out += _all(s, "solid")
     return out
+
+
+def _slab(face, w):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Vec
+    return _solidify(BRepPrimAPI_MakePrism(face, gp_Vec(*(float(q) for q in w))).Shape())
+
+
+def _joined_flat(f, g):
+    """Two faces in one plane as one."""
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    g = g if _amid(f)[1] @ _amid(g)[1] > 0 else g.Reversed()
+    u = ShapeUpgrade_UnifySameDomain(_bool("fuse", f, [g]), True, True, False)
+    u.Build()
+    return u.Shape()
+
+
+def _section(mesh, w, level, here):
+    """The outline of `mesh` across `w` at `level`, as a face put at `here`; None where it has none, or more than one."""
+    import trimesh
+    cut = trimesh.intersections.slice_mesh_plane(mesh, -w, level * w, cap=True)
+    if not len(cut.faces):
+        return None
+    cut.merge_vertices()
+    loops = _loops(cut, w, float(level))
+    if len(loops) != 1:
+        return None
+    f = _outline(loops[0], w)
+    return None if f is None else _moved(f, (here - level) * w)
 
 
 def _moved(shape, by):
@@ -709,7 +755,7 @@ def build(study, report, notes=None):
         n = np.asarray(E.face_normals)[:, axis]
         # (the floor looks back at the way in)
         levels = np.unique(np.round(np.asarray(E.triangles_center)[np.abs(n + sign) < 1e-6, axis], 5))
-        lined += _lining(port, axis, sign, floor, wall, levels)
+        lined += _lining(port, axis, sign, floor, wall, levels, [q for m in study.preserve if m.id != "skin" for q in _tm(m.shape).split(only_watertight=False)], b)
     room = _bool("cut", room, lined)
     unmade = ["where a rib meets the wall round a recess it ends there: skinribs takes it over"] if ribs and lined else []
     # a room that goes into the wall, behind the study's own skin, is cut as drawn before the mounts go in (a snap's pocket)
@@ -1004,6 +1050,11 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
             continue
         ends = [p] if f.circle else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]
         f.legs, f.ends = [min(_span(q, x, t, r) for x in ends) for t, q in ((f.tw, have[w]), (f.tm, have[1 - w]))], (None, None)
+        if f.circle and f.circle != "free":
+            # (round a hollow corner it stays short of the axis, where its turn would come to a point)
+            to = f.circle[0] - f.p
+            far = np.linalg.norm(to - (to @ f.circle[1]) * f.circle[1])
+            f.legs = [min(x, 0.9 * far) if t @ to > 0.5 * far else x for x, t in zip(f.legs, (f.tw, f.tm))]
         if room is not None and on[w] == 2 and not f.circle:
             # the wall goes on past this face of it, round its corner, and past the parting face, where the half is cut off flat. What
             # stands beside it has a blend as well: each half the way, and the wall is seen between them
@@ -1104,7 +1155,7 @@ def blends(feet_):
             if p is None:
                 continue
             if f.circle or g.circle:
-                if abs(_side_at(f, p) @ _side_at(g, p)) > 0.999 and max(abs(a - b) for a, b in zip(f.legs, g.legs)) < 0.1:
+                if abs(_side_at(f, p) @ _side_at(g, p)) > 0.999 and max(abs(a - b) for a, b in zip(f.legs, g.legs)) < 0.15:
                     runs.append((f, g, p))
             elif f.w @ g.w > 0.999 and f.m @ g.m > 0.999:
                 runs.append((f, g, p))
@@ -1152,8 +1203,23 @@ def _joined(shape, add):
     for fuzzy in (WELD, 1e-7, 1e-4):
         t = _bool("fuse", shape, add, fuzzy)
         if -1e-4 < volume(t) - had < most and len(_all(t, "solid")) == 1 and shape_valid(t):
-            return t
+            # (all of each is in it: where two blends cross in a corner one came out valid with the corner left hollow)
+            at = _inside(t)
+            if all(at(p) for q in add for p in _points(q)):
+                return t
     return None
+
+
+def _points(solid, n=6):
+    """Points within a solid, off a grid over its box."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    b = Bnd_Box()
+    BRepBndLib.AddOptimal_s(solid, b)
+    lo, hi = _p3(b.CornerMin()), _p3(b.CornerMax())
+    P = lo + (np.stack(np.meshgrid(*[np.arange(n) + 0.5] * 3, indexing="ij"), -1).reshape(-1, 3) / n) * (hi - lo)
+    at = _inside(solid)
+    return [p for p in P if at(p)]
 
 
 def _added(shape, add, left):
