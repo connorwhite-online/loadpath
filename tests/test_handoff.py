@@ -134,6 +134,28 @@ def test_blocked_component_is_reported():
     assert any("trapped" in w for w in r["report"]["warnings"])
 
 
+def test_a_board_leaves_its_port_the_way_that_touches_nothing(tmp_path):
+    """A socket 0.5 mm into its port: 0.3 mm further out, then down through the 0.8 mm wall, passed on the tolerance (#250)."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath.handoff import assembly_paths
+    from loadpath.shapes import shape_from_spec
+    cube = m3d.Manifold.cube
+    wall = cube((40, 0.8, 16)).translate((-20, -0.8, -9)) - cube((10, 4, 4)).translate((-5, -2, -1))
+    wall += cube((40, 0.8, 16)).translate((-20, 16, -9)) + cube((40, 17.6, 1)).translate((-20, -0.8, 6))      # closed behind and above
+    for x in (-20, 19):
+        wall += cube((1, 17.6, 16)).translate((x, -0.8, -9))
+    board = cube((9, 3, 3)).translate((-4.5, -0.497, -0.5)) + cube((20, 12, 1.6)).translate((-10, 1.2, -1.5))
+    for n, m in (("wall.stl", wall), ("board.stl", board)):
+        trimesh.Trimesh(np.asarray(m.to_mesh().vert_properties)[:, :3], np.asarray(m.to_mesh().tri_verts)).export(tmp_path / n)
+    w, b = (shape_from_spec({"type": "mesh", "path": n}, str(tmp_path)) for n in ("wall.stl", "board.stl"))
+    got = assembly_paths([{"id": "board", "shape": b, "insertFrom": "-z"}], ["board"], [("skin", w)],
+                         (np.array([-20.0, -0.8, -9.0]), np.array([20.0, 16.8, 7.0])), hint_exit=True)["board"]
+    assert got["insertFrom"][0]["toward"] == "+y" and got["insertFrom"][1] == "-z", got
+    assert got["insertFrom"][0]["length"] <= 1.3 and got["worstPenetration"] <= 0.05, got
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

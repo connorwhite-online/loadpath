@@ -147,6 +147,10 @@ def _path_check(pts, obstacles: _Obstacles, legs, exit_lo, exit_hi, tol: float, 
     return ok, worst, (obstacles.names[who] if who is not None else None), where, dist
 
 
+# mm a part's way may seem to go into what is there and still count as touching nothing (the distance fields' own error)
+GRAZE = 0.05
+
+
 def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol: float = 0.25,
                    max_slide: float = 12.0, cut: list | None = None, hint_exit: bool = False) -> dict:
     """The way each component comes in, in assembly order.
@@ -231,6 +235,8 @@ def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol:
                 # USB socket catches 0.28 mm of the display opening's rim)
                 hair = [math.ceil(20 * r["penetration"]) / 20 for r in tried[:len(exits)] if 0 < r["penetration"] < 0.5]
                 for s in hair + list(np.arange(0.5, max_slide + 1e-9, 0.5)):
+                    if best is not None and (best[3] <= GRAZE or s > best[0] + 1.0):
+                        break
                     for d2 in exits:
                         for d1 in cands:
                             if abs(float(d1 @ d2)) > 0.5:
@@ -239,13 +245,16 @@ def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol:
                                 continue
                             ok, pen, who, where, dist = _path_check(P, obs, [(d1, float(s)), (d2, None)], lo, hi,
                                                                     ctol)
-                            if ok:
+                            # one that only passes because the tolerance lets it into what is there gives way to one up to
+                            # 1 mm longer that touches nothing: a sensor puck's board left 0.3 mm out through its own port
+                            # and then down with its socket 0.2 mm in the wall, and the wall was opened to the seam for it,
+                            # where 0.5 mm the other way is free
+                            if ok and (best is None or (pen <= GRAZE < best[3])):
                                 best = (float(s), d1, d2, pen)
+                            if best is not None and best[3] <= GRAZE:
                                 break
-                        if best is not None:
+                        if best is not None and best[3] <= GRAZE:
                             break
-                    if best is not None:
-                        break
                 if best is not None:
                     s, d1, d2, pen = best
                     found = {"insertFrom": [{"toward": _axis_name(d1), "length": round(s, 2)}, _axis_name(d2)],
