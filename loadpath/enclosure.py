@@ -1061,7 +1061,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         # not read as the plug binding in its opening
         max_shift = cn.get("maxShift")
         if max_shift is None:
-            max_shift = _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide)
+            max_shift = _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide, mouth)
         R = max(SURROUND_MM, float(np.max(ext)))
         surround = {"region": "skin", "shape": {"type": "box", "min": _r(blo - R), "max": _r(bhi + R)}}
         cc, clear = connector_cases(
@@ -1880,19 +1880,28 @@ def _landing_patch(exterior, slab: dict, pts, d, skin=None) -> dict:
     return {"type": "box", "min": _r(nlo), "max": _r(nhi)}
 
 
-def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide) -> float:
+def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide, mouth=None) -> float:
     """How far a socket may move under its plug's loads. A socket soldered to
     its board moves with the board, so its legs feel nothing of how far the
     board shifts in the shell; what binds, for it as for one the shell holds
     on its own, is the plug in the opening: the plug's shell may move as far
     as its gap to the opening's edge across each way it is pushed (a USB-C
-    plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475). SOCKET_SHIFT where
-    the opening or the plug is not known, or leaves less."""
+    plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475). The opening is the
+    one the brief names for it, else the one its `mouth` looks out of: a board
+    put in place by hand names none, and no wall held it to 0.1 mm behind a
+    12.4 x 6.7 mm port. SOCKET_SHIFT where the opening or the plug is not
+    known, or leaves less."""
     from .connectors import CONNECTORS
     plug = (CONNECTORS.get(cn.get("type", "usb-c")) or {}).get("plug")
     ids = [o for c in (cid, root(cid)) for al in [byid[c].get("alignTo") or {}]
            for o in [al.get("opening"), *(byid[c].get("through") or [])] if o]
     op = next((ops_by_id[o] for o in ids if o in ops_by_id), None)
+    if op is None and mouth is not None:
+        side = np.abs(np.asarray(out, float)) < 0.5
+        for o in ops_by_id.values():
+            a, b = (np.asarray(v, float)[side] for v in o["shape"].bounds())
+            if abs(_axis_vec(o["inward"]) @ out) > 0.9 and np.all((a < mouth[side]) & (mouth[side] < b)):
+                op = o
     if not plug or op is None:
         return SOCKET_SHIFT
     lo, hi = (np.asarray(v, float) for v in op["shape"].bounds())
