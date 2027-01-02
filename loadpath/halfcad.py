@@ -96,6 +96,15 @@ class Poly:
     def moved(self, t):
         return Poly(self.N, self.D - t, {k: r - t for k, r in self.rounds.items()})
 
+    def on(self, p, tol=1e-4) -> bool:
+        """Whether p is on the surface. (One radius all over.)"""
+        r = max(self.rounds.values(), default=0.0)
+        u = self.N @ p - self.D + r
+        k = np.flatnonzero(u > 1e-9)
+        if not len(k):
+            return r < 1e-9 and bool(u.max() > -tol)
+        return abs(np.linalg.norm(np.linalg.pinv(self.N[k]) @ u[k]) - r) < tol if r > 1e-9 else bool(u.max() < tol)
+
     def solid(self):
         from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
         from scipy.spatial import HalfspaceIntersection
@@ -616,58 +625,27 @@ def _inside(shape):
     return at
 
 
-def feet(shape, wall_at):
-    """The concave edges between the wall (`wall_at(p)`: whether a point is on it) and what stands on it: [(edge, middle)]."""
-    at, out = _inside(shape), []
-    for e, F in _by_edge(shape):
-        if len(F) != 2:
-            continue
-        p, (n, m) = _normals(e, F)
-        if n @ m > 0.995 or not wall_at(p):
-            continue
-        d = 0.02
-        if sum(at(p + d * (i * n + j * m)) for i in (-1, 1) for j in (-1, 1)) >= 3:
-            out.append((e, p))
-    return out
+class _Face:
+    """Whether a point is on a face, near its own surface."""
+
+    def __init__(self, f):
+        from OCP.BRep import BRep_Tool
+        from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+        from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+        self.s, self.k = ShapeAnalysis_Surface(BRep_Tool.Surface_s(f)), BRepTopAdaptor_FClass2d(f, 1e-6)
+
+    def __call__(self, p, tol=2e-3):
+        from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+        uv = self.s.ValueOfUV(_p(p), 1e-5)
+        return np.linalg.norm(_p3(self.s.Value(uv)) - p) < tol and self.k.Perform(uv) in (TopAbs_IN, TopAbs_ON)
 
 
-def _rounded(shape, edges, r, smooth=True):
-    """`shape` with `edges` filleted by `r`: curvature-continuous (`smooth`) or round."""
-    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
-    from OCP.ChFi3d import ChFi3d_Polynomial, ChFi3d_Rational
-    from OCP.GeomAbs import GeomAbs_C1, GeomAbs_C2
-    mk = BRepFilletAPI_MakeFillet(shape, ChFi3d_Polynomial if smooth else ChFi3d_Rational)
-    mk.SetContinuity(GeomAbs_C2 if smooth else GeomAbs_C1, 1e-3)
-    for e in edges:
-        if mk.Contour(e) == 0:
-            mk.Add(float(r), e)
-    mk.Build()
-    if not mk.IsDone():
-        raise RuntimeError(f"fillet: {mk.NbFaultyContours()} of {mk.NbContours()} runs, {mk.NbFaultyVertices()} corners")
-    return mk.Shape()
-
-
-def _on(solid, tol=1e-4):
-    """A function: whether a point is on `solid`'s surface."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
-    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-    from OCP.OCP.TopAbs import TopAbs_SHELL
-    from OCP.TopExp import TopExp_Explorer
-    shell = TopExp_Explorer(solid, TopAbs_SHELL).Current()
-
-    def at(p):
-        d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(_p(p)).Vertex(), shell)
-        return d.IsDone() and d.Value() < tol
-    return at
-
-
-def _span(shape_at, p, t, n, most, step=0.01):
-    """How far from p along `t` the surface with outward normal `n` goes on, `most` at most."""
-    eps = 2e-3
-    if all(shape_at(p + x * t - eps * n) and not shape_at(p + x * t + eps * n) for x in most * np.array([1.0, 0.75, 0.5, 0.25, 0.1])):
+def _span(on, p, t, most, step=0.01):
+    """How far from p along `t` the face `on` goes on, `most` at most."""
+    if all(on(p + x * t) for x in most * np.array([1.0, 0.75, 0.5, 0.25, 0.1])):
         return most
     x = step
-    while x <= most + 1e-9 and shape_at(p + x * t - eps * n) and not shape_at(p + x * t + eps * n):
+    while x <= most + 1e-9 and on(p + x * t):
         x += step
     return min(x - step, most)
 
@@ -680,15 +658,13 @@ class Foot:
 def read_feet(shape, wall_at, r):
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Line
-    at, out = _inside(shape), []
+    out = []
     for e, F in _by_edge(shape):
         if len(F) != 2:
             continue
         p, N = _normals(e, F)
         a, b = _ends(e)
         if N[0] @ N[1] > 0.995 or np.linalg.norm(a - b) < 1e-3 or not wall_at(p):
-            continue
-        if sum(at(p + 0.02 * (i * N[0] + j * N[1])) for i in (-1, 1) for j in (-1, 1)) < 3:
             continue
         f = Foot()
         # (the wall's face is the one still on the wall a little way off the edge)
@@ -704,7 +680,10 @@ def read_feet(shape, wall_at, r):
             t = np.cross(N[i], f.T)
             t *= np.sign(t @ N[1 - i])
             side.append(t / np.linalg.norm(t))
-        on = [wall_at(p + 0.03 * t) for t in side]
+        have = [_Face(q) for q in F]
+        if not all(q(p + 2e-3 * t, 1e-3) for q, t in zip(have, side)):        # an outer edge: its faces go off the other way
+            continue
+        on = [wall_at(p + 2e-3 * t) for t in side]
         if all(on):                                          # (the wall's own corner: it has no fillet)
             continue
         w = 0 if on[0] else 1
@@ -718,8 +697,8 @@ def read_feet(shape, wall_at, r):
             f.a = np.array([(z := c.Value(c.FirstParameter())).X(), z.Y(), z.Z()])
         elif c.GetType() != GeomAbs_Line:
             f.circle = "free"
-        f.legs = [min(_span(at, x, t, n, r) for x in ([p] if f.circle else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]))
-                  for t, n in ((f.tw, f.w), (f.tm, f.m))]
+        f.legs = [min(_span(q, x, t, r) for x in ([p] if f.circle else [p, 0.9 * a + 0.1 * b, 0.1 * a + 0.9 * b]))
+                  for t, q in ((f.tw, have[w]), (f.tm, have[1 - w]))]
         out.append(f)
     return out
 
@@ -831,9 +810,23 @@ def blends(feet_):
 def _joined(shape, add):
     """`shape` with `add` on it, or None where OpenCascade makes no sound solid of it."""
     from .step import shape_valid
-    t = _bool("fuse", shape, add)
-    more = volume(t) - volume(shape)
-    return t if shape_valid(t) and len(_all(t, "solid")) == 1 and -1e-4 < more < sum(map(volume, add)) + 1e-3 else None
+    had, most = volume(shape), sum(map(volume, add)) + 1e-3
+    for fuzzy in (WELD, 1e-7, 1e-4):
+        t = _bool("fuse", shape, add, fuzzy)
+        if -1e-4 < volume(t) - had < most and len(_all(t, "solid")) == 1 and shape_valid(t):
+            return t
+    return None
+
+
+def _added(shape, add, left):
+    """`shape` with as many of `add` on it as it takes; the rest go to `left`."""
+    if (t := _joined(shape, add)) is not None:
+        return t
+    if len(add) == 1:
+        left += add
+        return shape
+    n = len(add) // 2
+    return _added(_added(shape, add[:n], left), add[n:], left)
 
 
 def _touching(solids, gap=1e-3):
@@ -859,17 +852,11 @@ def half(study, report, notes=None):
     """The half as a solid, blended, cut, and what was left without a blend."""
     b = build(study, report, notes)
     s = _all(_unify(_bool("fuse", _bool("cut", b["body"], [b["room"]]), b["mounts"])), "solid")[0]
-    add, left = blends(read_feet(s, _on(b["room"]), 0.5 * b["wall"]))
+    add, left = blends(read_feet(s, b["poly"].moved(b["wall"]).on, 0.5 * b["wall"]))
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]
     whole = s
     for group in _touching(add):
-        t = _joined(whole, group)
-        for q in [] if t is not None else group:
-            if (one := _joined(whole, [q])) is None:
-                left.append(q)
-            else:
-                whole = one
-        whole = t or whole
+        whole = _added(whole, group, left)
     out = _unify(_bool("cut", whole, b["cuts"]))
     return out, left, b
