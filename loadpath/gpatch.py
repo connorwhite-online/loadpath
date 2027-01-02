@@ -39,6 +39,8 @@ HOLD = (30.0, 3.0, 0.3, 0.03)   # weights of a radian off the shared normal agai
 
 EVEN = 0.01           # weight of the poles' second differences: only what the points leave open
 
+STRAIGHT = 0.1        # weight of a net curve's own second differences against its points
+
 TURN = np.pi / 2      # furthest a curve turns over its length at the rate it has at an end
 
 
@@ -107,8 +109,16 @@ def net_curves(P, n0, n1, t0=None, t1=None):
         M[:, :, col:col + 3] = fr
     for c, b in ((3, 2), (6, 3)):
         A[:, :, :, c:c + 3] = B[:, b][None, :, None, None] * np.eye(3)
-    A = A.reshape(m, 3 * n, 12)
-    x = _solve(A, X.reshape(m, 3 * n))
+    # the poles' second differences: the points of a short curve say where it
+    # goes no better than the mesh is fine, and bent to them it snaked
+    def second(Q):
+        return STRAIGHT * (Q[:, :-2] - 2 * Q[:, 1:-1] + Q[:, 2:])
+    base = np.stack([P[:, 0], P[:, 0], np.zeros((m, 3)), np.zeros((m, 3)), P[:, -1], P[:, -1]], axis=1)
+    poles = np.zeros((m, 6, 3, 12))
+    poles[:, 1, :, :3], poles[:, 4, :, 9:] = M[:, :, :3], M[:, :, 9:]
+    poles[:, 2, :, 3:6] = poles[:, 3, :, 6:9] = np.eye(3)
+    A = np.concatenate([A, second(poles)], axis=1).reshape(m, 3 * (n + 4), 12)
+    x = _solve(A, np.concatenate([X, -second(base)], axis=1).reshape(m, 3 * (n + 4)))
     C = np.empty((m, 6, 3))
     C[:, 0], C[:, 5] = P[:, 0], P[:, -1]
     C[:, 1] = P[:, 0] + np.einsum("mkc,mc->mk", M[:, :, :3], x[:, :3])

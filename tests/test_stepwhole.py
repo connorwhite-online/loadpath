@@ -230,6 +230,21 @@ def test_a_needle_of_the_patch_layout_is_not_cut_at_its_own_corner():
     assert brep.needles(CV, F, np.zeros(4, int), {(2, 4): (np.array([5, 3, 0.]), 6.0, 2, 3)}, 0)[2] == set()
 
 
+def test_a_short_side_is_cut_with_the_long_ones_beside_it():
+    """Cut across its short side alone, a triangle halves its sharpest angle every round; the patches on the needles left
+    turned 40 degrees off the arm link's surface."""
+    from loadpath import brep
+
+    CV = np.array([[0, 0, 0], [1, 0, 0], [0.5, 4, 0], [5, 4, 0]], float)
+    F = np.array([[0, 1, 2], [2, 1, 3]])
+    faces = lambda e: [t for t in range(2) if set(e) <= set(F[t])]
+    assert brep.longest(CV, F[1]) == (1, 3)
+    # (0, 1)'s triangle is longest along (1, 2) or (0, 2), and the one across (1, 2) along (1, 3)
+    CV[2, 0] = 0.0
+    assert brep.cut_long([(0, 1)], CV, F, faces, lambda t, e: True) == {(0, 1), (1, 2), (1, 3)}
+    assert brep.cut_long([(0, 1)], CV, F, faces, lambda t, e: False) == {(0, 1)}
+
+
 def test_a_patch_over_a_tight_round_is_cut_until_it_keeps_its_neighbours_normals():
     """A rib on a pad, every edge a 0.8 mm round: patches laid across the rounds lay within 0.07 mm of the surface and
     still turned 30 degrees and more off their neighbours at a side, which reads as a scratch."""

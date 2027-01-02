@@ -43,6 +43,23 @@ def test_a_corner_gets_one_curvature():
     assert np.allclose(W[0][:2, :2], [[a, b], [b, c]], atol=0.01)
 
 
+def test_a_short_curve_does_not_snake_after_the_meshs_noise(monkeypatch):
+    # a 1 mm side on a 30 mm round, its points 5 um off: fitted to them alone
+    # its tangent turned a right angle and back, where the round turns 2 degrees
+    t = np.linspace(0, 1, 17)
+    P = np.stack([t, np.zeros(17), -t ** 2 / 60], axis=1)[None].repeat(20, axis=0)
+    P[:, 1:-1] += np.random.default_rng(0).normal(0, 0.005, (20, 15, 3))
+    n = gpatch.unit(np.array([[0, 0, 1.0], [1 / 30, 0, 1.0]]))
+
+    def turn():
+        T = gpatch.unit(np.diff(gpatch.net_curves(P, np.tile(n[0], (20, 1)), np.tile(n[1], (20, 1))), axis=1))
+        return np.median(np.degrees(np.arccos(np.clip((T[:, 1:] * T[:, :-1]).sum(axis=2), -1, 1))).sum(axis=1))
+
+    calm = turn()
+    monkeypatch.setattr(gpatch, "STRAIGHT", 0.0)
+    assert calm < turn() / 3
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 

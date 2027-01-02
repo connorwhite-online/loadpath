@@ -569,6 +569,29 @@ def needles(CV, F, lab, cuts, O):
     return F, lab, gone
 
 
+def longest(CV, v):
+    """The longest side (a < b) of the triangle v."""
+    return max(((min(v[k], v[k - 1]), max(v[k], v[k - 1])) for k in range(3)),
+               key=lambda e: float(np.sum((CV[e[0]] - CV[e[1]]) ** 2)))
+
+
+def cut_long(split, CV, F, faces, may):
+    """The sides to cut, and with them the longest side of every triangle one
+    of them is a side of (Rivara's rule): cut only across another side, round
+    after round, a triangle's angles close up to needles, and a patch on a
+    needle, its two directions all but one, turns tens of degrees off the
+    surface between its sides. faces(side) -> its two triangles; may(t, side):
+    whether triangle t can have that side cut."""
+    split, todo = set(split), list(split)
+    while todo:
+        for t in faces(todo.pop()):
+            e = longest(CV, [int(v) for v in F[t]])
+            if e not in split and may(t, e):
+                split.add(e)
+                todo.append(e)
+    return split
+
+
 def _edge_faces(F):
     """(edges a<b, face on each side): closed manifold, so each edge has two."""
     a = np.r_[F[:, 0], F[:, 1], F[:, 2]]
@@ -1498,6 +1521,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         nonlocal CV, vid, F, flab
         mid, cuts = {}, {}
         kq = {int(k): (int(a), int(b)) for k, a, b in zip(ckey, cf0, cf1)}
+        split = cut_long(split, CV, F, lambda e: kq[e[0] * (int(F.max()) + 1) + e[1]],
+                         lambda t, e: flab[t] >= O and poly.get(e) is not None)
         for e in split:
             P = poly[e]
             d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
@@ -1544,6 +1569,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 m = m[r:] + m[:r]
                 if cnt == 1:
                     tri = [[v[0], m[0], v[2]], [m[0], v[1], v[2]]]
+                elif longest(CV, v) == (min(v[0], v[1]), max(v[0], v[1])):
+                    tri = [[m[0], v[1], m[1]], [v[0], m[0], v[2]], [m[0], m[1], v[2]]]
                 else:                          # m[0] on v0-v1, m[1] on v1-v2, v2-v0 whole
                     tri = [[m[0], v[1], m[1]], [v[0], m[0], m[1]], [v[0], m[1], v[2]]]
             nF += tri

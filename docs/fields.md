@@ -1618,18 +1618,22 @@ it. Measured (re-read from the file):
 | The robot-arm turret | 3624 patches, 24 cylinders, 20 planes | 0.046 / 0.081 mm | -0.01% | 6.8 MB (14.4 MB) | 3.4 min |
 | arm link field graph (solid) | 2351 patches, 10 cylinders, 6 planes | 0.033 / 0.077 mm | -0.009% | 4.2 MB (12.7 MB) | 85 s |
 
-Study parts, 2027-01-02, with degree-5 patches (one export on 2 cores; the
-motor mount's file carries its 2-D curves, which doubles it):
+Study parts, 2027-01-02, with degree-5 patches (three exports at once on 4 cores):
 
 | part | STEP faces | deviation p99 / max | size | time |
 | --- | --- | --- | --- | --- |
-| bell crank | 2874 patches, 12 exact | 0.010 / 0.048 mm | 8.6 MB (facets 11.7) | 62 s on 4 cores (facets 36 s) |
-| printed hook | 2383 patches, 12 exact | 0.012 / 0.046 mm | 7.1 MB | 71 s |
-| arm link | 4239 patches, 8 exact | 0.021 / 0.076 mm | 12.8 MB | 3.2 min |
-| motor mount | 7309 patches | 0.011 / 0.040 mm | 35 MB | 2.8 min |
-| engine bracket | 9327 patches, 36 exact | 0.008 / 0.031 mm | 28.8 MB | 2.8 min |
+| bell crank | 2448 patches, 12 exact | 0.010 / 0.054 mm | 7.4 MB (facets 11.7) | 62 s (facets 36 s) |
+| printed hook | 2331 patches, 12 exact | 0.014 / 0.060 mm | 7.0 MB | 51 s |
+| arm link | 4110 patches, 8 exact | 0.016 / 0.073 mm | 12.5 MB | 2.1 min |
+| motor mount | 6968 patches, 24 exact | 0.010 / 0.055 mm | 21 MB | 2.1 min |
+| engine bracket | 9441 patches, 36 exact | 0.007 / 0.029 mm | 29 MB | 2.9 min |
 
 A part that asks for more patches than the facet budget is faceted.
+
+Distance does not show a patch that leans: away from creases 99% of points
+are within 12 degrees of the arm link mesh's own normals (40 before layout
+triangles were cut across their longest side) and 24 on the bell crank
+(50). Half of them are within half a degree.
 
 Needs `embreex` (in the `step` extra) for fast ray casts: seconds
 instead of minutes on the turret. Lattices are refused as for facets.
