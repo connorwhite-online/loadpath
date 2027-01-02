@@ -3243,11 +3243,16 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             iso.faces = lay_edges(np.asarray(iso.vertices), iso.faces)
             if o.g2:
                 from .g2field import settle as onto_field
+                from .manufacture import wall_draft
 
-                a, sgn, sides, angle, _ = draft
+                def steep(T):
+                    # (the rim of a channel across the draw, cored or drilled, is rounded over a field step like any other)
+                    lean, drawn, line = wall_draft(study, acc, domain.pitch, parting, T, past=domain.pitch / o.upsample)
+                    return (lean < acc.draft) & ~drawn & ~line
+
                 info["g2"] = onto_field(iso, domain.pitch / o.upsample, o.max_triangles,
                                         list(study.design_space) + [r.shape for r in study.preserve],
-                                        lean=(a, sgn, sides, parting, angle))
+                                        wrong=steep)
     elif o.taubin_iterations:
         smooth(iso)
         info["faired"] = o.fair

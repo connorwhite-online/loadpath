@@ -38,7 +38,8 @@ not missed.
 A cast part is put on its field after its walls are leaned, and where a wall
 would lean less than its mould asks it stays as it was. Cast arm link, 2.9 mm
 cells, off and on: safety factor 9.30 and 9.33, mass 45.1 g both, wall under
-draft 53 and 57 mm^2 of 8,630 (98 without that rule).
+draft 53 and 94 mm^2 of 8,630, the 41 more on the rounded rim of its cable
+channel, which runs across the draw and is cored or drilled.
 """
 from __future__ import annotations
 
@@ -225,11 +226,11 @@ def _unfold(P, Q, F, rings=3, rounds=5, wrong=None):
         X = Q + share[:, None] * (P - Q)
 
 
-def settle(iso, step, most=np.inf, within=(), lean=None):
+def settle(iso, step, most=np.inf, within=(), wrong=None):
     """Put reconstruct's faired isosurface, in place, onto its spline field: grid and low-pass a field step wide, less where
     the thinnest members ask it. Edges the surface turns more than TURN along are cut, their middles on the field too, while
-    that keeps to `most` triangles and the surface is in the part (not past `within`, which cuts it after this). `lean` (axis,
-    sign, sides, parting, least angle) is a mould's: a wall that leans that much still does. Returns {"width", "moved": the
+    that keeps to `most` triangles and the surface is in the part (not past `within`, which cuts it after this). `wrong`
+    (triangles -> mask): what a face that was not so may not become, a mould's wall too steep to let go of it. Returns {"width", "moved": the
     99.9th percentile, mm, "curvature": what `read` finds}."""
     import trimesh
 
@@ -260,16 +261,7 @@ def settle(iso, step, most=np.inf, within=(), lean=None):
         P[m:] = field.project(P[m:], most=0.5 * step)
         stays = np.r_[stays, np.ones(len(P) - m, bool)]
     F = lay_edges(P, F)
-    wrong = None
-    if lean is not None:
-        a, sgn, sides, parting, least = lean
-
-        def wrong(X):
-            T = X[F]
-            n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
-            up = np.where(T[:, :, a].mean(axis=1) >= parting, sgn, -sgn) if sides == 2 else sgn
-            return n[:, a] * up < np.sin(np.radians(least)) * np.linalg.norm(n, axis=1)
-    P, back = _unfold(P, Q, F, wrong=wrong)
+    P, back = _unfold(P, Q, F, wrong=None if wrong is None else lambda X: wrong(X[F]))
     if P is None:
         return {"width": round(width, 3), "folded": back}
     X = P[:: max(1, len(P) // 20000)]

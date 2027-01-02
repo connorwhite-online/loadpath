@@ -873,6 +873,25 @@ def symmetric_parting(study, access: Access, center) -> float | None:
     return None
 
 
+def wall_draft(study, access: Access, pitch: float, parting: float | None, T: np.ndarray, past: float = 0.0):
+    """Of each triangle of `T` (n, 3, 3): its draft, degrees, against the mold half that releases it; whether it is on an
+    interface, `past` further out round a keep-out than its own wall; whether it is the parting line, a band one cell wide
+    round the plane (of a one-sided mold, which parts at its far face, what lies flat there)."""
+    a, sgn = access.draw
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    c = T.mean(axis=1)
+    both = len(access.directions) == 2
+    if not both:
+        parting = float((T[:, :, a].min if sgn > 0 else T[:, :, a].max)())
+    h = c[:, a] - parting
+    s = n[:, a] * (np.where(h * sgn >= 0, sgn, -sgn) if both else sgn) / np.maximum(np.linalg.norm(n, axis=1), 1e-300)
+    band = np.abs(h) < 0.5 * pitch
+    if not both:
+        band &= s < -0.9
+    iface = _interface_mask(study, c, max(0.05, 0.1 * pitch), 0.6 * pitch + past)
+    return np.degrees(np.arcsin(np.clip(s, -1.0, 1.0))), iface, band
+
+
 def draft_report(study, mesh, access: Access, pitch: float, center=None) -> dict:
     """Draft angle of every facet against the mold half that releases it.
     A facet on the far side of the parting plane from a half's pull must
@@ -880,19 +899,11 @@ def draft_report(study, mesh, access: Access, pitch: float, center=None) -> dict
     preserved or keep-out surfaces are counted apart (interfaces), and a
     band one cell wide round the parting plane is the parting line."""
     a, sgn = access.draw
-    d = np.zeros(3)
-    d[a] = sgn
-    n = mesh.face_normals
     area = mesh.area_faces
-    c = mesh.triangles_center
-    h = c[:, a]
-    sides = len(access.directions)
-    meta = getattr(mesh, "metadata", None) or {}
-    if sides == 1:
+    if len(access.directions) == 1:
         parting = float(mesh.bounds[0 if sgn > 0 else 1][a])
-        pull = np.tile(d, (len(n), 1))
     else:
-        parting = meta.get("parting")
+        parting = (getattr(mesh, "metadata", None) or {}).get("parting")
         if parting is None:
             parting = symmetric_parting(study, access, center)
         if parting is None:
@@ -900,15 +911,8 @@ def draft_report(study, mesh, access: Access, pitch: float, center=None) -> dict
             solid, org = voxelize(mesh, pitch)
             parting = float(org[a] + (parting_index(solid, a) + 0.5) * pitch)
         parting = float(parting)
-        up = (h - parting) * sgn >= 0
-        pull = np.where(up[:, None], d, -d)
-    s = np.einsum("ij,ij->i", n, pull)
-    angle = np.degrees(np.arcsin(np.clip(s, -1.0, 1.0)))
-    iface = _interface_mask(study, c, max(0.05, 0.1 * pitch), 0.6 * pitch)
-    band = np.abs(h - parting) < 0.5 * pitch if sides == 2 else np.zeros(len(n), bool)
-    if sides == 1:
-        # the face the part sits on at the parting plane
-        band |= (np.abs(h - parting) < 0.5 * pitch) & (s < -0.9)
+    angle, iface, band = wall_draft(study, access, pitch, parting, np.asarray(mesh.triangles))
+    s = np.sin(np.radians(angle))
     need = float(access.draft)
     low = angle < need - DRAFT_TOL
     walls = ~iface & ~band
