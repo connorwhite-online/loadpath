@@ -1338,7 +1338,7 @@ def posts(r) -> dict:
         weak = sorted((t for t in found if t["use"] > 1.0 and t["height"] > STAND * t["thick"]), key=lambda t: -t["use"])
         told = (b.d.get("held") or {}).get("at") if isinstance(b.d.get("held"), dict) else None
         snaps = "snap" in (_held(b), _held(base)) and not told
-        arms, near = told or (snap_arms(r) if snaps else []), lambda t: min(np.linalg.norm(np.delete(np.subtract(t["at"], a), k)) for a in arms) <= 4.0     # noqa: E731
+        arms, near = told or (snap_arms(r) if snaps or any(_held(o) == "snap" for o in r.parts) else []), lambda t: min(np.linalg.norm(np.delete(np.subtract(t["at"], a), k)) for a in arms) <= 4.0     # noqa: E731
         bent = [t for t in weak if near(t)] if arms else []
         weak = [t for t in weak if not any(t is q for q in bent)]
         flex = snaps and not arms                          # its snaps could not be read, so any of these may be one
