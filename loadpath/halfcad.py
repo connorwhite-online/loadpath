@@ -67,14 +67,21 @@ def volume(shape) -> float:
     return float(g.Mass())
 
 
-def _unify(shape):
+def _unify(shape, tries=((1e-4, 1e-6),)):
+    """Faces on one surface joined, and edges on one line: at the first of `tries` (mm, rad) that leaves a sound solid."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-    u = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
-    u.SetLinearTolerance(1e-4)
-    u.SetAngularTolerance(1e-6)
-    u.Build()
-    return u.Shape() if BRepCheck_Analyzer(u.Shape()).IsValid() else shape
+    had = volume(shape), area(shape)
+    for mm, rad in tries:
+        u = ShapeUpgrade_UnifySameDomain(BRepBuilderAPI_Copy(shape).Shape(), True, True, False)
+        u.SetLinearTolerance(mm)
+        u.SetAngularTolerance(rad)
+        u.Build()
+        out = u.Shape()
+        if BRepCheck_Analyzer(out).IsValid() and abs(volume(out) - had[0]) < mm * had[1] and len(_all(out, "solid")) == len(_all(shape, "solid")):
+            return out
+    return shape
 
 
 # ---- drawn shapes, recognised ------------------------------------------------------------------------------------------
@@ -296,7 +303,7 @@ def drawn(mesh, notes=None):
         how = "prism"
         if s is None:
             s, *_ = halfstep.solid(m, halfstep._of_mesh(m), curved=False)
-            how = "faces"
+            s, how = _unify(s, ((1e-3, 2e-3), (1e-4, 1e-5))), "faces"
         if notes is not None:
             notes.append((how, round(float(m.volume), 3), round(volume(s), 3), len(_all(s, "face"))))
         out += _all(s, "solid")
@@ -315,6 +322,79 @@ def _tm(shape):
 
 
 SNAP = 0.006       # mm: drawn faces square to an axis this near one level are on it: a lip's own ends came 0.001 to 0.003 mm apart
+
+
+def rib_profile(b, high, r):
+    """Half a rib's section as two curves of six points (across, up from the wall), foot then top: `skinribs._blend`'s legs, 2 r at the
+    foot and 0.35 b at the top, shortened in proportion where the rib is too low for both. Each curve ends with no curvature."""
+    foot, top = 2 * r, min(0.35 * b, 0.45 * b)
+    k = min(1.0, high / (foot + top))
+    s, f, t = 0.5 * b, foot * k, top * k
+    lines = (np.array([s, 0.0]), np.array([foot, 0.0]), np.array([0.0, f])), (np.array([s, high]), np.array([0.0, -t]), np.array([-top, 0.0]))
+    return [[v + A, v + 0.7 * A, v + 0.35 * A, v + 0.35 * B, v + 0.7 * B, v + B] for v, A, B in lines]
+
+
+def rib(room, axis, at, high, b, r):
+    """[solids] of one rib that runs all round the `room` (Poly) in the plane `axis` = `at`: one section, carried along each flat of the wall
+    and turned round each rounded corner."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+    from OCP.Geom import Geom_BezierCurve
+    from OCP.gp import gp_Vec
+    from OCP.OCP.collections import Array1_gp_Pnt
+    from scipy.optimize import linprog
+    from scipy.spatial import HalfspaceIntersection
+    o = [k for k in range(3) if k != axis]
+    N, D = room.N[:, o], room.D - room.N[:, axis] * at
+    if (np.abs(room.N[:, axis]) * np.linalg.norm(N, axis=1) > 1e-6).any():
+        raise RuntimeError("a rib across a wall that leans along it")
+    side = np.flatnonzero(np.linalg.norm(N, axis=1) > 0.5)
+    N, D = N[side], D[side]
+    q = linprog([0, 0, -1], np.c_[N, np.ones(len(N))], D, bounds=[(None, None)] * 2 + [(0, None)])
+    X = HalfspaceIntersection(np.c_[N, -D], q.x[:2]).intersections
+    w = np.eye(3)[axis]
+
+    def up(p2):
+        v = np.zeros(3)
+        v[axis], v[o[0]], v[o[1]] = at, *p2
+        return v
+
+    def section(p, n):                                       # at p on the wall, n the way up off it
+        curve = [[p + x * w + y * n for x, y in Q] for Q in rib_profile(b, high, r)]
+        curve += [[z - 2 * ((z - p) @ w) * w for z in Q][::-1] for Q in curve[::-1]]
+        m = BRepBuilderAPI_MakeWire()
+        for i, Q in enumerate(curve):
+            if i == 2:
+                m.Add(BRepBuilderAPI_MakeEdge(_p(curve[1][-1]), _p(Q[0])).Edge())
+            c = Array1_gp_Pnt(1, 6)
+            for j, z in enumerate(Q):
+                c.SetValue(j + 1, _p(z))
+            m.Add(BRepBuilderAPI_MakeEdge(Geom_BezierCurve(c)).Edge())
+        deep = -0.3 * n
+        for x, y in ((curve[3][-1], curve[3][-1] + deep), (curve[3][-1] + deep, curve[0][0] + deep), (curve[0][0] + deep, curve[0][0])):
+            m.Add(BRepBuilderAPI_MakeEdge(_p(x), _p(y)).Edge())
+        return BRepBuilderAPI_MakeFace(m.Wire(), True).Face()
+    out, cut = [], {}
+    for i in range(len(N)):
+        on = X[np.abs(X @ N[i] - D[i]) < 1e-6]
+        on = on[np.argsort(on @ np.array([-N[i][1], N[i][0]]))][[0, -1]]
+        t = (on[1] - on[0]) / np.linalg.norm(on[1] - on[0])
+        ends = []
+        for e, s in ((on[0], 1), (on[1], -1)):
+            j = next(j for j in range(len(N)) if j != i and abs(N[j] @ e - D[j]) < 1e-6)
+            R = max(room.rounds.get(tuple(sorted((int(side[i]), int(side[j])))), 0.0), 0.0)
+            turn = np.arccos(np.clip(N[i] @ N[j], -1, 1))
+            if R <= high + 0.05:
+                raise RuntimeError("a rib round a corner tighter than it is high")
+            ends.append(e + s * R * np.tan(turn / 2) * t)
+            if i < j:
+                cut[i, j] = (ends[-1], R, turn)
+        out.append(_solidify(BRepPrimAPI_MakePrism(section(up(ends[0]), up(-N[i]) - at * w), gp_Vec(*(float(z) for z in up(ends[1]) - up(ends[0])))).Shape()))
+    for (i, j), (p, R, turn) in cut.items():
+        n, m = up(N[i]) - at * w, up(N[j]) - at * w
+        x = np.cross(n, m)
+        out.append(_revolved(section(up(p), -n), up(p) - R * n, x / np.linalg.norm(x), turn))
+    return out
 
 
 def _levels(meshes, sure=()):
@@ -414,13 +494,7 @@ def build(study, report, notes=None):
     room = hull.moved(wall).solid()
     ribs = [(int(a), float(c), float(h)) for a, c, h in report.get("ribPlanes") or [] if h >= 0.05]
     if ribs:
-        slabs = []
-        for a, c, _ in ribs:
-            p, q = elo - 5, ehi + 5
-            p[a], q[a] = c - 0.5 * b, c + 0.5 * b
-            slabs.append(_box(p, q))
-        # (one height: the tallest)
-        room = _bool("fuse", hull.moved(wall + max(h for *_, h in ribs)).solid(), [_bool("cut", room, slabs)])
+        room = _bool("cut", room, [q for a, c, h in ribs for q in rib(hull.moved(wall), a, c, h, b, 0.25 * wall)])
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     lined = [_grown(q, wall) for m in _recesses(study, ext, E, wall) for q in drawn(m, notes)]
     room = _bool("cut", room, lined)
