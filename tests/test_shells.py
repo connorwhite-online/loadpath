@@ -575,18 +575,21 @@ def test_a_snap_stands_where_a_rim_s_bead_came_off():
     assert forms[0] == "lip" and forms[1] != "lip", forms
 
 
-@pytest.mark.parametrize("front", [True, False])
-def test_no_catch_stands_where_an_open_front_leaves_no_wall(front):
+@pytest.mark.parametrize("front, sunk", [(True, False), (True, True), (False, False)])
+def test_no_catch_stands_where_an_open_front_leaves_no_wall(front, sunk):
     """A desktop case's front is one big opening for its panel, and two of its eight ledges hung in the air behind it: the wall
-    there was looked for in the outside alone (2027-01-02)."""
+    there was looked for in the outside alone (2027-01-02). sunk: the outside is drawn with the front already cut into it."""
     hole = {"shape": {"type": "box", "min": [-27, -21, 3], "max": [27, -18.6, 33]}, "inward": "+y", "depth": 1.4}
-    st = {"name": "case", "designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 36]}, "material": "pa12",
+    body = {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 36]}
+    if sunk:
+        body = {"type": "subtract", "shapes": [body, hole["shape"]]}
+    st = {"name": "case", "designSpace": body, "material": "pa12",
           "skin": {"thickness": 1.2, "openings": [hole] if front else []},
           "loadCases": [{"name": "press", "loads": [{"region": "skin", "force": [0, 0, -5.0]}]}]}
     got = apply_split(st, {"normal": "+z", "at": 18.0, "snaps": {"form": "hook", "count": 8}}, out_dir=tempfile.mkdtemp())
     assert got["report"]["snaps"]["count"] >= 4
     at = np.array([p["shape"]["center"] for p in got["studies"]["base"]["preserve"] + got["studies"]["cover"]["preserve"] if p["id"].endswith("-ledge")])
-    assert (at[:, 1] < -18).any() != front
+    assert (at[:, 1] < (-16.5 if sunk else -18)).any() != front
 
 
 def test_snaps_at_corners_may_point_either_way():

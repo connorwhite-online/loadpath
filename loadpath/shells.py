@@ -1901,6 +1901,13 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     return best
 
 
+def _wall_holes(skin, ext, base_dir) -> list:
+    """The holes in the wall as it is cut, each run in to its depth: where the outside is drawn with its openings sunk in it, a
+    hole's own shape ends where the wall begins, and a case's open front read as a wall. A rim's bead taken off leaves it whole."""
+    from .spec import skin_openings
+    return skin_openings([q if "shape" in q else {"shape": q} for q in (skin.get("openings") or [] if isinstance(skin, dict) else []) if not q.get("rim")], ext, base_dir)
+
+
 def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
                   base_dir, wanted, gives: dict | None = None, seen: dict | None = None) -> dict | None:
     """`_lip_snaps` with bars `w` thick on posts `foot` thick. Where no bar
@@ -1919,8 +1926,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     c, m = S["clearance"], len(frames)
     ds = total / m
     skin = study.get("skin") if isinstance(study.get("skin"), dict) else {}
-    holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []
-             if not q.get("rim")]                        # (a rim's bead taken off leaves the wall whole)
+    holes = _wall_holes(skin, ext, base_dir)
     run = np.arange(1.5, float(np.ptp(np.array(ext.bounds()) @ np.abs(np.asarray(C.n, float)))), 1.5)
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
     layered = build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7
@@ -3106,9 +3112,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
                  "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
             g0 = _snap_geometry(S)
-            # (a rim's bead taken off leaves the wall whole)
-            holes_ = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir)
-                      for q in (skin.get("openings") or [] if isinstance(skin, dict) else []) if not q.get("rim")]
+            holes_ = _wall_holes(skin, ext, base_dir)
 
             def feasible(fr, max_shift):
                 feas = np.zeros(len(fr), bool)
