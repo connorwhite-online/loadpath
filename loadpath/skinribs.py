@@ -1876,7 +1876,7 @@ def reasons(it: Interior, make: dict, r: dict, use) -> list:
 
 
 def structure(study, design: str = "sized", pitch: float | None = None, rounds: int = 5, cell: float | None = None,
-              iterations: int = 30, first: float = 1.3, on_progress=None) -> dict:
+              iterations: int = 30, first: float = 1.3, on_progress=None, even: bool = False) -> dict:
     """Size a study's structure (`design` "sized", or "baseline" for the plain shell and rib grid), build the
     solid, read it on tetrahedra and size again with each case's error taken out, until the solid itself
     carries every case at the study's safety factor. The lightest solid that passes is returned; `ok` is
@@ -1889,6 +1889,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     say = on_progress or (lambda e: None)
     t0 = time.time()
     make = making(study)
+    if even:
+        make["wallMax"] = make["wall"]
     wall, width = make["wall"], make["width"]
     it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
                   apart=make["apart"], exit=make["exit"], cutter=make["cutter"])
@@ -2048,11 +2050,12 @@ def covers(raw: dict) -> str | None:
     return None
 
 
-def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_progress=None) -> dict:
+def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_progress=None, even: bool = False) -> dict:
     """An enclosure half's interior: the plain shell with a rib grid and the sized ribs, each confirmed on
     tetrahedra; the lighter that holds is written as <out>/<study name>.stl with report.json (format
     "loadpath.structure/1"), the plain one kept in `plain_dir` as what it is held against. Raises
-    ValueError where neither holds."""
+    ValueError where neither holds. `even`: the wall stays as thin as the plan drew it and ribs carry the loads
+    (a wall that gives over a snap was sized at that)."""
     import json
     import shutil
 
@@ -2072,7 +2075,7 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
         if "baseline" in made and not made["baseline"][0]["ribHeight"] and made["baseline"][0]["atLeastWall"]:
             break                       # the thinnest wall the process makes holds with no rib: nothing to take off
         try:
-            r = write(study_path, folder, kind, rounds=rounds, on_progress=say)
+            r = write(study_path, folder, kind, rounds=rounds, on_progress=say, even=even)
         except ValueError as exc:
             why.append(f"{kind}: {exc}")
             continue
