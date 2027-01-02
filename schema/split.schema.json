@@ -256,9 +256,10 @@
                 "auto",
                 "hook",
                 "lip",
-                "wall"
+                "wall",
+                "ring"
               ],
-              "description": "hook: a beam down into the other half; lip: a stretch of the lip free over a slit, bending along the wall over a tooth, for products too shallow for hooks; wall: the lip stays stiff and the outer wall gives, where a part leaves no room to bend in. auto (default): the first of them, in that order, that holds the seam in a drop"
+              "description": "hook: a beam down into the other half; lip: a stretch of the lip free over a slit, bending along the wall over a tooth, for products too shallow for hooks; wall: the lip stays stiff and the outer wall gives, where a part leaves no room to bend in; ring: a bead all round the lip that clicks past one round the wall, for round and oval seams (it can be opened again: returnAngle, 45 there by default). auto (default): the first of them, in that order, that holds the seam in a drop"
             },
             "on": {
               "enum": [
