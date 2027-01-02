@@ -12050,6 +12050,46 @@ to +0.2%, so the full check speed change is unresolved. The joined
 polish batch with one GLB decode also showed no clear change over
 24 pairs (1.426 → 1.388 s, interval −11.9% to +4.6%).
 
+### Following a periodic trim across the seam
+
+A STEP face can have a trim one period away from its spline knots.
+The basis has a few extra end knots to evaluate the seam. These can
+cover only part of the trim. Repeat the seam and interior knots in
+every period the trim visits, as for a straight edge in UV. Then clip
+and space the automatic grid as above. Fixed grids are unchanged.
+
+In `test_adaptive_comb_catches_a_dent_beyond_the_periodic_seam` the
+reopened cubic tube has a trim from −0.39 to 0.41. A single displaced
+row affects only −0.227 to −0.223. At `802e11e1` the automatic grid
+missed this interval and passed the dent. The corrected grid and
+a uniform 801-station grid both reject it and pass the smooth tube.
+
+For a separate check, take the first knot cell of the first reopened
+face of each of the four passing joined polish windows. Append a
+quintic return outside the trim and set the period origin at the
+middle of the retained patch. In normalized patch coordinates insert
+seven knots from 0.221 to 0.233 and six from 0.30 to 0.475, evenly
+spaced in each group. Move the row supported on the six short spans
+along the corner normal by ±0.1% of each column's chord length, or
+leave it in place. Mirror the knot layout and repeat on both axes.
+
+Of 32 deliberate defects on these periodic STEP copies, false A+
+passes fell from 16 to zero. All 16 smooth controls passed. All 48
+decisions and extrema counts matched a uniform 521 × 521 grid.
+OpenCascade D1 at 12,288 separate sites per copy measured peak normal
+changes of 12.91° to 13.12° on the edited patches. On the 24 copies
+with missing spans the grid grew from 37 to 77 stations per axis.
+Grading those 24 together took 22.83 → 56.40 ms over 24 alternating
+warm pairs on one logical CPU with one BLAS thread and the STEP faces
+already open. The other 24 took 68.45 → 68.07 ms.
+
+The original Carrera windows are nonperiodic. All 56,000 station
+coordinates on the 240 grids above, five STEP data sections and nine
+images matched exactly. The wiper control still failed distance.
+The five-window batch with one GLB decode took 1.114 → 1.135 s.
+The 24 paired runs showed no clear change (+0.6%, 95% bootstrap
+interval −8.7% to +7.4% using the resampling above).
+
 ### Sampling open curvature combs in batches
 
 For an open graph, `combs_only=True` rejects singular grids and skips

@@ -135,8 +135,8 @@ between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 Adaptive comb stations assume sorted spline knots. Checked against
-span-by-span spacing on unequal, repeated and trimmed knots and the
-reopened Carrera panels.
+span-by-span spacing on unequal, repeated and trimmed knots, a dent
+across a periodic STEP seam and the reopened Carrera panels.
 Open comb derivatives are checked against full grids at one-sided knots
 and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
@@ -1558,22 +1558,26 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
-def _line_crossings(c, start, end, uknots, vknots, wrap):
-    """Solve knot crossings directly in the parameter of a straight UV line."""
+def _periodic_knots(inner, wrap, lo, hi):
+    """Repeat the seam and the interior knots in each period the trim visits."""
     from math import floor
 
+    origin, period = wrap
+    first, last = floor((lo-origin)/period), floor((hi-origin)/period)
+    shifts = np.arange(first, last+1) * period
+    return (np.r_[origin, inner] + shifts[:, None]).ravel()
+
+
+def _line_crossings(c, start, end, uknots, vknots, wrap):
+    """Solve knot crossings directly in the parameter of a straight UV line."""
     cuts = []
     o, d = c.Location(), c.Direction()
     for axis, (knots, x, dx) in enumerate(((uknots, o.X(), d.X()), (vknots, o.Y(), d.Y()))):
         if not dx:
             continue
         if wrap is not None and wrap[axis] is not None:
-            origin, period = wrap[axis]
             lo, hi = sorted((x + start*dx, x + end*dx))
-            first, last = floor((lo-origin)/period), floor((hi-origin)/period)
-            # Include the seam once per period. The edge can run backwards.
-            shifts = np.arange(first, last+1) * period
-            knots = (np.r_[origin, knots] + shifts[:, None]).ravel()
+            knots = _periodic_knots(knots, wrap[axis], lo, hi)
             # A trim endpoint can round inside when solving for t.
             knots = knots[(lo < knots) & (knots < hi)]
         if len(knots):
@@ -5770,10 +5774,15 @@ def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
                 (np.linspace(v0, v1, e.ad.NbVIntervals(GeomAbs_CN) + 1), 1, v0, v1))
     steps = []
     most = floor - 1
-    for knots, degree, lo, hi in axes:
+    for axis, (knots, degree, lo, hi) in enumerate(axes):
         # Knot sequences and adaptor intervals are already sorted.
         # Filter to the trim before merging repeats and close neighbours.
         knots = np.asarray(knots, float)
+        if isinstance(e, _BSplineFace) and e.wrap is not None and e.wrap[axis] is not None:
+            # The extra end knots support basis evaluation only. A pcurve
+            # can extend farther or lie entirely in another period.
+            if lo < knots[degree] or hi > knots[-degree-1]:
+                knots = _periodic_knots(knots[degree+1:-degree-1], e.wrap[axis], lo, hi)
         gap = 1e-9 * (hi - lo)
         inner = knots[knots.searchsorted(lo + gap, side="right"):knots.searchsorted(hi - gap)]
         if not len(inner):

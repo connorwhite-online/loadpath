@@ -5012,6 +5012,47 @@ def test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order():
     np.testing.assert_array_equal(v, np.linspace(lo, .93, 29))
 
 
+def test_adaptive_comb_follows_both_periodic_axes_outside_the_base_period():
+    from types import SimpleNamespace
+
+    s = SU.Surface(np.zeros((16, 16, 3)), 3, 3, uperiodic=True, vperiodic=True)
+    # Same twelve spans, including a seam, in different copies of the chart.
+    panel = SimpleNamespace(evaluator=C._BSplineFace.from_surface(s),
+                            bounds=(-.375, .375, 1.625, 2.375))
+    u, v = C._comb_stations(panel)
+    expected = np.linspace(-.375, .375, 12*C.SPAN_STATIONS + 1)
+    np.testing.assert_array_equal(u, expected)
+    np.testing.assert_array_equal(v, expected + 2)
+
+
+def test_adaptive_comb_catches_a_dent_beyond_the_periodic_seam(tmp_path):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pnt
+    from loadpath import step
+
+    # Round trip a tube trimmed across U = 1. STEP can move the trim
+    # back a period. The dent then lies beyond the few extra knots
+    # supplied to evaluate the cubic at the start of its period.
+    angles = np.arange(20) * (2*np.pi / 20)
+    poles = [[[x, 100*np.cos(t), 100*np.sin(t)] for x in (-20., 20.)] for t in angles]
+    g = SU.Surface(poles, 3, 1, uperiodic=True).geom
+    for u in np.linspace(.773, .777, 5):
+        g.InsertUKnot(u, 1, 1e-10)
+    for dent in (False, True):
+        if dent:
+            # The 20th basis function has support only on [.773, .777].
+            for j in (1, 2):
+                p = g.Pole(20, j)
+                g.SetPole(20, j, gp_Pnt(p.X(), .998*p.Y(), .998*p.Z()))
+        face = BRepBuilderAPI_MakeFace(g, .61, 1.41, 0., 1., 1e-7).Face()
+        path = str(tmp_path / "tube.step")
+        SU.write_step(face, path, full_precision=True)
+        report = C.check(step.read_step(path), detail=True)
+        m, = report["faceMetrics"]
+        assert report["pass"] == (not dent)
+        assert m["wiggle"] == dent
+
+
 def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
     # Separate axis counts catch swapped section order. Restore the world
     # offset before comparing positions at either end of every section.
@@ -7420,6 +7461,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
          test_regular_comb_rates_match_the_directional_frames,
          test_adaptive_comb_stations_keep_trim_ends_and_break_pitch_ties_in_order,
+         test_adaptive_comb_follows_both_periodic_axes_outside_the_base_period,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_report_strips_match_full_rates_closure_and_markers,
          test_rational_report_strips_preserve_knot_limits_and_markers,
