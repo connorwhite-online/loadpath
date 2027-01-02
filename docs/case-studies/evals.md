@@ -44,7 +44,10 @@ to the delivered part, not to the optimizer's density field.
 
 Full tier, baseline re-saved 2026-11-03 (main `6c97b57` plus the cast fix
 that ships with it), with tet confirms, on a 4-core, 15 GB cloud machine with
-two cases at a time. All 15 cases pass. Total compute time is about 5.8 hours.
+two cases at a time. All 15 cases passed then. Parts
+sized by a deflection or a clearance (the arm links, the upper arm, the wrist link, the motor mount) could then be
+passed by the voxel grid after the tetrahedral check had refused them (fixed 2027-01-02); their rows do not say which
+check passed them, and they are being rerun. Total compute time is about 5.8 hours.
 
 "Solid" is the design space filled solid: the mass of the envelope the
 part was allowed to occupy. It is an easy baseline. A part that is 90%
