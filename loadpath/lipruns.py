@@ -169,6 +169,29 @@ def _square(line, on, w: float) -> None:
                 on[side[:bent[-1] + 1 if bent[-1] < len(first) - 1 else m]] = False
 
 
+def _off_curve(line, on, before, w: float, gap: float) -> None:
+    """Take back from `on` each stretch's end that stands where the inner wall already turns into a corner, to where that wall is flat.
+    `gap`: mm from the lip to the wall; `before`: the places before an opening. The wall's corner is a curve that begins EASE - 1 of its
+    radius before the round would (halfcad.Room): a desk hub's lip ended 0.2 mm into it, and its foot met the wall in a crease of 6 degrees."""
+    from .halfcad import EASE
+    a = math.radians(20.0)
+    for i, n in line.runs(on) if not on.all() else []:
+        k = np.arange(i, i + n) % len(on)
+        for side, way in ((k, -1), (k[::-1], 1)):
+            inner = line.N[side[min(int(2 * w / line.ds), n - 1)]]             # (the way out of the flat it stands along)
+            out = (side[0] + way * np.arange(int(8 * w / line.ds))) % len(on)
+            turn = np.maximum.accumulate(np.arccos(np.clip(line.N[out] @ inner, -1.0, 1.0)))
+            b = min(0.75 * float(turn[-1]), math.radians(70.0))                # (over most of the corner: a grid's line turns in steps)
+            there = out[int(np.argmax(turn > b))]
+            if b < 2 * a or before[there] or (line.P[there] - line.P[out[0]]) @ inner > 0:          # (none ahead, an opening's side, or a turn outward)
+                continue
+            s = np.interp([a, b], turn, np.arange(len(out)) * line.ds)
+            r = float(s[1] - s[0]) / (b - a)                                   # the line's own radius there, and where it begins to turn
+            back = (EASE - 1.0) * (r + 0.5 * w + gap) + 0.1 - (s[0] - r * a)   # (0.1: two places of the line)
+            if back > 0 and r < 6 * w:
+                on[side[:int(math.ceil(back / line.ds))]] = False
+
+
 def _faces(line, mouths, cut, w: float, h: float, wall: float) -> np.ndarray:
     """At which places of the line what lies out of it is no wall but one of the `mouths` (the openings, as shapes): in its middle,
     or just past the face it is drawn off. Beside a hole that face is the hole's own side, and the line turns in along it."""
@@ -182,10 +205,10 @@ def _faces(line, mouths, cut, w: float, h: float, wall: float) -> np.ndarray:
     return out
 
 
-def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None, mouths=()):
+def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None, mouths=(), gap: float = 0.0):
     """The lip (a manifold) and `others` (its room) with every break ended square and no piece under `shortest`.
     `joined`: what the lip runs into (the bars of its snaps, a manifold), which makes a piece longer. `mouths`: the openings (shapes),
-    which it does not stand before. Returns (lip, others, [the places that stand, for each line])."""
+    which it does not stand before. `gap`: mm between it and the wall. Returns (lip, others, [the places that stand, for each line])."""
     import manifold3d as m3d
     b = np.array(lip.bounding_box()).reshape(2, 3)
     z = np.array([[x, y, q] for x in b[:, 0] for y in b[:, 1] for q in b[:, 2]]) @ cut.n
@@ -197,6 +220,7 @@ def finish(lip, others, rows, cut, w: float, h: float, wall: float, joined=None,
         before = _faces(line, mouths, cut, w, h, wall) if mouths else np.zeros(len(line.P), bool)
         on = _whole(line, plans, w, foot) & ~before
         _square(line, on, w)
+        _off_curve(line, on, before, w, gap)
         near = on | (_whole(line, with_, w) & ~before) if joined is not None else on
         for i, n in line.runs(near):
             if n < len(near) and n * line.ds < shortest(h, w) - 1e-6:

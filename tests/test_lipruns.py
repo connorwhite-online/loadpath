@@ -13,11 +13,10 @@ BOX = shape_from_spec({"type": "box", "min": [-30, -20, -10], "max": [30, 20, 10
 def made(gaps, cut=None, body=BOX, mouths=()):
     """(what finish leaves, its line, what stands of it), for a lip with `gaps` cut out of it."""
     cut = cut or shells._Cut([0, 0, 1], 0.0)
-    (u0, u1), (v0, v1), _ = cut.footprint(body, pad=0.3)
-    U, V = np.arange(u0, u1 + 0.15, 0.15), np.arange(v0, v1 + 0.15, 0.15)
-    rows = lipruns.lines(shells._across(body, cut, T, C, H, U, V), U, V, W)
+    U, V, across = shells._lip_grid(body, cut, T, C, H)
+    rows = lipruns.lines(across, U, V, W)
     lip, room = (manifold_from_trimesh(shells._lip_mesh(body, cut, T, C, W, H, 1.5, gaps, r)) for r in (False, True))
-    lip, (room,), stands = lipruns.finish(lip, [room], rows, cut, W, H, T + C, mouths=mouths)
+    lip, (room,), stands = lipruns.finish(lip, [room], rows, cut, W, H, T + C, mouths=mouths, gap=C)
     return lip, room, rows, stands, cut
 
 
@@ -150,6 +149,24 @@ def test_a_lip_is_two_outlines_carried_straight():
     disc = m3d.Manifold.cylinder(3, 20, circular_segments=400) - m3d.Manifold.cylinder(3, 18.8, circular_segments=400)
     (ring,), drawn = lipruns.straight([disc.translate([0, 0, -1])], flat)
     assert drawn and abs(ring.volume() - disc.volume()) < 0.01 * disc.volume() and ring.num_tri() < disc.num_tri()
+
+
+def test_a_lip_ends_where_its_wall_is_flat():
+    """A half's inner wall goes into a corner before the round it was given would (halfcad.Room). A desk hub's lip ended 0.2 mm into that
+    curve, and its foot met the wall there in creases of 2 and 6 degrees."""
+    import trimesh
+    from shapely.geometry import box
+
+    from loadpath.halfcad import EASE
+    from loadpath.shapes import MeshShape
+    R = 4.0
+    body = MeshShape(trimesh.creation.extrude_polygon(box(-30 + R, -20 + R, 30 - R, 20 - R).buffer(R, quad_segs=32), 20).apply_translation([0, 0, -10]))
+    gaps = [{"type": "box", "min": [-40, 15.5, -9], "max": [40, 40, 9]}, {"type": "box", "min": [-40, -40, -9], "max": [40, -15.5, 9]}]
+    lip, _room, _rows, _stands, _cut = made(gaps, body=body)
+    flat = 20 - T - EASE * (R - T)                                                             # where the curve begins
+    for z in (-0.7, 0.7):
+        y = np.abs(np.vstack(lip.slice(z).to_polygons())[:, 1]).max()
+        assert flat - 0.35 < y < flat, (z, y, flat)
 
 
 def test_the_lips_room_runs_on_past_its_ends():
