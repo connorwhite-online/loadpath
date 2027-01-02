@@ -26,3 +26,10 @@ Update 5 (2027-01-02): exchanger, provisional (PR 246 geometry, hx-v2 commit 89d
 - grid-hx2.jpg / hx2-tile-crop.jpg: the closing grid with the new exchanger cut (hx-cut.stl, rotated so the y=14 cut face looks at the camera, flats shaded flat, no AO bake) in the exchanger's tile, path-traced as the film renders it. Old tile replaced. It reads dark against the silver parts (housing material); can lighten.
 - hx2-views.png: the cut mesh from both sides.
 - Low-res solve test (pitch 1.2 mm, 6000 steps, PR 246 checkout at 8dcd6fdf): design 123 s, each fluid about 5 s, 16k voxels, not converged; only proves the setup runs. py/hx2_solve.py. hx.json carries no duty, so the test assumes water at 3 L/min each side. Full solve (pitch 0.5) not started.
+
+Update 6 (2027-01-02): exchanger cutaway on the PR 246 geometry, solved fields (provisional until 246 merges).
+- hx2-cutaway-sheet.jpg: path-traced frames 640 (whole, lattice building), 670 (sawn, before fill), 700 (filling), 790 (filled, push-in), same camera moves as the film with the distance eased out for the taller part. No hand-made fittings or frame: ports are the part's own ducts, the housing is the outer skin only, the sawn section is one face.
+- grid-hx2-light.jpg / hx2-tile-crop2.jpg: closing grid with the exchanger tile lightened (satin base, ~2x the albedo).
+- Solve: full pitch 0.5 mm on hx-part (hx.json designed by the PR 246 checkout at 8dcd6fdf), both fluids converged (hot 36.5k steps, cold 39k; about 226k / 235k voxels). Assumption: hx.json carries no duty, so both sides are water at 3 L/min (the v34 air/coolant Reynolds convention does not map onto two unnamed fluids). Colours are drawn (hot red to blue along the core axis, cold cyan to green across it); speeds and directions are solved. hx-solve-*.json are the solver reports.
+- hx2_solve.py / hx2_cut.py: the solve and the cutaway conversion (object frame: part centre at the origin, core axis along y, saw plane hx.json y=14 at z=0).
+- Not yet reworked: the morph from the arm's cloud into the exchanger core (morph-cloud still targets the old box) and the closed-part build-up shots.

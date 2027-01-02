@@ -1,0 +1,51 @@
+{
+ "pressureDrop": 1921.359459804494,
+ "steps": 36500,
+ "residenceSteps": 7301.809369951534,
+ "seconds": 499.7,
+ "converged": true,
+ "voxel": 0.5,
+ "voxels": 225991,
+ "inletVoxels": 619,
+ "portVelocity": 0.32310177705977383,
+ "reVoxel": 180.97329872392953,
+ "reScale": 1.0,
+ "mach": 0.08660254037844387,
+ "maxMach": 0.20723119277338573,
+ "pressureDropByRegion": {
+  "portIn": -12.338187295360886,
+  "plenumIn": 22.88824042686463,
+  "core": 1643.6497011589424,
+  "plenumOut": 40.53740957288933,
+  "portOut": 46.45259422580844
+ },
+ "totalPressureDrop": 1741.1897580891439,
+ "coreFlow": {
+  "bins": 10,
+  "binSize": 10.0,
+  "cv": 0.4856787681924436,
+  "minOverMean": 0.08202067670843922,
+  "maxOverMean": 1.5516983969905183,
+  "stagnantShare": 0.14670511383824855,
+  "reverseShare": 0.0997895427337579,
+  "interstitialVelocity": 0.17459215889973329
+ },
+ "simulated": {
+  "nuLattice": 0.00027628385155466397,
+  "uPortLattice": 0.05,
+  "dt": 7.7375e-05
+ },
+ "rating": {
+  "pressureDrop": 969.1239526825642,
+  "core": 881.4679129412798,
+  "mouths": 8.769206058904038,
+  "ports": 78.88683368238033,
+  "re": 774.8332107674099,
+  "h": 9450.199651497496,
+  "hSpread": [
+   4945.816909563844,
+   9450.199651497496
+  ]
+ },
+ "fluid": "hot"
+}
