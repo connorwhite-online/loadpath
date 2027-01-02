@@ -3740,8 +3740,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 # a side it slides past: the face stands off by the play it goes in with, and ribs on it take that up
                 got = crush_ribs(sock, d, _going_way(ways.get(cid) if where.get(cid) == sd else None, C.name(1 if sd == "base" else -1), P["centre"]),
                                  whole if end is None else slab(_Within(_Within(ext, halves[sd]), end)), float(r["force"]), **rib_by,
-                                 # (not its own port or plug: both end at the socket's mouth, and a rib stands beside the socket, behind it)
-                                 avoid=[q0 for q, q0 in zip(ports, as_cut) if not any(q is q_ for _o, q_ in own_port)] + [q for q, c_ in zip(clear[sd], comps) if c_["id"] != cid],
+                                 # (its own port too, as it is cut: a picture's puck has the socket stand 1.2 mm into its port, and the cut took both ribs)
+                                 avoid=list(as_cut) + [q for q, c_ in zip(clear[sd], comps) if c_["id"] != cid],
                                  pair=any(q is not r and q["ok"] and q.get("by") == sd and q.get("face") == "press"
                                           and np.dot(_vec_of(q["d"]) if isinstance(q["d"], str) else q["d"], d) < -0.9 for q in pl["loads"]))
                 m = got.pop("mesh", None)
