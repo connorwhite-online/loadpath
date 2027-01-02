@@ -3479,7 +3479,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             sn["deep"] = float(((got["room"].vertices - f.o) @ f.u).max())
             half = 0.5 * bar["tooth"]
             sn["pulls"] = f.box((-t, 3.0 + bar["width"] + c_fit), (-half, half), (-bar["top"] - 0.1, -bar["under"] + 0.05))
-    lip = None
+    lip = lip_by = None
     if lip_v is not False and lip_v is not None:
         lv = dict(lip_v) if isinstance(lip_v, dict) else {}
         # it does not stand across an opening, where nothing goes in and the light or the air is shut out
@@ -3565,7 +3565,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if mounting:
         _seam_on_boards(study, mounting, screws, J.get("seam"), C.n)
         held_in, holding, w_ = _draw_mounts(study, mounting, C, where, cut.get("paths") or {}, halves, ext, t, c_fit,
-                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir)
+                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by)
         warnings += w_
 
     # the faces that hold each connector's socket (capture.py): a slab on
@@ -4535,13 +4535,22 @@ def _pad_breaks(pads, n, clear):
 
 
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
-                 out_dir, base_dir):
+                 out_dir, base_dir, lip_by=None):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
     Neither half's features stand where a joint is, or past the cut into
     where the other half's wall comes down."""
+    import trimesh
+
     from . import mounts as mt
     from .motion import legs_from_spec
-    from .shapes import MeshShape, Offset, closed_in_file, shape_from_spec, trimesh_from_manifold
+    from .shapes import (
+        MeshShape,
+        Offset,
+        closed_in_file,
+        manifold_from_trimesh,
+        shape_from_spec,
+        trimesh_from_manifold,
+    )
     from .spec import study_from_dict
 
     probe = {k: v for k, v in study.items() if k in ("name", "designSpace", "skin", "material", "minMember")}
@@ -4602,7 +4611,10 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
             **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
                if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
     if lip:
-        shells[0].lip = shape_from_spec({"type": "mesh", "path": os.path.join(out_dir, "cad", "lip.stl")}).to_manifold()
+        files = [os.path.join(out_dir, "cad", f"{k}.stl") for k in ("lip", "lip-room")]
+        shells[0].lip = shape_from_spec({"type": "mesh", "path": files[0]}).to_manifold()
+        made = _lip_read(*(trimesh.load(p) for p in files), lip["width"], lip["height"], **lip_by)[0][0]
+        shells[0].lip_ends = manifold_from_trimesh(made) if made is not None else shells[0].lip - shells[0].lip
     inner = Offset(ext, -(t + c_fit)).to_manifold()
     trim = {sd: (halves[sd].to_manifold() ^ ext_m) + inner for sd in halves}
     for sd in trim:
