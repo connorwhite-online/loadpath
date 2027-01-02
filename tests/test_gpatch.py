@@ -125,6 +125,28 @@ def test_a_triangles_sheet_takes_after_its_sides_not_the_facets():
     assert not gpatch.Sheet(P, gpatch.unit(P[:, ::3]), inside, np.array([0, 0, 1.0]), 0.03).ok
 
 
+def test_short_edges_that_may_not_go_do_not_hold_up_the_rest():
+    # a disc's rounded-off rim: a 0.2 mm strip beside each flat, whose edges are the shortest and mostly stay
+    from loadpath import brep
+
+    prof = [(0, 2), (2, 2), (5, 2), (8, 2), (11, 2), (11.8, 2), *[(12, z) for z in np.arange(2, -2.01, -0.25)], (11.8, -2), (11, -2), (8, -2), (5, -2), (2, -2), (0, -2)]
+    m = trimesh.creation.revolve(np.array(prof[::-1], float), sections=400)
+    c = m.triangles_center
+    lab = np.where((abs(c[:, 2]) > 1.999) & (np.hypot(c[:, 0], c[:, 1]) < 11.8), np.where(c[:, 2] > 0, 0, 1), 2)
+    *_, lb = brep.coarsen(m, lab, 100, O=2)
+    assert (lb == 2).sum() < 1500                       # 2,130 while they did
+
+
+def test_a_triangle_reaching_over_the_next_region_is_counted():
+    from loadpath import brep
+
+    m = trimesh.creation.box((10, 10, 2)).subdivide_to_size(0.5)
+    c = m.triangles_center
+    lab = np.where((c[:, 2] > 0.99) & (c[:, 1] < 4), 0, 1)           # the last mm along one side is the strip
+    T = np.array([[[-4, 4.1, 1], [4, 4.1, 1], [0, 4.9, 1]], [[-4, 4.1, 1], [4, 4.1, 1], [0, 2, 1.0]]])
+    assert brep._beside(m, lab, T, np.ones(2, int)).tolist() == [0, 4]
+
+
 def test_the_layout_does_not_cut_through_a_thin_plate():
     from loadpath.brep import _across, coarsen
 

@@ -773,6 +773,12 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
         if len(i):
             c = _across(mesh, Tnew[i])
             organic[i] = (c < 1.0) | (c <= _across(mesh, Told[i]))
+            # nor one reaching over the region beside it: on a strip narrower than its curved seam's chord rises, such
+            # patches fold over the flat face next to them, and splitting them made more
+            i = i[organic[i]]
+            c = _beside(mesh, lab, Tnew[i], lb[i])
+            k = np.flatnonzero(c)
+            organic[i[k]] = c[k] <= _beside(mesh, lab, Told[i[k]], lb[i[k]])
         bend = (l1 > LEAN) | (l1 >= l0)             # a bore's triangle: under ~60 degrees of arc
         return np.where(lb >= O, organic, np.where(curved[np.minimum(lb, len(curved) - 1)], bend, True))
 
@@ -780,13 +786,18 @@ def coarsen(mesh, lab, patches=PATCHES, curved=None, surfs=None, O=None, progres
 
     org = trimesh.Trimesh(V, F[lab >= O], process=False) if (lab >= O).any() else None
     W, Fc, lb = V, F, np.asarray(lab)
+    passes = 6
     for _ in range(60):
         before = len(Fc)
-        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=6, min_gain=0.0, progress=progress,
+        W, Fc, stats, _ = decimate(W, Fc, None, 0.0, 1.0, max_passes=passes, min_gain=0.0, progress=progress,
                                    place=place, turn=TURN, labels=lb, allow=allow, max_reject=40, quality=quality)
         lb = stats["labels"]
-        if (lb >= O).sum() <= patches or len(Fc) > 0.995 * before:
+        if (lb >= O).sum() <= patches or (len(Fc) > 0.995 * before and passes >= 40):
             break
+        if len(Fc) > 0.95 * before:
+            # the shortest edges go first, and here they are ones that may not: each has to fail a few times before
+            # the longer ones round it get their turn (a motor mount stuck at 7,000 triangles of 1 mm that way)
+            passes *= 2
         W = _relax(W, Fc, lb, org, surfs or {}, O)
         Fc = round_out(mesh, W, Fc, lb, O)
     Fc = round_out(mesh, W, Fc, lb, O)
@@ -809,6 +820,16 @@ def _across(mesh, T):
     lean = np.einsum("kcj,kj->kc", m.reshape(-1, 4, 3), n).min(axis=1)
     long = np.linalg.norm(T - np.roll(T, -1, axis=1), axis=2).max(axis=1)
     return np.maximum((1.0 - lean) / (1.0 - LEAN), d / np.maximum(BULGE * long, 1e-300))
+
+
+def _beside(mesh, lab, T, lb):
+    """How many of four points inside each triangle have a face of some other
+    region than its own nearest to them."""
+    if not len(T):
+        return np.zeros(0, int)
+    P = np.einsum("pc,kcj->kpj", np.array([[1, 1, 1], [3, 1, 1], [1, 3, 1], [1, 1, 3]]) / np.array([3, 5, 5, 5])[:, None], T)
+    _, _, f = _closest(mesh, P.reshape(-1, 3), index=True)
+    return (np.asarray(lab)[f].reshape(-1, 4) != np.asarray(lb)[:, None]).sum(axis=1)
 
 
 def _relax(W, F, lb, org, surfs, O, rounds=2, step=0.5):
