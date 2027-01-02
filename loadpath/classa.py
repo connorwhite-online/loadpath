@@ -5775,6 +5775,31 @@ def section_bumps_both(surface, axis, sections, samples):
     return _section_bump_walks(surface, axis, sections, samples, (1, -1))
 
 
+@njit(cache=True)
+def _section_bump(k, speed, steps, eps, direction, arc):
+    """Score one validated open cut, measuring length from the requested end."""
+    # _section_combs checked every station. There are no gaps to
+    # split or seams to wrap. Reverse the actual intervals too, since
+    # even a linspace can have unequal steps.
+    speed, steps = speed[::direction], steps[::direction]
+    arc[0] = 0.
+    for i in range(1, len(k)):
+        arc[i] = arc[i-1] + 0.5 * (speed[i-1] + speed[i]) * steps[i-1]
+
+    # Keep the grader's contiguous _bump signature in both directions.
+    # A strided view would compile the entire scorer again after grading.
+    def reverse_row():
+        for j in range(len(k) // 2):
+            k[j], k[-1-j] = k[-1-j], k[j]
+
+    if direction < 0:
+        reverse_row()
+    result = _bump(k, arc, eps, np.int64(0), 0.)
+    if direction < 0:
+        reverse_row()
+    return result
+
+
 def _section_bump_walks(surface, axis, sections, samples, directions):
     from .surfacing import Surface, _probe_block_size, _probe_blocks
 
@@ -5791,26 +5816,22 @@ def _section_bump_walks(surface, axis, sections, samples, directions):
     e = _BSplineFace.from_surface(surface, cache_grid=True)
     along = np.linspace(0., 1., int(samples))
     steps = np.diff(along)
-    walks = [slice(None, None, d) for d in directions]
-    results = tuple([] for _ in walks)
+    results = tuple([] for _ in directions)
     eps = np.radians(KINK_DEG)
-    closed = np.zeros(1, bool)
     # Keep complete scalar walks for the scorer, even across strip edges.
     # Share the basis work across at least a span's worth of cuts.
     transverse_degree = e.q if axis == "u" else e.p
     batch = max(transverse_degree + 1, _probe_block_size(along.nbytes))
     for rows in _probe_blocks(len(cuts), batch):
         speed, curvature = _section_combs(e, axis, cuts[rows], along)
-        for walk, result in zip(walks, results):
-            # Even a linspace can have unequal steps. Reverse the steps
-            # with the samples and accumulate length from the new start.
-            path, ds = along[walk], steps[walk]
+        arc = np.empty_like(along)
+        for direction, result in zip(directions, results):
+            path = along[::direction]
             for r, t in enumerate(cuts[rows]):
-                value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], ds, closed, eps,
-                                          0., np.inf)
+                value, i = _section_bump(curvature[r], speed[r], steps, eps, direction, arc)
                 uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
                 result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
-        del speed, curvature
+        del speed, curvature, arc
     return results
 
 

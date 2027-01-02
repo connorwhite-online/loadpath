@@ -7670,6 +7670,24 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational, sampl
             assert row["uv"] == (uv if value else None)
 
 
+def test_section_bumps_rebuild_arc_from_each_end_at_the_limit():
+    # A unit-spaced bump exactly at the limit. The end intervals
+    # differ in both speed and parameter width, away from the bump.
+    eps = np.radians(C.KINK_DEG)
+    k = eps * np.array([0., 0., 0., -1., 2., -1., 0., 0., 0., 0.])
+    speed = np.ones_like(k)
+    speed[-1] = 3.
+    steps = np.ones(len(k) - 1)
+    steps[0], steps[-1] = .75, .25
+    arc = np.full_like(k, np.nan)
+    original = k.copy()
+    for direction, station in ((1, 4), (-1, 5)):
+        assert C._section_bump(k, speed, steps, eps, direction, arc) == (eps, station)
+        np.testing.assert_array_equal(k, original)
+        lengths = .5 * (speed[1:] + speed[:-1]) * steps
+        np.testing.assert_array_equal(arc, np.r_[0., np.cumsum(lengths[::direction])])
+
+
 @pytest.mark.parametrize("axis", ["u", "v"])
 def test_section_bumps_check_transverse_speed_against_the_whole_cut(axis):
     from contextlib import nullcontext

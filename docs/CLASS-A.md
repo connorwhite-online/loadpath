@@ -12641,6 +12641,24 @@ Time varied by case. All 904 dense windshield readings and 1,228
 readings across the six windows and their alternative fits matched
 in angle and location. The diagnostic leaves the grade unchanged.
 
+Once the regularity checks pass, each open cut is one unbroken row.
+Score that row directly and reuse one arc length buffer per batch.
+For a reverse walk, flip the private curvature row in place, then
+restore it. This keeps the same contiguous inputs as the face grader
+and avoids compiling another version of the scorer. Accumulate arc
+length from zero for each walk, reversing the actual parameter
+intervals along with the speeds. Subtracting forward distances from
+the total can round differently and move a peak.
+
+Against `dc88db2e`, peak traced allocations on the reopened two-axis
+windshield fell from 77.0 to 72.8 MB walking U and 68.3 to 64.1 MB
+walking V (11 offset cuts, 524,289 stations each, both directions).
+Median time fell from 1,342 to 1,330 ms along U and rose from 512
+to 530 ms along V (eight warm pairs on one logical CPU). Shorter scans
+can peak during derivative evaluation and save no memory. All 904 dense
+windshield readings and 1,228 readings across the 18 fits retained
+their angles and peak locations.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
