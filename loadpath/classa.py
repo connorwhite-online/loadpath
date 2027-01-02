@@ -339,7 +339,7 @@ Interior speed probes use a cubic model of the speed derivative
 to separate nearby dips. Checked on sheared polynomial and rational
 graphs and against independent STEP derivatives on reparameterized
 Carrera joins with one or two dips per piece, including a minimum
-after an initial rise in speed. Clamped derivatives at low speeds
+between two initial rises in speed. Clamped derivatives at low speeds
 are checked on a smooth parabolic cylinder and against extended
 precision normal sections of compressed Carrera cells. Along-edge
 blending is checked on an analytic graph with a rotating tangent
@@ -1999,15 +1999,27 @@ def _speed_minima(t, degree, poles, cut):
     a, b = t[degree], t[-degree-1]
     h2, dh = rate(a)
     g2, dg = rate(b)
-    # A tangent to |V| from either end reaching zero inside the piece
-    # suggests a deep dip. An intervening maximum can give both ends
-    # the same slope sign. A shallow dip can still be missed.
-    if not ((dh < 0 and h2 + (b-a)*dh <= 0) or (dg > 0 and g2 - (b-a)*dg <= 0)):
-        return
+    # A tangent to |V| reaching zero inside the piece suggests a deep
+    # dip. Since d = |V| * |V|', test it without dividing by the speed.
+    def reaches_zero(u, v2, d):
+        return (d < 0 and v2 + (b-u)*d <= 0) or (d > 0 and v2 - (u-a)*d <= 0)
 
-    # Defer compilation until a piece needs more than the end checks.
-    if _spline_row_jit():
+    # Preserve the existing endpoint-triggered search and its compiled
+    # projection. Otherwise keep the same NumPy projection throughout,
+    # including at the roots, without compiling it on ordinary joins.
+    end_dip = reaches_zero(a, h2, dh) or reaches_zero(b, g2, dg)
+    if end_dip and _spline_row_jit():
         project = _transverse_rate
+
+    # Speed may rise inward at both ends, hiding a dip between two
+    # maxima. Test the interior bracket sites too and reuse their slopes.
+    sites, _ = _span_rule(degree)
+    grid = [i / (sites+1) for i in range(sites+2)]
+    interior = [(1-x)*a + x*b for x in grid[1:-1]]
+    rates = [rate(u) for u in interior]
+    if not end_dip and not any(reaches_zero(u, *r) for u, r in zip(interior, rates)):
+        return
+    rates = [(h2, dh), *rates, (g2, dg)]
 
     def slope_at(s):
         return rate((1-s)*a + s*b)[1]
@@ -2021,7 +2033,6 @@ def _speed_minima(t, degree, poles, cut):
         s = brentq(slope_at, 0., 1., xtol=tol)
         roots.append(s)
         yield (1-s)*a + s*b
-    sites, _ = _span_rule(degree)
 
     def minima(samples):
         left, prev = samples[0]
@@ -2032,8 +2043,6 @@ def _speed_minima(t, degree, poles, cut):
                 yield (1-root)*a + root*b
             left, prev = right, slope
 
-    grid = [i / (sites+1) for i in range(sites+2)]
-    rates = [(h2, dh)] + [rate((1-x)*a + x*b) for x in grid[1:-1]] + [(g2, dg)]
     samples = [(x, d) for x, (_, d) in zip(grid, rates)]
     yield from minima(samples)
 

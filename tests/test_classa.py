@@ -1614,6 +1614,31 @@ def test_transverse_speed_minimum_after_an_initial_rise():
             assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
 
 
+def test_transverse_speed_minimum_between_two_rises_after_step():
+    import tempfile
+    from loadpath import step
+
+    # At the join h = m + 16*(u-.5)²*(3/8-(u-.5)²). Speed rises
+    # inward from both ends, hiding the dip between two maxima.
+    m = 1/1024
+    h = m + np.array([.5, 1., -1.5, 1., .5])
+    u, v = np.mgrid[0:1:5j, 0:1:3j]
+    z = np.zeros_like(u)
+    flat = SU.Surface(100*np.stack((u, 2*(v-1), z), -1), 4, 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "rises.step")
+        for bend in (.1, .05):
+            z[:, 2] = bend*m*m
+            bent = SU.Surface(100*np.stack((u, v*h[:, None], z), -1), 4, 2)
+            SU.write_step(_shell([flat, bent]), path, full_precision=True)
+            report = C.check(step.read_step(path), target="A+", detail=True)
+            edge, = report["edges"]
+            # Normal curvature is 2*bend*m²/(100*h²) on the bent side.
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - 2*bend/100) < 1e-12
+            assert edge["pointJump"] == [50., 0., 0.]
+            assert report["counts"]["fail"]["kink"] == (bend == .1)
+
+
 def test_two_speed_minima_on_one_step_join():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -7445,6 +7470,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_compressed_join_with_rotating_tangent_plane,
          test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit,
          test_transverse_speed_minimum_after_an_initial_rise,
+         test_transverse_speed_minimum_between_two_rises_after_step,
          test_two_speed_minima_on_one_step_join,
          test_two_speed_minima_in_one_sampling_interval_after_step,
          test_interior_rational_speed_minimum_after_step,

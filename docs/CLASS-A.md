@@ -1263,6 +1263,52 @@ more. With the basis and solver loaded, one search on a sheared
 quartic took 1.1 ms before and 878 ms after with an empty compiler
 cache. A new process using the populated cache took 0.94 and 5.88 ms.
 
+**A dip between two rises.** Speed can rise inward at both ends
+and still have a deep minimum between two maxima. Apply the same
+tangent test at the degree-based interior sites before ruling out a
+search. With transverse vector V, test whether the tangent to |V|
+reaches zero by either end using |V|² and V · V′. Reuse these slopes
+to bracket roots. Only the geometry at actual probes sets a grade.
+This still samples the speed profile and can miss shallow or narrow
+dips. A minimum of speed need not maximize curvature.
+
+In `test_transverse_speed_minimum_between_two_rises_after_step` the
+reopened curvature jump at the midpoint is 0.002/mm. The old check
+reported 0.0000198/mm and passed A+. The extra probe finds 1.401
+stripes and fails the join. Halving the edit gives 0.701 stripes
+and passes. Across 72 reopened analytic strips including shear,
+swapped axes, rational weights and partial trims, missed jumps
+fell from 36 to zero. All 36 below-limit grades stayed unchanged.
+
+For a curved control, split the first knot cell of the first face
+of each passing Carrera joined polish window at its transverse
+midpoint. Repeat with the axes exchanged. On the second patch scale
+the first and second transverse derivatives at the join by h and h²,
+where h = 1/1024 + 4s²(1 − 3s²), s = u − c and c is 0.445, 0.470,
+0.495 or its mirror. Use Bernstein products and elevate the other
+rows to degree 13 along the join. Add a constant vector to the third
+row along the original normal at c to target −1.05, 0, 0.95 or
+1.05 stripes there. Repeat with transverse weights 2^j, starting at
+j = 0. Sew each pair and reopen full-precision STEP.
+
+Against `929acd4a`, detected jumps rose from 4 to 192 of 192. All
+192 controls kept A. Every pair also had a curvature-rate break.
+Using OpenCascade D2 at (i + √0.5) / 2048 for i = 0…2047, the endpoints
+and a bounded search around the largest sample, worst absolute jump
+error fell from 0.4222 to under 0.0000012 stripes. The five original
+windows kept identical STEP data, images and 11,030 edge parameters
+across 12, 33, 65, 129 and 257 requested samples.
+
+Checking the 20 original joins took 54.70 → 64.11 ms after STEP import
+over 48 alternating warm pairs on one CPU. The median paired increase
+was 14.0% (95% interval 9.0% to 23.2%, resampling adjacent pairs of
+opposite order). The 24 positive polynomial edits along the original
+U direction took 144.94 → 157.20 ms over 24 pairs. Here the interval
+for the paired change included zero (−4.7% to +22.9%).
+Over 24 warm pairs the five-window joined polish batch with one GLB
+decode, STEP export and readback took 1.049 → 1.097 s (paired +4.7%,
+95% interval +2.6% to +7.5%).
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV
