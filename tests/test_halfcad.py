@@ -108,7 +108,7 @@ def test_a_blend_follows_the_wall_round_its_corner_with_its_curvature():
     f = halfcad.Foot()
     f.a, f.b, f.tw, f.tm, f.legs, f.circle, f.ends, f.room = p, p + [0, 0, 2.0], np.array([0.0, 1, 0]), np.array([-1.0, 0, 0]), [0.6, 0.6], None, (end, None), room
     from loadpath.step import shape_valid
-    s = halfcad._run(f)
+    (s,) = halfcad._run(f)
     assert shape_valid(s) and 0.05 < halfcad.volume(s) < 0.25
 
 

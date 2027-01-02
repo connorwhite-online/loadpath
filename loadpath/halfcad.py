@@ -1577,6 +1577,27 @@ def read_feet(shape, wall_at, r, room=None, bare=None):
     return out
 
 
+def _clear(feet, rooms):
+    """Shorten each straight Foot's legs until its blend stays out of the `rooms` (meshes), but for less than a facet's sag: `skinribs.solid`
+    clears them last. (A stop's foot ran 0.04 mm into the room of a desk hub's lip, 0.3 mm beside it.)"""
+    from .halfstep import TOL
+    x = np.linspace(0.05, 0.95, 13)
+    for f in feet:
+        if f.circle or f.bend or f.ends[0] is not None:
+            continue
+        for m in rooms:
+            lo, hi = np.minimum(f.a, f.b) - f.legs[0], np.maximum(f.a, f.b) + f.legs[0]
+            if (m.bounds[1] < lo).any() or (m.bounds[0] > hi).any():
+                continue
+            n = max(int(np.linalg.norm(f.b - f.a) / 0.5), 3)
+            line = f.a + np.linspace(0.02, 0.98, n)[:, None] * (f.b - f.a)
+            while min(f.legs) > LEAST:
+                P = line[:, None] + f.legs[0] * _ease(x)[None, :, None] * f.tw + f.legs[1] * _ease(1 - x)[None, :, None] * f.tm - TOL * (f.tw + f.tm) / 2 ** 0.5
+                if not m.contains(P.reshape(-1, 3)).any():
+                    break
+                f.legs = [0.95 * q for q in f.legs]
+
+
 SHARE = 0.25       # mm a leg may be shorter for its neighbour's sake: the run it goes on as gets the shorter leg too
 LEAST = 0.12       # mm: a blend with a shorter leg than this is left out: the step there is no higher than the wall's own tolerance
 
@@ -1961,6 +1982,7 @@ def half(study, report, notes=None):
         feet = read_feet(s, lambda p: 2 if poly(p) else int(lining(p)), 0.5 * b["wall"], b["inner"], _on_any(b["bare"]))
         if not isinstance(b["inner"], Room) or not any(f.circle == "free" for f in feet):
             break
+    _clear(feet, [_tm(k.shape) for k in study.keep_out if not (k.opening or k.bore)])
     add, left = blends(feet)
     add = [_all(_bool("common", q, [b["body"]]), "solid") for q in add]
     add = [q for qs in add for q in qs]
