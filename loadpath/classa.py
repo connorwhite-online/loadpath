@@ -456,6 +456,8 @@ Combined form and reference checks were tested with known ripples
 on a reopened Carrera roof cell.
 Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
+Open-arc ripple fits were checked against NumPy least squares on
+reopened Carrera panels and rank-deficient sections.
 Intact rings were checked against periodic offsets and their integrated
 curvature profiles under rotations of the STEP seam.
 Bumps across a trimmed seam were checked against the same open arc
@@ -6723,13 +6725,9 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], noise, offset=off[r], shortest=shortest,
-                                       closed=closed[r], locate=True)
-                               for r in range(len(K))]
+                    ripple_ = _ripple_rows(off, seg, closed, noise, shortest, integrate=False)
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], noise, shortest=shortest,
-                                       closed=closed[r], locate=True)
-                               for r in range(len(K))]
+                    ripple_ = _ripple_rows(K - KR, seg, closed, noise, shortest, integrate=True)
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
@@ -6904,6 +6902,73 @@ def _ring_ripple(values, ds, integrate, floor, shortest):
     return best, at
 
 
+@lru_cache
+def _ripple_solver(n):
+    # Each run fits [1, s, s²] to one column with n >= 5. Reuse only
+    # LAPACK's workspace sizes, never the data or the factorization.
+    from scipy.linalg.lapack import dgelsd, dgelsd_lwork
+
+    cutoff = np.finfo(float).eps * n  # match NumPy lstsq(rcond=None)
+    work, iwork, info = dgelsd_lwork(n, 3, 1, cutoff)
+    if info:
+        raise np.linalg.LinAlgError("cannot size reference ripple fit")
+    return dgelsd, int(work), iwork, cutoff
+
+
+def _open_ripples(rows, ds, integrate, floor, shortest):
+    """Fit uninterrupted sections with the same station count, each on its own arc coordinates."""
+    m, n = rows.shape
+    A = np.empty((m, n, 3))
+    A[:, :, 0] = 1.
+    s = A[:, :, 1]
+    s[:, 0] = 0.
+    np.cumsum(ds, axis=1, out=s[:, 1:])
+    np.multiply(s, s, out=A[:, :, 2])
+    if integrate:
+        # Curvature to turn, then turn to offset. Each starts at zero.
+        for _ in range(2):
+            d = np.empty((m, n))
+            d[:, 0] = 0.
+            np.cumsum(0.5 * (rows[:, 1:] + rows[:, :-1]) * ds, axis=1, out=d[:, 1:])
+            rows = d
+
+    solve, work, iwork, cutoff = _ripple_solver(n)
+    coeff = np.empty((m, 3, 1))
+    for mat, rhs, dest in zip(A, rows[:, :, None], coeff):
+        x, _, _, info = solve(mat, rhs, work, iwork, cutoff)
+        if info:
+            raise np.linalg.LinAlgError("reference ripple fit failed")
+        dest[:] = x[:3]
+    residual = rows - (A @ coeff)[:, :, 0]
+    crest = np.empty(1, np.intp)
+    peaks = []
+    for lengths, r in zip(s, residual):
+        peak = _ripple_peak(lengths, r, floor, shortest, crest)
+        peaks.append((peak, int(crest[0]) if peak[0] else None))
+    return peaks
+
+
+def _ripple_rows(values, seg, closed, floor, shortest, *, integrate):
+    """Batch complete open rows. Cuts and rings need individual station maps."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    n = values.shape[1]
+    if n < 5 or closed.any() or np.isnan(values).any():
+        arcs = zip(values, seg, closed)
+        if integrate:
+            return [_ripple(row, ds, floor, shortest=shortest, closed=loop, locate=True)
+                    for row, ds, loop in arcs]
+        return [_ripple(None, ds, floor, offset=row, shortest=shortest, closed=loop, locate=True)
+                for row, ds, loop in arcs]
+    # Bound temporary storage for three design columns, the integrations
+    # and the residual. One long section can always be read on its own.
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (7 * n * 8))
+    peaks = []
+    for i in range(0, len(values), block):
+        peaks.extend(_open_ripples(values[i:i+block], seg[i:i+block, :n-1], integrate, floor, shortest))
+    return peaks
+
+
 def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, locate=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
@@ -6926,7 +6991,6 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, loca
     if closed and ok[:-1].all():
         best, i = _ring_ripple(values, seg, offset is None, floor, shortest)
         return (best, None if i < 0 else int(i)) if locate else best
-    crest = np.empty(1, np.intp) if locate else None
     if ok.all():
         runs = ((values, seg[:len(values) - 1], range(len(values))),)
     elif closed:
@@ -6941,26 +7005,11 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False, loca
         n = len(row)
         if n < 5:
             continue
-        # Build the same quadratic fit in place for each uninterrupted run.
-        A = np.empty((n, 3))
-        A[:, 0] = 1.0
-        s = A[:, 1]
-        s[0] = 0.0
-        np.cumsum(ds, out=s[1:])
-        np.multiply(s, s, out=A[:, 2])
-        if offset is None:
-            th, d = np.empty(n), np.empty(n)
-            th[0] = d[0] = 0.0
-            np.cumsum(0.5 * (row[1:] + row[:-1]) * ds, out=th[1:])    # the turn the face adds
-            np.cumsum(0.5 * (th[1:] + th[:-1]) * ds, out=d[1:])  # the offset it adds
-        else:
-            d = row
-        r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
-        peak = _ripple_peak(s, r, floor, shortest, crest)
+        peak, j = _open_ripples(row[None, :], ds[None, :], offset is None, floor, shortest)[0]
         if peak[0] > best[0]:
             best = peak
             if locate:
-                at = int(indices[crest[0]])
+                at = int(indices[j])
     return (best, at) if locate else best
 
 

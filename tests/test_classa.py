@@ -6606,6 +6606,46 @@ def test_mirrored_mesh_comb_samples_each_side_once():
         assert flip.call_count == 6  # point, tangent and offset point per direction
 
 
+def test_open_ripple_batches_keep_each_arc_fit_and_crest():
+    from unittest.mock import patch
+
+    # A strided comb with a different arc coordinate on each row.
+    rng = np.random.default_rng(234)
+    rows = rng.normal(size=(31, 7)).T
+    steps = rng.uniform(.5, 2., rows.shape)
+    steps[:, -1] = np.nan   # no outgoing interval at the last station
+    original = rows.copy()
+    for integrate in (False, True):
+        expected = []
+        for row, ds in zip(rows, steps[:, :-1]):
+            s = np.r_[0., np.cumsum(ds)]
+            A = np.column_stack((np.ones(len(s)), s, s*s))
+            d = row
+            if integrate:
+                for _ in range(2):
+                    d = np.r_[0., np.cumsum(.5*(d[1:] + d[:-1])*ds)]
+            r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
+            crest = np.empty(1, np.intp)
+            peak = C._ripple_peak(s, r, .1, 2., crest)
+            expected.append((peak, crest[0] if peak[0] else None))
+        for budget in (1, SU._BASIS_CACHE_MAX_ENTRY):
+            with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+                actual = C._ripple_rows(rows, steps, np.zeros(len(rows), bool), .1, 2., integrate=integrate)
+            for (peak, at), (want, index) in zip(actual, expected, strict=True):
+                assert at == index
+                np.testing.assert_allclose(peak, want)
+            np.testing.assert_array_equal(rows, original)
+
+
+def test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs():
+    # On this scale s² is below the nine-station singular value cutoff.
+    # A linear fit leaves the central crest. Fitting all three terms erases it.
+    d = np.arange(9.)**2 * 1e-11
+    peak, at = C._ripple(None, np.full(8, 1e-8), offset=d, locate=True)
+    assert at == 4 and peak[0] > np.radians(C.KINK_DEG)
+    np.testing.assert_allclose(peak[1:], (20/3 * 1e-11, 152/15 * 1e-8))
+
+
 def test_ripple_crossings_and_visibility_limits():
     # Orthogonal to 1, s, s² on unit steps. Only the three-sample crest
     # between 15/8 and 33/8 qualifies, despite the taller one-sample dips.
@@ -7373,6 +7413,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_reference_noise_keeps_the_station_minimum_on_every_face,
          test_mirrored_mesh_comb_samples_each_side_once,
+         test_open_ripple_batches_keep_each_arc_fit_and_crest, test_ripple_fit_keeps_numpy_rank_cutoff_on_short_arcs,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_closed_ripple_follows_the_crest_through_every_seam, test_closed_reference_ripple_on_a_reopened_cylinder,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,

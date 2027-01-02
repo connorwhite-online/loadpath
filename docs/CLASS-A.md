@@ -7801,6 +7801,31 @@ calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
 
+### Fitting the trend on open reference sections
+
+Complete open sections can share the setup for a quadratic fit. Each
+row still uses its own cumulative arc lengths, offset samples and
+singular value decomposition. For a curvature reference, integrate
+twice along each row before fitting. The block size follows the basis
+workspace budget. A gap, a closed section or a short row sends the
+grid through the individual section walk.
+
+For an open run of `n` samples, use the same relative singular value
+cutoff as `numpy.linalg.lstsq(..., rcond=None)`, namely `n` times
+double precision epsilon for these three-column systems with at least
+five samples. The cache holds the LAPACK workspace sizes and rank cutoff
+by row length. On 2,640 fits including rank-deficient controls, using LAPACK's
+default cutoff changed 178 ranks. The explicit cutoff reproduced the
+NumPy ranks and coefficients on the test machine.
+
+On six sewn Carrera windows reopened from STEP (24 faces), the median
+time for a detailed mesh-reference check at a minimum grid of 129 fell
+from 1,006 to 792 ms over 24 warm pairs on one CPU. The two runs used
+the same reference meshes as `e2b7b21d`. Peak traced memory stayed near
+6 MB. At grid minima of 12, 33, 65 and 129, all 96 face reports matched,
+including 76 failures. This measures inspection speed. The fit, the
+joins and the grading limits are unchanged.
+
 ### Locating the crest of a reference ripple
 
 A face can fail the 1° ripple check even with zero curvature extrema.
