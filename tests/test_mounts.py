@@ -629,7 +629,7 @@ def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     assert not [f for f in r["features"] if f["part"] == "cell" and f["kind"] == "press"]
 
 
-def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
+def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one(tmp_path):
     """1.8 mm over it: a land as large as the tape needs, in place of posts that press on the cell's edge."""
     cell = mounts.Part("cell", _box([-10, -10, -9], [10, 10, -5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
@@ -639,6 +639,17 @@ def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
     need = 0.02 * 9.81 * mounts._KNOCK_G * 1.5 / mounts.TAPE
     assert land["bond"]["area"] == pytest.approx(need, rel=0.01) and not [f for f in mine if f["kind"] == "press"]
     assert not r["parts"]["cell"]["open"] and not r["parts"]["cell"]["unbalanced"] and r["parts"]["cell"]["tape"]["on"] == "-z"
+    # what the tape carries goes into the raised floor it is stuck to: put on the skin, 1.6 mm under it, a fitness band's
+    # cell and motor had loads that touched no material, and nothing was designed
+    study = {"loadCases": [{"name": "drop", "loads": [{"region": "mount-cell", "mass": 0.02, "dynamic": 350.0, "gravity": "+z", "at": [0, 0, -7]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"cell": "base", "board": "base"})
+    from loadpath.shapes import shape_from_spec
+    drawn = shape_from_spec(next(p["shape"] for p in study["preserve"] if p["id"] == "mount-cell"), str(tmp_path))
+    rows = study["loadCases"][0]["loads"]
+    assert rows and {q["region"] for q in rows} == {"mount-cell"}
+    for q in rows:
+        lo, hi = np.array(q["shape"]["min"]), np.array(q["shape"]["max"])
+        assert drawn.contains(lo + (hi - lo) * np.random.default_rng(0).random((400, 3))).mean() > 0.05, q      # (a corner of it, and 0.3 mm into the floor)
 
 
 def test_a_glued_part_over_a_slope_sits_in_one_cup():
