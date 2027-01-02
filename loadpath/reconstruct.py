@@ -3241,6 +3241,13 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
 
             info["faired"] = True
             iso.faces = lay_edges(np.asarray(iso.vertices), iso.faces)
+            if o.g2:
+                from .g2field import settle as onto_field
+
+                a, sgn, sides, angle, _ = draft
+                info["g2"] = onto_field(iso, domain.pitch / o.upsample, o.max_triangles,
+                                        list(study.design_space) + [r.shape for r in study.preserve],
+                                        lean=(a, sgn, sides, parting, angle))
     elif o.taubin_iterations:
         smooth(iso)
         info["faired"] = o.fair

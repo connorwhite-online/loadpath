@@ -33,7 +33,12 @@ engine bracket (12% of its box, 25,000 elements) 2.98 and 3.02, mass within
 0.1%; 99% of the free surface moved under 0.03 mm on the arm link; the jump
 left in curvature 0.001 to 0.002 per mm. Assumed: what the low-pass takes off
 a rounded edge thinner than the thinnest 1% of the surface's half thickness is
-not missed; a cast part is left as it is, its walls already leaned.
+not missed.
+
+A cast part is put on its field after its walls are leaned, and where a wall
+would lean less than its mould asks it stays as it was. Cast arm link, 2.9 mm
+cells, off and on: safety factor 9.30 and 9.33, mass 45.1 g both, wall under
+draft 53 and 57 mm^2 of 8,630 (98 without that rule).
 """
 from __future__ import annotations
 
@@ -185,39 +190,47 @@ def split(V, F, marked):
     return np.vstack([V, mids]), np.concatenate(out)
 
 
-def _unfold(P, Q, F, rings=3, rounds=5):
+def _unfold(P, Q, F, rings=3, rounds=5, wrong=None):
     """(the vertices `P` with no face through another, how many stand where they were). Where a wall or an opening is under
     a few cells of the field across, the level of one side lies within reach of the other's vertices and faces pass through
     each other (a pierced web of a motor mount, 327 of them). There the surface stays the faired one it was, `Q`, which
     has none, and runs over to the field's in `rings` rings; twice as far each time it is not enough. (None, how many faces
-    still cross) if it never is."""
+    still cross) if it never is. `wrong` (X -> mask of faces): what a face that was not so may not become either; `rings` rings
+    each time are enough for that, and what few are left after the last are let be."""
     from .selfx import crossing_faces
 
+    was = wrong(Q) if wrong is not None else None
     n, every = len(P), np.arange(len(F))
     E = np.unique(np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0)
     share, X = np.ones(n), P                                # of the way from Q to P
     for k in range(rounds + 1):
         bad = crossing_faces(X, F, every)
-        if not len(bad):
+        worse = np.flatnonzero(wrong(X) & ~was) if was is not None else bad[:0]
+        if not len(bad) and (not len(worse) or k == rounds):
             return X, int((share < 1.0).sum())
         if k == rounds:
             return None, len(bad)
-        far = np.full(n, np.inf)
-        far[F[bad].ravel()] = 0.0
-        for _ in range(2 * rings * 2 ** k):
-            near = far.copy()
-            np.minimum.at(near, E[:, 0], far[E[:, 1]] + 1.0)
-            np.minimum.at(near, E[:, 1], far[E[:, 0]] + 1.0)
-            far = near
-        t = np.clip(far / (rings * 2 ** k) - 1.0, 0.0, 1.0)
-        share = np.minimum(share, t * t * (3.0 - 2.0 * t))
+        for faces, wide in ((bad, rings * 2 ** k), (worse, rings)):
+            if not len(faces):
+                continue
+            far = np.full(n, np.inf)
+            far[F[faces].ravel()] = 0.0
+            for _ in range(2 * wide):
+                near = far.copy()
+                np.minimum.at(near, E[:, 0], far[E[:, 1]] + 1.0)
+                np.minimum.at(near, E[:, 1], far[E[:, 0]] + 1.0)
+                far = near
+            t = np.clip(far / wide - 1.0, 0.0, 1.0)
+            share = np.minimum(share, t * t * (3.0 - 2.0 * t))
         X = Q + share[:, None] * (P - Q)
 
 
-def settle(iso, step, most=np.inf, within=()):
+def settle(iso, step, most=np.inf, within=(), lean=None):
     """Put reconstruct's faired isosurface, in place, onto its spline field: grid and low-pass a field step wide, less where
     the thinnest members ask it. Edges the surface turns more than TURN along are cut, their middles on the field too, while
-    that keeps to `most` triangles and the surface is in the part (not past `within`, which cuts it after this). Returns {"width", "moved": the 99.9th percentile, mm, "curvature": what `read` finds}."""
+    that keeps to `most` triangles and the surface is in the part (not past `within`, which cuts it after this). `lean` (axis,
+    sign, sides, parting, least angle) is a mould's: a wall that leans that much still does. Returns {"width", "moved": the
+    99.9th percentile, mm, "curvature": what `read` finds}."""
     import trimesh
 
     from .fairform import half_thickness, lay_edges
@@ -247,7 +260,16 @@ def settle(iso, step, most=np.inf, within=()):
         P[m:] = field.project(P[m:], most=0.5 * step)
         stays = np.r_[stays, np.ones(len(P) - m, bool)]
     F = lay_edges(P, F)
-    P, back = _unfold(P, Q, F)
+    wrong = None
+    if lean is not None:
+        a, sgn, sides, parting, least = lean
+
+        def wrong(X):
+            T = X[F]
+            n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+            up = np.where(T[:, :, a].mean(axis=1) >= parting, sgn, -sgn) if sides == 2 else sgn
+            return n[:, a] * up < np.sin(np.radians(least)) * np.linalg.norm(n, axis=1)
+    P, back = _unfold(P, Q, F, wrong=wrong)
     if P is None:
         return {"width": round(width, 3), "folded": back}
     X = P[:: max(1, len(P) // 20000)]
