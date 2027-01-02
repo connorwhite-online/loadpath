@@ -2409,7 +2409,12 @@ STUDY_SCHEMA = {
                                 "description": "Gaussian smoothing of the refined field, in fine cells (default 0.9)."},
                      "taubin": {"type": "integer", "minimum": 0,
                                 "description": "Volume-keeping Taubin smoothing passes on the organic surface "
-                                               "before the exact booleans (default 25)."}}},
+                                               "before the exact booleans (default 25)."},
+                     "edgeBreak": {"type": "number", "minimum": 0, "maximum": 2,
+                                   "description": "Break every sharp outside edge (hole rims, bore mouths, where a seat's "
+                                                  "plane ends) with a smooth round this wide (mm) on each face, as deburring "
+                                                  "or tumbling does; 0.3 to 0.5 is usual. Last of all, on the mesh: the STEP "
+                                                  "keeps its edges sharp. Default 0, none."}}},
         "resolution": {"type": "object",
                        "properties": {"maxElements": {"type": "integer", "minimum": 1, "maximum": 4000000},
                                       "pitch": _POS,

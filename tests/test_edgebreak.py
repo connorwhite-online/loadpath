@@ -1,0 +1,73 @@
+# ci-group: study
+"""Sharp outside edges broken by a smooth round (edgebreak.py), and verify not calling the corners missing."""
+import numpy as np
+import pytest
+import trimesh
+
+from loadpath.edgebreak import break_edges, turned_caps
+from loadpath.shapes import manifold_from_trimesh
+from loadpath.verify import _preserve_missing
+
+SIZE = 0.4
+
+
+@pytest.fixture(scope="module")
+def ring():
+    return trimesh.creation.annulus(8, 20, 6, sections=200)
+
+
+def test_a_rings_four_rims_are_broken_and_nothing_else(ring):
+    out, info = break_edges(ring, SIZE)
+    assert out.is_watertight and info["edges"] == 4
+    # the section between the corner and the quintic over unit legs: 0.1713 of their square
+    u = np.linspace(0, 1, 2001)
+    a = (1 - u) ** 5 + 3.5 * u * (1 - u) ** 4 + 3.5 * u ** 2 * (1 - u) ** 3
+    section = np.trapezoid(a[::-1], a)
+    assert info["removed"] == pytest.approx(abs(section) * SIZE ** 2 * 2 * np.pi * (8 + 20) * 2, rel=0.03)
+    depth = trimesh.proximity.signed_distance(ring, out.vertices)
+    assert depth.max() < 0.5 * SIZE
+    convex = out.face_adjacency_convex & (out.area_faces[out.face_adjacency].min(1) > 1e-3)      # (needles where facets meet facets)
+    assert np.degrees(out.face_adjacency_angles[convex]).max() < 35
+
+
+def test_a_broken_corner_is_not_missing_but_a_deeper_bite_is(ring):
+    pytest.importorskip("embreex")
+    drawn = manifold_from_trimesh(ring)
+    out, _ = break_edges(ring, SIZE)
+    assert _preserve_missing(drawn, manifold_from_trimesh(out), out) > 1.0
+    assert _preserve_missing(drawn, manifold_from_trimesh(out), out, broken=SIZE) < 0.01
+    bite = trimesh.creation.box((3, 3, 3), trimesh.transformations.translation_matrix([20, 0, 3]))
+    bitten = trimesh.boolean.difference([out, bite], engine="manifold")
+    assert _preserve_missing(drawn, manifold_from_trimesh(bitten), bitten, broken=SIZE) > 1.0
+
+
+def test_an_edge_that_meets_a_wall_fades_out_and_leaves_the_wall_whole():
+    at = trimesh.transformations.translation_matrix
+    step = trimesh.boolean.union([trimesh.creation.box((20, 10, 4)), trimesh.creation.box((6, 14, 12), at([10, 0, 4]))], engine="manifold")
+    out, info = break_edges(step, SIZE)
+    solid = manifold_from_trimesh(out)
+    gone = manifold_from_trimesh(step) - solid
+    wall = manifold_from_trimesh(trimesh.creation.box((1, 16, 6), at([7, 0, 6])))      # its upright corners, x 7
+    low = manifold_from_trimesh(trimesh.creation.box((0.2, 12, 0.6), at([7.1, 0, 2.0])))    # just inside the wall, at the edges' height
+    assert info["edges"] > 8 and (gone ^ wall).volume() > 0
+    assert (gone ^ low).volume() < 0.05 * SIZE ** 2 * 0.2
+    mid = manifold_from_trimesh(trimesh.creation.box((2, 12, 2), at([0, 0, 2])))
+    assert (gone ^ mid).volume() > 0.3 * SIZE ** 2 * 2         # two edges, 2 mm of each, whole
+
+
+def test_a_sliver_is_turned_into_its_neighbour():
+    # a cube with a point a nanometre inside one edge of its top: a cap facing anywhere
+    v, f = trimesh.creation.box((2, 2, 2)).subdivide().vertices.copy(), trimesh.creation.box((2, 2, 2)).subdivide().faces
+    box = trimesh.Trimesh(v, f, process=False)
+    a, b = box.edges_unique[np.argmax(box.edges_unique_length)]
+    i, j = np.flatnonzero((f == a).any(1) & (f == b).any(1))
+    c = f[i].sum() - a - b
+    v = np.vstack([v, 0.5 * (v[a] + v[b]) + 1e-6 * (v[c] - 0.5 * (v[a] + v[b]))])
+    k = len(v) - 1
+    split = [np.where(f[i] == a, k, f[i]), np.where(f[i] == b, k, f[i])]
+    cap = f[i].copy()
+    cap[cap == c] = k
+    m = trimesh.Trimesh(v, np.vstack([np.delete(f, i, 0), split, [cap]]), process=False)
+    assert m.is_watertight and m.area_faces.min() < 1e-5
+    out = trimesh.Trimesh(v, turned_caps(v, m.faces), process=False)
+    assert out.is_watertight and out.area_faces.min() > 0.05 and out.volume == pytest.approx(8.0, abs=1e-5)

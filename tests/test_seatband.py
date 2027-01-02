@@ -5,9 +5,9 @@ import pytest
 
 from loadpath.mate import mated_faces
 from loadpath.reconstruct import _meshed
-from loadpath.seatband import _bridged, complete, wrap
+from loadpath.seatband import _bridged, _even, complete, wrap
 from loadpath.seatread import rims, seats
-from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+from loadpath.shapes import Cylinder, manifold_from_trimesh, trimesh_from_manifold
 from loadpath.spec import study_from_dict
 from loadpath.verify import _union, filled_clearances, filled_warnings
 
@@ -144,3 +144,26 @@ def test_a_shallow_hollow_where_a_run_on_leaves_the_edge_is_filled_and_a_deep_on
     if filled:      # and nothing past the line, nor on the disc's far side
         assert line[i, np.searchsorted(w, 23.0)] > 0
     assert near[np.searchsorted(w, 20.0), np.searchsorted(w, 0.0)] == 0
+
+
+def test_a_rings_outer_wall_is_one_even_curve_where_the_body_runs_on_to_one_side():
+    # a 10 to 20 mm ring, and a body that reaches 23 mm one way and stops at the ring's edge the other, with a step between
+    w = np.arange(-35.0, 35.0, 0.5)
+    x, y = np.meshgrid(w, w, indexing="ij")
+    flat = np.stack([x, y, np.zeros_like(x)], -1)
+    r = np.hypot(x, y)
+    edge, slab = np.maximum(r - 20.0, 10.0 - r), np.where(x < 0, r - 23.0, r - 20.0)
+    bore = Cylinder(np.array([0.0, 0, -9]), np.array([0.0, 0, 9]), 10.0)
+    wall, own = _even(edge, slab < 0, np.zeros_like(slab, bool), (), flat, np.array([0.0, 0, 1]), [bore], MEMBER, 0.5)
+    t = np.linspace(0, 2 * np.pi, 181)[:-1]
+    R = np.array([np.interp(0, -_ray(wall, w, a)[::-1], np.arange(12.0, 30.0, 0.1)[::-1]) for a in t])
+    assert R.min() > 19.8 and R.max() < 24.0 and own[np.searchsorted(w, 20.0), 70] > 0.99
+    # 3 mm of run-on is spread over the turn: nowhere steeper than a third of what the step was over its 10 degrees
+    assert np.abs(np.roll(R, -5) - R).max() < 1.0
+
+
+def _ray(m, w, a):
+    from scipy.ndimage import map_coordinates
+
+    s = np.arange(12.0, 30.0, 0.1)
+    return map_coordinates(m, [(s * np.cos(a) - w[0]) / 0.5, (s * np.sin(a) - w[0]) / 0.5], order=1)
