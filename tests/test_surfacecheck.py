@@ -1587,6 +1587,31 @@ def test_zebra_scan_sums_contiguous_columns_and_returns_row_major_pixels():
         assert image.dtype == np.uint8 and image.flags.c_contiguous
 
 
+def test_zebra_scan_tiled_writes_keep_column_order_and_rounding_at_aligned_heights():
+    # Cover 1, 2 and 4 KiB column strides, including byte samples and
+    # uint32 sums. Each strip ends in a partial tile, the last is one column.
+    for h, area, width in ((1024, 1, 67), (512, 4, 65), (1024, 4, 35),
+                           (2048, 4, 17), (1024, 17**2, 17)):
+        w = 2*width + 1
+        x, y = np.ogrid[:w, :h]
+        base = (228 + (3*x + y) % 11).astype(np.uint8)
+
+        def strips(step):
+            for start in range(0, w, step):
+                cols = slice(start, min(start+step, w))
+                low = base[cols].ravel()
+                high = low + 1
+                for i in range(area):
+                    yield cols, high if i < area//2 else low
+
+        # Exactly half a level rounds up, just under half rounds down.
+        expected = base.T[::-1] + (area % 2 == 0)
+        for step in (width, w):
+            image = Q._scan_accumulate(strips(step), (h, w), area)
+            assert image.dtype == np.uint8 and image.flags.c_contiguous
+            np.testing.assert_array_equal(image, expected)
+
+
 def test_zebra_scan_wide_sums_and_invalid_sampling():
     # A tilted plane reflects into a bright stripe. At 17² samples
     # the byte sum exceeds uint16 even before rounding.

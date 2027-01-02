@@ -71,7 +71,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked scan-order subpixel sums against row-major images on the
   six panels, including cropped scans and moving lights. Checked strip
   sums in cached stills, rotations and sweeps against full-frame sums
-  on the same windows, including short final strips.
+  on the same windows, including short final strips. Checked tiled
+  writes against those scans at power-of-two heights and against
+  direct byte averages for narrow and wide sums.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
   Checked the compact corner bases and restricted direct sampling
@@ -1828,9 +1830,25 @@ def _scan_sum_shape(shape, area, width):
     return shape
 
 
+def _scan_write(image, columns):
+    # A row reads one value from each column. At a 4 KiB stride all
+    # those values compete for the same L1 cache set. With 64 sets
+    # and eight ways on the Carrera test CPU, 8 columns fit at 4 KiB,
+    # 16 at 2 KiB, 32 at 1 KiB. Below 512 bytes of common alignment
+    # the extra slices cost more than they saved. Only views are split.
+    stride = columns.strides[1]
+    if stride % 512 == 0:
+        block = 8 * (4096 // gcd(4096, stride))
+        if block < columns.shape[1]:
+            for start in range(0, columns.shape[1], block):
+                image[:, start:start+block] = columns[:, start:start+block]
+            return
+    image[:] = columns
+
+
 def _scan_resolve(image, cols, sums, area):
     sums //= area
-    image[:, cols] = sums
+    _scan_write(image[:, cols], sums)
     sums.fill(area // 2)
 
 
@@ -1870,7 +1888,9 @@ def _scan_finish(image, area):
         return image
     image //= area
     # Restore row-major order once, as we narrow the finished sums.
-    return image.astype(np.uint8, order="C")
+    result = np.empty(image.shape, np.uint8)
+    _scan_write(result, image)
+    return result
 
 
 def _scan_bounds(width, height, crop):
@@ -2408,7 +2428,7 @@ def _scan_values(angles, stripes, phase):
 def _scan_samples(image, cols, gray):
     samples = gray.reshape(-1, len(image)).T
     if image.dtype == np.uint8:
-        image[::-1, cols] = samples
+        _scan_write(image[::-1, cols], samples)
     else:
         # Each subgrid contributes the byte a single scan would emit.
         image[::-1, cols] += samples

@@ -9800,6 +9800,22 @@ and 145 stripes. A cached 48-frame RGB sweep at 640 × 320 with
 Across six reopened windows, all 6,006 grayscale frames per mode
 and 468 RGB frames matched direct shading with NumPy and Numba.
 
+When writing scan columns into image rows, power-of-two heights can
+put many columns in the same CPU cache set. The renderer copies these
+columns in small groups. For example, four samples per pixel at 2048
+rows put consecutive columns of 16-bit sums 4096 bytes apart. On the
+test CPU, groups of eight kept the active lines in that set.
+
+Against `b0fa6993`, a 72-frame sweep on the reopened Carrera windshield
+at 1024 × 1024 took 682 → 568 ms (12 alternating pairs). At 2048 × 2048,
+36 frames took 1.837 → 1.475 s (10 pairs). These are warm wall-time
+medians on one logical CPU including setup, with four rotated samples
+per pixel, a 35° light and 145 stripes. At 1920 × 1080 the columns
+already use one copy per strip. The 48-frame control took 756 → 788 ms
+(12 pairs) and 806 → 818 ms on repeat (24 pairs), with no clear
+direction across pairs. All 6,318 frames per scan mode matched direct
+shading on the six reopened windows.
+
 Against `33e594e2`, replaying a 24-frame sweep on a cached Carrera
 windshield scan took 417 → 334 ms at 1280 × 720 (10 pairs) and
 83.1 → 69.9 ms at 640 × 320 (16 pairs). With setup included, the
