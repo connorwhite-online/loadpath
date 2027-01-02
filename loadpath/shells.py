@@ -3577,7 +3577,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if mounting:
         _seam_on_boards(study, mounting, screws, J.get("seam"), C.n)
         held_in, holding, w_ = _draw_mounts(study, mounting, C, where, cut.get("paths") or {}, halves, ext, t, c_fit,
-                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by, (snap_summary or {}).get("gives"))
+                                            lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir, lip_by, gives_ or None)
         warnings += w_
 
     # the faces that hold each connector's socket (capture.py): a slab on
