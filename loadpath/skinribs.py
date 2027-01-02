@@ -1635,8 +1635,9 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
     mesh = closed_in_file(mesh) or mesh
     # what a cut and a simplifying leave along a straight side is joined end to end with no care for its slope: on a puck's side a
-    # triangle 48 mm long and 0.01 high stood 40 degrees to the face it lies in, and drew a dotted line across it in every picture
-    even = trimesh.Trimesh(mesh.vertices, straightened(np.asarray(mesh.vertices, float), mesh.faces), process=False)
+    # triangle 48 mm long and 0.01 high stood 40 degrees to the face it lies in, and drew a dotted line across it in every picture.
+    # No corner moves, and the face no further than 0.05 mm: no process here holds a wall closer
+    even = trimesh.Trimesh(mesh.vertices, straightened(np.asarray(mesh.vertices, float), mesh.faces, move=0.05), process=False)
     return even if closed_in_file(even) is even else mesh, lost
 
 

@@ -901,3 +901,13 @@ def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
     before, after = trimesh.Trimesh(V, F), trimesh.Trimesh(V, G)
     assert _teeth(before) and not _teeth(after)
     assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)
+
+
+def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
+    """A slanted face 60 mm long stays drawn: turned without a limit, a room sensor's side lost a wedge 1.5 mm deep and 40 long."""
+    from loadpath.narrowband import straightened
+    V = np.array([[-30, -18, 0], [30, -18, 0], [30, 18, 0], [-30, 18, 0], [-30, -18, 14], [30, -18, 14], [30, 18, 14], [-30, 18, 14], [29.8, -17, 14.0]])
+    F = np.array([[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 8], [0, 8, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 8, 7], [8, 6, 7], [8, 5, 6]])
+    volume = lambda F: float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6)
+    assert volume(straightened(V, F)) > volume(F) + 100
+    assert volume(straightened(V, F, move=0.05)) == pytest.approx(volume(F), abs=1e-6)
