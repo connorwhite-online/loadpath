@@ -1131,7 +1131,8 @@ def _search(ext, skin, t, comps, given, tol, avoid, order, normal=None, levels=N
                 s_ = score(c)
                 if s_ is not None:
                     scored.append((s_, c))
-    pre = sorted(((s_["score"], i, s_, c) for i, (s_, c) in enumerate(scored)), key=lambda x: x[:2])
+    # level cuts first: a tilted plane is looked at where fewer than four of them work (_no_better_tilted)
+    pre = sorted(((s_["score"], i, s_, c) for i, (s_, c) in enumerate(scored)), key=lambda x: (x[3].kind == "tilted", *x[:2]))
     rows, best, n_ok, n_checked = [], np.inf, 0, 0
     for sc_, _i, s_, c in pre:
         # the best four that work are all checked: apply_split places joints
@@ -1139,9 +1140,10 @@ def _search(ext, skin, t, comps, given, tol, avoid, order, normal=None, levels=N
         # a full path search for the part with no way in, so at most
         # max_checks are checked once one works.
         if not getattr(c, "clamshell", None) and \
-                ((sc_ >= best and n_ok >= 4) or (n_ok >= 1 and n_checked >= max_checks)):
+                (((sc_ >= best or c.kind == "tilted") and n_ok >= 4) or (n_ok >= 1 and n_checked >= max_checks)):
             rows.append({**c.report(), **s_, "ok": None,
-                         "why": "not checked: scores worse than a cut that works" if sc_ >= best and n_ok >= 4
+                         "why": "not checked: level cuts work" if c.kind == "tilted" and n_ok >= 4
+                         else "not checked: scores worse than a cut that works" if sc_ >= best and n_ok >= 4
                          else f"not checked: {max_checks} cuts checked already", "_cut": c})
             continue
         t_c = time.time()
@@ -1168,10 +1170,26 @@ def _search(ext, skin, t, comps, given, tol, avoid, order, normal=None, levels=N
     ok = [r for r in rows if r.get("ok")]
     if not ok:
         return None, rows
+    _no_better_tilted(ok)
     # a cut that leaves a plug force on a socket's solder joints ranks
     # behind every cut that does not, whatever its seam
-    ok.sort(key=lambda r: (r.get("captureOk") is False, r["score"]))
+    ok.sort(key=_rank)
     return ok[0], rows
+
+
+def _rank(r):
+    return r.get("captureOk") is False, r["score"], r.get("kind") == "tilted"
+
+
+def _no_better_tilted(ok) -> None:
+    """A tilted plane is not taken for a shorter seam, or a shorter way in, than the best level cut that works as well: 15 degrees over, a cut runs
+    out through a flat tray's floor, and the 149 mm line across it \"beat\" the 200 mm one round its walls. It scores as that level cut does, and
+    wins where no level one works, or by what it holds: a plug's force kept off the solder, its joints (apply_split's `held`)."""
+    for bad in (False, True):
+        level = [r["score"] for r in ok if r.get("kind") == "plane" and (r.get("captureOk") is False) == bad]
+        for r in ok:
+            if level and r.get("kind") == "tilted" and (r.get("captureOk") is False) == bad and r["score"] < min(level):
+                r.update(score=min(level), levelOff=round(min(level) - r["score"], 1))
 
 
 # ---------------------------------------------------------------------------
@@ -3325,7 +3343,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # allowance 50, a seam a drop would open 50, each warning 10.
         # Where a drop opens all four, the rest are tried until one holds:
         # a wall too shallow at the middle may be deep enough lower down.
-        ranked = sorted([r for r in rows if r.get("ok")], key=lambda r: (r.get("captureOk") is False, r["score"]))
+        ranked = sorted([r for r in rows if r.get("ok")], key=_rank)
 
         def held(r, J_):
             want = J_.get("wanted") or 0

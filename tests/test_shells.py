@@ -462,6 +462,18 @@ def test_a_searched_cut_holds_in_a_drop_where_one_does():
         json.dump(brief, fh)
     rep = run_enclosure(os.path.join(out, "brief.json"), os.path.join(out, "o"))["report"]
     assert rep["split"]["seam"]["ok"] and rep["split"]["cut"]["ok"], rep["split"]["seam"]
+    # and it is level: 15 degrees over, a cut ran out through this tray's floor and "won" by its 149 mm of seam over the level one's 200 (#295)
+    assert rep["split"]["cut"]["kind"] == "plane" and abs(rep["split"]["cut"]["seam"] - 200.0) < 1.0, rep["split"]["cut"]
+
+
+def test_a_tilted_cut_wins_only_where_no_level_one_does_as_well():
+    from loadpath.shells import _no_better_tilted, _rank
+    row = lambda kind, score, held=True: {"kind": kind, "score": score, "captureOk": held}
+    got = lambda *rows: (_no_better_tilted(rows), min(rows, key=_rank)["kind"])[1]
+    assert got(row("tilted", 149.0), row("plane", 200.0)) == "plane"
+    assert got(row("tilted", 149.0), row("plane", 120.0, held=False)) == "tilted"              # it alone holds the plug's force
+    assert got(row("tilted", 149.0)) == "tilted"                                               # no level cut goes together
+    assert got(row("tilted", 149.0), row("crease", 147.0), row("plane", 200.0)) == "crease"    # a line that hides still wins by its score
 
 
 def test_a_bars_post_is_sized_across_the_layers():
