@@ -1,4 +1,5 @@
 """A grip or press target of a split product goes to the half that carries it (splittargets.py, issue 288)."""
+# ci-group: enclosure
 
 import copy
 import tempfile
