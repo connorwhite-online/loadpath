@@ -9547,6 +9547,20 @@ prepared visibility and rays. Median times over 16 alternating pairs
 changed by at most 1% for both rotations. All 1,280 frames checked on
 six reopened panels, including interleaved sweeps, matched direct shading.
 
+For supersampled RGB sweeps with a fixed background color, the compiled
+renderer groups pixels with equal visible counts in each sensor subrow.
+Each span stores one missing-sample count. Empty spans copy the background.
+Covered pixels need only one rounded average unless the background is
+colored and coverage is partial. A dense reference with 64-bit sums
+matched all 448 frames on the Carrera mesh and six reopened STEP panels.
+
+At 1920 × 1080 with four rotated samples per pixel, a warm 12-frame
+sweep took 44.51 → 38.55 ms on the full mesh and 46.29 → 40.74 ms on
+the windshield. These are medians of 20 alternating pairs on prepared
+views. Compiling the averaging loop costs more up front. On a 960 × 540
+windshield the first call took 450 → 595 ms with an empty compiler
+cache and 3.91 → 4.62 ms with cached code (six pairs each).
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all
