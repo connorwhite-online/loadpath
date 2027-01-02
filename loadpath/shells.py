@@ -1714,7 +1714,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         big[0] = False
         if big.any():
             near = distance_transform_edt(~big[lost]) * step < rad
-            F = np.where(near[:, :, None], np.maximum(F, opened[:, :, None]), F)
+            # (above the cut: under it the lip's foot is one with the wall, no thinner beside a part than anywhere. Cut with the lip's plan, in
+            # which the wall is air, a desk hub's had a hole 0.35 mm wide in it and a bite beside that, and two rags on the wall's face)
+            F = np.where(near[:, :, None] & (Sx <= 0.0), np.maximum(F, opened[:, :, None]), F)
     # a stub between two gaps shorter along the wall than the lip is thick guides nothing and is too thin to make
     lab, n_ = label(F < 0)
     size = np.bincount(lab[:, :, (Sx > s0) & (Sx < s1)].ravel(), minlength=n_ + 1) * step ** 3
@@ -2537,7 +2539,7 @@ def _lip_read(m, room, w, h, C, t, c, grid, seam, study, pkind, bars, goal, mout
     joined = None
     for b in bars:
         joined = b.to_manifold() if joined is None else joined + b.to_manifold()
-    got, others, stands = lipruns.finish(manifold_from_trimesh(m), [] if room is None else [manifold_from_trimesh(room)], rows, C, w, h, t + c, joined, mouths)
+    got, others, stands = lipruns.finish(manifold_from_trimesh(m), [] if room is None else [manifold_from_trimesh(room)], rows, C, w, h, t + c, joined, mouths, c)
     mat = study.get("material", "pa12")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     seam = seam or {}
