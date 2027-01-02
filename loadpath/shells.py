@@ -1653,7 +1653,7 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     U, V, across = grid or _lip_grid(ext, cut, t, c, max(h, tall), step)
     # two rows at the cut itself, where the lip widens into the base's wall: traced between rows a cell apart its foot sloped out
     # over the gap (a pendant's halves had 0.11 mm of room of the 0.6 drawn), and begun a row down it left a groove in the wall's top
-    Sx = np.r_[np.arange(s0 - pad, -0.25 * step, step), 0.0, np.arange(0.002, s1 + pad + step, step)]
+    Sx = np.r_[np.arange(s0 - pad, -0.25 * step, step), 0.0, np.arange(NEXT, s1 + pad + step, step)]
     dims = (len(U), len(V), len(Sx))
     F = np.empty(dims)
     gap_shapes = [shape_from_spec(g) for g in gaps]
@@ -1720,15 +1720,19 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     stub = size < w * w * (s1 - s0)
     stub[0] = False
     F[stub[lab]] = step
-    return _field_mesh(F, cut, U, V, Sx, (s0, s1) if over else None)
+    return _field_mesh(F, cut, U, V, Sx, (s0, s1) if over else None, straight=not room)
 
 
 _SIMPLE = 0.02      # mm a drawn mesh's faces may move for fewer triangles
 
 
-def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None):
-    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`; `shape` takes its
-    solid before its faces are simplified, for flat sides the grid would leave ragged."""
+NEXT = 0.002        # mm below the cut: the row after the cut's own, where a lip widens into the wall
+
+
+def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None, straight: bool = False):
+    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`; `shape` takes its solid, for
+    flat sides the grid would leave ragged. straight: it is a wall that stands along the lift, and is drawn as one where that is what came
+    out (`lipruns.straight`)."""
     import trimesh
     from skimage import measure
 
@@ -1748,16 +1752,26 @@ def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None):
     # through manifold: marching cubes leaves pinched vertices where the band
     # thins out; a manifold mesh is what the study's mesh shapes need
     man = manifold_from_trimesh(mesh)
+    n, top = np.asarray(cut.n, float), float(cut.point(0.0, 0.0) @ cut.n)
+    if cut.planar and NEXT in Sx:
+        # the two rows at the cut are one level: where the lip widens there its foot is flat, no slope of 0.002 mm
+        def level(V):
+            off = V @ n - top
+            return V - np.where((off < 0) & (off > -1.5 * NEXT), off, 0.0)[:, None] * n
+        man = man.warp_batch(level)
     if between is not None:
-        n, top = np.asarray(cut.n, float), float(cut.point(0.0, 0.0) @ cut.n)
         man = man.trim_by_plane(tuple(n), top - between[1]).trim_by_plane(tuple(-n), between[0] - top)
+    if straight and not man.is_empty():
+        from . import lipruns
+        pieces, drawn = lipruns.straight(man.decompose(), cut)
+        straight = drawn
+        man = sum(pieces[1:], pieces[0])
     if shape is not None:
         man = shape(man)
-    if man.is_empty():
-        return None
-    if hasattr(man, "simplify"):
-        man = man.simplify(_SIMPLE)        # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
-    return trimesh_from_manifold(man)
+    # (flat faces need no 0.15 mm triangles, 500k -> ~6k faces. What is straight is drawn already: thinned after its window was cut, a
+    # strap lost the first point of each of its round corners, and its faces came out tilted by up to this much)
+    man = man.simplify(0.05 * _SIMPLE if straight else _SIMPLE)
+    return None if man.is_empty() else trimesh_from_manifold(man)
 
 
 # ---------------------------------------------------------------------------
@@ -2295,7 +2309,7 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     top = B["top"]
     # two rows at the cut itself, as `_lip_mesh` has: traced between rows a cell apart a desk hub's strap sloped out over the wall, and
     # its slope stood 0.015 mm out of the parting face
-    Sx = np.r_[np.arange(-(top + c) - 2 * step, -0.25 * step, step), 0.0, np.arange(0.002, root + 3 * step, step)]
+    Sx = np.r_[np.arange(-(top + c) - 2 * step, -0.25 * step, step), 0.0, np.arange(NEXT, root + 3 * step, step)]
     uu, vv, ss = np.meshgrid(U, V, Sx, indexing="ij")
     q = cut.point(uu, vv, ss)
     d = ext.sdf(q.reshape(-1, 3)).reshape(uu.shape)
@@ -2352,7 +2366,8 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     k = B.get("corner") or 0.0
     tooth = through((-half - k, foot_), (half + k, foot_), (half + k, crest - k), (half, crest), (-half, crest), (-half - k, crest - k))
     ledge = _field_mesh(tooth_f.copy(), cut, U, V, Sx, shape=lambda m: m ^ tooth)
-    got = {"hook": _field_mesh(tab_f, cut, U, V, Sx, shape=lambda m: (m ^ box(tab, (-root, top))) - through(*window)), "ledge": ledge,
+    got = {"hook": _field_mesh(tab_f, cut, U, V, Sx, shape=lambda m: (m ^ box(tab, (-root, top))) - through(*window),
+                               straight=True), "ledge": ledge,
            "room": _field_mesh(np.maximum(room_f, -tooth_f) if ledge is None else room_f, cut, U, V, Sx,
                                shape=lambda m: (m ^ box((tab[0] - c, tab[1] + c), (-0.05, top + c)))
                                - (tooth ^ manifold_from_trimesh(ledge) if ledge is not None else m3d.Manifold()))}

@@ -351,6 +351,13 @@ def test_a_strap_over_a_window_has_straight_edges():
     post = [hook.slice(5.0 + z).area() for z in (0.2, 0.5 * B["under"])]
     assert abs(post[0] / post[1] - 1.0) < 0.01 and abs(post[1] / (2.0 * B["height"] * B["width"]) - 1.0) < 0.15, post
     assert all(m.is_watertight for m in got.values())
+    # its round corners have every facet they are drawn with, the first half a turn off the straight (thinned after they were cut, they
+    # lost the corner where the round begins: 7.5 degrees in a desk hub's STEP)
+    m = got["hook"]
+    N, A = m.face_normals, m.area_faces
+    on = (np.abs(N @ f.u) < 1e-3) & (A > 1e-3) & (N[:, 2] < -0.01) & (N[:, 2] > -0.9995)
+    turn = np.degrees(np.arcsin(-N[on, 2]))
+    assert turn.min() == pytest.approx(3.75, abs=0.2) and turn.max() == pytest.approx(86.25, abs=0.2), sorted(set(turn.round(1)))
 
 
 def test_a_strap_under_a_slot_whose_bead_comes_off_is_as_thick_as_sized(tmp_path):

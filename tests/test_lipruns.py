@@ -129,3 +129,24 @@ def test_a_sharp_corner_drawn_round_is_no_break():
     rows = lipruns.lines(grid[2], *grid[:2], w)
     _lip, _others, stands = lipruns.finish(manifold_from_trimesh(m), [], rows, cut, w, h, T + C)
     assert lipruns.read(rows, stands, cut, w, h)["cover"] == 1.0
+
+
+def test_a_lip_is_two_outlines_carried_straight():
+    """Off its grid a desk hub's lip came with faces 0.02 mm out of plane, slivers up its ends and nicks 0.14 deep under one: 20 creases in
+    the STEP of its base."""
+    import manifold3d as m3d
+    lip, _room, _rows, _stands, cut = made([{"type": "box", "min": [-3, 15, -9], "max": [3, 21, 9]},
+                                            {"type": "cylinder", "p0": [-27, -17, -9], "p1": [-27, -17, 9], "r": 4.0}])
+    from loadpath.shapes import trimesh_from_manifold
+    m = trimesh_from_manifold(lip)
+    assert (np.abs(m.face_normals).max(axis=1)[m.area_faces > 1e-4] > 1 - 1e-6).all()      # a box's lip: every face square
+    block = m3d.Manifold.cube([8, 1.2, 1.66]) + m3d.Manifold.cube([8, 1.9, 1.5]).translate([0, 0, -1.5])
+    nick = sum((m3d.Manifold.cylinder(1.5, 0.2, circular_segments=12).translate([-0.08, y, -1.5]) for y in (1.5, 1.75)), m3d.Manifold())
+    flat = shells._Cut([0, 0, 1], 0.0)
+    (got,), drawn = lipruns.straight([block - nick], flat)
+    assert drawn and got.num_tri() < 40 and abs(got.volume() - block.volume()) < 1e-3
+    ball = m3d.Manifold.sphere(3.0, 32)                                                        # nothing carried straight: as it was
+    assert lipruns.straight([ball], flat) == ([ball], False)
+    disc = m3d.Manifold.cylinder(3, 20, circular_segments=400) - m3d.Manifold.cylinder(3, 18.8, circular_segments=400)
+    (ring,), drawn = lipruns.straight([disc.translate([0, 0, -1])], flat)
+    assert drawn and abs(ring.volume() - disc.volume()) < 0.01 * disc.volume() and ring.num_tri() < disc.num_tri()
