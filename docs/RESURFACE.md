@@ -1246,6 +1246,38 @@ STEP exports and routine checks, the batch took 1.150 → 1.114 s
 median wall time over 24 warm pairs. The full batch result was
 inconclusive (−1.2%, interval −14.0% to +5.6%).
 
+### Reusing the Cholesky factor for the polish modes
+
+Each weighted projection needs both the free heights and the inverse
+of the upper Cholesky factor R. Solve for the heights first, then let
+LAPACK invert R in place. This avoids a dense identity and its separate
+solution. The projection multiplies by the full array, so the lower
+triangle must stay zero. A failed or nonfinite inverse takes the
+existing fallback. The 512-pole cap is unchanged.
+
+Compared with `8552432f` on the joined polish command, all 11 free
+solutions matched exactly. The largest mode difference was 4.44 × 10⁻¹⁶.
+For inverse X, the largest absolute entry of RX − I rose from
+1.55 × 10⁻¹⁴ to 2.48 × 10⁻¹⁴. For XR − I it fell from 2.14 × 10⁻¹⁴ to
+2.91 × 10⁻¹⁵. All 13 projections kept the same signed contacts in order.
+
+Eleven roof and five rear glass STEP point heights changed by 10⁻¹¹ mm.
+The other three STEP data sections and all nine images matched exactly.
+On 768² cell centres and 200,000 fresh rays per window (PCG64 seed
+24601 in benchmark order), the largest position change was below
+1.02 × 10⁻¹¹ mm. Roof, rear glass and windshield kept A+ through 389
+stations and each passed 270,336 extra cross-seam curvature walks.
+
+On one logical CPU with one BLAS thread, replaying the 11 systems from
+the recorded weights, normal matrices, right-hand sides and sparse jerk
+matrices took 9.22 → 7.10 ms median CPU time over 200 alternating warm
+pairs. The median paired reduction was 27.8% (95% interval 23.7–34.2%,
+resampling adjacent pairs of opposite order). Peak traced allocations
+during replay fell from 1.80 to 1.20 MB, excluding the inputs.
+Including one decode, five fits, STEP exports and routine checks,
+median wall time was 1.518 → 1.537 s over 24 warm pairs. The batch
+result was inconclusive (+1.0%, interval −8.4% to +16.0%).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the

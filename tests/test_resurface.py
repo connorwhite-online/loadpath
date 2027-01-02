@@ -4256,7 +4256,24 @@ def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk()
     args = s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
     with patch.object(highlight, "_bracket_penalty", return_value=None):
         assert panelfit._polish_blend(*args) is None
-    repaired, fit = panelfit._polish_blend(*args)
+    with patch("scipy.linalg.lapack.dtrtri", return_value=(None, 1)):
+        assert panelfit._polish_blend(*args) is None
+    with patch.object(panelfit, "_project_with_contacts", wraps=panelfit._project_with_contacts) as project:
+        repaired, fit = panelfit._polish_blend(*args)
+
+    # Check the first metric before adding the turn penalty. The free
+    # solve needs the original factor and the projection its upper inverse.
+    free, _, _, _, modes, _ = project.call_args_list[0].args
+    A = axis.B
+    c, z = h/tol, scan/tol
+    error = (A @ c @ A.T - z).ravel()
+    weight = (error @ error) / (c.ravel() @ (E @ c.ravel()))
+    normal = np.kron(A.T @ A, A.T @ A) + weight * E.toarray()
+    R = np.linalg.cholesky(normal).T
+    np.testing.assert_allclose(free, np.linalg.solve(normal, (A.T @ z @ A).ravel()), rtol=1e-11, atol=1e-11)
+    np.testing.assert_allclose(modes, np.linalg.solve(R, np.eye(h.size)), rtol=1e-11, atol=1e-11)
+    assert not np.tril(modes, -1).any()
+
     assert fit["turnRepair"] and "turnRepair" not in stats
     assert all(fit[k] < stats[k] for k in ("rms", "p99", "max"))
     assert highlight._regular_span_combs(classa._face_eval(repaired), axes, reverse=True)

@@ -6,8 +6,10 @@ requested window. A small control net limits ripple, then a penalty on
 third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
-on analytic scans and on the reopened joined Carrera windows. Checked
-the quarter-cell projection against both training grids on a rippled
+on analytic scans and on the reopened joined Carrera windows. Compared
+in-place inversion of the polish factor with triangular solves against
+the identity on a two-span crown and the Carrera fits. Checked the
+quarter-cell projection against both training grids on a rippled
 crown and the joined windshield. Compared reusing signed contacts
 against fresh solves at each windshield refit weight and on the
 Carrera roof and rear glass repair endpoints. Compared both
@@ -954,7 +956,8 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     Require lower jerk and lower RMS, p99 and peak on both grids.
     Keep the original axes for the published fit statistics.
     """
-    from scipy.linalg import cholesky, cho_solve, solve_triangular
+    from scipy.linalg import cholesky, cho_solve
+    from scipy.linalg.lapack import dtrtri
     from . import classa, highlight
 
     n = blend.size
@@ -988,9 +991,13 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         return np.outer(A[i // len(B)], B[i % len(B)]).ravel() / limit[i]
 
     def system(weight):
-        R = cholesky(normal + weight * E.toarray())
+        R = cholesky(normal + weight * E.toarray(), overwrite_a=True)
         free = cho_solve((R, False), rhs)
-        modes = solve_triangular(R, np.eye(n))
+        # After the free solve the factor can hold its own inverse.
+        # dtrtri leaves the zeros below the diagonal from cholesky intact.
+        modes, info = dtrtri(R, overwrite_c=True)
+        if info or not np.isfinite(modes).all():
+            raise np.linalg.LinAlgError("Cannot invert the polish factor")
         return free, modes
 
     # Refit weights change the free net and metric but keep the ray
