@@ -380,7 +380,11 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         if not found:
             unread.append(f"no STEP of the {h} was delivered" + (f": {halves[h]['step'].get('why')}" if halves.get(h, {}).get("step") else ""))
             continue
-        found, some = _step(found[0])
+        try:
+            found, some = _step(found[0])
+        except ValueError as exc:                            # (one face of 5,000 with no curvature to read ended the whole row)
+            unread.append(f"the {h}'s STEP cannot be graded: {exc}")
+            continue
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
             unread.append(f"the {h}'s STEP: {facets(halves[h]['step'])}" if halves.get(h, {}).get("step") else
