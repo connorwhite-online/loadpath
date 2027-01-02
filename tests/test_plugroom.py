@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: seats
 """loadpath.plugroom on boxes whose gaps, shafts and bends are known in closed form."""
 import math
 

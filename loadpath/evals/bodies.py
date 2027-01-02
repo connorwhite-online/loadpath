@@ -7,7 +7,7 @@ carries it. `OUT_DIR/bodies/` gets `body.json` and a close-up of every opening, 
 all. The cameras follow the brief (the opening's own cut, each component's box), not the part that came out; `--like` takes
 them from an earlier `body.json`, for the same view where a component has moved.
 
-The columns stand in the order they are read (issue 232). A product is finished when all six pass, and the first that does not is
+The columns stand in the order they are read (issue 232). A product is finished when all seven pass, and the first that does not is
 what to fix, whatever comes after it:
 
 1. ragged: one body a part (`interior`, pieces); clean rims round openings and snap pockets and no torn edge or chips
@@ -16,8 +16,13 @@ what to fix, whatever comes after it:
 3. surface: the delivered STEP against Class A, flat faces and G2 (`surfaceread`, with what `loadpath surface-check` runs)
 4. drawn: the exterior (`enclosure.exterior_check`, as the run recorded it), every kept region (`drawncheck`), and how far each
    delivered opening's outline is from the one meant, in mm (`outline`, here)
-5. inside: `interior.grade`, what must pass first, and `retention` as the run recorded it. The process limits are in it (`processcheck`)
+5. inside: `interior.grade`, what must pass first, and `retention` as the run recorded it. The process limits are in it (`processcheck`),
+   and a fit it leaves undecided (docs/FIT.md) is not read
 6. strength: the safety factor the run read, or a switch's or grip's own targets, against the goal
+7. wiring: room for every plug, finger and lead (`interior`, wiring). A brief that lists no wire has not said how its parts are
+   connected, so it is unmeasured, also where a pair of leads was assumed for its cell and they fit
+
+A second table gives docs/FIT.md's six answers: for each question, the worst any part got and how many got it.
 
 Then plastic against a plain ribbed shell for the same loads (`skinribs`, where the run sized one) and the maker's own (where
 `original/product.json` is beside the folder), the empty part of the cavity, time and memory (from a log of `/usr/bin/time -v`
@@ -48,7 +53,7 @@ STEP = 0.1               # mm between readings along an outline
 TOLERANCE = 0.05         # mm: enclosure.exterior_check's, the same promise about the same surface
 REACH = 3.0              # mm out from the drawn edge the delivered one is looked for
 RUN = 9                  # readings side by side (0.9 mm): fewer than half of them over 1 mm from the rest look into the seam of two halves
-GATES = ("ragged", "joints", "surface", "drawn", "inside", "strength")
+GATES = ("ragged", "joints", "surface", "drawn", "inside", "strength", "wiring")
 
 
 def _json(path):
@@ -69,6 +74,14 @@ def _gate(rows, unread=()):
     bad = [w for ok, w in rows if not ok]
     v = "fail" if bad else "unmeasured" if unread or not rows else "pass"
     return {"verdict": v, "fails": bad, "unmeasured": list(unread) or ([] if rows else ["nothing to read"])}
+
+
+def _wiring(product, measure):
+    """The wiring column (module docstring), from interior's own measure of it."""
+    rows = measure.get("rows", [])
+    said = product.get("wires") or any(c.get("mates") for c in product["components"])
+    return _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in rows if q["verdict"] in ("pass", "warn", "fail")],
+                 ([] if said else ["no wires listed (`wires`, docs/WIRES.md)"]) + [f"{q['subject']}: {q['why']}" for q in rows if q["verdict"] == "unmeasured"])
 
 
 def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
@@ -293,15 +306,25 @@ def draw(todo, parts, out, size=(900, 700)) -> str:
 
 # ------------------------------------------------------------------ one product
 
+def _regions(study, part, h) -> list[dict]:
+    """What `drawncheck` reads of every kept region; one that cannot be read at all is one unread line, and the row goes on."""
+    from shapely.errors import GEOSException
+
+    from ..drawncheck import drawn_check
+    try:
+        return drawn_check(study, part)["regions"]
+    except (ValueError, GEOSException) as exc:
+        return [{"id": "drawn regions", "error": str(exc).splitlines()[0]}]
+
+
 def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     """The row of one enclosure folder (module docstring), written to <d>/bodies/body.json too."""
     import trimesh
 
     from .. import interior
-    from ..drawncheck import drawn_check
     from ..enclosure import delivered_surface
     from ..spec import study_from_dict
-    from ..surfaceread import _step
+    from ..surfaceread import _step, facets
 
     d = os.path.abspath(d)
     brief, enc, chk = (_json(os.path.join(d, f)) for f in ("brief.json", "enclosure.json", "checks.json"))
@@ -351,12 +374,13 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     steps, rows, unread = {h: glob.glob(os.path.join(glob.escape(os.path.dirname(p)), "*.st*p")) for h, p in stl.items()}, [], list(missing)
     for h, found in steps.items():
         if not found:
-            unread.append(f"no STEP of the {h} was delivered")
+            unread.append(f"no STEP of the {h} was delivered" + (f": {halves[h]['step'].get('why')}" if halves.get(h, {}).get("step") else ""))
             continue
         found, some = _step(found[0])
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
-            unread.append(f"the {h}'s STEP is facets, with no face to grade")
+            unread.append(f"the {h}'s STEP: {facets(halves[h]['step'])}" if halves.get(h, {}).get("step") else
+                          f"the {h}'s STEP is facets, with no face to grade")
     g["surface"] = _gate(rows, unread)
 
     rows, unread, seen["outlines"] = [], list(missing), []
@@ -366,7 +390,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
             rows.append((ex["untouched"], f"{h}: exterior changed, {ex['maxProud']} mm proud, {100 * (1 - ex['coverage']):.2f}% missing"))
         else:
             unread.append(f"the {h}'s exterior")
-        for r in drawn_check(study[h], parts[h])["regions"]:
+        for r in _regions(study[h], parts[h], h):
             if "error" in r:
                 unread.append(f"{h} {r['id']}: {r['error']}")
             else:
@@ -383,27 +407,39 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         seen["outlines"].append({"id": o["id"], **r})
     g["drawn"] = _gate(rows, unread)
 
-    fails = [(m["id"], q) for m in ins["measures"] for q in m["rows"] if q["verdict"] == "fail" and m["id"] != "pieces"]
+    fails = [(m["id"], q) for m in ins["measures"] for q in m["rows"] if q["verdict"] == "fail" and m["id"] not in ("pieces", "wiring")]
     fails.sort(key=lambda x: x[0] not in ins["mustPass"]["measures"])
     ret = chk.get("retention") or {}
-    rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (ins["judged"] - len(fails))
+    wired, fit = of.get("wiring", {}), ins.get("fit") or {}
+    open_ = [f"{i}: {', '.join(k for k, a in p.items() if a == 'undecided')}" for i, p in fit.get("parts", {}).items() if "undecided" in p.values()]
+    judged, passed = ins["judged"] - wired.get("judged", 0), ins["passed"] - wired.get("passed", 0)
+    rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (judged - len(fails))
     if "ok" in ret:
         rows.append((ret["ok"], ret.get("error") or f"falls out: {', '.join(map(str, ret.get('failed') or []))}"))
-    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
-    g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=ins["passed"], judged=ins["judged"])
+    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured" and m["id"] != "wiring"]
+                        + ([f"fit ({'; '.join(open_)})"] if open_ else []) + ([] if "ok" in ret else ["retention"]))
+    g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=passed, judged=judged)
     seen["interior"] = {m["id"]: [m["passed"], m["judged"]] for m in ins["measures"]}
+    row["fit"] = fit or None
+    g["wiring"] = _wiring(product, wired)
+    if missing and g["wiring"]["verdict"] == "pass":
+        g["wiring"] = _gate([], missing)
 
+    def where(c):
+        q = (c.get("verify") or {}).get("worst") or {}
+        return f" ({q['name']}{' across the layers' * bool(q.get('acrossLayers'))}, at {q.get('peakAt')})" if q.get("name") else ""
     rows, unread, row["safety"] = [], list(missing), {}
     for h in parts:
         c, goal = halves.get(h, {}), (raw[h].get("goal") or {}).get("safetyFactor")
         sf, own = (c.get("verify") or {}).get("safetyFactor"), (c.get("designReport") or {}).get("passes")
         row["safety"][h] = {"read": sf, "goal": goal, "ownTargets": own}
         if goal is not None and sf is not None:
-            rows.append((sf >= goal, f"{h}: safety factor {sf:.2f} of {goal:g}"))
+            rows.append((sf >= goal, f"{h}: safety factor {sf:.2f} of {goal:g}{where(c)}"))
         elif own is not None and any(raw[h].get(k) for k in ("switch", "feel", "cooling")):
             rows.append((bool(own), f"{h}: its press, grip or cooling targets"))
         else:
             unread.append(f"{h}'s safety factor")
+        row["safety"][h]["searched"] = c.get("notRibs")
         if goal is not None and any(raw[h].get(k) for k in ("switch", "feel", "cooling")) and own is not None:
             rows.append((bool(own), f"{h}: its press, grip or cooling targets"))
     g["strength"] = _gate(rows, unread)
@@ -442,6 +478,20 @@ def _num(v, f, off):
     return "-" if v is None else f"({format(v, f)})" if off else format(v, f)
 
 
+def _fits(rows) -> list[str]:
+    """docs/FIT.md's six questions, a row a product: the worst answer any of its parts got, and how many of those it was asked of got it."""
+    from ..fitreport import QUESTIONS
+    lines = ["", "| Fit | " + " | ".join(QUESTIONS) + " | all |", "|" + " --- |" * (len(QUESTIONS) + 2)]
+    for r in rows:
+        fit, cells = r.get("fit") or {}, []
+        for q in QUESTIONS:
+            got = [p[q] for p in (fit.get("parts") or {}).values() if p[q] != "n/a"]
+            a = next((a for a in ("fail", "undecided", "marginal", "pass") if a in got), None)
+            cells.append("-" if a is None else a if a == "pass" else f"{'FAIL' if a == 'fail' else a} {got.count(a)} of {len(got)}")
+        lines.append(f"| {r['product']} | " + " | ".join(cells) + f" | {fit.get('verdict', 'unmeasured').replace('fail', 'FAIL')} |")
+    return lines
+
+
 def table(rows) -> str:
     """Finished products first; then what each of the others fails, first things first."""
     rows = sorted(rows, key=lambda r: (not r["finished"], r["product"]))
@@ -467,13 +517,17 @@ def table(rows) -> str:
         lines.append(f"| {r['product']} | {'yes' if r['finished'] else 'no: ' + str(r['first'])} | " + " | ".join(cells)
                      + f" | {_num(r.get('plasticGrams'), '.1f', off)} | {_num(r.get('overPlain'), '.2f', off)} | {_num(r.get('overMaker'), '.2f', off)} | "
                      f"{_num(r.get('emptyCm3'), '.1f', off)} | {_num(r.get('seconds'), '.0f', False)} | {_num(r.get('peakGB'), '.1f', False)} |")
+    lines += _fits(rows)
     for r in rows:
         if not r["finished"]:
-            lines += ["", f"{r['product']}:" + (f" nothing delivered: {r['why']}" if not r["gates"] else "")]
+            lines += ["", f"{r['product']}:" + (f" {r['first']}: {r['why']}" if not r["gates"] else "")]
             for i, k in enumerate(GATES, 1):
                 x = r["gates"].get(k) or {"fails": [], "unmeasured": []}
                 lines += [f"- {i}. {k}: {w}" for w in x["fails"][:8]] + ([f"- {i}. {k}: and {len(x['fails']) - 8} more"] if len(x["fails"]) > 8 else [])
-                lines += [f"- {i}. {k}: unmeasured: {'; '.join(x['unmeasured'])}"] if x["unmeasured"] else []
+                lines += [f"- {i}. {k}: unmeasured: {'; '.join(x['unmeasured'][:8])}"
+                          + (f"; and {len(x['unmeasured']) - 8} more" if len(x["unmeasured"]) > 8 else "")] if x["unmeasured"] else []
+            lines += [f"- said, not failed: {h} was made by the general search, because {s['searched']}"
+                      for h, s in (r.get("safety") or {}).items() if s.get("searched")]
             lines += [f"- said, not failed: {o['id']} is a USB-C port the exterior draws with corners, {o['cornersMm']:.2f} mm off round ends"
                       for o in (r.get("detail") or {}).get("outlines", []) if o.get("drawnBy") == "the exterior" and o["cornersMm"] > TOLERANCE]
     return "\n".join(lines)

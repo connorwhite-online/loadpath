@@ -7,11 +7,23 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
+the quarter-cell projection against both training grids on a rippled
+crown and the joined windshield. Compared reusing signed contacts
+against fresh solves at each windshield refit weight and on the
+Carrera roof and rear glass repair endpoints. Compared both
+jerk weight searches with successive doublings on a quadratic fit. Checked
 the factored band systems and steps against explicit sparse products
 and solves, including overlapping quintic blocks, gapped rows and
-exact cancellations. Compared in-place band excesses with NumPy
-at adjacent floats on both limits
-and throughout the Carrera line searches. Checked
+exact cancellations. Checked factored damping and selective ray sums
+against full accumulation on the joined Carrera fits and irregular
+tensor supports. Compared in-place band excesses with NumPy
+at adjacent floats on both limits and throughout the Carrera line searches.
+Checked the band line search against scalar minima and the reopened
+joined Carrera panels. Compared skipping inactive rays with complete
+derivative scans on the same Newton steps. Checked reusing signed
+errors after shortened steps against fresh projections on the Carrera
+fits and smooth synthetic scans. Compared the shared excess kernel
+with separate full and shortened trial kernels on those fits. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -25,6 +37,10 @@ bounds and local subdivision during turn correction on analytic scans
 and the joined Carrera windshield. Checked subcell peaks after an
 unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
+Checked the quarter-cell band refit on a crown and the joined windshield,
+and its interpolation reserve on quadratic saddles, edge ripples,
+mixed biquadratics and corrugated scans. Checked the split Bernstein
+bound against off-centre errors on tensor cubics and the joined windshield.
 """
 from functools import partial
 from typing import NamedTuple
@@ -243,6 +259,87 @@ def _band_fits(n):
             and n * n * np.dtype(float).itemsize <= sf._BASIS_CACHE_MAX_ENTRY)
 
 
+def _pair_products(u, v, pairs):
+    """Sum selected Gram entries from transposed axes in training ray order."""
+    nv = len(v)
+    sums = np.empty(len(pairs))
+    products = np.empty((u.shape[1], v.shape[1]))
+    other = np.empty_like(products)
+    flat = products.ravel()
+    for k, pair in enumerate(pairs):
+        row, col = divmod(int(pair), len(u) * nv)
+        a, b = divmod(row, nv)
+        c, d = divmod(col, nv)
+        # Round each weight first. Accumulate in C order, since sum()
+        # can regroup terms and change the damped matrix.
+        np.multiply.outer(u[a], v[b], out=products)
+        np.multiply.outer(u[c], v[d], out=other)
+        products *= other
+        sums[k] = np.add.accumulate(flat, out=flat)[-1]
+    return sums
+
+
+def _tensor_damping(U, V, E, axes, gram):
+    """Form the damped base on the jerk support, if it covers all overlaps.
+
+    In exact arithmetic (U ⊗ V).T @ (U ⊗ V) = (U.T @ U) ⊗ (V.T @ V).
+    Only use this grouping if both bounds on the ray-order sum round
+    to the same value after damping and addition to the jerk term.
+    """
+    eps = np.finfo(float).eps
+    if not all(((eps <= a.data) & (a.data <= 1.)).all() for a in (U, V)):
+        return None
+    u, v = (int(np.bincount(a.indices).max(initial=0)) for a in (U, V))
+    # Each positive summand sees at most u*v+2 roundings in ray order,
+    # u+v+1 in the product of axis Grams, plus one to form an endpoint.
+    # With unit roundoff eps/2, (1-eps/2)^N >= 1-N*eps/2 >= 1/(1+N*eps).
+    # The basis bounds keep all nonzero products normal.
+    radius = (u*v + u + v + 4) * eps
+    if radius >= 1:
+        return None
+    X, Y = ((a.T @ a).toarray() for a in (U, V))
+    nv = V.shape[1]
+    # Keep stored zeros in the same order as E.data.
+    coords = E.tocoo(copy=False)
+    i, j = coords.row, coords.col
+    # Canonical CSR visits each pair once. Nonnegative terms cannot cancel.
+    full = X[i // nv, j // nv] * Y[i % nv, j % nv]
+    if np.count_nonzero(full) != np.count_nonzero(X) * np.count_nonzero(Y):
+        return None
+
+    m = U.shape[0] * V.shape[0]
+    lower = np.maximum(i, j) * E.shape[0] + np.minimum(i, j)
+
+    def damp(products, entries=slice(None)):
+        # SciPy divides a sparse float matrix by multiplying by the reciprocal.
+        return E.data[entries] + np.sqrt(eps) * products * (1 / m)
+
+    base = damp(full * (1. - radius))
+    uncertain = np.flatnonzero(base != damp(full * (1. + radius)))
+    if not len(uncertain):
+        return base, lower
+
+    # Store the two axes in the idle Gram workspace. Bound the two
+    # outer products together by the same memory budget as a Gram.
+    # Each pair appears at most twice, once in each triangle.
+    nu = U.shape[0] * U.shape[1]
+    size = nu + V.shape[0] * nv
+    weights = U.nnz * V.nnz
+    if (size <= gram.size and 2 * m * gram.itemsize <= sf._BASIS_CACHE_MAX_ENTRY
+            and len(uncertain) * m < 2 * weights):
+        pairs, inverse = np.unique(lower[uncertain], return_inverse=True)
+        # Replay only if this visits fewer ray/pair combinations
+        # than the number of nonzero weights in the full expansion.
+        if len(pairs) * m < weights:
+            work = gram.ravel()
+            x = U.T.toarray(out=work[:nu].reshape(U.shape[::-1]))
+            y = V.T.toarray(out=work[nu:size].reshape(V.shape[::-1]))
+            base[uncertain] = damp(_pair_products(x, y, pairs)[inverse], uncertain)
+            return base, lower
+    _band_products(*axes, nv, np.ones(m), gram)
+    return damp(gram.ravel()[lower]), lower
+
+
 def _band_system(J, E):
     """Assemble K + J_active.T @ J_active and J.T @ excess.
 
@@ -257,31 +354,35 @@ def _band_system(J, E):
         # An explicit row is its own tensor product with the scalar 1.
         U, V = J, sparse.csr_matrix([[1.]])
     m, n = U.shape[0] * V.shape[0], U.shape[1] * V.shape[1]
+    if E.shape != (n, n):
+        raise ValueError("expected a square jerk matrix indexed by height poles")
     fast = (_band_fits(n) and E.dtype == U.dtype == V.dtype == np.float64
             and E.format == U.format == V.format == "csr" and E.has_canonical_format
             and all(axis.has_canonical_format and (axis.data >= 0).all() for axis in (U, V)))
+    # Active rows can leave the quadratic nullspace free. Dampen the Newton
+    # step in the sample norm to keep the linear solve well posed.
     if fast:
         axes = [(axis.indptr, axis.indices, axis.data) for axis in (U, V)]
         gram = np.empty((n, n))
-        _band_products(*axes, V.shape[1], np.ones(m), gram)
-        gram += np.tril(gram, -1).T
-        full = sparse.csr_matrix(gram)
+        damping = _tensor_damping(U, V, E, axes, gram) if isinstance(J, tuple) else None
+        if damping is not None:
+            scratch = E.copy()
+            base, lower = damping
+        else:
+            _band_products(*axes, V.shape[1], np.ones(m), gram)
+            gram += np.tril(gram, -1).T
+            full = sparse.csr_matrix(gram)
+            K = E + np.sqrt(np.finfo(float).eps) * full / m
+            # Include the jerk support even where it cancels the damping.
+            scratch = abs(E) + full
+            scratch.sort_indices()
+            i, j = scratch.nonzero()
+            base = K.toarray(out=gram)[i, j]
+            lower = np.maximum(i, j) * n + np.minimum(i, j)
     else:
         if isinstance(J, tuple):
             J = sparse.kron(U, V, format="csr")
-        full = J.T @ J
-    # Active rows can leave the quadratic nullspace free. Dampen the Newton
-    # step in the sample norm to keep the linear solve well posed.
-    K = E + np.sqrt(np.finfo(float).eps) * full / m
-
-    if fast:
-        # Nonnegative bases: every active product is present in full.
-        # Include the jerk support even where it cancels the damping.
-        scratch = abs(E) + full
-        scratch.sort_indices()
-        i, j = scratch.nonzero()
-        base = K.toarray(out=gram)[i, j]
-        lower = np.maximum(i, j) * n + np.minimum(i, j)
+        K = E + np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
 
     def assemble(excess):
         if excess.shape != (m,):
@@ -347,14 +448,92 @@ def _band_solver(shape):
     return solve
 
 
-@njit(cache=True)
-def _band_excess(heights, targets, band):
-    """Replace trial heights by their signed distance outside the band."""
+def _band_excess(heights, targets, band, errors=None):
+    """Replace heights by signed excesses, optionally saving the uncut errors."""
     if len(heights) != len(targets):
         raise ValueError("expected one target per training ray")
+    if errors is not None and len(errors) != len(heights):
+        raise ValueError("expected one error per training ray")
+    # An empty view keeps full and shortened trials on one compiled
+    # signature without allocating a second grid for a full trial.
+    _band_excess_inplace(heights, targets, band, heights[:0] if errors is None else errors)
+
+
+@njit(cache=True)
+def _band_excess_inplace(heights, targets, band, errors):
+    save = len(errors) != 0
     for i in range(len(heights)):
         error = heights[i] - targets[i]
+        if save:
+            errors[i] = error
         heights[i] = error - min(max(error, -band), band)
+
+
+def _band_step(error, slope, band, curvature, linear, *, overwrite=False):
+    """Only compact in place when the caller supplies two separate scratch arrays."""
+    if not overwrite:
+        error, slope = error.copy(), slope.copy()
+    return _band_step_inplace(error, slope, band, curvature, linear)
+
+
+@njit(cache=True)
+def _band_step_inplace(error, slope, band, curvature, linear):
+    """Seek a minimum along a rejected Newton step, or return zero to backtrack.
+
+    At h - t * delta, each ray has error e - t * s. Outside the band
+    it contributes -s * excess to half the derivative and s² to its
+    slope. The jerk term adds a linear derivative with nonnegative slope.
+    """
+    if len(error) != len(slope):
+        raise ValueError("expected one slope per training ray")
+    if not (curvature >= 0. and band >= 0.):
+        return 0.
+    lo, hi = 0., 1.
+    t = hi
+    n = len(error)
+    for iteration in range(52):  # Cap derivative scans at the ordinary halving budget.
+        derivative = t * curvature - linear
+        second = curvature
+        kept = 0
+        for i in range(n):
+            e = error[i] - t * slope[i]
+            if iteration == 0:
+                # At t=1 we know both endpoints. An affine error inside
+                # the band at both stays inside throughout the step.
+                # Preserve ray order for the two floating-point sums.
+                if abs(e) <= band and -band <= error[i] <= band:
+                    continue
+                error[kept], slope[kept] = error[i], slope[i]
+                kept += 1
+            if abs(e) <= band:
+                continue
+            derivative -= (e - np.copysign(band, e)) * slope[i]
+            second += slope[i] * slope[i]
+        if iteration == 0:
+            n = kept
+        # The Newton test established descent at zero. A rejected
+        # full step should bracket the minimum for this convex loss.
+        if not np.isfinite(derivative) or not np.isfinite(second) or (t == 1. and derivative <= 0.):
+            return 0.
+        if derivative == 0.:
+            return t
+        if derivative > 0.:
+            hi = t
+        else:
+            lo = t
+        if hi - lo <= np.sqrt(np.finfo(np.float64).eps) * t:
+            return t
+        # The local quadratic is exact until a ray crosses a limit.
+        # Bisect if its minimum leaves the derivative bracket.
+        if second > 0.:
+            trial = t - derivative / second
+            if trial == t:
+                return t
+            if lo < trial < hi:
+                t = trial
+                continue
+        t = (lo + hi) / 2
+    return 0.
 
 
 def _within_band(A, B, z, h, E, band):
@@ -390,11 +569,11 @@ def _within_band(A, B, z, h, E, band):
         # Each trial can overwrite the same grid, even on rejection.
         work = np.empty((len(A), len(B)))
 
-    def objective(p):
+    def objective(p, errors=None):
         if work is not None:
             np.matmul(A @ p.reshape(shape), B.T, out=work)
             excess = work.ravel()
-            _band_excess(excess, targets, band)
+            _band_excess(excess, targets, band, errors)
         else:
             heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
             error = heights - targets
@@ -403,6 +582,29 @@ def _within_band(A, B, z, h, E, band):
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
 
+    def steps(h, Eh, delta, error):
+        # Keep the accepted errors intact until the full trial is judged.
+        # Accepting it invalidates the previous grid.
+        yield 1., None
+        if work is not None and work.nbytes <= sf._BASIS_CACHE_MAX_ENTRY:
+            # The rejected excess can hold the projected direction.
+            if error is None:
+                error = (A @ h.reshape(shape) @ B.T).ravel()
+                error -= targets
+            np.matmul(A @ delta.reshape(shape), B.T, out=work)
+            t = _band_step(error, work.ravel(), band, delta @ (E @ delta), delta @ Eh, overwrite=True)
+            # The search consumed both grids. Scoring each shorter trial
+            # can refill them with its own uncut errors and excesses.
+            if eps < t < 1. and t != .5:
+                yield t, error
+        # Always verify with the full objective. Retain ordinary halving
+        # if rounding or a poor bracket defeats the proposed step.
+        step = .5
+        while step > eps:
+            yield step, error
+            step *= .5
+
+    error = None
     value, excess, Eh = objective(h)
     for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
         matrix, residual = system(excess)
@@ -413,14 +615,12 @@ def _within_band(A, B, z, h, E, band):
         if delta @ gradient <= np.sqrt(eps) * value:
             break
         # The local quadratic changes when a sample enters or leaves the band.
-        step = 1.
-        while step > eps:
+        for step, scratch in steps(h, Eh, delta, error):
             trial = h - step * delta
-            score, excess, Eh = objective(trial)
+            score, excess, Eh = objective(trial, scratch)
             if score < value:
-                h, value = trial, score
+                h, value, error = trial, score, scratch
                 break
-            step *= .5
         else:
             break
     return h.reshape(A.shape[1], B.shape[1])
@@ -547,19 +747,25 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
     return point
 
 
-def _repair_target(project, weight, E, jerk):
+def _repair_target(project, weight, E, jerk, *, refit=False):
     """Find the first doubling with lower jerk, keeping unused solves.
 
     For two weights, adding the two optimality inequalities cancels
     the common fit and turn cost. With the same ray bounds, increasing
-    the weight therefore cannot increase optimal jerk. Try the smallest
-    change first, then bisect the remaining powers of two.
+    the weight therefore cannot increase optimal jerk. Turn repairs try
+    the first doubling up front to save solves for later corrections.
+    Refits need only the target, so bisect from the start to minimize
+    worst-case solves. Break ties toward the smaller weight.
     """
     low, high = 1, _POLISH_TRIALS
-    power = low
+    power = None
     best = None
     remaining = _POLISH_TRIALS - 1  # Already projected the ordinary step.
     while low < high:
+        if refit:
+            power = (low + high - 1) // 2  # high is excluded from the probes.
+        else:
+            power = low if power is None else (low + high) // 2
         w = weight * 2**power
         p, _ = project(w)
         remaining -= 1
@@ -571,10 +777,22 @@ def _repair_target(project, weight, E, jerk):
             high = power
         else:
             low = power + 1
-        power = (low + high) // 2
     if best is None:
         raise ValueError("cannot reduce jerk within the repair budget")
     return *best, remaining
+
+
+def _project_with_contacts(free, heights, evaluate, row, modes, seed):
+    """Reuse only constraint indices and signs across weights with fixed bounds."""
+    args = free, heights, 1., evaluate, row, modes
+    try:
+        return sf._project_heights(*args, seed=seed)[0]
+    except (ValueError, np.linalg.LinAlgError):
+        if not seed:
+            raise
+        # The new metric can make the proposed contacts dependent.
+        seed.clear()
+        return sf._project_heights(*args, seed=seed)[0]
 
 
 def _repair_projection(point, E, energy, weight, system, rhs, values, constraint):
@@ -584,9 +802,13 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
     first exceeds the budget, double the jerk weight as in the repair.
     The chord between their energies bounds the convex quadratic above.
     """
+    # Both endpoints use the same displacement origin and constraints.
+    # A new correction (even on the same face) needs its own contacts.
+    seed = []
+
     def solve(w):
         free, modes = system(w)
-        shift, _ = sf._project_heights(free - point, rhs, 1., values, constraint, modes)
+        shift = _project_with_contacts(free - point, rhs, values, constraint, modes, seed)
         p = point + shift
         return p, p @ (E @ p)
 
@@ -609,6 +831,21 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
                                 refine=refine, band=band, refine_above=refine_above))
 
 
+def _subcell_axis(a, levels=()):
+    """Interior fitting stations, disjoint from original and validation rays."""
+    width = np.diff(a)
+    t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
+    forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
+    for parents in levels:
+        forbidden = np.r_[forbidden, t]
+        i = np.flatnonzero(parents)
+        width = width[i // 2] / 2
+        t = (t[i, None] + width[:, None] * [-.25, .25]).ravel()
+    if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
+        raise ValueError("cannot separate subcell rays from the original grids")
+    return t
+
+
 def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
                     refine, band, refine_above):
     """Extend the constraints to first hits inside each cell.
@@ -622,16 +859,7 @@ def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
     the caller requests a second set after accepting a correction.
     """
     def axis(a, basis, levels):
-        width = np.diff(a)
-        t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
-        forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
-        for parents in levels:
-            forbidden = np.r_[forbidden, t]
-            i = np.flatnonzero(parents)
-            width = width[i // 2] / 2
-            t = (t[i, None] + width[:, None] * [-.25, .25]).ravel()
-        if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
-            raise ValueError("cannot separate subcell rays from the original grids")
+        t = _subcell_axis(a, levels)
         return t, sf._axis_basis(basis.knots, basis.degree, False, (t - a[0]) / np.ptp(a))
 
     def extend(bounds, rows, cols, radius):
@@ -677,12 +905,39 @@ def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
         yield extend(bounds, (rows, fine_rows), (cols, fine_cols), fine)[0]
 
 
+def _clear_refit(evaluator):
+    """Check both directions. Short walks can expose a reversal missed by denser combs."""
+    from . import highlight
+    from .panel import _GRADE_GRIDS
+
+    low, high = _GRADE_GRIDS
+    walks = (np.linspace(0., 1., n) for n in range(low, high + 1))
+    return all(highlight._regular_span_combs(evaluator, (t, t), reverse=True) for t in walks)
+
+
+def _refit_limits(error):
+    """Keep each grid's inliers within p99 and its tail within the peak.
+
+    A band fit already trades jerk against the squared excesses. Freezing
+    each excess individually can leave no direction that reduces jerk.
+    Only the existing tail may redistribute its errors.
+    """
+    def bounds(r):
+        p99 = np.percentile(r, 99)
+        return np.where(r <= p99, p99, r.max())
+
+    miss = abs(error)
+    limit = bounds(miss)
+    limit[::3, ::3] = np.minimum(limit[::3, ::3], bounds(miss[::3, ::3]))
+    return limit.ravel()
+
+
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
-                  sample=None, refine=False, select=lambda face, fit: (face, fit)):
+                  sample=None, refine=False, select=lambda face, fit: (face, fit), refit_axes=None):
     """Seek a smoother net inside the error envelope of a graded blend.
 
     As in _fair, give jerk and residual equal cost at the starting net.
-    Protect the tail individually: a ray already beyond p99 must not
+    Protect a blend's tail individually: a ray already beyond p99 must not
     get worse, and every other ray must stay within p99. Scale each
     constraint to unit width to reuse the scalar height projection.
     If this direction cannot lower jerk, try suppressing any extra
@@ -694,6 +949,10 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     check quarter cells on ordinary steps. With refine, subdivide near
     peaks of the accepted step or excesses of a turn correction's blend.
     Keep the accepted step if these extra constraints cannot be met.
+
+    For a quarter-cell refit, project on its existing expanded grid.
+    Require lower jerk and lower RMS, p99 and peak on both grids.
+    Keep the original axes for the published fit statistics.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -708,7 +967,14 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     if not 0 < jerk < np.inf:
         return None
     error = (A @ blend @ B.T - z).ravel()
-    limit = np.maximum(stats["p99"] / tol, abs(error))
+    baseline = stats
+    if refit_axes is None:
+        limit = np.maximum(stats["p99"] / tol, abs(error))
+    else:
+        baseline = _height_fit(tol * z, tol, u, v, tol * blend)
+        limit = _refit_limits(error.reshape(z.shape))
+        if not np.all(limit > 0):
+            return None
     residual = error @ error
     weight = residual / jerk
     normal = np.kron(A.T @ A, B.T @ B)
@@ -727,16 +993,24 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         modes = solve_triangular(R, np.eye(n))
         return free, modes
 
+    # Refit weights change the free net and metric but keep the ray
+    # bounds fixed. Never carry the previous QR across this change.
+    seed = [] if refit_axes is not None else None
+
     def project(weight):
         free, modes = system(weight)
-        target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
+        target = _project_with_contacts(free, z.ravel() / limit, evaluate, row, modes, seed)
         return target, (free, modes)
 
     penalty = None
     remaining = 0
     try:
         target, (free, modes) = project(weight)
-        if (target - c) @ Ec >= 0:
+        blocked_descent = (target - c) @ Ec >= 0
+        if blocked_descent and refit_axes is not None:
+            # Increase the jerk weight under the same ray constraints.
+            target, _, _ = _repair_target(project, weight, E, jerk, refit=True)
+        elif blocked_descent:
             # No positive step can reduce jerk. If bracketing exposes an
             # extra turn on the blend, penalize its linearized leg angles
             # a + P (h - c), at equal initial cost to the height residual.
@@ -795,10 +1069,18 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
                 fraction = minimum
                 continue
             return None
-        option = candidate(trial, stats)
+        option = candidate(trial, baseline)
         if option is not None and clear(option[0], stations):
             poles, fit = option
-            break
+            if refit_axes is None:
+                break
+            net = trial.reshape(blend.shape)
+            coarse = _height_fit(tol * z[::3, ::3], tol, *refit_axes, tol * net)
+            if (fit["max"] < stats["subcellMax"]
+                    and all(coarse[key] < stats[key] for key in ("rms", "p99", "max"))
+                    and _clear_refit(evaluator)):
+                info = dict(stats, **coarse, projectedFraction=float(fraction), subcellMax=fit["max"])
+                return select(layout.with_poles(poles).face(), info)
         blocked = trial if option is not None else None
         # Retry the jerk minimum before halving a rejected repair.
         fraction = minimum if fraction > minimum else fraction * .5
@@ -897,13 +1179,155 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
-def _refair(x, y, z, tol, seams, *, polish=False):
+def _quarter_gap(targets):
+    """Bound the local cubic's departure from the inner bilinear patch.
+
+    Subtract the bilinear interpolant through the four inner quarters
+    at all 16 stations. On the central square, split the remaining
+    tensor cubic in half along each axis. Each piece lies in the convex
+    hull of its Bernstein controls. This bounds the interpolant only,
+    since a mesh can have a crease anywhere between samples.
+    """
+    # In coordinates on the central interval the stations are -1/2,
+    # 0, 1, 3/2. The left half's first three cubic controls are f(0),
+    # f(0) + f'(0)/6 and f(1/2) - f'(1/2)/6 in the Lagrange basis.
+    # Reflect for the right half. The shared midpoint is the average
+    # of the two controls beside it, so cannot increase the bound.
+    left = np.array([[0, 36, 0, 0], [-6, 38, 6, -2], [-7, 32, 16, -5]])
+    basis = np.vstack((left, left[::-1, ::-1])) / 36
+    linear = np.array([[3, -1], [2, 0], [0, 2], [-1, 3]]) / 2
+    cells = np.lib.stride_tricks.sliding_window_view(targets, (4, 4))[::3, ::3]
+    gap = np.empty(cells.shape[:2])
+    # Limit the temporary grids of 6 by 6 controls on large scans.
+    rows = max(1, sf._BASIS_CACHE_MAX_ENTRY // (len(basis)**2 * gap.shape[1] * gap.itemsize))
+    for start in range(0, len(gap), rows):
+        z = cells[start:start + rows]
+        z = z - z[..., 1:2, 1:2]
+        residual = z - linear @ z[..., 1:3, 1:3] @ linear.T
+        controls = basis @ residual @ basis.T
+        gap[start:start + rows] = np.abs(controls).max(axis=(-2, -1))
+    return gap
+
+
+def _quarter_reserve(targets, *, edges=False, interior=False, split=False):
+    """Estimate the half-pitch interpolation error from quarter stations.
+
+    On a quadratic the error of linear interpolation at fraction t is
+    proportional to t (1 - t). At either quarter it is three times the
+    midpoint error on a half-width interval. Bilinear interpolation also
+    reproduces the mixed term exactly. On a saddle the two pure terms
+    can cancel inside a cell. With edges, take the largest mean square
+    among the interior and each of the four edges before averaging cells.
+    With interior, also check the four inner lines and estimate the
+    central half-cell's bilinear error on the local tensor cubic.
+    With split, include off-centre bends on that cubic as well.
+    """
+    interior = interior or split
+    z = targets[::3, ::3]
+    squared = 0.
+    cells = 0.
+    for i, u in ((1, .25), (2, .75)):
+        edge = (1 - u) * z[:-1] + u * z[1:]
+        for j, v in ((1, .25), (2, .75)):
+            estimate = (1 - v) * edge[:, :-1] + v * edge[:, 1:]
+            error = (targets[i::3, j::3] - estimate)**2
+            squared += np.mean(error)
+            if edges or interior:
+                cells += error
+    squared /= 4
+    if edges or interior:
+        def sides(a):
+            if not interior:
+                a = a[:, ::3]
+            start, end = a[:-1:3], a[3::3]
+            first = a[1::3] - (.75 * start + .25 * end)
+            last = a[2::3] - (.25 * start + .75 * end)
+            mean = (first**2 + last**2) / 2
+            if interior:
+                return np.maximum.reduce((mean[:, :-1:3], mean[:, 1::3],
+                                          mean[:, 2::3], mean[:, 3::3]))
+            return np.maximum(mean[:, :-1], mean[:, 1:])
+
+        # Add only the excess so an inactive edge gives exactly the
+        # original reserve and cannot trigger a duplicate solve.
+        peak = np.maximum(sides(targets), sides(targets.T).T)
+        if interior:
+            # Cubic midpoint weights on [0, 1/4, 3/4, 1] are
+            # [-1, 4, 4, -1] / 6. Subtract the four inner samples'
+            # mean after applying both axes. The final /3 is below.
+            def pairs(a):
+                return (a[:-1:3] + a[3::3]) / 2, (a[1::3] + a[2::3]) / 2
+
+            outer, inner = pairs(targets)
+            corners, along_v = pairs(outer.T)
+            along_u, middle = pairs(inner.T)
+            gap = ((corners - middle) + 4 * ((middle - along_u) + (middle - along_v))) / 3
+            peak = np.maximum(peak, gap.T**2)
+            if split:
+                peak = np.maximum(peak, (3 * _quarter_gap(targets))**2)
+        squared += np.mean(np.maximum(peak - cells / 4, 0.))
+    return np.sqrt(squared) / 3
+
+
+def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
+    """Resolve interpolation inside the cells without adding control points."""
+    from . import classa
+
+    try:
+        qx, qy = (np.sort(np.r_[a, _subcell_axis(a)]) for a in (x, y))
+        targets = (sample(qx, qy) - offset) / tol
+    except ValueError:
+        return  # A gap or indistinguishable rays. Keep the original result.
+    targets[::3, ::3] = z
+    a, b = _axis(qx, u.degree, u.knots), _axis(qy, v.degree, v.knots)
+    if a.rcond * b.rcond <= np.sqrt(np.finfo(float).eps):
+        return
+    h = a.inverse @ targets @ b.inverse.T
+    # The widest remaining gap is half a cell. Try the tightest
+    # usable band first. Retain the earlier solves as fallbacks
+    # even when the caller rejects a face on its full grade.
+    coarse = margin / 4
+    measured = _quarter_reserve(targets)
+    reserves = (measured, coarse) if coarse < measured < 1 else (coarse,)
+    envelope = _quarter_reserve(targets, edges=True)
+    if reserves[0] < envelope < 1:
+        reserves = (envelope, *reserves)
+    interior = _quarter_reserve(targets, interior=True)
+    if reserves[0] < interior < 1:
+        reserves = (interior, *reserves)
+    split = _quarter_reserve(targets, split=True)
+    if reserves[0] < split < 1:
+        reserves = (split, *reserves)
+    for reserve in reserves:
+        band = _within_band(a.B, b.B, targets, h, E, 1 - reserve)
+        if band is None:
+            continue
+        peak = np.max(abs(a.B @ band @ b.B.T - targets))
+        if not peak <= 1:
+            continue
+
+        patch = layout.with_poles(_height_poles(x, y, layout, tol * band, offset))
+        ev = classa._BSplineFace.from_surface(patch, cache_grid=True)
+        if not _clear_refit(ev):
+            continue
+        fit = _height_fit(tol * z, tol, u, v, tol * band)
+        if fit["pass"]:
+            fit.update(method="band", interpolationRms=float(reserve * tol),
+                       subcellRefit=True, subcellMax=float(peak * tol))
+            yield patch.face(), fit, partial(_polish_blend, qx, qy, targets, tol, layout, a, b,
+                                             band, offset, E, fit, refit_axes=(u, v))
+
+
+def _refair(x, y, z, tol, seams, *, polish=False, sample=None):
     """Yield faired candidates meeting the training tolerance on a regular grid.
 
     Reserve the RMS midpoint interpolation error estimated from the fitting
     samples alone. For a quadratic, the centre of a cell differs from the
     average of its corners by (second difference in x + that in y) / 8.
     Bisect quintic spans until the full comb passes or the data run out.
+    A large interpolation reserve can force the spline to follow small
+    ripples in the scan. After exhausting the ordinary polish candidates,
+    retry the finest accurate layout with explicit subcell samples.
     """
     offset = z.mean()
     z = (z - offset) / tol
@@ -914,6 +1338,7 @@ def _refair(x, y, z, tol, seams, *, polish=False):
     sx, sy = np.ptp(x), np.ptp(y)
     # Start from the requested intervals. Refine the longer direction first
     # so a narrow strip does not get far more poles per mm across its width.
+    retry = None
     breaks = [np.r_[a[0], c, a[-1]] for a, c in zip((x, y), seams)]
     while all(2 * (len(b) + 4) <= len(a) for a, b in zip((x, y), breaks)):
         axes = []
@@ -922,7 +1347,7 @@ def _refair(x, y, z, tol, seams, *, polish=False):
             axes.append(_axis(a, 5, knots))
         u, v = axes
         if u.rcond * v.rcond <= np.sqrt(np.finfo(float).eps):
-            return
+            break  # The preceding layout may still support a subcell refit.
         h = u.inverse @ z @ v.inverse.T
         layout = sf.Surface(np.zeros((*h.shape, 3)), 5, 5, uknots=u.knots, vknots=v.knots)
         E = layout.energy("jerk", sx, sy)
@@ -946,8 +1371,11 @@ def _refair(x, y, z, tol, seams, *, polish=False):
                                                         trial, offset, E, stats)
                 fit.update(method="band", interpolationRms=float(margin * tol))
                 yield face, fit, None
+                if polish and sample is not None:
+                    retry = layout, u, v, E
         spans = [np.max(np.diff(b)) for b in breaks]
         for i, b in enumerate(breaks):
             if spans[i] > max(spans) / 2:
                 breaks[i] = np.sort(np.r_[b, (b[1:] + b[:-1])/2])
-    return None
+    if retry is not None:
+        yield from _refit_band(x, y, z, tol, offset, margin, *retry, sample)

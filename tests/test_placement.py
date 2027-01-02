@@ -171,6 +171,27 @@ def test_a_light_pipe_goes_all_the_way_into_a_hole_that_just_takes_it():
     assert not r["blocked"] and r["best"]["components"]["light"]["bounds"][0][2] == pytest.approx(-6.0, abs=0.01)
 
 
+def test_a_board_short_beside_its_port_is_said_to_be_short_by_what_it_is():
+    """0.1 mm too wide for its room, with the corners a step would hit 1 mm on. The socket was read further out than it is asked to sit, and its board into the wall there."""
+    port = _box((4, 9, 4), (15, 0, 5))
+    notch = _box((3, 3, 20), (15, 15, 5)) + _box((3, 3, 20), (15, -15, 5))
+    ext = _solid(_box((30, 30, 10), (0, 0, 5)) - port - notch)
+    comps = [{"id": "board", "size": [20, 27.5, 1.5], "mass": 0.01, "rotate": "none"},
+             {"id": "usbc", "size": [7, 8, 3], "center": [8.0, 0, 2.3], "installedOn": "board", "alignTo": {"opening": "port", "face": "+x", "recess": 2.0}}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[{"id": "port", "shape": _solid(port), "inward": "-x", "depth": 1.2}])
+    assert max(s["short"] for s in r["blocked"]["board"]["short"]) < 0.12, r["blocked"]
+
+
+def test_a_part_goes_no_further_out_than_it_is_asked_to_sit():
+    """A socket asked 1.9 mm in from its wall went out as far as its hole let it, and its board into the next part's place."""
+    hole = _box((9, 6, 4), (0, 15, 5))
+    ext = _solid(_box((40, 30, 12), (0, 0, 5)) - hole)
+    socket = {"id": "socket", "size": [8, 7, 3], "mass": 0.001, "rotate": "none", "margin": 0.1, "alignTo": {"opening": "port", "face": "+y", "recess": 1.9}}
+    for pitch in (0.4, 0.7):
+        r = placement.place(ext, [dict(socket)], skin=1.0, margin=0.3, pitch=pitch, openings=[{"id": "port", "shape": _solid(hole), "inward": "-y", "depth": 1.2}])
+        assert not r["blocked"] and abs(r["best"]["components"]["socket"]["bounds"][1][1] - 13.1) < 0.03, r["best"]["components"]["socket"]["bounds"]
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
@@ -288,6 +309,43 @@ def test_a_deep_hole_keeps_its_lining_beside_a_socket_that_takes_its_own():
     assert room[0] < -0.4 and room[1] > 0.3
 
 
+def test_an_opening_over_an_edge_ends_where_it_is_drawn():
+    """A vent in the roof that runs 3 mm down the side wall: the sweep through the roof made it 1.7 mm longer there."""
+    from loadpath.spec import skin_openings
+    import trimesh
+    from loadpath.shapes import MeshShape
+    from shapely.geometry import box as rect
+    solid = trimesh.creation.extrude_polygon(rect(0, 0, 30, 12).buffer(-3).buffer(3), 20)      # long edges rounded, 3 mm
+    solid.apply_transform([[1, 0, 0, 0], [0, 0, -1, 20], [0, 1, 0, 0], [0, 0, 0, 1]])
+    block = MeshShape(solid)
+    L = trimesh.boolean.union([trimesh.creation.box(bounds=[[10, 8, 10], [33, 11, 14]]),
+                               trimesh.creation.box(bounds=[[28, 8, 9], [33, 11, 14]])], engine="manifold")
+    cut, = skin_openings([{"shape": MeshShape(L), "inward": "-z", "depth": 1.7}], block)
+    side, roof = [[29.9, 9.5, 8.0], [28.6, 9.5, 8.0]], [[15, 9.5, 9.0], [25, 9.5, 9.0]]
+    assert (cut.exact_sdf(np.array(side)) > 0).all()            # the wall under the vent's end, 1.5 deep, is whole
+    assert (cut.exact_sdf(np.array(roof)) < 0).all()            # and it still goes on through the roof
+    wall = trimesh.boolean.difference([solid, trimesh.creation.box(bounds=[[1.5, 1.5, 1.5], [28.5, 18.5, 10.5]]), cut.mesh], engine="manifold")
+    assert sum(abs(q.volume) > 1e-3 for q in wall.split(only_watertight=False)) == 1           # no slivers cut loose
+    plain, = skin_openings([{"shape": {"type": "box", "min": [10, 8, 11], "max": [15, 11, 14]}, "inward": "-z", "depth": 1.7}], block)
+    assert abs(plain.bounds()[0][2] - 9.3) < 1e-9
+
+
+def test_an_opening_over_a_finely_meshed_edge_is_cut_from_few_triangles(monkeypatch):
+    """The wall kept beside it was five sweeps of every triangle of the outside there, each trebling them: an Ubo's took over 12 GB."""
+    import trimesh
+
+    from loadpath import shapes
+    from loadpath.spec import skin_openings
+    most, swept = [0], shapes.Sweep._swept
+    monkeypatch.setattr(shapes.Sweep, "_swept", lambda self: (lambda m: (most.append(m.num_tri()), m)[1])(swept(self)))
+    dome = trimesh.creation.icosphere(subdivisions=5, radius=15.0)                      # 0.5 mm triangles
+    vent = shapes.MeshShape(trimesh.creation.box(bounds=[[2, -4, 4], [20, 4, 20]]))
+    cut, = skin_openings([{"shape": vent, "inward": "-z", "depth": 1.7}], shapes.MeshShape(dome))
+    assert max(most) < 12000
+    side = np.array([14.2, 0.0, 3.3])                                                   # the wall under the vent's end stays
+    assert cut.exact_sdf(side[None])[0] > 0 and cut.exact_sdf(np.array([[5.0, 0, 3.0]]))[0] < 0
+
+
 def test_openings_are_read_once_until_their_file_changes(tmp_path):
     import os
 
@@ -363,15 +421,16 @@ def test_parts_already_in_move_up_for_one_that_is_short_of_room():
     assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345
 
 
-def _through_the_roof(mouth, straight=True):
-    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first."""
+def _through_the_roof(mouth, straight=True, early=0.0):
+    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first.
+    early: how far before the opening the grid says the slide may stop."""
     def access(gid, sdf, bounds, placed):
         lo, hi = bounds
         over = [max(hi[a] - mouth, 0.0) + min(lo[a] + mouth, 0.0) for a in (0, 1)]
         return [{"toward": ("-" if v > 0 else "+") + "xy"[a], "length": abs(v)} for a, v in enumerate(over) if abs(v) > 1e-6] + ["+z"]
     if straight:
         access.straight = lambda gid, pts, sdf, bounds, placed, d, need: bool(
-            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - need)
+            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - early - need)
     return access
 
 
@@ -385,7 +444,109 @@ def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
     assert was[0] > 25.0
     now = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
     assert abs(now[0]) + 7.0 <= 18.0 and abs(now[2]) > 5.0       # in the clear of the opening, still on a wall
+    # the grid may stop the slide the better part of a cell too soon: a change to how openings are cut moved it by 0.2 mm,
+    # and the speaker's cell was back under the rim
+    soon = _place(ext, [hot, cell], access=_through_the_roof(18.0, early=1.2))["components"]["cell"]["centre"]
+    assert abs(soon[0]) + 7.0 <= 16.8
     # 1 W in the search's 0.1 W/mK is 13 K at the far end and 20 K here: a limit only the far end keeps is worth the slide
     cell = {**cell, "maxTemp": 41.0}
     kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
     assert kept[0] > 25.0
+
+
+def _one_by_one_fails(monkeypatch):
+    """The parts are not to be put in again one after another: the tries `_search_again` makes fail the test."""
+    def again(*a, **k):
+        raise AssertionError("put in again one after another")
+    monkeypatch.setattr(placement, "_search_again", again)
+
+
+def _pair(**kw):
+    """Two blocks 28 mm long for 58 mm of room: one after another the first splits the room."""
+    return [{"id": k, "size": [28, 34, 14], "mass": 0.03, "rotate": "none", **(kw.get(k) or {})} for k in "ab"]
+
+
+def test_parts_that_split_each_others_room_are_fitted_at_once(monkeypatch):
+    """The two blocks go in together, one of them against the side it is asked to be on and the other near it, with the
+    clearance both keep; no try one after another is needed."""
+    _one_by_one_fails(monkeypatch)
+    lay = _place(_box((60, 40, 20)), _pair(a={"against": "+z"}, b={"near": ["a"]}), margin=0.3)["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 2e-3
+    assert lay["a"]["centre"][2] == pytest.approx(9.0 - 0.3 - 7.0, abs=0.03)
+    for c in lay.values():
+        assert np.all(np.abs(c["centre"]) + [14, 17, 7] <= np.array([29, 19, 9]) - 0.3 + 2e-3)
+
+
+def test_what_stands_in_the_form_is_kept_off_when_all_are_fitted_at_once(monkeypatch):
+    """The same two beside a bar along one wall of a deeper form: both keep their clearance off it too, with `near` asked."""
+    _one_by_one_fails(monkeypatch)
+    bar = _solid(_box((58, 5, 18), (0, 19.5, 0)))
+    lay = _place(_box((60, 46, 20)), _pair(b={"near": ["a"]}), margin=0.3, fixed=[("bar", bar)])["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 2e-3
+    for c in lay.values():
+        assert c["centre"][1] + 17.0 <= 17.0 - 0.3 + 2e-3 and c["centre"][1] - 17.0 >= -22.0 + 0.3 - 2e-3
+
+
+def test_a_layout_found_at_once_still_has_to_be_reached(monkeypatch):
+    """Where one of the blocks can get only to the right half, no layout with it on the left is taken, and where it can get
+    nowhere the tries one after another have the last word."""
+    seen = []
+    monkeypatch.setattr(placement, "_search_again", lambda fill, order, states, blocked, *a, **k: seen.append(1) or (states, blocked))
+
+    def right(gid, sdf, bounds, placed):
+        return gid != "b" or bounds[0][0] > 0.0
+    lay = _place(_box((60, 40, 20)), _pair(), margin=0.3, access=right)["components"]
+    assert lay["b"]["centre"][0] > 14.0 and lay["a"]["centre"][0] < -14.0 and not seen
+    r = placement.place(_solid(_box((60, 40, 20))), _pair(), skin=1.0, margin=0.3, pitch=1.0,
+                        access=lambda gid, sdf, bounds, placed: not placed)
+    assert list(r["blocked"]) and seen == [1]
+
+
+def test_what_a_rule_holds_stays_where_it_is_when_the_rest_are_fitted_at_once():
+    """`jointfit.layouts`: a block held in the middle leaves two their place each side of it and a third none, and three
+    blocks end to end in room for two have no layout at all."""
+    from loadpath import jointfit
+    form = trimesh_from_manifold(_box((62, 40, 20)))
+    ext = MeshShape(form)
+    V = np.asarray(form.vertices)
+
+    def ask(sizes, held):
+        gs = []
+        for i, s in enumerate(sizes):
+            k = f"p{i}"
+            gs.append(placement._Group(k, [k], {k: trimesh_from_manifold(_box(s))}, {k: 0.01}, [(k, {})], placement._R24, 0.3))
+        got = []
+        jointfit.layouts(gs, held, [], [], lambda p: -(ext.sdf(p) + 1.0), 1.0, [], V, np.zeros(3), 20.0, lambda: 20.0,
+                         lambda poses: got.append(poses) or True)
+        return got[0] if got else None
+    at = {"p0": (np.eye(3), np.array([1.0, 0.0, 0.0]), np.zeros(3))}
+    got = ask([(10, 34, 16), (20, 34, 16), (22, 34, 16)], at)
+    assert np.allclose(got["p0"][1], [1.0, 0.0, 0.0])
+    x = {k: float(t[0]) for k, (_, t) in got.items()}
+    assert (x["p1"] - 1.0) * (x["p2"] - 1.0) < 0 and abs(x["p1"] - 1.0) >= 15.3 - 0.02 and abs(x["p2"] - 1.0) >= 16.3 - 0.02
+    assert ask([(28, 34, 16)] * 3, {}) is None
+
+
+def _cell_beside_motor(x, pitch):
+    """A cell that asks for 1.8 mm and a motor that asks for 0.5 under one roof, 4 mm rounded: what the layout says of each."""
+    comps = [{"id": "cell", "size": [22, 16, 4], "against": "+z", "margin": 1.8, "rotate": "none", "mass": 0.006},
+             {"id": "motor", "size": [6, 6, 6], "against": "+z", "near": ["cell"], "margin": 0.5, "rotate": "none", "mass": 0.001}]
+    return _place(m3d.Manifold.batch_hull([m3d.Manifold.sphere(4, 40).translate((a * x, 9 * b, 4 * c)) for a in (-1, 1)
+                                           for b in (-1, 1) for c in (-1, 1)]), comps, pitch=pitch)["components"]
+
+
+def test_each_part_keeps_the_clearance_it_asked_for_whichever_went_in_first():
+    """The cell goes in first; the motor was put 0.99 mm from it, its own 0.5 kept."""
+    lay = _cell_beside_motor(16, 0.7)
+    assert lay["motor"]["roomToParts"]["cell"] >= 1.79, lay["motor"]["roomToParts"]
+
+
+def test_a_part_is_moved_only_the_way_that_makes_room():
+    t, w = placement._ease(lambda p: p[:, 2], np.zeros((1, 3)), np.zeros(3), 0.3, np.eye(3), 1.0)
+    assert w >= 0.3 and np.abs(t[:2]).max() < 1e-6, t
+
+
+def test_a_part_against_a_side_is_not_left_short_of_its_clearance_there():
+    """Pushed up on distances read between a grid's nodes the cell came to 1.76 mm off the roof, and the way down was shut to it."""
+    lay = _cell_beside_motor(15.5, 0.7)
+    assert lay["cell"]["roomToSkin"] >= 1.79 and lay["motor"]["roomToSkin"] >= 0.49, lay["cell"]["roomToSkin"]

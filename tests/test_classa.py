@@ -4998,6 +4998,28 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
             np.testing.assert_array_equal(D[k], values)
 
 
+def test_partial_polynomial_comb_grid_keeps_inside_knot_limit():
+    # The upper edge ends at a triple knot with two distinct tangents.
+    knots = np.repeat([0., .5, 1.], [4, 3, 4])
+    x, y = np.meshgrid(np.linspace(0., 1., 7), np.linspace(0., 1., 4), indexing="ij")
+    poles = np.stack((x, y, x*y + np.maximum(x-.5, 0.)), axis=-1)
+    e = C._BSplineFace.from_surface(SU.Surface(poles, 3, 3, uknots=knots), cache_grid=True)
+    u, v = np.linspace(0., .5, 13), np.linspace(.1, .9, 7)
+    right = e.grid_derivs(u, v, order=2)[1, 0][-len(v):]
+    e.bounds = (0., .5, .1, .9)
+    full, _, expected = C._screen_grid(e, u, v)
+    assert not np.array_equal(right, full[1, 0][-len(v):])
+    assert expected is not None
+
+    D, ends, combs = C._screen_grid(e, u, v, combs_only=True)
+    assert ends is None and set(D) == {(1, 0), (0, 1), (2, 0), (0, 2)}
+    for key in D:
+        np.testing.assert_array_equal(D[key], full[key])
+    np.testing.assert_array_equal(combs, expected)
+    positions, _, _ = C._screen_grid(e, u, v, need_positions=True, combs_only=True)
+    np.testing.assert_array_equal(positions[0, 0], full[0, 0])
+
+
 def test_report_strips_match_full_rates_closure_and_markers():
     from unittest.mock import patch
 
@@ -7284,6 +7306,274 @@ def test_bump_cancels_itself_and_form_does_not(base):
     assert s[at] == pytest.approx(7, abs=2)
 
 
+def test_bump_swing_range_matches_serial_extrema_on_every_subwindow():
+    # Scratch outside the current window can still hold a larger swing
+    # from a previous trend. Exercise either parity and an odd final peak.
+    swing = np.array([99., -0., 2., -3., -1., 4., -5., 0., -99.])
+    for start in range(len(swing)):
+        low = high = 0.
+        for stop in range(start + 1, len(swing) + 1):
+            x = swing[stop - 1]
+            low, high = min(low, x), max(high, x)
+            actual = C._swing_range(swing, start, stop)
+            assert np.asarray(actual).tobytes() == np.asarray([low, high]).tobytes()
+
+
+def test_bump_form_keeps_equal_curvature_ranges():
+    # The cubic goes from -.5 to .5 through zero. Only the midpoint
+    # contributes to the added curvature, with range exactly h.
+    s = np.array([0., .5, 1.])
+    for h in (np.nextafter(1., 0.), 1., np.nextafter(1., np.inf)):
+        k = np.array([-.5, h, .5])
+        for row in (k, -k):
+            assert C._bump_is_form(row, s, 0, 2, 1., 0., 0.) == (h < 1.)
+
+
+def test_bump_form_rejection_keeps_shorter_winner():
+    # The three impulses cancel in turn and offset. Their range is 3.
+    # The linear trend spans more than 3 on [1,9] and [1,8], less on
+    # [1,7]. The first loss moves the form test ahead of the integral
+    # on float64 stations. Compare with [1,7] alone in both orders.
+    for dtype in (np.float64, np.float32):
+        s = np.arange(11, dtype=dtype)
+        s[7:] = [6.5, 6.875, 8., 9.]
+        k = (17/32) * (s - 4)
+        k[3:6] += [-1., 2., -1.]
+        for row in (k, -k):
+            value, at = C._bump(row[:-2], s[:-2], .5)
+            assert value == pytest.approx(1.) and at == 4
+            assert C._bump(row, s, .5) == (value, at)
+            assert C._bump(row, s, .5, best=np.nextafter(value, 0.)) == (value, at)
+            assert C._bump(row, s, .5, best=value) == (value, 0)
+
+
+def test_bump_form_blocks_keep_boundary_peaks_and_both_slope_signs():
+    # Uneven stations, partial first and last blocks. The exact Hermite
+    # trend changes by two between the endpoints. A residual of the same
+    # range must still reach the station test, even at a block boundary.
+    n = C._FORM_MIN_SPAN + 19
+    a, b = 3, n - 2
+    s = np.linspace(0., 1., n)**2
+    w = s[b] - s[a]
+    t = (s - s[a]) / w
+    t2, t3 = t*t, t*t*t
+    for da, db in ((1., -2.), (-2., 1.)):
+        trend = -(1 - 3*t2 + 2*t3) + (3*t2 - 2*t3) + w * (da*(t - 2*t2 + t3) + db*(t3 - t2))
+        for sign in (1., -1.):
+            k = sign * trend
+            args = a, b, w, sign*da, sign*db
+            assert C._form_dominates(k, s, C._curvature_blocks(k), *args)
+            for i in (C._FORM_BLOCK - 1, C._FORM_BLOCK, b - 1):
+                peak = k.copy()
+                peak[i] += 2*sign
+                assert not C._form_dominates(peak, s, C._curvature_blocks(peak), *args)
+
+
+def test_bump_form_uses_interior_stations_when_endpoint_curvatures_match():
+    # At both ends the trend is zero. Its value at the middle station
+    # proves a range of one, even when the flanking samples are uneven.
+    n = 2 * C._FORM_MIN_SPAN
+    s = np.linspace(0., 1., n + 1)
+    lobes = n//8, n//2, 3*n//4
+    for sign in (1., -1.):
+        k = sign * 4*s*(1-s)
+        args = 0, n, 1., sign*4, -sign*4
+        blocks = C._curvature_blocks(k)
+        assert not C._form_dominates(k, s, blocks, *args)
+        assert C._form_dominates(k, s, blocks, *args, lobes)
+        assert C._bump_is_form(k, s, *args)
+        # The added range now ties the form. Keep the window.
+        k[n//2] += sign
+        assert not C._form_dominates(k, s, C._curvature_blocks(k), *args, lobes)
+        assert not C._bump_is_form(k, s, *args)
+
+
+def test_long_bump_beats_cutoff_by_one_float_on_a_sloping_form():
+    # The outer window spans 4096 unit intervals. After removing the
+    # linear form the three impulses cancel in both turn and offset,
+    # leaving swings of -h and +h. Shorter windows fail the net test.
+    s = np.arange(4099.)
+    h = 1/32
+    mid = len(s) // 2
+    k = s * 2.**-32
+    k[[3, mid, -4]] += [-h, 2*h, -h]
+    eps = np.radians(C.KINK_DEG)
+    for row in (k, -k):
+        assert C._bump(row, s, eps, best=np.nextafter(2*h, 0.)) == (2*h, mid)
+        assert C._bump(row, s, eps, best=2*h) == (2*h, 0)
+
+
+def test_bump_score_accounts_for_offset_before_choosing_a_winner():
+    # With unit spacing the three nonzero curvatures sum to zero.
+    # Across the six-interval window the endpoint trend vanishes.
+    # The remaining turns are -h/2, d/2, (h+d)/2, hence swing h
+    # and integrated offset d. Shorter windows fail the net turn test.
+    def section(h, d):
+        return np.array([0., 0., 0., -h, 2*h + d, -h - d, 0., 0., 0.])
+
+    eps = np.radians(C.KINK_DEG)
+    s = np.arange(9.)
+    h = 1/32
+    for d in (0., 1.5*h, 3*h):
+        value = h - 2*d/6
+        assert C._bump(section(h, d), s, eps) == (value, 4 if value else 0)
+
+    # Halving h keeps the intervening troughs below the minimum
+    # turn for a centre. The two equal crests tie below one degree.
+    small = h / 2
+    repeated = np.tile(section(small, 0.), 2)
+    assert C._bump(repeated, np.arange(18.), eps) == (small, 4)
+
+    # A larger swing loses on offset. The equal opposite bump
+    # must not move the marker away from the first winner.
+    rows = np.array([section(h, 0.), section(9*h/8, 3*h/4), -section(h, 0.)])
+    assert C._worst_bump(rows, np.ones_like(rows), np.diff(s), np.zeros(3, bool), eps) == (h, 0, 4)
+
+    # Both directions can have a bump below the grade limit. Keep the
+    # first marker on a tie, but even a one-ulp improvement must win.
+    rows = np.array([section(0., 0.), -section(small, 0.)])
+    grid = rows, np.ones_like(rows), np.diff(s), np.zeros(2, bool), eps
+    assert C._worst_bump(*grid, h) == (h, 0, 0)
+    assert C._worst_bump(*grid, small) == (small, 0, 0)
+    assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
+
+
+def test_bump_veto_includes_equality_without_moving_the_report_peak():
+    eps = np.radians(C.KINK_DEG)
+    # Rows are searched from alternating ends. The far edge is just
+    # visible, but a full report must still find the larger middle row.
+    k = np.array([0., 0., 0., -1., 2., -1., 0., 0., 0.])
+    below = np.nextafter(eps, 0.)
+    rows = np.outer([below, 2*eps, eps], k)
+    grid = rows, np.ones_like(rows), np.ones(8), np.zeros(3, bool), eps
+    assert C._worst_bump(*grid, below, eps) == (eps, 2, 4)
+    assert C._worst_bump(*grid) == (2*eps, 1, 4)
+
+
+@pytest.mark.parametrize("rows", [4, 5])
+def test_bump_search_keeps_the_first_row_and_stretch_on_ties(rows):
+    # The far edge is visited before the middle. The middle row has
+    # two equal bumps separated by a trim, both tied with the edge.
+    h = 1 / 32
+    bump = np.array([0., 0., 0., -h, 2*h, -h, 0., 0., 0.])
+    k = np.full((rows, 19), np.nan)
+    k[-1, 10:] = bump
+    mid = rows // 2
+    k[mid, :9] = k[mid, 10:] = -bump
+    grid = k, np.ones_like(k), np.ones(18), np.zeros(rows, bool), np.radians(C.KINK_DEG)
+    assert C._worst_bump(*grid) == (h, mid, 4)
+    assert C._worst_bump(*grid, h) == (h, 0, 0)
+
+    # One representable step below the edge must lose, even though
+    # the middle row would take precedence if the scores were equal.
+    k[mid] *= np.nextafter(1., 0.)
+    assert C._worst_bump(*grid) == (h, rows - 1, 14)
+
+
+@pytest.mark.parametrize("samples, score", [
+    ([1, 1, -2, 2, 3, -2, -3, 2, -2, -2], 247/1296),
+    ([0, 0, -2, -2, 3, 1, -3, 2, -1, -2], 211/2592),
+])
+def test_nested_bump_can_win_inside_a_losing_window(samples, score):
+    # The only windows at centre 4 span stations 1..7 and 1..8.
+    # The long one scores below zero. The short one needs the change
+    # at its endpoint in the first case and the cubic term in the second.
+    k = np.array(samples) / 4
+    s = np.arange(len(k), dtype=float)
+    # Removing the last sample leaves just the shorter window.
+    short, at = C._bump(k[:-1], s[:-1], 1.)
+    assert at == 4 and short == pytest.approx(score, abs=1e-14)
+    assert C._bump(k, s, 1.) == (short, at)
+    assert C._bump(-k, s, 1., best=np.nextafter(short, 0.)) == (short, at)
+    assert C._bump(k, s, 1., best=short) == (short, 0)
+
+
+@pytest.mark.parametrize("samples, score", [
+    ([1, 0, 0, -2, -2, 3, 0, -2, -1, -3], 5291/10368),
+    ([1, 1, 3, -2, 2, 3, 1, -2, 0, 0], 2461/3456),
+])
+def test_nested_bump_can_win_with_a_shared_right_endpoint(samples, score):
+    # The windows at centre 5 span 1..8 and 2..8. Preserving the
+    # shorter winner needs the shift in net turn in the first case
+    # and the cubic Bernstein control in the second.
+    k = np.array(samples) / 4
+    s = np.arange(len(k), dtype=float)
+    short, at = C._bump(k[1:], s[1:], 1.)
+    assert at == 4 and short == pytest.approx(score, abs=1e-14)
+    assert C._bump(k, s, 1.) == (short, 5)
+    assert C._bump(-k, s, 1., best=np.nextafter(short, 0.)) == (short, 5)
+    assert C._bump(k, s, 1., best=short) == (short, 0)
+
+
+def test_bump_net_turn_keeps_the_sampled_right_endpoints():
+    # Only endpoint 7 clears the net turn check. The slope at 6 sees
+    # the last impulse and slopes from 8 onwards see the steep ramp.
+    # We visit all 47 ends. At 48 the stride doubles, visiting only
+    # even indices from 52 to 6.
+    s = np.arange(55.)
+    s[7:] = 6 + np.arange(1, 49) / 128
+    k = (s - 4) / 64
+    k[3:6] += [-1., 2., -1.]
+    k[9:] += 2 * (s[9:] - s[8])
+    for row in (k, -k):
+        assert C._bump(row[:-1], s[:-1], .5, best=np.nextafter(1., 0.)) == (1., 4)
+        assert C._bump(row, s, .5) == (0., 0)
+
+
+def test_bump_screen_keeps_a_winner_one_float_above_the_cutoff():
+    # A symmetric bump on a linear trend. In exact arithmetic the swing
+    # is one and the offset vanishes. Horner rounds the upper bound below
+    # the score from the expanded integral on the six-interval window.
+    s = np.arange(9.)
+    k = 3.5 - s / 8
+    k[3:6] += [-1., 2., -1.]
+    score, at = C._bump(k, s, 1.)
+    assert at == 4 and score == pytest.approx(1., abs=1e-14)
+    assert C._bump(k, s, 1., best=np.nextafter(score, 0.)) == (score, at)
+    assert C._bump(k, s, 1., best=score) == (score, 0)
+
+
+def test_bump_chords_bound_offset_and_hidden_turn_on_partial_blocks():
+    # Clip the first and last blocks to [0, 4]. The three straight
+    # pieces have swing 2 and signed areas -1/2, 2 and 3/2. The score
+    # is 1/2. Averaging the unevenly spaced samples would be wrong.
+    s = np.array([-2., 0., .125, .5, 1., 2., 2.5, 2.75, 3., 3.25, 3.5, 4., 5.])
+    turn = np.where(s < 1, -s, np.where(s < 3, 2*s - 3, 3*(4 - s)))
+
+    def loses(best):
+        chords = C._turn_chords(s, turn, 4)
+        return C._chord_loses(s, turn, 4, chords, 1, 11, w=4., k0=0., c2=0., c3=0., c4=0.,
+                              scale=0., net=0., best=best)
+
+    assert loses(.75)
+    assert not loses(np.nextafter(.5, 0.))
+    # Same chord endpoints, but a deeper trough inside the first block.
+    turn[3] = -3.
+    assert not loses(.75)
+
+
+def test_bump_chord_bounds_the_integrated_trend_between_equal_ends():
+    # The measured turn is flat. The trend integral t(1-t)(1-2t)
+    # vanishes at both ends but reaches +/-3/32 at the quarter points.
+    s = np.arange(5.)
+    turn = np.zeros_like(s)
+    chords = C._turn_chords(s, turn, 4)
+    assert not C._chord_loses(s, turn, 4, chords, 0, 4, w=4., k0=.25, c2=-.75, c3=.5, c4=0.,
+                              scale=14., net=0., best=np.nextafter(3/16, 0.))
+
+
+def test_dense_bump_keeps_the_winner_one_float_above_a_tie():
+    # Three impulses on a straight section. The integrated turn has
+    # plateaus at -h and h with equal lengths and zero net offset.
+    s = np.arange(1025.)
+    k = np.zeros_like(s)
+    h = 1/32
+    k[[3, 512, -4]] = [-h, 2*h, -h]
+    eps = np.radians(C.KINK_DEG)
+    assert C._bump(k, s, eps, best=np.nextafter(2*h, 0.)) == (2*h, 512)
+    assert C._bump(k, s, eps, best=2*h) == (2*h, 0)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)
@@ -7298,15 +7588,118 @@ def test_designed_sections_read_no_bump():
         assert C._bump(comb, s, eps)[0] < eps
 
 
+def _edge_bump_poles():
+    heights = [-5.47, -4.312, -4.085, -3.642, -3.793, -5.566, -9.532, -15.27, -20.864, -27.52, -35.578, -43.606]
+    return np.array([[[x, y, z] for y in np.linspace(0, 60, 6)] for x, z in zip(np.linspace(0, 800, 12), heights)])
+
+
 def test_a_bump_beside_the_face_edge_is_read_at_more_stations():
     # Its outer lobe turns within a station or two of the end, so the first
     # reading finds next to nothing where 257 stations find 1.2 degrees.
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
-    heights = [-5.47, -4.312, -4.085, -3.642, -3.793, -5.566, -9.532, -15.27, -20.864, -27.52, -35.578, -43.606]
-    poles = np.array([[[x, y, z] for y in np.linspace(0, 60, 6)] for x, z in zip(np.linspace(0, 800, 12), heights)])
+    poles = _edge_bump_poles()
     face = BRepBuilderAPI_MakeFace(SU.Surface(poles, udeg=5, vdeg=5).geom, 1e-6).Face()
     coarse, = C.face_metrics(face, grid=36, size=800.)
     fine, = C.face_metrics(face, grid=257, size=800.)
     default, = C.face_metrics(face, size=800.)
     assert 0 < coarse["bump"]["deg"] < C.KINK_DEG <= fine["bump"]["deg"]
     assert default["wiggle"] and default["bump"]["deg"] >= C.KINK_DEG and default["face"] == 0
+
+
+@pytest.mark.parametrize("axis", ["u", "v"])
+@pytest.mark.parametrize("rational", [False, True])
+@pytest.mark.parametrize("samples", [257, 260])
+def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational, samples):
+    from unittest.mock import patch
+
+    poles = _edge_bump_poles()
+    poles[:, :, 2] *= np.linspace(.6, 1.4, poles.shape[1])
+    if axis == "v":
+        poles = poles.swapaxes(0, 1)
+    weights = 1 + poles[:, :, 0]/8000 if rational else None
+    panel = SU.Surface(poles, 5, 5, weights=weights)
+    t = np.linspace(0., 1., samples)
+    cuts = np.linspace(0., 1., 9)
+    u, v = (t, cuts) if axis == "u" else (cuts, t)
+    D = C._BSplineFace.from_surface(panel).grid_derivs(u, v, order=2)
+    normal, _ = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+    a, b = (1, 0) if axis == "u" else (0, 1)
+    square = C._dot(D[a, b], D[a, b])
+    k = C._dot(D[2*a, 2*b], normal) / square
+    speed, curvature = [x.reshape(len(u), len(v)).swapaxes(b, 1) for x in (np.sqrt(square), k)]
+    order = [8, 0, 3, 3, 1, 5, 7, 2, 4]
+    # Force both section and station batches, including a short tail.
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 8192), patch.object(
+            C, "_section_combs", wraps=C._section_combs) as combs:
+        pair = C.section_bumps_both(panel, axis, cuts[order], len(t))
+        assert sum(len(call.args[2]) for call in combs.call_args_list) == len(order)
+    for reverse, paired in zip((False, True), pair, strict=True):
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 8192):
+            rows = C.section_bumps(panel, axis, cuts[order], len(t), reverse=reverse)
+        assert rows == paired
+        assert rows[0] == C.section_bumps(panel, axis, [1.], len(t), reverse=reverse)[0]
+        assert max(row["deg"] for row in rows) > C.KINK_DEG
+        step = -1 if reverse else 1
+        for i, row in zip(order, rows, strict=True):
+            s = speed[i, ::step]
+            # With 260 stations the steps differ in their low bits.
+            arc = np.r_[0., np.cumsum(.5*(s[1:]+s[:-1])*np.abs(np.diff(t[::step])))]
+            value, j = C._bump(curvature[i, ::step].copy(), arc, np.radians(C.KINK_DEG))
+            assert row["section"] == cuts[i]
+            assert row["deg"] == np.degrees(value)
+            station = t[::step][j]
+            uv = [station, cuts[i]] if axis == "u" else [cuts[i], station]
+            assert row["uv"] == (uv if value else None)
+
+
+@pytest.mark.parametrize("axis", ["u", "v"])
+def test_section_bumps_check_transverse_speed_against_the_whole_cut(axis):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    # At the straight edge of a tapered plane the walk speed is one.
+    # The transverse speed can collapse at the far edge or between
+    # two regular ends. Strip medians would miss either collapse.
+    u, v = np.mgrid[0.:1.:4j, 0.:1.:4j]
+    t = np.linspace(0., 1., 257)
+    profiles = [(1 - (1 - end)*u, 1 - (1 - end)*t) for end in (.4, .2, .1)]
+    # Cubic Bernstein coefficients of 1 - 4*.95*t*(1-t).
+    middle = 1 - 4*.95/3
+    profiles.append((np.array([1., middle, middle, 1.])[:, None], 1 - 4*.95*t*(1-t)))
+    for width, expected in profiles:
+        poles = np.stack((u, v * width, np.zeros_like(u)), axis=-1)
+        panel = SU.Surface(poles if axis == "u" else poles.swapaxes(0, 1))
+        fails = expected.min() < C.SINGULAR * np.median(expected)
+        outcome = pytest.raises(ValueError, match="singular") if fails else nullcontext()
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 4096), patch.object(
+                np, "median", wraps=np.median) as median, outcome:
+            C.section_bumps_both(panel, axis, [0.], len(expected))
+        if expected.min() < C.SINGULAR:
+            np.testing.assert_allclose(median.call_args.args[0], expected, rtol=1e-13, atol=0.)
+        else:
+            median.assert_not_called()
+
+
+def test_section_bumps_require_regular_open_sections():
+    plane = _graph(lambda x, y: 0., 0., 1., 0., 1.)
+    assert C.section_bumps(plane, "v", [.5], 5) == [{"section": .5, "deg": 0., "uv": None}]
+    forward, reverse = C.section_bumps_both(plane, "v", [.5], 5)
+    assert forward == reverse == C.section_bumps(plane, "v", [.5], 5)
+    with pytest.raises(ValueError, match="boolean"):
+        C.section_bumps(plane, "v", [.5], 5, reverse="both")
+    for args in [("z", [.5], 5), ("u", [], 5), ("v", [np.nan], 5), ("u", [1.1], 5), ("v", [0.], 4)]:
+        with pytest.raises(ValueError):
+            C.section_bumps(plane, *args)
+    poles = plane.poles.copy()
+    poles[0] = poles[0, 0]
+    with pytest.raises(ValueError, match="singular"):
+        C.section_bumps(SU.Surface(poles), "u", [.5], 17)
+    with pytest.raises(ValueError, match="singular"):
+        C.section_bumps_both(SU.Surface(poles), "u", [.5], 17)
+    # A nonzero speed can still fall below the section's median-based
+    # limit. Checking only within each derivative strip would miss it.
+    from unittest.mock import patch
+    poles = plane.poles.copy()
+    poles[:, :, 0] = np.array([0., .05, .4, 1.])[:, None]
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 256), pytest.raises(ValueError, match="singular"):
+        C.section_bumps(SU.Surface(poles), "u", [.5], 257)

@@ -2177,6 +2177,126 @@
    "physics": [
     "enclosure"
    ]
+  },
+  {
+   "id": "esphome-multisensor-kicad",
+   "name": "ESPHome indoor multi-sensor, KiCad board file",
+   "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/pcb/ESPHome-Indoor-Multi-Sensor.kicad_pcb",
+   "licence": "CERN-OHL-P-2.0",
+   "units": "mm",
+   "kind": "KiCad board",
+   "publicOk": true,
+   "sha256": "ab24d3e0eefd7d2a5498584e802a4bef9546ae47412b91cd16d1634c029676c8",
+   "bytes": 1632700,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    52.5,
+    59.7,
+    1.58
+   ],
+   "note": "evals/boards.py; its populated STEP is esphome-multisensor-board",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "silkscreen-reader-kicad",
+   "name": "Silkscreen e-paper reader mainboard Rev 1.04, KiCad board file",
+   "url": "https://raw.githubusercontent.com/iandchasse/silkscreen-pcb/1.04/silkscreen_pcb.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "KiCad board",
+   "publicOk": true,
+   "sha256": "87ee2215ac6a6294690af92ae097484d5c3128d2b1ce3673d1c7f8dd6149ec19",
+   "bytes": 6363407,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    60.0,
+    111.25,
+    1.6
+   ],
+   "note": "evals/boards.py; the maker's release branch 1.04, not a commit",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "silkscreen-reader-board",
+   "name": "Silkscreen e-paper reader mainboard Rev 1.04, populated board",
+   "url": "https://raw.githubusercontent.com/iandchasse/silkscreen-pcb/1.04/docs/mechanical/silkscreen_pcb.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "designed circuit board",
+   "publicOk": true,
+   "sha256": "babc81b667e853307898e2ca75cbc3fbe24da15ca0fa35ca933243c69996ed95",
+   "bytes": 7621241,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    62.0,
+    115.1,
+    8.5
+   ],
+   "note": "evals/boards.py; the maker's release branch 1.04, not a commit; no body for the microSD socket J7",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "watchy-kicad",
+   "name": "Watchy v1.0 e-paper watch, KiCad 5 board file",
+   "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/v1.0/Watchy.kicad_pcb",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "KiCad board",
+   "publicOk": true,
+   "sha256": "8f4fcd4c45ff78f2b76e318374d2055a3331c49af04c1bcc9ba645b9a2fdf2ed",
+   "bytes": 366376,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    33.8,
+    45.96,
+    1.6
+   ],
+   "note": "evals/boards.py; tag v1.0",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
+  },
+  {
+   "id": "watchy-board",
+   "name": "Watchy v1.0 e-paper watch, populated board with its display and motor",
+   "url": "https://raw.githubusercontent.com/sqfmi/watchy-hardware/v1.0/3D/Watchy.step",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "designed circuit board",
+   "publicOk": true,
+   "sha256": "66c2372903468cdbc3987ab75dfbc97ec18799c5877c355a6c38f6627e6a7bf5",
+   "bytes": 6110501,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    36.0,
+    45.96,
+    5.6
+   ],
+   "note": "evals/boards.py; tag v1.0",
+   "industry": "electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "fit"
+   ]
   }
  ],
  "cases": [

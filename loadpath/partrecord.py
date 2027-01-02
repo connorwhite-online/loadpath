@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["Figure", "Mouth", "Part", "SOURCE_KINDS"]
+__all__ = ["Figure", "Mate", "Mouth", "Part", "Zone", "MAY", "SOURCE_KINDS"]
 
 SOURCE_KINDS = ("datasheet", "standard", "code", "given", "cad", "assumed")
 
@@ -51,8 +51,50 @@ class Mouth:
     centre: list                    # on the mating face
     outline: list
     connector: str | None = None    # connectors.CONNECTORS key: its plug loads
-    use: str = "plug"               # plug | press | look | sound | reach (pins, a knob)
+    use: str = "plug"               # plug | press | look | sound | reach (pins, a knob) | air
     source: Figure | None = None
+
+
+@dataclass
+class Mate:
+    """Where a part goes onto another part: a pin header, the socket that takes one, a plug that goes into another board's port (boardstack.py).
+
+    at: the middle of the face that comes to rest on the other part's: the top of a header's insulator, a socket's open end, a plug's
+    front. pins: [x, y, z] of each contact there, for a header or its socket, in no order that means anything; pin1: the one that is
+    pin 1, or None where nothing says which end it is. names: what each contact is, in the order of `pins`, "GND" or "+5V", where that is known."""
+    id: str
+    kind: str                       # "header", or the connector: "usb-c", "hdmi-d"
+    face: str                       # the way it goes onto the other part, in the part's frame: "-z"
+    at: list
+    male: bool                      # pins or a plug; False for what takes them
+    pins: list = field(default_factory=list)
+    pin1: list | None = None
+    source: Figure | None = None
+    names: list = field(default_factory=list)
+
+
+MAY = ("hold", "bond", "never")
+
+
+@dataclass
+class Zone:
+    """A patch of a part's surface and what the housing may do there: a speaker's rim and its cone, a display's border and its glass, its flat cable.
+
+    may: "hold", a stop, a seat or a gasket may bear on it; "bond", only tape or glue, which spread the load; "never", nothing touches it.
+    outline: closed loop of [u, v] mm about `centre`, as a Mouth has it. inner: loops cut out of it, so that a rim is a ring.
+    clear: mm in front of a "never" kept free of everything (a cone moves, a cable bends)."""
+    id: str
+    may: str
+    face: str                       # outward, in the part's frame: "+z"
+    centre: list                    # on that face
+    outline: list
+    inner: list = field(default_factory=list)
+    clear: float = 0.0
+    source: Figure | None = None
+
+    def __post_init__(self):
+        if self.may not in MAY:
+            raise ValueError(f"zone {self.id!r}: may is one of {', '.join(MAY)}, not {self.may!r}")
 
 
 @dataclass
@@ -67,6 +109,8 @@ class Part:
     component: dict = field(default_factory=dict)     # enclosure component keys it settles (kind, held, mount, ports, rotate)
     on: str | None = None           # id of the board it is soldered to; its solid is then in that board's frame
     missing: list = field(default_factory=list)       # [{"what", "why", "ask"}]
+    mates: list = field(default_factory=list)         # where it goes onto another part, or another onto it
+    zones: list = field(default_factory=list)         # where it may be held and where nothing may touch it; [] says nobody has said
 
     @property
     def assumed(self) -> list:

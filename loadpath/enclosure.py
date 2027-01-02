@@ -482,11 +482,13 @@ def _cup_milling(brief):
     return milling
 
 
-def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None) -> dict:
+def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None, layout_only: bool = False) -> dict:
     """Brief in; a study, a placement and a report out (files under
     out_dir: cad/<component>.stl in product coordinates, the study). See the
-    module docstring and `loadpath schema enclosure`."""
-    from .placement import _Rim, place
+    module docstring and `loadpath schema enclosure`. layout_only: stop once
+    the parts are laid out, and give `place`'s own answer with what it was
+    asked (evals/shrink.py reads the rules off the solids with it)."""
+    from .placement import _Rim, _root, place
     from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
     from .spec import _skin
 
@@ -548,15 +550,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             o["inward"] = _axis_name(v)
         o.setdefault("depth", round(t_skin + 0.2, 3))
         ops.append(o)
-        # a part aligned to the opening is centred on the port the exterior
-        # draws there, not on the opening's box (spec.drawn_aperture)
-        from .spec import _leg_direction, drawn_aperture
-        ap = drawn_aperture(exterior, osh, _leg_direction(o["inward"], f"openings[{j}].inward"), float(o["depth"]))
-        op_place.append({"id": oid, "shape": ap if ap is not None else osh, "inward": o["inward"],
-                         "depth": float(o["depth"])})
-    if ops:
-        sk["openings"] = list(sk.get("openings") or []) + ops
-    _, skin_shape = _skin(sk, [exterior])
+        op_place.append({"id": oid, "inward": o["inward"], "depth": float(o["depth"])})
 
     fixed, preserve = [], []
     for i, f in enumerate(b.get("fixed") or []):
@@ -590,6 +584,24 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                          float(ab.get("thickness", 1.6))]
         comps.append(c)
     byid = {c["id"]: c for c in comps}
+
+    # an opening the exterior does not draw is the shape of the part in it (portshape.py)
+    from .portshape import follow_parts
+    from .spec import _leg_direction, drawn_aperture
+    named = [{**o, "id": p["id"]} for o, p in zip(ops, op_place)]
+    plugs = {q.get("component"): q.get("type", "usb-c") for q in _listify((b.get("loads") or {}).get("connector"))}
+    open_rows, open_warn = follow_parts(named, [{"connector": plugs.get(c["id"]), **c} for c in comps], exterior, t_skin, cad,
+                                        fixed=fixed, split=b.get("split"), material=b.get("material", "pa12"), process=b.get("process"))
+    b = {**b, "openings": named} if named else b
+    for j, (o, p, n) in enumerate(zip(ops, op_place, named)):
+        o["shape"], osh = n["shape"], shape_from_spec(n["shape"])
+        # a part aligned to the opening is centred on the port the exterior
+        # draws there, not on the opening's box (spec.drawn_aperture)
+        ap = drawn_aperture(exterior, osh, _leg_direction(o["inward"], f"openings[{j}].inward"), float(o["depth"]))
+        p["shape"] = ap if ap is not None else osh
+    if ops:
+        sk["openings"] = list(sk.get("openings") or []) + ops
+    _, skin_shape = _skin(sk, [exterior])
 
     # 1. placement
     pl_opts = dict(b.get("placement") or {})
@@ -705,6 +717,13 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         from .formgrowth import enclosure_growth
         growth = enclosure_growth(pr, exterior, comps, pl_opts, b, op_place, fixed + parts_out, t_skin,
                                   (lambda g: lambda *a: access(*a, turning=True, grown=g)) if aware else None, on_progress)
+    if layout_only:
+        return {"placement": pr, "growth": growth, "seats": seats, "exterior": exterior, "skin": t_skin, "skinShape": skin_shape,
+                "openings": op_place, "fixed": fixed + parts_out, "components": comps,
+                "waysIn": lambda lay: _paths(
+                    [o for o in order if not byid[o].get("external")], byid, lambda i: _root(i, byid),
+                    {i: _GridShape(MeshShape(m)) for i, m in lay["meshes"].items()}, lay, [("skin", skin_grid)] + fixed_grids, [],
+                    (lo, hi), tol, None, tilt_of)}
     if pr["best"] is None:
         raise ValueError(f"enclosure: no layout fits every component; blocked: {pr['blocked']}")
 
@@ -769,7 +788,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if not blocked:
             break
     lay, mounts, paths, blocked, mwarn, sk, skin_shape = chosen
-    warnings = list(mwarn)
+    warnings = open_warn + list(mwarn)
     for k in blocked:
         warnings.append(f"{k}: no clear way in, in up to four straight legs"
                         + (f" or turning up to {tilt_of(k)['max']:g}°" if tilt_of(k) else "")
@@ -899,7 +918,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if use:
         from .useloads import loads_of_use
         kg = sum(v["mass"] for v in mounts.values()) + sum(q[0] for q in _shell_slices(exterior, t_skin, b.get("material", "pa12")))
-        loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))))
+        ports = [int(np.argmax(np.abs(d))) for d in (_plug_out(cn, byid, ops, op_place) for cn in _listify(loads.get("connector"))) if d is not None]
+        loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))), ports)
     falls = [("rest", {"g": 1.0, "faces": [_axis_name(_axis_vec(rest))]})] if use else []
     for nm, drop in falls + ([(None, loads["drop"])] if loads.get("drop") else []):
         g = float(drop.get("g", 50.0))
@@ -995,15 +1015,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         region = f"mount-{root(cid)}" if root(cid) in mounts else None
         if region is None:
             continue
-        if cn.get("out"):
-            out = _axis_vec(cn["out"])
-        else:
-            al = byid[cid].get("alignTo") or {}
-            o = next((o for o, p in zip(ops, op_place) if p["id"] == al.get("opening")), None)
-            if o is None:
-                raise ValueError(f"loads.connector {cid}: give `out` (the way the plug comes out), or align the "
-                                 "component to an opening")
-            out = -_axis_vec(o["inward"])
+        out = _plug_out(cn, byid, ops, op_place)
+        if out is None:
+            raise ValueError(f"loads.connector {cid}: give `out` (the way the plug comes out), or align the "
+                             "component to an opening")
         blo, bhi = (np.asarray(v, float) for v in lay["components"][cid]["bounds"])
         c0 = 0.5 * (blo + bhi)
         k = int(np.argmax(np.abs(out)))
@@ -1157,7 +1172,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if not split:
             ups = [np.asarray(it["legs"][-1][0], float) for it in items if it["legs"] and not _turns(it["legs"][-1])]
             up = ups[0] if ups else -_axis_vec("-z")
-            avoid = [shape_from_spec(k["shape"], base_dir) for k in study["keepOut"]
+            # a wire's channel was just written beside the study, not beside the brief
+            avoid = [shape_from_spec(k["shape"], out_dir if k["id"].startswith("wire-") else base_dir) for k in study["keepOut"]
                      if k["id"] not in byid and not _mt.is_room(k["id"], byid)]
             r_ = _mt.draw(study, items, exterior, [_mt.Shell("whole", up, skin_shape.sdf, avoid, set(todo))],
                           out_dir, extra=others)
@@ -1221,6 +1237,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                              **({kk: v[kk] for kk in ("type", "screws") if kk in v})} for k, v in mounts.items()},
               **({"holding": {k: mounting[k] for k in ("parts", "features")}} if mounting and "parts" in mounting else {}),
               **({"boards": boards} if boards else {}),
+              **({"openings": open_rows} if open_rows else {}),
               "loadCases": [c["name"] for c in cases], "supports": supports, **({"use": use_why} if use else {}),
               **({"handoff": handoff_report} if handoff_report else {}),
               **({"wires": wires_report} if wires_report is not None else {}),
@@ -2020,6 +2037,15 @@ def _first_way(legs, centre):
     return ("+" if d[k] > 0 else "-") + "xyz"[k]
 
 
+def _plug_out(cn, byid, ops, op_place):
+    """The way a connector's plug comes out (unit vector): as said, else out of the opening it is aligned to, else None."""
+    if cn.get("out"):
+        return _axis_vec(cn["out"])
+    al = (byid.get(cn.get("component")) or {}).get("alignTo") or {}
+    o = next((o for o, p in zip(ops, op_place) if p["id"] == al.get("opening")), None)
+    return None if o is None else -_axis_vec(o["inward"])
+
+
 def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_member, skin=1.0, cad=None,
             ribs=False, only=None):
     """With `ribs`, a component whose mount the brief leaves open is left to
@@ -2567,6 +2593,10 @@ def _holds(report: dict) -> dict:
     why += [f"the cut does not work: {cut.get('why')}"] if cut.get("ok") is False else []
     why += ["the halves come apart in a drop"] if seam.get("ok") is False else []
     why += [f"{b}: nothing stops it going {', '.join(v['open'])}" for b, v in (holding.get("parts") or {}).items() if v.get("open")]
+    # (a computer's 126 g on one rib at its corner: every way had its stop, and the plan said no more than that the rib was weak, #166)
+    why += [f"{b}: what holds it stands on one side of its middle, so it tips in {(w := max(v['unbalanced'], key=v['unbalanced'].get))} "
+            f"({100 * v['unbalanced'][w]:.0f}% of the load finds no stop)"
+            for b, v in (holding.get("parts") or {}).items() if v.get("unbalanced") and not v.get("open")]
     why += [f"{f['part']}: {f['id']} is under its margin, {c['id']} {c['sf']}" for f in holding.get("features") or []
             for c in f.get("checks") or [] if not c.get("pass", True)]
     return {"ok": not why, "why": why}
@@ -2671,6 +2701,18 @@ def _delivered(design_dir: str, name: str):
     return (p if os.path.exists(p) else None), (json.load(open(rp)) if os.path.exists(rp) else None)
 
 
+def worst_case(cases) -> dict | None:
+    """{name, safetyFactor, peakAt, acrossLayers} of the load case nearest its limit, in the material or between its layers."""
+    rows = [(float(c[k]), i, k, c) for i, c in enumerate(cases or []) if isinstance(c, dict)
+            for k in ("safetyFactor", "interlayerSafetyFactor") if c.get(k) is not None]
+    if not rows:
+        return None
+    sf, _, k, c = min(rows, key=lambda q: q[:2])
+    at = c.get("peakAt") if k == "safetyFactor" else c.get("interlayerAt")
+    return {"name": c.get("name"), "safetyFactor": sf, "peakAt": None if at is None else [round(float(x), 1) for x in at],
+            "acrossLayers": k != "safetyFactor"}
+
+
 def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_progress=None) -> dict:
     """The delivered part read as a designer and an engineer would: the
     exterior untouched (exterior_check, on the meshes), and every load case
@@ -2745,10 +2787,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         out["verify"] = {k: vr[k] for k in ("safetyFactor", "keepOutIntrusion", "outsideDesignSpace",
                                             "preserveMissing", "bodies", "bucklingFactor", "thermal", "cases",
                                             "cutCells", "analysisPitch") if k in vr}
-        smin = vr.get("safetyFactor")
+        smin, read = vr.get("safetyFactor"), vr.get("cases")
         if tets:
             out["verify"].update(safetyFactor=rep["safetyFactor"], reading="tetrahedra", buckling="not read")
-            smin = rep["safetyFactor"]
+            smin, read = rep["safetyFactor"], rep.get("cases")
         elif smin is not None:
             # a part `run` read on tetrahedra is judged on them here too: they average the stress over the material's
             # own length, a cut cell gives the peak on the surface (a lid's snap root read 1.47 there and 1.29 here)
@@ -2757,7 +2799,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
             conf = own.get("confirm") or {}
             if conf.get("method") == "tet" and conf.get("safetyFactor") is not None:
                 out["verify"].update(gridSafetyFactor=smin, safetyFactor=conf["safetyFactor"], reading="tetrahedra")
-                smin = conf["safetyFactor"]
+                smin, read = conf["safetyFactor"], conf.get("cases")
+        # which load, and where: a bare number left a dev board's base at 1.33 of 1.5 to be run again to find out
+        if (c := worst_case(read)) is not None:
+            out["verify"]["worst"] = c
         if sf is not None and smin is not None:
             ok = ok and float(smin) >= 0.98 * float(sf)
         if vr.get("keepOutIntrusion", 0.0) > 1.0:
@@ -2779,9 +2824,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
     return out
 
 
-def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
+def delivered_surface(halves: dict, whole: str, out_dir: str, steps: dict | None = None) -> dict:
     """The surface of a product as delivered (surfaceread.product): each half's joints, and the rims of the brief's openings and
-    of the snaps' pockets. `halves`: {half: study path}, designed in <out_dir>/design[-half]; `whole`: the product's own study."""
+    of the snaps' pockets. `halves`: {half: study path}, designed in <out_dir>/design[-half]; `whole`: the product's own study;
+    `steps`: {half: what halfstep.write said of its STEP}."""
     import trimesh
 
     from .spec import skin_openings, study_from_dict
@@ -2803,15 +2849,13 @@ def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
     skin = raw.get("skin") if isinstance(raw.get("skin"), dict) else {}
     # the brief's openings, after any its own `skin` block had and before the reliefs cut round them (see `enclosure`)
     first = len((brief.get("skin") or {}).get("openings") or []) if isinstance(brief.get("skin"), dict) else 0
-    drawn, tools, ext = brief.get("openings") or [], [], None
+    drawn, tools, ds = brief.get("openings") or [], [], raw["designSpace"]
     some = (skin.get("openings") or [])[first:first + len(drawn)]
-    if some:
-        ds = raw["designSpace"]
-        ext = _fine_mesh_shape(ds[0] if isinstance(ds, list) else ds, base)
-        for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base))):
-            tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
-        ext = getattr(ext, "mesh", None) or _tool(ext)
-    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir)
+    ext = _fine_mesh_shape(ds[0] if isinstance(ds, list) else ds, base)
+    for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base) if some else ())):
+        tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
+    ext = getattr(ext, "mesh", None) or _tool(ext)
+    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir, steps=steps)
 
 
 def _designed(sp, design, pitches=None, iterations=None, nonlinear=None, on_progress=None):
@@ -2884,9 +2928,10 @@ def _child(job_path: str):
     from .__main__ import _jsonable
 
     job = json.load(open(job_path))
+    from .halfstep import deliver as _step
     from .skinribs import design as _ribbed
 
-    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface}[job["what"]]
+    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface, "step": _step}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
         kw["on_progress"] = _progress_line
@@ -2904,6 +2949,9 @@ def _child(job_path: str):
 def _headline(out: dict) -> tuple[bool, str]:
     """(ok, one sentence) of checks.json: what failed, the interior included."""
     bad = [f"{k}: {v.get('error') or v.get('summary') or 'failed'}" for k, v in out["parts"].items() if not v.get("ok")]
+    # a half the ribs gave up on can be delivered as good as solid and read 57 of 60 on the interior: said, whatever it scored
+    bad += [f"{k} was not designed as ribs on an even wall: {v['notRibs']}" for k, v in out["parts"].items()
+            if "touches no surface node" in (v.get("notRibs") or "")]
     if not out["retention"]["ok"]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
     if not out.get("closure", {"ok": True})["ok"]:
@@ -3006,6 +3054,11 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         if why:
             chk["notRibs"] = why                      # why the general optimizer designed it
         chk["ok"] = bool(chk["ok"] and code in (0, None))
+        # the same half as a STEP solid (halfstep.py), or why there is none: it decides nothing
+        try:
+            chk["step"] = {"ok": False, "path": None, "why": "a quick run writes none"} if quick else _fresh("step", sp, design)
+        except Exception as exc:                          # noqa: BLE001 - the STL is the deliverable
+            chk["step"] = {"ok": False, "path": None, "why": f"{type(exc).__name__}: {exc}"}
         parts[half] = chk
     out = {"ok": all(p.get("ok") for p in parts.values()), "parts": parts}
     snaps = (r["report"].get("split") or {}).get("snaps") or {}
@@ -3028,7 +3081,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     out["ok"] = bool(out["ok"] and out["retention"]["ok"])
     # the delivered surface, every bad spot named (surfaceread.py): it does not decide `ok`, and `finished` needs it
     try:
-        out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir)
+        out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir, steps={h: p.get("step") for h, p in parts.items()})
     except Exception as exc:                          # noqa: BLE001 - a reading that cannot run is unread, and says so
         out["surface"] = {"ok": None, "checks": {"surface": f"not read: {type(exc).__name__}: {exc}"}, "findings": [], "notRead": [], "seconds": 0.0}
     # the interior standard (interior.py, docs/INTERIOR.md): strong and untouched outside is not done until the inside

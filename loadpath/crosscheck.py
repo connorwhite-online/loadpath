@@ -22,6 +22,7 @@ The two analyses agreeing is the evidence; disagreeing is a finding.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -168,9 +169,89 @@ _BYTES_PER_TET = 8_500
 # without the factor (5.04 with the indices); the peak, 5.41 GB, is the
 # stress read after the factor is released.
 _CG_BYTES_PER_TET = 6_000
+_CG_COLUMNS = 3          # (the cases whose vectors that counts)
 # the matrix's numbers again in single precision, for the smoother: 312 a
 # tet (the wall bracket); kept only where the coarse factor leaves room
 _SINGLE_BYTES_PER_TET = 1_250
+
+
+# A check over this many bytes takes its turn (_turn); under it, it is what a search counts for one (study._search_bytes).
+SMALL_BYTES = 1.0e9
+# What a seated check's factor (_seated_factor) holds, a tet: the shelf bracket's 24, 31 and 40 kB at 14k, 49k and 114k
+# tets, the middle one near where SMALL_BYTES falls. Counted without it, the bracket's checks at 114k tets and 4.6 GB
+# went side by side.
+_SEATED_FACTOR_BYTES_PER_TET = 31_000
+
+
+def share_turns() -> None:
+    """Called before this process starts others that check parts: they and this one take turns with their large checks
+    (_turn), by a lock file named in LOADPATH_TET_TURN, gone with this process."""
+    if os.environ.get("LOADPATH_TET_TURN"):
+        return
+    import atexit
+
+    fd, path = tempfile.mkstemp(prefix="loadpath-tets-", suffix=".lock")
+    os.close(fd)
+    os.environ["LOADPATH_TET_TURN"] = path
+    me = os.getpid()
+
+    def gone():
+        if os.getpid() == me:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+    atexit.register(gone)
+
+
+@contextlib.contextmanager
+def _turn(n_tets: int, seated: bool = False):
+    """One large check at a time among a run's processes. Each check plans on the whole machine's share
+    (memory_budget), and a run has several at once: three searches side by side, a check in the background. The shelf
+    bracket's three, each settling on finer elements at up to 6 GB, were killed on a 15 GB box (2026-12-31). The
+    lock goes with its process, however that ends. What a check in the background holds is asked back first
+    (direct.make_room): it may never be needed."""
+    path = os.environ.get("LOADPATH_TET_TURN")
+    try:
+        import fcntl
+    except ImportError:                 # Windows
+        path = None
+    if not path or n_tets * (_BYTES_PER_TET + (_SEATED_FACTOR_BYTES_PER_TET if seated else 0)) <= SMALL_BYTES:
+        yield
+        return
+    try:
+        fh = open(path, "r+")  # noqa: SIM115 - closed below
+    except OSError:
+        yield
+        return
+    with fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            from .direct import make_room
+
+            make_room()
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        with _turn_threads():
+            yield
+
+
+@contextlib.contextmanager
+def _turn_threads():
+    """The cores of a turn: the process's own and those the run's shares leave over (study._share_cores: three searches
+    on four cores have one each). The same number every turn, so a check repeats. The shelf bracket at 162k tets: 199 s
+    on one core, 153 on two, the same safety factor to the last digit."""
+    from . import meshops
+
+    had, turn = os.environ.get("LOADPATH_THREADS"), os.environ.get("LOADPATH_TURN_THREADS")
+    if not had or not turn or had == turn:
+        yield
+        return
+    os.environ["LOADPATH_THREADS"] = turn
+    meshops._cap_threads()
+    try:
+        yield
+    finally:
+        os.environ["LOADPATH_THREADS"] = had
+        meshops._cap_threads()
 
 
 def memory_budget(volume: float | None = None, size: float | None = None) -> float:
@@ -615,6 +696,15 @@ def _area_shares(pts, faces, nodes):
     return w / w.sum()
 
 
+def _where(shape) -> str:
+    """Where a load's region is, for the message that nothing was there: which of 40 loads of a drop it was took an hour to find."""
+    try:
+        lo, hi = shape.bounds()
+        return f", at [{', '.join(f'{0.5 * (a + b):.1f}' for a, b in zip(lo, hi))}]"
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
+        return ""
+
+
 def _face_shares(pts, faces, shape, tol, most=60):
     """(vertices, shares) of a force spread evenly over the part of the
     surface within `tol` of `shape`, where no vertex is: every triangle is
@@ -749,7 +839,7 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 nodes, share = _face_shares(pts, faces, shape, tol)
             if len(nodes) == 0:
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
-                                 + (f" (on {ld.region!r})" if ld.region else ""))
+                                 + (f" (on {ld.region!r})" if ld.region else "") + _where(shape))
             nodes_all.append(nodes)
             if getattr(ld, "mate", None) is not None:
                 # through a stiff body: the whole wrench on whatever the part put there (mate.py)
@@ -1377,6 +1467,7 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
     op = tetsolve.Blocked((k.data, *graph) if graph is not None else k, bounds)
     del k
     coarse = _coarse_factor(a1, len(conn))
+    held = _CG_BYTES_PER_TET * len(conn) + (getattr(getattr(coarse, "factor", None), "bytes", None) or 0.0)
     if coarse is None:
         cn = np.nonzero(used)[0]
         blocked = a1.shape[0] % 3 == 0 and np.all(np.bincount(cn // 3, minlength=nv)[np.unique(cn // 3)] == 3)
@@ -1429,9 +1520,13 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
     def solve(loads):
         out, b0 = [], 0
         while b0 < len(loads):
-            # as many columns at once as half of what is free now holds: each comes out as a CG of its own would give it
+            # as many columns at once as the check's own budget has left, and half of what is free now: each comes out
+            # as a CG of its own would give it. (Free memory alone is no bound: another search's check reads the same
+            # free bytes, and a shelf bracket's 390k tets held 8.6 GB of a budget of 6.0.)
             free = _available_bytes()
-            wide = int(np.clip(0.5 * free / (_VECTORS * 8 * len(qd)), 1, _BATCH)) if free else _BATCH
+            column = _VECTORS * 8 * len(qd)
+            wide = _CG_COLUMNS + max(0.0, memory_budget() - held) / column
+            wide = int(np.clip(min(wide, 0.5 * free / column) if free else wide, 1, _BATCH))
             some = loads[b0:b0 + wide]
             b0 += len(some)
             b = np.empty((len(qd), len(some)))
@@ -1517,6 +1612,10 @@ def _seated_factor(k, exact, n_tets):
         room = min(room, 0.85 * free)
     if room <= 0:
         declined(f"room {room / 1e9:.1f} GB: budget {memory_budget() / 1e9:.1f} GB less the mesh, free {(free or 0) / 1e9:.1f} GB")
+        return None
+    if _have_pardiso() and _Pardiso.least_bytes(k) > room:
+        # said before the matrix with the springs in is made: a second copy (1.6 GB at 1.7M dofs)
+        declined(f"the factor does not fit {room / 1e9:.1f} GB: {_Pardiso.least_bytes(k) / 1e9:.1f} GB at the least")
         return None
     a = (k - lumped + rows.T @ sp.diags(lr_k) @ rows).tocsr()
     try:
@@ -1913,6 +2012,17 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     study gives them (`fix`), and pins hold radially and axially.
     mesher: "stuff" (default, stuffing.py), "tetwild" or "gmsh"."""
     t0 = time.time()
+    asked = size or element_size(study)
+    # an explicit size is the caller's; the default is coarsened to fit memory
+    size = asked if size else fit_size(float(mesh.volume), asked)
+    pts, tets = _tet_mesh(mesh, size, mesher=mesher)
+    with _turn(len(tets), seated=any(getattr(s, "push", None) is not None for s in study.supports)):
+        return _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher, t0)
+
+
+def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher, t0) -> dict:
+    """crosscheck on its mesh (`t0`: when it began to make it)."""
+    timings = {"mesh": time.time() - t0}
     mat = study.material
     # the voxel verify's elasticity and bond check (verify.py), so both read
     # a layered part the same way
@@ -1936,14 +2046,9 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
         n_r = raster_normal(proc)
         if n_r is not None:
             raster = (n_r, raster_across(proc))
-    asked = size or element_size(study)
-    # an explicit size is the caller's; the default is coarsened to fit memory
-    size = asked if size else fit_size(float(mesh.volume), asked)
     # one thinnest member, the distance a contact's own peak dies out over (St Venant), and the study's own
     # (study.contact_band): tied to the element, a finer mesh would read nearer the support's rigid edge
     band = contact_band if contact_band is not None else 2.0 * element_size(study)
-    pts, tets = _tet_mesh(mesh, size, mesher=mesher)
-    timings = {"mesh": time.time() - t0}
     from scipy.spatial import cKDTree
     bfaces = _boundary_faces(tets)
     surf = np.unique(bfaces)

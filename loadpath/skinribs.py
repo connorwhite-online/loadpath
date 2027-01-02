@@ -17,16 +17,19 @@ So the design here is what an engineer draws, placed and sized by the loads:
   and printed ones look lumpy), from the process's minimum up;
 - ribs of one width, each in a plane that contains the direction the part
   leaves its mould or faces when it is made (`pull`), so no rib is an
-  undercut. Along each rib its height varies smoothly, from nothing to the
-  most a free edge can carry before it buckles;
+  undercut. Each stands at one height off the wall, from nothing to the
+  most a free edge can carry before it buckles. (Heights that varied along a
+  rib by a spline hung between the mounts like cloth, with tails curling into the
+  corners, and saved nothing: a 67 mm puck's base was 10.41 g so, 10.35 g with level ribs);
 - webs, the same ribs, that run whole from the wall to a mount standing
   off it, with a gusset beside it as tall as the loads ask.
 
 `Interior` holds the product on the wall model's grid (wallfem.py), `size`
 finds the heights and the wall by the method of moving asymptotes: least
-material with every load case under its stress limit (and, where
-`gap_share` is given, no point of the wall using more than that share of
-the room between it and the part beside it; it is reported either way). Rib height is its own penalty (half
+material with every load case under its stress limit, and no point of the
+wall using more than `gap_share` of the room between it and the part beside
+it (all of it: a wall can be strong enough and still press on a battery or a
+board; inf sets no such limit). Rib height is its own penalty (half
 the height is an eighth of the stiffness for half the weight), so ribs end
 up tall or gone, with no density in between.
 
@@ -63,25 +66,6 @@ def tallest_rib(width: float, stress: float, E: float, nu: float) -> float:
     return float(width * np.sqrt(_FREE_EDGE * E / ((1.0 - nu ** 2) * stress)))
 
 
-def _spline(q, axis, cs):
-    """The nine control points each point q reads (indices) and their weights: a quadratic B-spline over
-    the plane across `axis`, so a rib's edge is smooth however its heights differ."""
-    ii, ww = [], []
-    for o, g in zip([i for i in range(3) if i != axis], cs):
-        x = np.clip((q[:, o] - g[0]) / (g[1] - g[0]), 0, len(g) - 1)
-        k = np.clip(np.rint(x).astype(int), 1, len(g) - 2)
-        t = x - k
-        ii.append(k)
-        w = np.stack([0.5 * (0.5 - t) ** 2, 0.75 - t ** 2, 0.5 * (0.5 + t) ** 2], 1)
-        # beyond the outermost knots the edge value holds
-        w = np.where((t < -0.5)[:, None], [0.5, 0.5, 0.0], np.where((t > 0.5)[:, None], [0.0, 0.5, 0.5], w))
-        ww.append(w)
-    nk = len(cs[1])
-    col = np.stack([(ii[0] + i - 1) * nk + ii[1] + j - 1 for i in range(3) for j in range(3)], 1)
-    wt = np.stack([ww[0][:, i] * ww[1][:, j] for i in range(3) for j in range(3)], 1)
-    return col, wt
-
-
 def _standing(H, width):
     """A rib lower than about its own width stiffens nothing and prints as a ripple: its height is taken
     smoothly to nothing. (height, d height / d H)"""
@@ -113,12 +97,11 @@ ZONES = ("wall -x", "wall +x", "wall -y", "wall +y", "wall -z", "wall +z", "ribs
 
 @dataclass
 class Ribs:
-    """One design: wall thickness, rib width, and for each plane (axis, at)
-    the rib's height on control points along the plane's two directions."""
+    """One design: wall thickness, rib width, and for each plane (axis, at) the rib's height off the wall, mm."""
     wall: float
     width: float
     planes: list                        # [(axis, coordinate)]
-    heights: list = field(default_factory=list)      # per plane an array on Interior.controls(axis)
+    heights: list = field(default_factory=list)
 
 
 def _tied(C, w, A, b, on):
@@ -167,7 +150,7 @@ class Interior:
     the room round the components, loads and supports."""
 
     def __init__(self, study, wall: float, width: float, cell: float | None = None, sub: int = SUB,
-                 clearance: float = 0.3, pull: int | None = None, control: float = 6.0, side: int = 1,
+                 clearance: float = 0.3, pull: int | None = None, side: int = 1,
                  draft: float = 0.0, apart: float = 0.0, exit: float = 0.0, cutter: float | None = None):
         from .crosscheck import reading_radius
         from .shapes import shape_from_spec
@@ -201,7 +184,7 @@ class Interior:
         # a drafted rib is `width` at its foot on the floor and narrows toward the side the core leaves by
         self.side, self.slope = side, float(np.tan(np.radians(draft)))
         self.floor = float(lo[self.pull] if side > 0 else hi[self.pull])
-        self.box = (lo, hi)                    # planes and control points hang on this, not on the grid's cells
+        self.box = (lo, hi)                    # planes hang on this, not on the grid's cells
         # what is drawn past the parting face (a lip, a rib pressing on the other half's parts) is part of it too
         drawn = [m.shape for m in study.preserve if m.id != "skin"] if ext is not half else []
         elo, ehi = (np.asarray(v, float) for v in ext.bounds())
@@ -266,7 +249,7 @@ class Interior:
             deep = [(dict(o, depth=float(o["depth"]) + wall), drawn, by)
                     for o, drawn, by in zip(ops or [], self.openings, beside) if o.get("depth") is not None]
             shapes = skin_openings([o for o, _, _ in deep], ext, study.base_dir) if deep else []
-            return [q for sh, (_, drawn, by) in zip(shapes, deep) for q in ([drawn] + self._under(sh, skin_) if by else [sh])]
+            return [q for sh, (o, drawn, by) in zip(shapes, deep) for q in self._films(drawn, [drawn] + self._under(sh, skin_) if by else [sh], o, skin_)]
         self.sunk = sunk
         self.cut = cut
         # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
@@ -291,7 +274,9 @@ class Interior:
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
         self.skin_only = [(sh, self._under(sh, skin_)) for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
-        self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None]
+        # (one that a part closes lets nothing else through: a watch's board stands on ledges in its display's window, and cut by
+        # it they lost their top 0.9 mm)
+        self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, sh)[1]]
         self.port = np.full(shape, 1e3)
         for o in self.ports:
             self.port = np.minimum(self.port, on(o))
@@ -333,7 +318,7 @@ class Interior:
         self.grad /= np.maximum(np.linalg.norm(self.grad, axis=-1, keepdims=True), 1e-9)
         self.caps = {}
         self._shadows()
-        self.control, self.holding, self.laid = control, {}, None
+        self.holding, self.laid = {}, None
         self.band = contact_band(study, study.pitch or 0.5 * self.w)
         self.radius = reading_radius(mat, 0.0, width)[0]
         self._bodies()
@@ -349,15 +334,75 @@ class Interior:
         D = -np.asarray(self.ext.sdf(P)) if len(P) else np.zeros(0)
         return bool(((D > 0.1) & (D < skin - 0.1)).any())
 
+    def _filling(self, o, q):
+        """(whether the parts that stand in an opening cover over half its mouth, whether one of them comes up to the
+        outside, within a wall, and closes it: a display in its window, not a socket behind its port)."""
+        import trimesh
+
+        from .sharp import exact_manifold
+        from .spec import _leg_direction
+        lo, hi = (np.asarray(b, float) for b in q.bounds())
+        near = [k.shape for k in self.study.keep_out if not k.bore and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)
+                and (np.asarray(k.shape.bounds()[0]) < hi).all() and (np.asarray(k.shape.bounds()[1]) > lo).all()]
+        if not near:
+            return False, False
+        d = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        turn = trimesh.geometry.align_vectors(d, [0, 0, 1])[:3]
+        m = exact_manifold(q)
+        got = [(exact_manifold(b) ^ m) for b in near]
+        flat = [g.transform(turn).project() for g in got]
+        full = 0.5 * m.transform(turn).project().area()
+
+        def out(b):
+            return float(max(np.where(d < 0, b[1], b[0]) @ -d for b in [np.reshape(b, (2, 3))]))
+        mouth = min(out([lo, hi]), out(self.ext.bounds()))
+        return sum(flat[1:], flat[0]).area() > full, any(
+            f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
+
+    def _lined(self, o, q) -> bool:
+        """Whether the exterior is drawn hollow at an opening deeper than the skin, down to a floor: its sides are then drawn
+        faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
+        A desk hub's port, drawn 2 mm deep in a 1.2 mm wall, was filled and lost the last 0.8 mm of its lining all round (#221)."""
+        from shapely.geometry import Polygon
+
+        from .rimcheck import _outline
+        from .surfaceread import _tool
+        way, raw = o.get("inward", "+z"), self.study.raw.get("skin")
+        if not (isinstance(way, str) and len(way) == 2):
+            return False
+        skin = float((raw.get("thickness") if isinstance(raw, dict) else raw) or self.wall0)
+        tool, ax, sign = _tool(q), "xyz".index(way[1]), 1.0 if way[0] == "+" else -1.0
+        start, end = (float(np.asarray(b.bounds())[k, ax]) if b is self.ext else float(b.bounds[k, ax])
+                      for b, k in ((self.ext, 0 if sign > 0 else 1), (tool, 1 if sign > 0 else 0)))
+        t, flat = np.arange(-0.1, sign * (end - start) + 0.15, 0.05), [k for k in range(3) if k != ax]
+        loops = _outline(tool, ax, float(tool.bounds[:, ax].mean()))
+        if not loops or not len(t):
+            return False
+
+        def met(P):
+            """How far on from `start` each of P, taken along the way in, first lies in the exterior (inf: nowhere)."""
+            Q = np.repeat(P[:, None], len(t), 1)
+            Q[:, :, ax] = start + sign * t
+            there = (np.asarray(self.ext.sdf(Q.reshape(-1, 3))) < 0).reshape(len(P), -1)
+            return np.where(there.any(1), t[there.argmax(1)], np.inf)
+        mouth = met(np.concatenate(loops)[::4])
+        mid = np.zeros((len(loops), 3))
+        mid[:, flat] = [Polygon(loop[:, flat]).representative_point().coords[0] for loop in loops]
+        deep = met(mid).min() - np.median(mouth)
+        return bool(np.isfinite(deep) and deep > skin + 0.5)
+
     def _filled(self, ops):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
-        round the slots cut through it and the web on it (a room sensor's cover). The exterior itself where it is drawn whole."""
+        round the slots cut through it and the web on it (a room sensor's cover). One that a part stands in over half its
+        mouth is no slot but a pocket, whose sides are the outside's and have their wall (round a watch's display they were
+        left out, and the room broke into the pocket). The exterior itself where it is drawn whole."""
         from .shapes import MeshShape, main_piece
         from .sharp import exact_manifold
         from .spec import _leg_direction
         import manifold3d as m3d
-        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None]
+        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, q)[0]
+               and not self._lined(o, q)]
         if not cut:
             return self.ext
         whole = exact_manifold(self.ext)
@@ -399,10 +444,29 @@ class Interior:
         left = exact_manifold(shape) ^ manifold_from_trimesh(core)
         return [] if left.is_empty() else [MeshShape(trimesh_from_manifold(left))]
 
+    def _films(self, drawn, cuts, o, skin: float) -> list:
+        """`cuts`, and what an opening leaves standing ahead of it where that is under half a skin thick the way
+        it goes in: a watch's port ended 0.02 mm short of its display's window and left a film across the gap."""
+        from .shapes import MeshShape, trimesh_from_manifold
+        from .sharp import exact_manifold
+        from .spec import _leg_direction
+        go = 0.5 * skin * np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        drawn, ext = exact_manifold(drawn), exact_manifold(self.ext)
+        for q, other in zip(self.openings, (self.study.raw.get("skin") or {}).get("openings") or []):
+            ext = ext - exact_manifold(q) if other.get("depth") is not None else ext
+        # in the way of the opening, and out in the open half a skin further on. What of it is air is cut too, so that no
+        # face of the cut lies in the face it opens
+        cut = drawn.translate(tuple(go)) - ext.translate(tuple(-go))
+        if (cut ^ ext).volume() < 1e-3 * skin ** 3:
+            return cuts
+        return cuts + [MeshShape(trimesh_from_manifold(cut))]
+
     def _bodies(self):
         """The room between the wall and each part inside (its body where it
         sits, not its way in), and which mount carries it: a part moves with
-        its mount, so what counts is how far the wall moves against it."""
+        its mount, so what counts is how far the wall moves against it. A plug's socket is left out: a metal shell made
+        to take a plug's pushes, which a rim bending over it does not match (3 N where a puck's lid is pressed shut with
+        72, of the 20 its plug is pulled out with; kept off it, the lid took 2 g more on 4.5). Assumed of every socket."""
         from .shapes import shape_from_spec
 
         raw = self.study.raw if isinstance(self.study.raw, dict) else {}
@@ -410,7 +474,7 @@ class Interior:
         self.owner = np.full(self.depth.shape, -1, np.int16)
         self.carriers = [k for k in self.mounts]
         for k in raw.get("keepOut") or []:
-            if not (k.get("body") and k.get("insertFrom")):
+            if not (k.get("body") and k.get("insertFrom")) or k.get("connector"):
                 continue
             d = self._on(shape_from_spec(k["shape"], self.study.base_dir), 12.0)
             mid = f"mount-{k['id']}"
@@ -432,13 +496,11 @@ class Interior:
     # ---- what the mounts stand off
 
     def _shadows(self):
-        """Room between a mount and the wall it is nearest: where a web may
-        run the whole way. `reach` is how high a rib may be at each point."""
+        """`reach`: how high a rib may be at each point; its webs add theirs (`_cells`)."""
         self.reach = np.full(self.depth.shape, self.most)
-        self.webs = {}                  # per mount: how high a web that carries it stands
-        self.standing, self.tied, self.rooted = {}, {}, set()
+        self.hung = {}                  # what a tie holds: a piece of a mount, by its distance
+        self.tied, self.rooted = {}, set()
         for mid, d in self.mounts.items():
-            self._webbed(mid, d)
             # one that runs into the wall itself, every piece of it, needs a web only where a load says so (into it by
             # less than a cell counts: a lip's and its snaps' roots go 0.3 mm in, and each snap of a Raspberry Pi case
             # got a buttress no load asked for. One held by too little is found on the solid, `hanging`)
@@ -447,40 +509,81 @@ class Interior:
             if n and len(np.setdiff1d(grey_dilation(lab, size=(3, 3, 3))[meets], [0])) == n:
                 self.rooted.add(mid)
 
-    def _webbed(self, mid, d, piece: bool = False):
-        """The web that would carry the mount (or the piece of one) at distance d: its height, under `mid`. The way
-        it runs to the wall (axis). A `piece` that hangs has to reach it: out of the open parting face is no way."""
-        on = d < 0
-        if not on.any():
-            return None
+    def _way(self, on, axes, at=slice(None)):
+        """The shortest way from what is `on` (lattice, or its slice `at`) straight to the wall along one of `axes`, as (length,
+        axis, sign). One that does not get there for most of its face is none: out of the open parting face, say."""
+        depth, keep, region = (q[at] for q in (self.depth, self.keep, self.region))
         best = None
-        for a in range(3):
+        for k, a in enumerate(axes):
             for s in (-1, 1):
-                m = np.moveaxis(on, a, 0)
-                m = m[::s]
-                sh = np.maximum.accumulate(m, axis=0)[::s]
-                sh = np.moveaxis(sh, 0, a) & ~on & (self.depth > 0) & (self.region > 0)
-                blocked = (sh & (self.keep < 0)).sum() / max(sh.sum(), 1)
-                # the length to the wall: volume of the shadow over the mount's face
-                face = on.any(axis=a).sum()
-                length = sh.sum() / face * self.w + 1e3 * (blocked > 0.5)
-                if piece:
-                    length += 1e3 * ((sh & (self.depth < self.wall0)).any(axis=a).sum() < 0.5 * face)
+                back, flip = ((slice(None),) * k + (slice(None, None, q),) for q in (-s, s))
+                past = np.maximum.accumulate(on[flip], axis=k)[flip] & (depth > 0) & (region > 0)
+                sh = past & ~on
+                # where the last of it stands, and on from there
+                last = past & ~np.roll(np.maximum.accumulate(on[back], axis=k)[back], -s, axis=k)
+                face = on.any(axis=k).sum()
+                length = sh.sum() / face * self.w + 1e3 * ((sh & (keep < 0)).sum() > 0.5 * sh.sum())
+                length += 1e3 * ((last & (depth < self.wall0)).any(axis=k).sum() < 0.5 * face)
                 if best is None or length < best[0]:
-                    best = (length, sh, a, s)
-        self.standing[mid] = round(float(best[0]), 2)
-        # to the mount's far side, and falling away beside it at 45 degrees: a web that ended square would
-        # leave a notch at its foot (the first puck broke there, 0.76 of 1.5 on tetrahedra)
-        full = float(self.depth[best[1] | on].max())
-        # how far beside the mount and the room under it, from the mount's own distance: counted in cells it
-        # came out in steps of half a millimetre, and the web's edge with it
-        away = np.moveaxis(d, best[2], 0)[::best[3]]
-        away = np.moveaxis(np.minimum.accumulate(away, axis=0)[::best[3]], 0, best[2])
-        # (read cell by cell, a sloped stop's edge falls between two of them in turn: the web's own came out in teeth
-        # of a cell, 0.5 mm on a puck's cover, #214)
-        self.webs[mid] = gaussian_filter(np.maximum(full - np.maximum(away, 0.0), 0.0), 1.0).astype(np.float32)
-        self.reach = np.maximum(self.reach, self.webs[mid])
-        return best[2]
+                    best = (length, a, s)
+        return best
+
+    def _under_top(self, a, sign, top):
+        """How high over the wall a web stands whose top is `top` (up from the wall `sign` along axis `a`), by point."""
+        up = (-sign * self.ax[a]).reshape([-1 if i == a else 1 for i in range(3)])
+        over = top - up
+        return np.where(over > -2 * self.w, np.maximum(self.depth - self.wall0 + over, 0.0), 0.0).astype(np.float32)
+
+    def lines(self, plane, ids=None):
+        """The tops of the webs in `plane` (that hold `ids`): [(axis and way to the wall, the axis along it, places, how far
+        up)]. Each piece of a mount the plane crosses gets its own: to the wall by the shortest way, as tall as that
+        piece, and down to the wall at 45 degrees either side in straight lines (ended square, a web leaves a notch at its foot: the
+        first puck broke there, 0.76 of 1.5 on tetrahedra; measured as depth under the outside, off the mount's tallest
+        piece, it swooped round the outside's corners and stood 12 mm tall behind a 6 mm stop). Straight from one to the
+        next where the dip between them is less than half the lower one's height (assumed: as deep as the mounts happen to
+        stand apart, such dips looked like steps along a puck's ribs)."""
+        a, c = plane
+        ids = self.holding.get((a, round(c, 3)), ()) if ids is None else ids
+        slab = np.nonzero(np.abs(self.ax[a] - c) <= max(0.5 * self.width, 0.51 * self.w))[0]
+        at = (slice(None),) * a + (int(np.argmin(np.abs(self.ax[a] - c))),)
+        axes = [i for i in range(3) if i != a]
+        ways = {}
+        for k in ids:
+            d = np.take(self.hung[k] if k in self.hung else self.mounts[k], slab, a).min(a)
+            # (a snap's arm past the parting line is none of this half's: webs as tall as it bound it to the floor)
+            pieces, n = label((d < 0) & (self.region[at] > 0), np.ones((3, 3)))
+            for q in range(1, n + 1):
+                on = pieces == q
+                _, b, sign = self._way(on, axes, at)
+                u = axes[1 - axes.index(b)]
+                up = (-sign * self.ax[b]).reshape((-1, 1) if b < u else (1, -1))
+                t = np.where(on, up - d, -np.inf).max(axes.index(b))
+                x = np.nonzero(np.isfinite(t))[0]
+                ways.setdefault((b, sign), []).append((t[x, None] - np.abs(self.ax[u][x, None] - self.ax[u])).max(0))
+        out = []
+        for (b, sign), ts in ways.items():
+            u = axes[1 - axes.index(b)]
+            t = np.maximum.reduce(ts)
+            D = self.depth[at]
+            D = D if b > u else D.T                                     # along u, then to the wall
+            wall = np.where(D > self.wall0, -sign * self.ax[b], np.inf).min(1)
+            tall = t - wall
+            peaks = np.nonzero((tall > 0) & (t >= np.r_[t[0], t[:-1]] - 1e-6) & (t >= np.r_[t[1:], t[-1]] - 1e-6))[0]
+            filled = True
+            while filled:                                               # until no dip is left: lines meet at a peak too
+                filled = False
+                for x, y in zip(peaks[:-1], peaks[1:]):
+                    if y > x + 1 and tall[x:y + 1].min() > 0.5 * min(tall[x], tall[y]):
+                        line = np.interp(np.arange(x, y + 1), [x, y], t[[x, y]])
+                        t[x:y + 1] = np.maximum(t[x:y + 1], line)
+                for k in range(1, len(peaks) - 1):
+                    x, m, y = peaks[k - 1:k + 2]
+                    if tall[x:y + 1].min() > 0.5 * min(tall[x], tall[y]) and t[m] < np.interp(m, [x, y], t[[x, y]]) - 1e-6:
+                        peaks, filled = np.delete(peaks, k), True
+                        break
+                tall = t - wall
+            out.append((b, sign, u, self.ax[u], t))
+        return out
 
     def tie(self, loose):
         """A web of its own for each piece of a mount that hangs by too little (`hanging`'s rows): the two webs a mount
@@ -489,9 +592,10 @@ class Interior:
         for k, q in enumerate(loose):
             lo, hi = np.array(q["box"])
             by = np.max(np.broadcast_arrays(*(np.maximum(lo[i] - P[i], P[i] - hi[i]) for i in range(3))), axis=0)
-            way = self._webbed(key := f"{q['id']}@{k}", np.maximum(self.mounts[q["id"]], by - self.w), piece=True)
-            across = [i for i in range(3) if i not in (self.pull, way)]
-            if way is not None:
+            d = np.maximum(self.mounts[q["id"]], by - self.w)
+            if (d < 0).any():
+                self.hung[key := f"{q['id']}@{k}"] = d
+                across = [i for i in range(3) if i not in (self.pull, self._way(d < 0, range(3))[1])]
                 a = max(across, key=lambda i: hi[i] - lo[i])
                 self.tied[key] = (a, float(0.5 * (lo[a] + hi[a])))
 
@@ -504,6 +608,9 @@ class Interior:
             at = [slice(None)] * 3
             at[a] = k
             rib[tuple(at)] = True
+            web = self.web((a, c))
+            if web is not None:
+                self.reach[tuple(at)] = np.maximum(self.reach[tuple(at)], web[tuple(at)])
         rib &= (self.keep > self.clearance - self.w) & (self.depth < self.wall0 * 1.6 + self.reach)
         can = (self.depth > near) & \
             ((self.cut > near) & (((self.depth < self.wall0 * 1.6) & (self.spare > near)) |
@@ -520,16 +627,6 @@ class Interior:
     def at(self, a):
         """A lattice array on the active cells' sub-cells."""
         return a.reshape(-1, *a.shape[3:])[self.flat]
-
-    def controls(self, axis):
-        """The control points' coordinates along the two directions of a plane across `axis`."""
-        out = []
-        for a in range(3):
-            if a != axis:
-                lo, hi = self.box[0][a], self.box[1][a]
-                k = max(3, int(np.ceil((hi - lo) / self.control)) + 1)
-                out.append(np.linspace(lo, hi, k))
-        return out
 
     # ---- loads
 
@@ -735,28 +832,36 @@ class Interior:
         step = self.apart + self.width if self.apart else 0.0
         spans = []
         for mid in self.mounts:
-            if mid not in self.webs or every is None and mid in self.rooted:
+            if not (self.mounts[mid] < 0).any() or every is None and mid in self.rooted:
                 continue
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
             a = max((i for i in range(3) if i != self.pull), key=lambda i: hi[i] - lo[i])
-            spans.append((hi[a] - lo[a], mid, a, lo, hi))
-        for size, mid, a, lo, hi in sorted(spans, key=lambda s: s[0]) if step else spans:
+            # where a web's whole width stands in the mount, or the middle of what is thinner: half off a puck's post, its
+            # edge ran in saw teeth down the post's side
+            k = np.unique(idx[:, a])
+            runs = np.split(k, np.nonzero(np.diff(k) > 1)[0] + 1)
+            trim = int(round(0.5 * self.width / self.w))
+            there = np.concatenate([q[trim:-trim] if len(q) > 2 * trim else q[(len(q) - 1) // 2:len(q) // 2 + 1] for q in runs])
+            spans.append((hi[a] - lo[a], mid, a, lo, hi, self.ax[a][there]))
+        for size, mid, a, lo, hi, there in sorted(spans, key=lambda s: s[0]) if step else spans:
             ends = (0.2, 0.8) if size > 4 * self.width else (0.5,)
             if len(ends) == 2 and 0.6 * size < step:
                 # its two webs go out to its ends, or become one where even those are too near each other
                 in_ = 0.5 * self.width / size
                 ends = (in_, 1.0 - in_) if size - self.width >= step else (0.5,)
             for f in ends:
-                at = lo[a] + f * size
-                held = [c for b, c in out if b == a and (b, round(c, 3)) in self.holding]
-                near = min((c for b, c in out if b == a), key=lambda c: abs(c - at), default=np.inf)
+                # where a piece of it stands: 0.2 in from the end of a puck's battery stops there was none to hold
+                at = there[np.argmin(np.abs(there - lo[a] - f * size))]
+                met = [c for b, c in out if b == a and np.abs(there - c).min() < self.w]
+                held = [c for c in met if (a, round(c, 3)) in self.holding]
+                near = min(met, key=lambda c: abs(c - at), default=np.inf)
                 web = min(held, key=lambda c: abs(c - at), default=np.inf)
                 if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
                     near = web
                 elif abs(near - at) > 0.2 * size:
-                    near = self.beside(a, float(at), self.webs[mid])
-                    if any(abs(c - near) < step for c in held):
+                    near = self.beside(a, float(at), self.web((a, float(at)), [mid]))
+                    if np.abs(there - near).min() >= self.w or any(abs(c - near) < step for c in held):
                         near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
@@ -767,7 +872,7 @@ class Interior:
             out = [(b, q) for b, q in out if b != a or abs(q - c) >= step or (b, round(q, 3)) in self.holding and q != c] + [(a, c)]
         out = self.opened(out)
         if every:
-            for _, mid, _, lo, hi in spans:
+            for _, mid, _, lo, hi, _ in spans:
                 for b, c in out:
                     if b != self.pull and lo[b] < c < hi[b]:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
@@ -857,36 +962,38 @@ class Interior:
         """The most the rib in `plane` may stand off the wall, its webs apart (`opened`)."""
         return self.caps.get((plane[0], round(plane[1], 3)), self.most)
 
-    def web(self, plane):
+    def web(self, plane, ids=None):
         """How high the webs in `plane` stand, on the lattice; None where it holds no mount."""
-        ids = self.holding.get((plane[0], round(plane[1], 3)))
-        return None if not ids else np.maximum.reduce([self.webs[k] for k in ids])
+        tops = self.lines(plane, ids)
+        return np.maximum.reduce([self._under_top(b, sign, t.reshape([-1 if i == u else 1 for i in range(3)]))
+                                  for b, sign, u, _, t in tops]) if tops else None
 
     def basis(self, planes):
-        """Per plane, the sub-cells its rib can fill and the weights of its control points there."""
+        """Per plane, the sub-cells its rib can fill."""
         D, R, K = self.at(self.depth), self.at(self.reach), self.at(self.keep)
         M, C = self.at(self.mount), self.at(np.minimum(self.cut, self.region))
-        carry = np.maximum.reduce(list(self.webs.values()), initial=0.0) if self.webs else np.zeros(self.depth.shape)
-        carry = self.at(np.broadcast_to(carry, self.depth.shape))
         P = self.model.points()
         wide, G = self.breadth(P), self.at(self.grad)
         out = []
         for a, c in planes:
             share = np.clip(0.5 + (0.5 * wide - np.abs(P[..., a] - c)) / self.w, 0.0, 1.0)
             share = np.minimum(share, wide / self.w)
-            share = share * np.clip(0.5 - self.leaning(G[..., a], carry) / self.w, 0.0, 1.0)
+            W = self.web((a, c))
+            W = np.zeros(D.shape) if W is None else self.at(W)
+            share = share * np.clip(0.5 - self.leaning(G[..., a], W) / self.w, 0.0, 1.0)
             share = share * np.clip(0.5 + (np.minimum(K - self.clearance, C)) / self.w, 0, 1) * (D > 0) * (D < self.wall0 * 1.6 + R)
             share = np.where(M < 0, 0.0, share)
             idx = np.nonzero(share.ravel() > 0)[0]
-            W = self.web((a, c))
-            q = P.reshape(-1, 3)[idx]
-            cs = self.controls(a)
-            col, wt = _spline(q, a, cs)
             out.append({"idx": idx, "share": share.ravel()[idx], "depth": D.ravel()[idx],
-                        "reach": np.minimum(R.ravel()[idx], max(self.cap((a, c)), 1e-3)) if self.exit else R.ravel()[idx],
-                        "web": np.zeros(len(idx)) if W is None else self.at(W).ravel()[idx],
-                        "col": col, "wt": wt, "n": len(cs[0]) * len(cs[1]), "shape": (len(cs[0]), len(cs[1]))})
+                        "reach": self.cap((a, c)),               # mm at a height share of 1
+                        "web": W.ravel()[idx],
+                        "n": 1})
         return out
+
+    def high(self, z, basis):
+        """The ribs' heights, mm, at the shares `z` of the most each may have."""
+        high = [float(_standing(float(q) * b["reach"], self.width)[0]) for q, b in zip(z, basis)]
+        return [h if h >= self.width else 0.0 for h in high]                # lower than it is wide it is a ripple on the floor
 
     def fill(self, wall, z, basis, soft: float = 1.0):
         """Material share on every sub-cell, the offset of its centroid, and the
@@ -906,9 +1013,9 @@ class Interior:
         parts = []
         for b, zi in zip(basis, z):
             if np.ndim(zi) == 0:            # one height everywhere
-                H, dH = np.full(len(b["reach"]), float(zi)), np.zeros(len(b["reach"]))
+                H, dH = float(zi), 0.0
             else:
-                H, dH = _standing((zi[b["col"]] * b["wt"]).sum(1) * b["reach"], self.width)
+                H, dH = _standing(float(zi[0]) * b["reach"], self.width)
             H, dH = np.maximum(H, b["web"]), dH * (H > b["web"])
             x = (wall + H - b["depth"]) / soft
             s = np.clip(0.5 + x, 0, 1)
@@ -926,7 +1033,7 @@ class Interior:
         for b, (v, dv, dH) in zip(basis, parts):
             others = rest[b["idx"]] / np.maximum(1 - v, 1e-9)
             g = e[b["idx"]] * others * dv
-            dr.append((b["idx"], (g * dH * b["reach"])[:, None] * b["wt"]))
+            dr.append((b["idx"], g * dH * b["reach"]))
             d_wall[b["idx"]] += g
         return phi.reshape(D.shape), off, d_wall.reshape(D.shape), dr
 
@@ -994,7 +1101,7 @@ class Interior:
             gf = g.ravel()
             out = [float((gf * dw.ravel()).sum())]
             for b, (idx, d) in zip(basis, dr):
-                out.append(np.bincount(b["col"].ravel(), weights=(gf[idx][:, None] * d).ravel(), minlength=b["n"]))
+                out.append(float((gf[idx] * d).sum()))
             return np.concatenate([np.atleast_1d(o) for o in out])
         res = {"volume": vol, "u": None, "floor": pushes}
         dvol = chain(np.full(phi.shape, m.dv)) if grads else None
@@ -1090,19 +1197,16 @@ def mirrored(it: Interior, tol: float = 0.15) -> list:
 
 
 def ties(it: Interior, axes) -> np.ndarray:
-    """Which height each control point shares, so the ribs are the same on both sides of each axis in `axes`."""
+    """Which ribs share a height, so they are the same on both sides of each axis in `axes`."""
     start = np.concatenate([[0], np.cumsum([b["n"] for b in it.bases])])
-    ids = [np.arange(b["n"]).reshape(b["shape"]) + s for b, s in zip(it.bases, start)]
+    ids = [np.arange(b["n"]) + s for b, s in zip(it.bases, start)]
     mate = np.arange(start[-1])
     where = {(a, round(c, 3)): i for i, (a, c) in enumerate(it.planes)}
     for m in axes:
         mid = it.lo[m] + 0.5 * it.n[m] * it.h
         for i, (a, c) in enumerate(it.planes):
-            if a == m:
-                j = where.get((a, round(2 * mid - c, 3)))
-                other = ids[j] if j is not None else ids[i]
-            else:
-                other = np.flip(ids[i], [o for o in range(3) if o != a].index(m))
+            j = where.get((a, round(2 * mid - c, 3))) if a == m else None
+            other = ids[i if j is None else j]
             pair = np.minimum(mate[ids[i]], mate[other])
             mate[ids[i]] = pair
             mate[other] = pair
@@ -1112,7 +1216,7 @@ def ties(it: Interior, axes) -> np.ndarray:
 
 
 def size(it: Interior, wall: float | None = None, wall_max: float | None = None, start: float = 1.0,
-         iterations: int = 40, move: float = 0.15, gap_share: float = np.inf, on_progress=None, z0=None,
+         iterations: int = 40, move: float = 0.15, gap_share: float = 1.0, on_progress=None, z0=None,
          factor=None, symmetry=()):
     """Least material with every case's stress under the limit and no wall point using more than
     `gap_share` of the room between it and the part beside it (inf: no such limit)."""
@@ -1175,20 +1279,24 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
         best = (r["volume"], x.copy(), r)
     v, x, r = best
     x = x[tie]
-    return {"ribs": Ribs(lo + x[0] * (hi - lo), it.width, planes, [a.reshape(b["shape"]) for a, b in
-                                                                 zip(np.split(x[1:], cuts), basis)]),
+    wall_k, high = lo + x[0] * (hi - lo), it.high(x[1:], basis)
+    r = it.read(wall_k, high, basis, grads=False)                     # as it is built, less the ripples
+    v = r["volume"]
+    return {"ribs": Ribs(wall_k, it.width, planes, high),
             "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
             "zones": r["zones"], "energy": r["energy"],
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
 
-def _near(shape, P, reach: float):
-    """`shape`'s distance at P, read only within `reach` of its box; at least `reach` elsewhere."""
+def _near(shape, P, reach: float, faces: bool = False):
+    """`shape`'s distance at P, read only within `reach` of its box; at least `reach` elsewhere. With `faces` a mesh is read off
+    its own faces, not its voxel grid."""
     lo, hi = (np.asarray(q, float) for q in shape.bounds())
     q = np.nonzero(np.all((P > lo - reach) & (P < hi + reach), 1))[0]
     out = np.full(len(P), float(reach))
     if len(q):
-        out[q] = np.minimum(reach, shape.sdf(P[q]))
+        read = getattr(shape, "exact_sdf", shape.sdf) if faces else shape.sdf
+        out[q] = np.minimum(reach, read(P[q]))
     return out
 
 
@@ -1202,7 +1310,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import manifold3d as m3d
     import trimesh
 
-    from .narrowband import narrowband_mc
+    from .narrowband import narrowband_mc, straightened
     from .shapes import MeshShape, Sweep, closed_in_file, main_piece, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
@@ -1217,27 +1325,25 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def lattice(a, P, order=1):
         c = ((P - it.lo) / it.w - 0.5).T
         return map_coordinates(a, c, order=order, mode="nearest")
-    active = [(a, c, z, it.controls(a), it.web((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
+    active = [(a, c, float(z), it.lines((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
 
-    def tops(P, f, a, c, z, cs, held, reach, carry):
+    def tops(P, f, a, z, held):
         """How far points P stand over the top of the rib in one plane (> 0: over it)."""
-        if np.ndim(z) == 0:
-            H = np.full(len(P), float(z))
-        else:
-            col, wt = _spline(P, a, cs)
-            H, _ = _standing((z.ravel()[col] * wt).sum(1) * (np.minimum(reach, max(it.cap((a, c)), 1e-3)) if it.exit else reach), b)
-        if held is not None:
-            web = lattice(held, P)
+        H = np.full(len(P), z)
+        web = np.zeros(len(P))
+        if held:
+            # its top as it is drawn, not off the cells: read there, it wavered where the outside turns a corner
+            web = np.maximum.reduce([web] + [f - (-sign * P[:, k] - np.interp(P[:, u], x, t)) for k, sign, u, x, t in held])
             H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
         top = f - H
-        # (where a rib has no height it is out of the fillet's reach: half a millimetre off, each left a stripe 0.03 mm high
-        # across a floor with no rib on it)
-        top = np.where(H < 0.05, np.maximum(top, max(0.5, 2 * r)), top)
-        return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), carry))
+        # where a rib runs out it leaves the fillet's reach by more than a step of the grid, and not at once: just at that reach
+        # the field bends at the wall's own face, and marching cubes put the face 0.015 mm off in a stripe under every rib of no
+        # height (a desk hub's four walls, #221); dropped at once under 0.05 mm, a rib ended in a step of 0.18
+        t = np.clip(H / max(r, 0.3), 0.0, 1.0)
+        top = top + (2 * r + 2 * pitch) * (1.0 - t * t * (3.0 - 2.0 * t))
+        return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), web))
 
-    most = np.maximum.reduce(list(it.webs.values())) if it.webs else np.zeros(it.depth.shape)
-
-    def leaf(a, c, z, cs, held):
+    def leaf(a, c, z, held):
         """How deep a point lies (> 0) in what of this rib its own width does not fit into: the leaf left standing
         past a room that cuts it off from the wall, 0.4 mm by 8 beside the puck's hooks; or in what hangs free of the
         wall, back down over such a room from where the rib still stands (stubs beside the puck cover's arms, over the
@@ -1248,7 +1354,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
         f = it.under(P) + lattice(it.lift, P) - wall
-        rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
+        rib = (tops(P, f, a, z, held) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
         past = lattice(np.minimum(it.region, 9.0), P) < 0
@@ -1269,16 +1375,20 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         d = np.where(gone, distance_transform_edt(gone) - 0.5, 0.5 - distance_transform_edt(~gone)) * t
         at = RegularGridInterpolator(ax, d + 0.5 * t, bounds_error=False, fill_value=-9.0)
         return lambda P: at(P[:, o])
-    leaves = {(a, c): leaf(a, c, z, cs, held) for a, c, z, cs, held in active}
+    leaves = {(a, c): leaf(a, c, z, held) for a, c, z, held in active}
 
     # what stands in a room's way ends on the room as drawn, not on the cells the model reads it by: a rib met a lip's
     # room in a ragged edge, and a snap's pocket came out torn in a wall sized thicker than the study's skin. A pocket
-    # that lies behind that skin keeps its corners too: it is cut as a solid, below
+    # that lies behind that skin keeps its corners too: it is cut as a solid, below (0.05 mm into it is behind it: no process here
+    # holds a wall closer, and beside a puck's round corner a pocket drawn straight dips 0.04 mm in)
     def behind(k):
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
-            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.02).all())
+            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
     exact = [k for k in st.keep_out if behind(k)]
     rooms = [k.shape for k in st.keep_out if k not in exact]
+    # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through
+    # by the pocket and left a torn fin at each of a puck's
+    pockets = [k.shape for k in st.keep_out if not k.bore and not isinstance(k.shape, (MeshShape, Sweep))]
 
     # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
     # sides and left spurs there
@@ -1289,8 +1399,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return len(P) and any((_near(k.shape, P, 9.0) < 0.1).all() for k in exact)
     filleted = [sh for sh in mounts if not inside(sh)]
 
-    def nearest(shapes, P, reach):
-        return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach) for sh in shapes])
+    def nearest(shapes, P, reach, faces=False):
+        return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach, faces) for sh in shapes])
 
     def opened(P):
         """> 0 where a port keeps the wall and the ribs open. One cut to a depth is cut as a solid, below, and this
@@ -1307,23 +1417,23 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             up = it.side * ((it.box[1] if it.side > 0 else it.box[0])[it.pull] - P[:, it.pull])
             f = f - it.slope * np.maximum(up, 0.0) * (1.0 - np.abs(lattice(it.grad[..., it.pull], P)))
         reach = lattice(it.reach, P)
-        carry = lattice(most, P)
         # a thicker wall stays open at the ports, and is as thick beside one as anywhere: `lift`, read off cells as wide
         # as the wall is thick, thinned it over the last of them. It counts from inside the port
         hung = lattice(it.lift, P)
         skin = np.maximum(f - hung * (1.0 - np.clip((-lattice(np.minimum(it.cut, 9.0), P) - pitch) / it.w, 0.0, 1.0)), opened(P))
         # what comes off the skin alone is read as drawn, and on into the room behind it: off the cells, which stop where
-        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off
+        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off. Off its faces: it
+        # lies along the wall's own inner face, and its grid's error fluted a Raspberry Pi computer's round corner (1.3 mm of 1.6)
         if it.skin_only:
-            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0))
+            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0, faces=True))
         f = np.maximum(f, opened(P))
         g = np.full(len(P), 1e3)
-        for a, c, z, cs, held in active:
+        for a, c, z, held in active:
             near = np.nonzero((np.abs(P[:, a] - c) < 0.5 * b + 2 * r + 0.5) & (f < reach + 2 * r + 0.5))[0]
             if not len(near):
                 continue
             side = np.abs(P[near, a] - c) - 0.5 * it.breadth(P[near])
-            top = tops(P[near], f[near], a, c, z, cs, held, reach[near], carry[near])
+            top = tops(P[near], f[near], a, z, held)
             top = np.maximum(top, leaves[a, c](P[near]))
             if exact:
                 # a rib that such a room takes part of the width of ends there: what it left was a fin beside the pocket
@@ -1343,7 +1453,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
         # sharp tips beside a cover's hooks)
-        fade = np.clip(2.0 * np.minimum(np.minimum(room, lattice(np.minimum(it.region, 9.0), P)),
+        fade = np.clip(2.0 * np.minimum(np.minimum(np.minimum(room, nearest(pockets, P, 3 * r) - 2 * r), lattice(np.minimum(it.region, 9.0), P)),
                                         nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
         out = _blend(_blend(skin, g, 2 * r), m + 0.01, fade)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
@@ -1377,6 +1487,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         def read(ix):
             P = np.stack([ax[i][ix[i]] for i in range(3)], -1)
             q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+            if it.skin_only:
+                # cut as a solid, below: the field stops 0.4 of a wall short of the outside, and the film it left beside a
+                # port, which the part does not have, made a slot of the room behind it
+                q = np.maximum(q, np.minimum(-nearest([sh for sh, _ in it.skin_only], P, 1.0), it.drawn - it.under(P)))
             past = (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
             return np.where(past, 9.0, np.clip(q, -9.0, 9.0))
         # by blocks of 4 steps: only one with a face near enough to matter is read in full
@@ -1412,7 +1526,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             step = pitch * (1.0 - 0.037 * tries)
             dims = np.ceil((hi - lo) / step).astype(int) + 7
             V, F, _ = narrowband_mc((reached if it.one_way else joined_up)(lo - 3 * step, dims, step), lo - 3 * step, dims, step, lipschitz=2.5)
-            room = trimesh.Trimesh(V, F, process=False)
+            room = trimesh.Trimesh(V, straightened(np.asarray(V, float), F), process=False)
             if room.volume < 0:
                 room.invert()
             try:
@@ -1439,7 +1553,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
-             gap_share: float = np.inf, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
+             gap_share: float = 1.0, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
     """The plain design an engineer starts from: one wall, a square grid of ribs of one height, the mounts on
     their own feet or with webs under them; the lightest over pitch, height and wall that meets the limits `size` meets, read
     by the same model; where none does, the strongest, with `short` how far over it is. `known` keeps what
@@ -1641,8 +1755,8 @@ def _confirm(study, mesh, size: float) -> dict:
                  [q["travel"] / q["maxTravel"] for q in c.get("clearances") or [] if q["travel"] is not None])
              for c in r["cases"]]
     return {"use": np.maximum(use, moved), "safetyFactor": goal / max(use), "moved": max(moved), "elements": r["elements"],
-            "cases": [{k: c[k] for k in ("name", "safetyFactor", "peakStress", "peakAt", "maxDisplacement", "clearances")
-                       if c.get(k) is not None} for c in r["cases"]]}
+            "cases": [{k: c[k] for k in ("name", "safetyFactor", "interlayerSafetyFactor", "peakStress", "peakAt", "interlayerAt", "maxDisplacement",
+                                         "clearances") if c.get(k) is not None} for c in r["cases"]]}
 
 
 def reasons(it: Interior, make: dict, r: dict, use) -> list:
@@ -1663,6 +1777,10 @@ def reasons(it: Interior, make: dict, r: dict, use) -> list:
             by = make["wallFrom"] if least else "the wall is one thickness: " + it.names[int(z[:, :6].max(1).argmax())] + " sets it"
         rows.append({"zone": name, "setBy": by or ("the mounts as drawn" if name == "mounts" else it.names[c]),
                      "worstCase": it.names[c], "used": round(float(z[c, i]), 3)})
+    c = int(np.argmax(r["gap"]))
+    if r["gap"][c] > 0:
+        rows.append({"zone": "room to the parts", "setBy": "what the wall may bend before it meets one", "worstCase": it.names[c],
+                     "used": round(float(r["gap"][c]), 3)})
     return rows
 
 
@@ -1682,8 +1800,9 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
                   apart=make["apart"], exit=make["exit"], cutter=make["cutter"])
     pitch = max(pitch or 8.0 * width, make["apart"] + width)
+    every = None                                            # no web on a mount that stands by itself, unless it takes one
     if design != "baseline":
-        it.prepare(it.crossed(it.layout(pitch=pitch)))
+        it.prepare(it.crossed(it.layout(pitch=pitch), every))
         axes = mirrored(it)
     factor = np.full(len(it.names), first)
     best, known, last, sound = None, {}, None, False
@@ -1705,8 +1824,13 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         else:
             if it.model is None:
                 it.prepare(it.planes)
-            r = size(it, wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
-                     on_progress=lambda e, k=k: say(dict(e, round=k)))
+            go = dict(wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
+                      on_progress=lambda e, k=k: say(dict(e, round=k)))
+            r = size(it, **go)
+            if r["worst"] > 1.05 and every is None and not (best and best["ok"]):
+                every = False
+                it.prepare(it.crossed(it.layout(pitch=pitch), every))
+                r = size(it, **go)
         it.holding = r.get("holding", it.holding)
         mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
         loose = [] if sound else hanging(study, mesh, wall)
@@ -1716,7 +1840,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             it.tie(loose)
             known, last, it.laid = {}, None, None
             if design != "baseline":
-                it.prepare(it.crossed(it.layout(pitch=pitch)))
+                it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 axes = mirrored(it)
             continue
         if loose:
@@ -1763,7 +1887,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
+     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
     them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
@@ -1787,6 +1911,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
     out = {"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": bool(r["ok"]),
            "mass": r["mass"], "volume": float(r["mesh"].volume), "wall": float(r["ribs"].wall),
            "ribWidth": float(r["ribs"].width), "ribPitch": r["pitch"], "ribHeight": r["height"],
+           # each rib's plane (axis, where on it) and the tallest it stands: the STEP's faces are these (halfstep)
+           "ribPlanes": [[int(a), float(c), float(np.max(z))] for (a, c), z in zip(r["ribs"].planes, r["ribs"].heights)],
            "atLeastWall": bool(r["ribs"].wall < 1.001 * r["make"]["wall"]),
            "safetyFactor": r["safetyFactor"], "goal": study.goal.safety_factor,
            "includes": ["skin", "ribs", "webs"] + [p.id for p in study.preserve if p.id != "skin"],
@@ -1856,7 +1982,10 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
         if r["ok"]:
             made[kind] = (r, os.path.join(folder, r["stl"]))
         else:
-            why.append(f"{kind}: safety factor {r['safetyFactor']:.2f} of {r['goal']:g} on tetrahedra")
+            from .enclosure import worst_case
+            c = worst_case(r.get("cases"))
+            why.append(f"{kind}: safety factor {r['safetyFactor']:.2f} of {r['goal']:g} on tetrahedra at {r['mass']:.2f} g"
+                       + (f" ({c['name']}{' across the layers' * c['acrossLayers']}, at {c['peakAt']})" if c else ""))
     if not made:
         raise ValueError("ribs on an even wall do not hold these loads: " + "; ".join(why))
     kind = min(made, key=lambda k: made[k][0]["mass"])

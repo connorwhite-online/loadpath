@@ -1,0 +1,1229 @@
+{
+ "_what": "The answer key, written by hand on 2026-12-31 from each maker's own files and documents, before anything of loadpath read any of these lists or forms, and its roles, openings and sizes have not changed since the first run (RESULTS.md says what was added). Nobody working on the library should read it: these products are held out (see ../README.md). `lines`, `rest`, `openings` and `given` mean what they do in loadpath/evals/bom/answers.json. `facts` is what a person with the maker's documents could answer if asked, per line: `size` and `mass` as published, `mouths`: a connector's name in the board file, or a word for it, and the opening it belongs in (one named by nothing here stays closed in). `side`: for each opening, the line whose part shows there and that part's side, in the board file's own frame (x right, y up, +z the front copper).",
+ "watch": {
+  "list": "watch.md",
+  "from": "The table 'What You Need' of website/docs/getting-started/assembly.md in ZSWatch/ZSWatch at 9ae70dfa (GPL-3.0), with a File column of ours naming ZSWatch-Watch.kicad_pcb of ZSWatch/Watch-HW at 269a62ab. Geometry: ZSWatch/Watch-3D at 799a2f75.",
+  "files": {
+   "ZSWatch-Watch.kicad_pcb": "zswatch-board"
+  },
+  "given": {
+   "use": "worn",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "ZSWatch PCB",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "402030",
+    "role": "place",
+    "is": [
+     "battery"
+    ]
+   },
+   {
+    "has": "Printed case parts",
+    "role": "printed"
+   },
+   {
+    "has": "M2 screws",
+    "role": "fastener"
+   },
+   {
+    "has": "Watch strap",
+    "role": [
+     "unknown",
+     "consumable"
+    ]
+   },
+   {
+    "has": "Super glue",
+    "role": "consumable"
+   }
+  ],
+  "openings": {
+   "window": [
+    "ZSWatch PCB"
+   ],
+   "port": [
+    "ZSWatch PCB"
+   ],
+   "button-0": [
+    "ZSWatch PCB",
+    "Printed case parts"
+   ],
+   "button-1": [
+    "ZSWatch PCB",
+    "Printed case parts"
+   ],
+   "button-2": [
+    "ZSWatch PCB",
+    "Printed case parts"
+   ],
+   "button-3": [
+    "ZSWatch PCB",
+    "Printed case parts"
+   ]
+  },
+  "side": {
+   "window": [
+    "ZSWatch PCB",
+    "+z"
+   ],
+   "port": [
+    "ZSWatch PCB",
+    "+y"
+   ],
+   "button-0": [
+    "ZSWatch PCB",
+    "+y"
+   ],
+   "button-1": [
+    "ZSWatch PCB",
+    "+y"
+   ],
+   "button-2": [
+    "ZSWatch PCB",
+    "-y"
+   ],
+   "button-3": [
+    "ZSWatch PCB",
+    "-y"
+   ]
+  },
+  "facts": {
+   "402030": {
+    "size": "30x20x4",
+    "sizeFrom": "402030 in the maker's guide; the STEP's cell is the same"
+   },
+   "ZSWatch PCB": {
+    "mouths": {
+     "usb": "port"
+    }
+   }
+  }
+ },
+ "keys": {
+  "list": "keys.csv",
+  "from": "PCBWay_bom.csv in hardware/electronics/KB1v8.1.zip of PocketMidi/KB1 at 17ae3abb (CERN-OHL-S-2.0), word for word, with a File column; the last 15 rows are ours, after hardware/KB1_assembly_guide.pdf and the names in 'KB1 v10.9.stp'. The board: KB1v8.1.kicad_pcb in KB1_KiCad.zip there.",
+  "files": {
+   "KB1v8.1.kicad_pcb": "kb1-board"
+  },
+  "given": {
+   "use": "hand",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "on-board",
+  "lines": [
+   {
+    "has": "LOGO1",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "MountingHole",
+    "role": [
+     "on-board",
+     "unknown",
+     "fastener"
+    ]
+   },
+   {
+    "has": "Speaker Pads",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "KB1 board v8.1",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "LiPo battery",
+    "role": "place",
+    "size": [
+     5.2,
+     24.0,
+     35.0
+    ]
+   },
+   {
+    "has": "OWS-111535W50A-8",
+    "role": "place",
+    "is": [
+     "speaker-0",
+     "speaker-1"
+    ],
+    "each": true
+   },
+   {
+    "has": "Touch sensor",
+    "role": "place",
+    "is": [
+     "touch-pin"
+    ]
+   },
+   {
+    "has": "Antenna of the XIAO",
+    "role": "place"
+   },
+   {
+    "has": "Speaker wire",
+    "role": "cable"
+   },
+   {
+    "has": "Screw M2x12",
+    "role": "fastener"
+   },
+   {
+    "has": "Threaded insert",
+    "role": "fastener"
+   },
+   {
+    "has": "KB case upper",
+    "role": "printed"
+   },
+   {
+    "has": "KB case lower",
+    "role": "printed"
+   },
+   {
+    "has": "Natural key",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Sharp and flat key",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Lever",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "LED arrow button",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "LED indicator",
+    "role": [
+     "printed",
+     "place"
+    ]
+   }
+  ],
+  "openings": {
+   "key-0": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-1": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-2": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-3": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-4": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-5": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-6": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-7": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-8": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-9": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-10": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-11": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-12": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-13": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-14": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-15": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-16": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-17": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "key-18": [
+    "KB1 board v8.1",
+    "EVQQ2B03W",
+    "Natural key",
+    "Sharp and flat key"
+   ],
+   "lever-0": [
+    "KB1 board v8.1",
+    "K1-5203UA-03",
+    "Lever"
+   ],
+   "lever-1": [
+    "KB1 board v8.1",
+    "K1-5203UA-03",
+    "Lever"
+   ],
+   "arrow-0": [
+    "KB1 board v8.1",
+    "ML4-L12BQR",
+    "LED arrow button"
+   ],
+   "arrow-1": [
+    "KB1 board v8.1",
+    "ML4-L12BQR",
+    "LED arrow button"
+   ],
+   "slot-0": [
+    "KB1 board v8.1",
+    "P2-0603W8YS2",
+    "SMLD12BN1WT86",
+    "LED indicator"
+   ],
+   "slot-1": [
+    "KB1 board v8.1",
+    "P2-0603W8YS2",
+    "SMLD12BN1WT86",
+    "LED indicator"
+   ],
+   "plug-0": [
+    "KB1 board v8.1"
+   ],
+   "plug-1": [
+    "KB1 board v8.1"
+   ],
+   "plug-2": [
+    "KB1 board v8.1"
+   ],
+   "plug-3": [
+    "KB1 board v8.1"
+   ],
+   "jack-0": [
+    "KB1 board v8.1"
+   ],
+   "jack-1": [
+    "KB1 board v8.1"
+   ],
+   "jack-2": [
+    "KB1 board v8.1"
+   ],
+   "port": [
+    "KB1 board v8.1"
+   ],
+   "switch": [
+    "KB1 board v8.1"
+   ],
+   "led": [
+    "KB1 board v8.1"
+   ],
+   "grille-left": [
+    "OWS-111535W50A-8"
+   ],
+   "grille-right": [
+    "OWS-111535W50A-8"
+   ],
+   "touch": [
+    "Touch sensor"
+   ]
+  },
+  "side": {
+   "key-0": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-1": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-2": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-3": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-4": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-5": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-6": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-7": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-8": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-9": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-10": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-11": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-12": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-13": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-14": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-15": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-16": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-17": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "key-18": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "lever-0": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "lever-1": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "arrow-0": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "arrow-1": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "slot-0": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "slot-1": [
+    "KB1 board v8.1",
+    "+z"
+   ],
+   "plug-0": [
+    "KB1 board v8.1",
+    "+y"
+   ],
+   "plug-1": [
+    "KB1 board v8.1",
+    "+y"
+   ],
+   "plug-2": [
+    "KB1 board v8.1",
+    "+y"
+   ],
+   "plug-3": [
+    "KB1 board v8.1",
+    "+y"
+   ],
+   "jack-0": [
+    "KB1 board v8.1",
+    "-x"
+   ],
+   "jack-1": [
+    "KB1 board v8.1",
+    "-x"
+   ],
+   "jack-2": [
+    "KB1 board v8.1",
+    "+x"
+   ],
+   "port": [
+    "KB1 board v8.1",
+    "+x"
+   ],
+   "switch": [
+    "KB1 board v8.1",
+    "-y"
+   ],
+   "led": [
+    "KB1 board v8.1",
+    "-y"
+   ],
+   "grille-left": [
+    "OWS-111535W50A-8",
+    "+z"
+   ],
+   "grille-right": [
+    "OWS-111535W50A-8",
+    "+z"
+   ],
+   "touch": [
+    "Touch sensor",
+    "+x"
+   ]
+  },
+  "facts": {
+   "LiPo battery": {
+    "size": "35x24x5.2",
+    "mass": "8.8",
+    "sizeFrom": "https://www.adafruit.com/product/4236 (the maker's part number), 'Size: 35mm x 24mm x 5.2mm', read 2026-12-31. The page also gives 55 x 35 x 3.5, which is the packed thing; the STEP's cell with its lead is 45 x 29 x 6.2"
+   },
+   "OWS-111535W50A-8": {
+    "size": "15x11x3.5",
+    "sizeFrom": "references/hardware/IO/Speakers + Amp/OWS-111535W50A-8.pdf in the maker's repository"
+   },
+   "KB1 board v8.1": {
+    "mouths": {
+     "usb": "port",
+     "M2": "port",
+     "J1": "jack-0",
+     "J2": "jack-1",
+     "J3": "jack-2",
+     "plug_1": "plug-0",
+     "plug_2": "plug-1",
+     "plug_3": "plug-2",
+     "plug_4": "plug-3"
+    }
+   }
+  }
+ },
+ "token": {
+  "list": "token.csv",
+  "from": "electronics/trezor_one/trezor_v1.1_BOM.csv of trezor/trezor-hardware at d99ad423 (CERN-OHL-S-2.0 or AGPL-3.0), word for word, with a File column; the last four rows are ours: the assembled board and the three files of case/trezor_one/v3. The board file has no 3D models, so no size of it is scored.",
+  "files": {
+   "trezor_v1.1.kicad_pcb": "trezor-board"
+  },
+  "given": {
+   "use": "pocket",
+   "material": "pa12",
+   "process": "sls"
+  },
+  "rest": "on-board",
+  "lines": [
+   {
+    "has": "UG-2864HSWEG01",
+    "role": [
+     "on-board",
+     "place"
+    ]
+   },
+   {
+    "has": "Trezor One board v1.1",
+    "role": "place"
+   },
+   {
+    "has": "cover-up",
+    "role": "printed"
+   },
+   {
+    "has": "cover-down",
+    "role": "printed"
+   },
+   {
+    "has": "1 buttons",
+    "role": [
+     "printed",
+     "place"
+    ]
+   }
+  ],
+  "openings": {
+   "window": [
+    "Trezor One board v1.1",
+    "UG-2864HSWEG01"
+   ],
+   "button-0": [
+    "Trezor One board v1.1",
+    "1 buttons"
+   ],
+   "button-1": [
+    "Trezor One board v1.1",
+    "1 buttons"
+   ],
+   "port": [
+    "Trezor One board v1.1"
+   ]
+  },
+  "side": {
+   "window": [
+    "Trezor One board v1.1",
+    "+z"
+   ],
+   "button-0": [
+    "Trezor One board v1.1",
+    "+z"
+   ],
+   "button-1": [
+    "Trezor One board v1.1",
+    "+z"
+   ],
+   "port": [
+    "Trezor One board v1.1",
+    "-x"
+   ]
+  },
+  "facts": {
+   "Trezor One board v1.1": {
+    "mouths": {
+     "usb": "port"
+    }
+   }
+  }
+ },
+ "puck": {
+  "list": "puck.md",
+  "from": "The table 'Parts to buy separately' of docs/assembly.md in LoganJarrin/airpuck at b2cba1cd (CC-BY-4.0), word for word, with a File column; the last four rows are ours: the assembled board (hw/airpuck.kicad_pcb, CERN-OHL-S-2.0) and the three printed parts. The board's components are on its front copper, which faces down in the product.",
+  "files": {
+   "airpuck.kicad_pcb": "airpuck-board"
+  },
+  "given": {
+   "use": "table",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "GDEY0154D67",
+    "role": "place",
+    "is": [
+     "display"
+    ]
+   },
+   {
+    "has": "SPS30** particulate",
+    "role": "place",
+    "is": [
+     "dust"
+    ]
+   },
+   {
+    "has": "ZHR-5 to ZHR-5",
+    "role": "cable"
+   },
+   {
+    "has": "603450",
+    "role": "place",
+    "is": [
+     "cell"
+    ]
+   },
+   {
+    "has": "M2 × 6 mm",
+    "role": "fastener"
+   },
+   {
+    "has": "double-sided tape",
+    "role": "consumable"
+   },
+   {
+    "has": "Stick-on feet",
+    "role": "consumable"
+   },
+   {
+    "has": "40 g of PETG",
+    "role": [
+     "consumable",
+     "unknown",
+     "printed"
+    ]
+   },
+   {
+    "has": "AirPuck board, assembled",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "airpuck_base",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_tray",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_lid",
+    "role": "printed"
+   }
+  ],
+  "openings": {
+   "window": [
+    "GDEY0154D67"
+   ],
+   "port": [
+    "AirPuck board, assembled"
+   ],
+   "light": [
+    "AirPuck board, assembled"
+   ],
+   "air": [
+    "SPS30** particulate"
+   ]
+  },
+  "side": {
+   "window": [
+    "GDEY0154D67",
+    "+z"
+   ],
+   "port": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "light": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "air": [
+    "SPS30** particulate",
+    "+y"
+   ]
+  },
+  "facts": {
+   "GDEY0154D67": {
+    "size": "31.8x37.32x1.0",
+    "mass": "2.18",
+    "sizeFrom": "GDEY0154D67 datasheet, mechanical table, https://evelta.com/content/datasheets/496-GDEY0154D67.pdf, read 2026-12-31"
+   },
+   "SPS30** particulate": {
+    "size": "40.6x40.6x12.2",
+    "mass": "26.3",
+    "sizeFrom": "size: the maker's mech/enclosure.py (the datasheet rounds it to 41 x 41 x 12); weight: Sensirion's datasheet, https://cdn.sparkfun.com/assets/4/e/e/f/8/Sensirion_PM_Sensors_Datasheet_SPS30.pdf, read 2026-12-31"
+   },
+   "603450": {
+    "size": "50x34x6",
+    "sizeFrom": "on the list itself"
+   },
+   "AirPuck board, assembled": {
+    "mouths": {
+     "usb": "port"
+    }
+   }
+  }
+ },
+ "puck-b": {
+  "list": "puck.md",
+  "from": "As puck, but with hw-kicad10/airpuck.kicad_pcb: the same board, saved by its maker for the released KiCad 10. A twin added after the first run, since puck ended there with nothing to score.",
+  "files": {
+   "airpuck.kicad_pcb": "airpuck-board-kicad10"
+  },
+  "given": {
+   "use": "table",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "GDEY0154D67",
+    "role": "place",
+    "is": [
+     "display"
+    ]
+   },
+   {
+    "has": "SPS30** particulate",
+    "role": "place",
+    "is": [
+     "dust"
+    ]
+   },
+   {
+    "has": "ZHR-5 to ZHR-5",
+    "role": "cable"
+   },
+   {
+    "has": "603450",
+    "role": "place",
+    "is": [
+     "cell"
+    ]
+   },
+   {
+    "has": "M2 × 6 mm",
+    "role": "fastener"
+   },
+   {
+    "has": "double-sided tape",
+    "role": "consumable"
+   },
+   {
+    "has": "Stick-on feet",
+    "role": "consumable"
+   },
+   {
+    "has": "40 g of PETG",
+    "role": [
+     "consumable",
+     "unknown",
+     "printed"
+    ]
+   },
+   {
+    "has": "AirPuck board, assembled",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "airpuck_base",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_tray",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_lid",
+    "role": "printed"
+   }
+  ],
+  "openings": {
+   "window": [
+    "GDEY0154D67"
+   ],
+   "port": [
+    "AirPuck board, assembled"
+   ],
+   "light": [
+    "AirPuck board, assembled"
+   ],
+   "air": [
+    "SPS30** particulate"
+   ]
+  },
+  "side": {
+   "window": [
+    "GDEY0154D67",
+    "+z"
+   ],
+   "port": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "light": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "air": [
+    "SPS30** particulate",
+    "+y"
+   ]
+  },
+  "facts": {
+   "GDEY0154D67": {
+    "size": "31.8x37.32x1.0",
+    "mass": "2.18",
+    "sizeFrom": "GDEY0154D67 datasheet, mechanical table, https://evelta.com/content/datasheets/496-GDEY0154D67.pdf, read 2026-12-31"
+   },
+   "SPS30** particulate": {
+    "size": "40.6x40.6x12.2",
+    "mass": "26.3",
+    "sizeFrom": "size: the maker's mech/enclosure.py (the datasheet rounds it to 41 x 41 x 12); weight: Sensirion's datasheet, https://cdn.sparkfun.com/assets/4/e/e/f/8/Sensirion_PM_Sensors_Datasheet_SPS30.pdf, read 2026-12-31"
+   },
+   "603450": {
+    "size": "50x34x6",
+    "sizeFrom": "on the list itself"
+   },
+   "AirPuck board, assembled": {
+    "mouths": {
+     "usb": "port"
+    }
+   }
+  }
+ },
+ "pad": {
+  "list": "pad.csv",
+  "from": "The bill of materials and the hardware list in README.md of dmcke5/Hapticpad at 73974645 (CERN-OHL-S-2.0), word for word, made a table with a File column; the last twelve rows are ours: the two boards (their .kicad_pcb there) and the printed parts, named by the maker's files. Neither board file nor the README gives the boards' height with their parts on, so no size of a board is scored.",
+  "files": {
+   "MacroPad.kicad_pcb": "hapticpad-main",
+   "MacroPad Controller Board.kicad_pcb": "hapticpad-controller"
+  },
+  "given": {
+   "use": "table",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "on-board",
+  "lines": [
+   {
+    "has": "128x64 OLED",
+    "role": "place"
+   },
+   {
+    "has": "Magnetic Encoder Board",
+    "role": "place"
+   },
+   {
+    "has": "Gimbal Motor",
+    "role": "place"
+   },
+   {
+    "has": "RP2040-Plus",
+    "role": [
+     "on-board",
+     "place"
+    ]
+   },
+   {
+    "has": "TMC6300",
+    "role": [
+     "on-board",
+     "place"
+    ]
+   },
+   {
+    "has": "Micro SD Module",
+    "role": [
+     "on-board",
+     "place"
+    ]
+   },
+   {
+    "has": "6x1mm Magnets",
+    "role": "place",
+    "size": [
+     1.0,
+     6.0,
+     6.0
+    ]
+   },
+   {
+    "has": "Alternative Tactile",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "M3x5x5",
+    "role": "fastener"
+   },
+   {
+    "has": "M3x6 SHCS",
+    "role": "fastener"
+   },
+   {
+    "has": "M3x10 SHCS",
+    "role": "fastener"
+   },
+   {
+    "has": "M2.5x4 SHCS",
+    "role": "fastener"
+   },
+   {
+    "has": "M3x6 CSK",
+    "role": "fastener"
+   },
+   {
+    "has": "MacroPad board ",
+    "role": "place"
+   },
+   {
+    "has": "MacroPad Controller Board",
+    "role": "place"
+   },
+   {
+    "has": "Macro Pad housing",
+    "role": "printed"
+   },
+   {
+    "has": "Bottom Cover",
+    "role": "printed"
+   },
+   {
+    "has": "Jog Wheel",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Magnet Wheel Mount",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Magnet Holder",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Encoder Mount",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "LED Diffuser",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Custom Keycap",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Menu Button",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "PCB Spacer",
+    "role": [
+     "printed",
+     "place"
+    ]
+   }
+  ],
+  "openings": {
+   "key-0": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "key-1": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "key-2": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "key-3": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "key-4": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "key-5": [
+    "MacroPad board ",
+    "Kailh",
+    "Custom Keycap"
+   ],
+   "window": [
+    "128x64 OLED"
+   ],
+   "bore": [
+    "Gimbal Motor",
+    "Jog Wheel"
+   ],
+   "menu-0": [
+    "MacroPad board ",
+    "Menu Button"
+   ],
+   "menu-1": [
+    "MacroPad board ",
+    "Menu Button"
+   ],
+   "port": [
+    "MacroPad Controller Board",
+    "RP2040-Plus"
+   ],
+   "card": [
+    "MacroPad Controller Board",
+    "Micro SD Module"
+   ]
+  },
+  "side": {
+   "key-0": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "key-1": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "key-2": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "key-3": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "key-4": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "key-5": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "window": [
+    "128x64 OLED",
+    "+z"
+   ],
+   "bore": [
+    "Gimbal Motor",
+    "+z"
+   ],
+   "menu-0": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "menu-1": [
+    "MacroPad board ",
+    "+z"
+   ],
+   "port": [
+    "MacroPad Controller Board",
+    "-x"
+   ],
+   "card": [
+    "MacroPad Controller Board",
+    "-x"
+   ]
+  },
+  "facts": {
+   "Gimbal Motor": {
+    "size": "34.5x34.5x19.5",
+    "sizeFrom": "DFRobot's 2804 100 kV gimbal motor, the same size name, https://core-electronics.com.au/dfrobot-2804-brushless-dc-motor-3-phase-12v-2600rpm-as5600-encoder-foc-gimbal-hollow-shaft.html, read 2026-12-31: assumed to be the size of the one the maker links; not scored"
+   },
+   "128x64 OLED": {
+    "note": "Waveshare gives 61.50 x 39.50 mm (https://www.waveshare.com/product/2.42inch-oled-module.htm, read 2026-12-31) and its thickness only in a drawing we could not read, so no size is answered"
+   },
+   "MacroPad Controller Board": {
+    "mouths": {
+     "usb": "port",
+     "sd": "card"
+    }
+   }
+  }
+ }
+}

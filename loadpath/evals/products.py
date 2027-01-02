@@ -32,6 +32,10 @@ of thing a designer hands over:
     brief_path = write("remote", "out/remote")
 
 Every exterior is the designer's: nothing here or downstream edits it.
+
+Wiring: each has every connection its parts need (`wires`, `joint`; wiringneeds.py). No maker stands behind these, so a
+lead's gauge, insulation and ends are assumed, in the sizes such parts are sold with (`sources` beside each), and its
+length, where none is given, is left to the layout: what it is laid at is what it is cut to. The tool's charge socket is on no list and is not wired.
 """
 from __future__ import annotations
 
@@ -84,6 +88,26 @@ def _cyl(p0, axis, length, r, seg=48):
     return c.translate(tuple(p0))
 
 
+def _slot(center, axis, size, length, long="x"):
+    """A slot with round ends: what a USB-C shell, its plug and so its port are."""
+    from ..shapes import Slot
+    return Slot(center, axis, size, length, long).to_manifold()
+
+
+# a 16-pin USB-C receptacle's shell and mouth, mm, as on common datasheets (HRO TYPE-C-31-M-12 and its like: 8.94 x 3.16
+# outside, 8.34 x 2.56 inside, 7.3 deep), legs and pins left out
+_USBC, _USBC_MOUTH, _USBC_DEEP = (8.94, 3.16), (8.34, 2.56), 7.3
+
+
+def _usbc(mouth, axis, long):
+    """That receptacle with the middle of its mouth at `mouth`, opening along `axis` ("-y"), its wide side along `long`."""
+    k = "xyz".index(axis[1])
+    into = np.eye(3)[k] * (-1.0 if axis[0] == "+" else 1.0)
+    c = np.asarray(mouth, float)
+    return (_slot(c + into * _USBC_DEEP / 2, axis[1], _USBC, _USBC_DEEP, long)
+            - _slot(c + into * (_USBC_DEEP / 2 - 1.0), axis[1], _USBC_MOUTH, _USBC_DEEP, long))
+
+
 def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     """The clean exterior as a generator would hand it back (see
     docs/tutorials/generated-exterior/generated_standin.py): open (holes
@@ -132,6 +156,22 @@ def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     return name, L
 
 
+def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads", length=None):
+    """A lead between two `component.port`s. With no length it is cut to the layout; one is given where the shortest way turns too
+    sharply and a longer lead does not."""
+    return {"id": wire_id, "from": a, "to": b, "cable": cable, "current": current, **({"length": length} if length else {}),
+            "sources": {"cable": f"assumed: {cable_from}", "ends": "assumed", **({"length": "assumed"} if length else {})}}
+
+
+def _pair(awg, across=None):
+    """Two loose wires; `across`: mm over one, where its insulation is thinner than wires.py takes it to be, for the bend (3 x that)."""
+    return {"type": "bundle", "wires": 2, "awg": awg, "insulation": "pvc", **({"minBendRadius": round(3 * across, 2)} if across else {})}
+
+
+def _port(port_id, at, direction, joint="solder", **more):
+    return {"id": port_id, "at": at, "direction": direction, "joint": joint, **more}
+
+
 # ---------------------------------------------------------------- products
 
 def remote(out):
@@ -160,13 +200,17 @@ def remote(out):
         "openings": [{"id": "ir-window", "shape": f["window"], "inward": "-x"},
                      {"id": "battery-door", "shape": f["door"], "inward": "+z"}],
         "components": [
-            {"id": "board", "shape": f["board"], "mass": 0.012, "rotate": "none", "against": "+z", "margin": 0.3},
+            {"id": "board", "shape": f["board"], "mass": 0.012, "rotate": "none", "against": "+z", "margin": 0.3,
+             "ports": [_port("batt", [5.0, 6.0, -0.8], "-z")]},
             {"id": "led", "shape": f["led"], "installedOn": "board", "mass": 0.0005,
              "alignTo": {"opening": "ir-window", "face": "+x", "recess": 0.5}},
             # over the door (its face 1.7 mm in: the door's 1.2 mm and a gap)
             {"id": "batteries", "size": [50.0, 22.0, 10.5], "mass": 0.024, "rotate": "z",
-             "alignTo": {"opening": "battery-door", "face": "-z", "recess": 1.7}},
+             "alignTo": {"opening": "battery-door", "face": "-z", "recess": 1.7},
+             "ports": [_port("leads", [25.0, 6.0, 2.0], "+x")]},
             {"id": "door", "shape": f["lid"], "place": "given", "external": True, "mount": False}],
+        # two AAA cells in an open holder come with wire leads (Keystone 2469), or with pins
+        "wires": [_lead("battery-leads", "batteries.leads", "board.batt", _pair(26), 0.2, "an open holder's two wire leads")],
         "assembly": ["board", "batteries", "door"],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
@@ -196,15 +240,20 @@ def band_pod(out):
         "exterior": f["exterior"], "skin": 1.0,
         "openings": [{"id": "sensor-window", "shape": f["window"], "inward": "+z"}],
         "components": [
-            {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z"},
+            {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
+             "ports": [_port("batt", [-11.0, 4.0, 1.5], "-x"), _port("motor", [-11.0, -4.0, 1.5], "-x")]},
             # 1.8 mm of room round the cell: the travel its cushioning
             # needs; held from the side (its top lands first, and it comes
             # in from below)
             {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
-             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell"},
+             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell",
+             "ports": [_port("tabs", [-11.0, 4.0, 0.0], "-x")]},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
-             "mass": 0.001, "near": ["board"], "rotate": "none"},
+             "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
+        # long enough to solder the board with it 12 mm out of the window
+        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=26),
+                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=28)],
         "assembly": ["cell", "motor", "board", "back"],
         "rest": "-z",
         "feel": {
@@ -229,7 +278,8 @@ def speaker(out):
         m3d.Manifold.cylinder(H - 16.0, R, R, 72).translate((0, 0, -H / 2 + 8.0)),
         m3d.Manifold.cylinder(H, R - 8.0, R - 8.0, 72).translate((0, 0, -H / 2))])
     grille = m3d.Manifold.cylinder(4.0, 25.0, 25.0, 72).translate((0, 0, H / 2 - 2.5))
-    port = _box((-6.0, -R - 2.0, -H / 2 + 12.0), (6.0, -R + 3.0, -H / 2 + 17.0))
+    # as round as the receptacle behind it, and as far off its shell as it needs in this process (portshape.port_gap)
+    port = _slot((0, -R + 0.5, -H / 2 + 14.5), "y", (10.17, 4.39), 5.0)
     clean = body - grille - port
     ext, Ls = _generated(clean, out, "speaker-generated.glb", seed=3,
                          holes=((20.0, 25.0, 0.0, 2.5), (-30.0, -10.0, -20.0, 1.5)))
@@ -238,7 +288,7 @@ def speaker(out):
          "cover": _stl(cover, out, "grille-cover.stl")}
     driver = _cyl((0, 0, 0), "+z", 4.0, 22.0) + _cyl((0, 0, -14.0), "+z", 14.0, 12.0)
     amp = _box((-16.0, -13.0, -0.8), (16.0, 13.0, 0.8)) + _box((-6.0, -6.0, 0.8), (6.0, 6.0, 2.2))
-    usbc = _box((-4.5, -13.0 - 2.6, 0.8), (4.5, -13.0 + 4.9, 4.0))
+    usbc = _usbc((0, -13.0 - 2.6, 0.8 + _USBC[1] / 2), "-y", "x")
     f["driver"] = _stl(driver, out, "driver.stl")
     f["amp"] = _stl(amp, out, "amp.stl")
     f["usbc"] = _stl(usbc, out, "usbc.stl")
@@ -253,15 +303,18 @@ def speaker(out):
         "openings": [{"id": "grille", "shape": f["grille"], "inward": "-z"},
                      {"id": "usb-port", "shape": f["port"], "inward": "+y"}],
         "components": [
-            {"id": "driver", "shape": f["driver"], "mass": 0.055, "rotate": "none", "watts": 0.5,
+            {"id": "driver", "shape": f["driver"], "kind": "speaker", "mass": 0.055, "rotate": "none", "watts": 0.5,
+             "ports": [_port("tabs", [0.0, -18.0, 0.0], "-z")],
              "alignTo": {"opening": "grille", "face": "+z", "recess": 1.0}},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 65.0, "r": 9.2},
-             "mass": 0.046, "rotate": "none", "maxTemp": 45.0},
+             "mass": 0.046, "rotate": "none", "maxTemp": 45.0, "ports": [_port("leads", [0.0, -9.2, -28.0], "-y")]},
             {"id": "amp", "shape": f["amp"], "mass": 0.010, "watts": 1.0, "maxTemp": 85.0, "rotate": "x",
-             "margin": 0.3},
-            {"id": "usbc", "shape": f["usbc"], "installedOn": "amp", "mass": 0.001,
+             "margin": 0.3, "ports": [_port("out", [12.0, 8.0, 0.8], "+z"), _port("batt", [-12.0, 8.0, 0.8], "+z", "plug", plug="jst-ph-2")]},
+            {"id": "usbc", "shape": f["usbc"], "installedOn": "amp", "mass": 0.001, "connector": "usb-c",
              "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.3}},
             {"id": "cover", "shape": f["cover"], "place": "given", "external": True, "mount": False}],
+        "wires": [_lead("cell-leads", "cell.leads", "amp.batt", _pair(24), 1.5, "a wrapped cell with its plug on, as thick as a JST PH contact takes"),
+                  _lead("driver-leads", "driver.tabs", "amp.out", _pair(26), 1.1)],
         "assembly": ["amp", "cell", "driver", "cover"],
         "rest": "-z",
         "loads": {"drop": {"g": 150, "faces": ["-z", "-x", "+x", "-y", "+y"]}},
@@ -306,14 +359,20 @@ def tool_grip(out):
                      {"id": "charge-port", "shape": f["plug"], "inward": "+z"}],
         "components": [
             {"id": "motor", "shape": f["motor"], "mass": 0.095, "rotate": "none",
-             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5}},
+             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5}, "ports": [_port("tabs", [-19.0, 0.0, 6.0], "-x")]},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 65.0, "r": 9.2},
-             "mass": 0.046, "rotate": "none", "against": "-z"},
+             "mass": 0.046, "rotate": "none", "against": "-z", "ports": [_port("leads", [0.0, 0.0, 32.5], "+z")]},
             # where the index finger falls: on the front of the handle
             # just under the barrel, pressed toward the palm
             {"id": "trigger", "size": [7.0, 8.0, 12.0], "mass": 0.004, "rotate": "none",
-             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}},
-            {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"]}],
+             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}, "ports": [_port("leads", [0.0, 4.0, 3.0], "+y")]},
+            {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"],
+             # flat on one face, each toward its part: the motor's over the top edge, the other two under the bottom one
+             "ports": [_port("motor", [5.0, 2.3, 3.0], "+z"), _port("batt", [-14.0, 2.3, -4.0], "-z"),
+                       _port("trigger", [-4.0, 1.8, 0.0], "-z")]}],
+        "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 4.0),
+                  _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 4.0),
+                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28, 0.8), 0.01, length=30)],
         "assembly": ["cell", "board", "trigger", "motor"],
         # screwed from one side, as power tools are: the handle is too full
         # of cell, and its wall too round, for snaps at both ends
@@ -355,10 +414,11 @@ def smart_button(out):
         "components": [
             {"id": "back", "shape": f["back"], "place": "given", "role": "seat", "external": True,
              "mount": False},
-            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back"},
+            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back",
+             "joint": {"by": "solder", "to": "board"}},
             {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back"},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 10.0},
-             "mass": 0.003, "against": "-z", "rotate": "none"}],
+             "mass": 0.003, "against": "-z", "rotate": "none", "joint": "spring"}],        # a clip on the board, not drawn
         "assembly": ["cell", "back"],
         "rest": "-z",
         "switch": {"unit": "gf", "trigger": 160, "travel": 0.25, "gap": 0.4,
@@ -378,26 +438,28 @@ def desk_hub(out):
     By hand it goes nose first into the port at a tilt, then is laid flat."""
     L, W, H = 70.0, 34.0, 18.0
     ext = _rounded_box((L, W, H), 3.0)
-    port = _box((-L / 2 - 1.0, -6.5, -4.5), (-L / 2 + 2.0, 6.5, 1.5))
+    # round-ended, as the plug is, and wider than its socket needs: the board tilts in through it
+    port = _slot((-L / 2 + 0.5, 0, -1.5), "x", (13.0, 6.0), 3.0, "y")
     door = _box((-18.0, -13.5, -H / 2 - 2.0), (31.0, 13.5, -H / 2 + 1.2))
     f = {"exterior": _stl(ext - port - door, out, "exterior.stl"), "port": _stl(port, out, "port.stl"),
          "door": _stl(door, out, "service-door.stl"),
          "foot": _stl(_box((-17.8, -13.3, -H / 2), (30.8, 13.3, -H / 2 + 1.2)), out, "foot.stl")}
     # the board, and the connector hung under its end (3 mm past the edge)
     f["board"] = _stl(_box((-27.0, -11.0, 0.0), (27.0, 11.0, 1.6)), out, "board.stl")
-    f["connector"] = _stl(_box((-30.0, -5.0, -3.6), (-21.0, 5.0, 0.0)), out, "connector.stl")
+    # a hub's one port to its computer, USB-C: the only common socket this size (it was a 10 x 3.6 x 9 mm block)
+    f["connector"] = _stl(_usbc((-30.0, 0, -_USBC[1] / 2), "-x", "y"), out, "connector.stl")
     return {
         "name": "desk-hub",
         "description": "A desk USB hub in rigid PA12 (SLS), one piece: a port in the end wall and a service "
-                       "door underneath that a foot plate closes. Parts: a 54 x 22 mm board with a connector "
-                       "under its end, out through the port. The board is 5 mm longer than the door, so it "
+                       "door underneath that a foot plate closes. Parts: a 54 x 22 mm board with a USB-C "
+                       "receptacle under its end, out through the port. The board is 5 mm longer than the door, so it "
                        "goes in nose first at a tilt and is laid flat. A drop on its base and a squeeze.",
         "exterior": f["exterior"], "skin": 1.2,
         "openings": [{"id": "port", "shape": f["port"], "inward": "+x"},
                      {"id": "service-door", "shape": f["door"], "inward": "+z"}],
         "components": [
             {"id": "board", "shape": f["board"], "mass": 0.014, "rotate": "none", "watts": 0.4},
-            {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002,
+            {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002, "connector": "usb-c",
              "alignTo": {"opening": "port", "face": "-x", "recess": 0.4}},
             {"id": "foot", "shape": f["foot"], "place": "given", "external": True, "mount": False}],
         "assembly": ["board", "foot"],

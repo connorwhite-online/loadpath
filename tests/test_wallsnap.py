@@ -66,6 +66,21 @@ def test_the_lip_stays_stiff_and_the_teeth_catch_it():
         assert (strap ^ tooth.translate((0, 0, up * 0.6))).volume() > 0.05, "the tooth lifts out past the strap"
 
 
+def test_a_half_too_thin_to_solve_is_passed_over(monkeypatch):
+    """A room sensor's back of thin slats could not be meshed, and the whole plan ended there instead of trying what is left."""
+    import test_shells
+
+    from loadpath import shells
+
+    def thin(*a, **k):
+        raise ValueError("the half's wall is too thin in places to be solved")
+    monkeypatch.setattr(wallsnap, "Give", thin)
+    monkeypatch.setattr(shells, "_seam_load", lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"})
+    split = {"normal": "+z", "at": 12.0, "snaps": {"form": "wall", "count": 2}}
+    r = shells.apply_split(test_shells.product(), split, out_dir=tempfile.mkdtemp(), base_dir=test_shells._DIR)
+    assert not (r["report"].get("snaps") or {}).get("gives") and "too thin in places" in str(r["report"])
+
+
 def test_a_load_between_the_vertices_of_a_long_triangle_is_still_carried():
     """A strap's 1.6 mm under the tooth held no vertex of the mesh, and a board box's half was not designed for it at all."""
     from loadpath.crosscheck import _face_shares

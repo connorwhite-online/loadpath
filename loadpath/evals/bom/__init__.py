@@ -204,7 +204,7 @@ def _rows(path: str) -> list:
 
 def run(name: str, out: str, truth: str | None = None, planned: bool = False) -> dict:
     """One product: the brief as it comes, then with each question a run waits for answered: by what the maker's documents say (`said`), or by its offer. The score is of the last; the questions are the first's."""
-    from ...product import make_brief
+    from ...product import describe, make_brief
     out = os.path.join(os.path.abspath(out), name)
     c = case(name, out, truth and os.path.join(os.path.abspath(truth), name))
     given = c["answer"]["given"]
@@ -220,6 +220,8 @@ def run(name: str, out: str, truth: str | None = None, planned: bool = False) ->
         said.update(new)
         c["out"] = os.path.join(out, "answered")
         brief, asked = make_brief(c["form"], c["list"], c["out"], base_dir=out, name=name, answers=said, accept=sorted(accept), **given)
+    for r in (first, asked):
+        describe(r)                                            # the page a person reads is written too, or the product fails here (#284)
     s = {**score(c, brief, asked), "said": said, "accepted": sorted(accept)}
     s["questions"] = [sum(m["blocks"] for m in first["missing"]), sum(not m["blocks"] for m in first["missing"])]
     s["brief"] = os.path.join(c["out"], "product.brief.json") if brief else None

@@ -9,11 +9,18 @@ screws through the board hold board, cell and frame together; the lower cup snap
 
 Assumed: cell 3 g, board 1 g, motor 0.4 g, magnets 0.16 g each (7.5 g/cm^3); 500 g drops (a pendant on a hard floor). Mill +-0.05 mm (ISO 2768-f).
 The brief says what the maker glues (charging contact, magnets, light); everything else loadpath has to hold.
-The cell's two tabs run down as 0.4 mm pins, 2 mm long, into two holes of the board, (-6.7, 6.5) and (-6.1, 6.6) as built: it is
+Wiring, as the assembly draws it: the cell's two leads, 0.4 mm wires 12.3 and 6.3 mm long above the board, run under the cell and down
+through two holes of the board, (-6.7, 6.5) and (-6.1, 6.6): it is
 soldered there, so the two are placed as one (the brief left them free until 2026-12-31, and a board turned 90 degrees under
-its cell read 82 of 88). From the light in the floor to the
-cell under the contact board that stack has 0.1 mm of play in all, hence its margin. The motor's leads are not drawn, and nothing here says where they land.
-Left out: the silicone band, the charging flex, those pins, the acoustic meshes, and the board's six spring pins (they touch the
+its cell read 82 of 88). The maker's bill of materials gives that cell 6 mm of AWG 32 lead; its guide says to plug the battery in, and no plug is drawn. A flex
+3.0 mm wide and 0.1 thick goes from the charging ring down past the board's notch to a board-to-board plug under it (J1, ST-BTB-K3570606). The motor's own tail stands through the
+board. From the light in the floor to the
+cell under the contact board that stack has 0.1 mm of play in all, hence its margin.
+The light is glued into the case, and the board over it stands where the maker has it: carried by the board, as the brief had it until
+2027-01-02, the light held the board to 0.04 mm in its own hole.
+The leads and the flex are bent to shape and keep it, which wires.py's springy rod does not (it refused the board every place): the brief gives
+them as the parts' own, `joint`, and only the maker's own interior below has them as wires.
+Left out as bodies: the silicone band, the charging flex, the cell's leads, the acoustic meshes, and the board's six spring pins (they touch the
 floor by design). The brief asks for the same outside in two printed nylon halves that also do the frame's work: `loadpath enclosure`
 designs printed parts only (2026-12-31).
 """
@@ -22,6 +29,17 @@ from __future__ import annotations
 import numpy as np
 
 from . import board_body, minus, named, source, union
+
+
+BOM = "the maker's omi-bom.csv, line 84: \"32AWG\", \"线长6mm\" (lead length 6 mm)"
+DRAWN = "measured on the maker's assembly STEP, 2026-12-31"
+LEAD = {"cable": {"type": "wire", "awg": 32, "insulation": "ptfe", "od": 0.4, "minBendRadius": 0.7}, "sources": {"minBendRadius": f"as the maker bends them, 0.7 to 0.8 mm: {DRAWN}", "cable": f"{BOM}; 0.4 mm across: {DRAWN}; insulation assumed", "length": f"{DRAWN}, the part above the board"}}
+# (id, leaves the cell there and that way, the board's hole, mm)
+LEADS = (("battery-lead-long", [1.41, 1.6, 1.65], [-0.776, 0.63, 0.0], [-6.67, 6.51, 0.25], 12.3), ("battery-lead-short", [-4.13, 3.66, 1.65], [-0.77, 0.637, 0.0], [-6.11, 6.56, 0.25], 6.3))
+FLEX = {"id": "charging-flex", "cable": {"type": "fpc", "width": 3.0, "thickness": 0.1}, "length": 8.0, "sources": {
+    "cable": f"{DRAWN}; the maker's page says 0.3 mm, stiffener and all", "length": f"{DRAWN}: the straight run between its two folds; the folds are made before it goes in",
+    "plug": "Suntech ST-BTB-K3570606M on ST-BTB-K3570606F (J1), the maker's bill of materials; contacts not counted: 6 signal and 4 power"}}
+RING, NOTCH = [-2.93, 8.35, 7.4], [-2.93, 8.35, -0.6]
 
 
 def build():
@@ -48,13 +66,14 @@ def build():
         "exterior": "exterior.stl", "skin": 0.8,
         "openings": [{"id": "pad", "shape": "pad.stl", "inward": "-z"}, {"id": "eye", "shape": "eye.stl", "inward": "+z"}],
         "components": [
-            {"id": "contact", "shape": "contact.stl", "mass": 0.0003, "place": "given", "held": "glue"},
+            {"id": "contact", "shape": "contact.stl", "mass": 0.0003, "place": "given", "held": "glue",
+             "joint": {"by": "plug", "to": "board", "lead": FLEX["length"], "source": "its own flex, folded before it goes in"}},
             *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "place": "given", "held": "glue"} for k in mags],
-            {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "rotate": "z", "margin": 0.02},
-            {"id": "light", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.02, "held": "glue",
-             "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}},
-            {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "installedOn": "board", "margin": 0.02},
-            {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1}],
+            {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "place": "given", "margin": 0.02},
+            {"id": "light", "kind": "light-pipe", "shape": "light.stl", "mass": 0.0001, "margin": 0.02, "place": "given", "held": "glue"},
+            {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "installedOn": "board", "margin": 0.02,
+             "joint": {"by": "solder", "to": "board", "lead": min(q[-1] for q in LEADS), "source": "its two leads, bent to shape: " + DRAWN}},
+            {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1, "joint": "solder"}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
         "loads": {"use": {"place": "worn"}},
@@ -66,11 +85,15 @@ def build():
                   {"id": "lower", "shape": "lower.stl", "process": "milling", "material": "6061-t6", "accuracy": 0.05, "held": "snap"}],
         "components": [
             {"id": "board", "shape": "../board.stl", "mass": 0.001, "held": "screw"},
-            {"id": "light", "shape": "../light.stl", "mass": 0.0001, "held": "glue"},
+            {"id": "light", "kind": "light-pipe", "shape": "../light.stl", "mass": 0.0001, "held": "glue"},
             {"id": "contact", "shape": "../contact.stl", "installedOn": "upper", "mass": 0.0003, "held": "glue"},
             {"id": "battery", "shape": "../battery.stl", "mass": 0.003, "kind": "coin-cell"},
-            {"id": "motor", "shape": "../motor.stl", "mass": 0.0004},
+            {"id": "motor", "shape": "../motor.stl", "mass": 0.0004, "joint": "solder"},
             *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "held": "glue"} for k in mags]],
+        "wires": [*({"id": k, **LEAD, "length": n, "from": {"component": "battery", "at": p, "direction": d, "joint": "solder"},
+                     "to": {"component": "board", "at": hole, "direction": "+z", "joint": "solder"}} for k, p, d, hole, n in LEADS),
+                  {**FLEX, "from": {"component": "contact", "at": RING, "direction": "-z", "up": "+y", "joint": "solder"},
+                   "to": {"component": "board", "at": NOTCH, "direction": "+z", "up": "+y", "joint": "plug", "plug": "st-btb-k3570606"}}],
         "openings": []}
     return brief, meshes, {"lower": lower, "upper": upper, "frame": frame,
                            **{f"magnet-{i}": m for i, m in enumerate(magnets)}}, product

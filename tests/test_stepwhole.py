@@ -169,3 +169,16 @@ def test_a_screw_hole_drawn_less_a_pads_mesh_is_an_exact_bore(tmp_path):
             radii.append(round(q.Cylinder().Radius(), 3))
         faces.Next()
     assert radii.count(2.0) == 1 and radii.count(3.5) == 1, sorted(radii)
+
+
+@pytest.mark.parametrize("size, kinds", [([9, 4], {"cylinder": 6, "plane": 10}), ([4, 4], {"cylinder": 5, "plane": 8})])
+def test_a_ports_round_ends_are_cylinders_and_its_flats_planes(tmp_path, size, kinds):
+    """A slot through a plate, turned in its plane: no face of it is a facet, nor called one (its two flats were)."""
+    study = study_from_dict({**LINK, "preserve": LINK["preserve"] + [{"id": "plate", "shape": {
+        "type": "box", "min": [0, -8, -4], "max": [40, 8, 4]}}], "keepOut": LINK["keepOut"] + [
+            {"id": "port", "shape": {"type": "slot", "center": [20, 0, 0], "axis": "z", "long": [2, 1, 0], "size": size, "length": 12}}]})
+    pres = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+    part = pres - m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.keep_out], m3d.OpType.Add)
+    mesh = trimesh_from_manifold(part)
+    _attach_plan(mesh, study, exact_manifold(study.preserve[2].shape))
+    assert _export(mesh, study, tmp_path)["faces"] == kinds               # the plate's, the two bosses' and the two pins' among them

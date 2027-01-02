@@ -44,12 +44,25 @@ catch a phantom ridge or a lump before anyone looks:
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
   strip directions against a tilted mirror and independent STEP
-  tangents in both top and oblique views. `zebra_scan_sweep` slides
+  tangents in both top and oblique views. Compared fused normal planes
+  and top reflections with packed NumPy normals on grazing and singular
+  grids and the six reopened Carrera windows. Compared shared side
+  projections with independent lights on grazing rays and the six
+  reopened windows in both views. Checked fused phase lookup against
+  direct shading at every gray transition and on the six reopened
+  windows under rotating lights. `zebra_scan_sweep` slides
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
+  Compared phase-aligned tables with shifted indices over a full turn
+  and on compact and regular sweeps of the six reopened windows.
   Checked packed sweep phases against direct shading around every
-  byte boundary and on the six reopened Carrera windows.
+  byte boundary and on the six reopened Carrera windows. Checked
+  indexing by groups of eight against direct offsets on those panels,
+  partial groups and both sides of the index width changes. Checked
+  compiled unpacking against direct phases and the NumPy path. Compared
+  the compact sweep guard with the union of shifted shading tables
+  through 360 frames and checked longer periods and six STEP windows.
   Compared compiled scan sweeps with direct shading on a rational
   saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
@@ -73,6 +86,8 @@ catch a phantom ridge or a lump before anyone looks:
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
   against camera normals on those faces and strided tangent grids.
+  Compared reuse of disposable spline tangents with separate normals
+  and rays on those panels, including grazing views and cropped scans.
   Compared strip-local sums
   with full-frame accumulation on those panels and a rational saddle,
   including rotated subpixels, narrow crops and final partial strips.
@@ -156,6 +171,7 @@ catch a phantom ridge or a lump before anyone looks:
 from __future__ import annotations
 
 from functools import lru_cache, partial
+from math import gcd
 from numbers import Real
 
 import numpy as np
@@ -1018,8 +1034,8 @@ def _normal_poles(surface):
     return poles
 
 
-def _normal_lengths(n):
-    lengths = np.sqrt(np.einsum("ij,ij->i", n, n))
+def _normal_lengths(n, *, out=None):
+    lengths = np.sqrt(np.einsum("ij,ij->i", n, n), out=out)
     if not np.all(np.isfinite(lengths) & (lengths > 0)):
         raise ValueError("undefined surface normal on the zebra grid")
     return lengths
@@ -1324,12 +1340,26 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     return _scan_images(lights, blocks, shape, area, stripes, phase)
 
 
+def _scan_light_groups(lights):
+    if len(lights) == 1:  # Streaming frames shade one light at a time.
+        return ((0,),)
+    # _scan_lights uses either +Z or -Z for the side axis. Group by
+    # orientation so even interleaved lights need just one live projection.
+    groups = {}
+    for i, (_, side) in enumerate(lights):
+        groups.setdefault(side[2], []).append(i)
+    return groups.values()
+
+
 def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
     """Share a strip across all lights and views, resolving it before moving on."""
     lights = list(lights)
+    groups = _scan_light_groups(lights)
     # A single view supplies reflected rays directly. A camera batch
     # supplies normals to reflect once per camera and sample offset.
     cameras = (None,) if bases is None else bases
+    samples = shape[0] * shape[1] * area * len(cameras) * len(lights)
+    kernel = _scan_kernel_for_batch(samples)
     targets = images = None
     offset = 0
     for cols, vectors in blocks:
@@ -1341,8 +1371,14 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
         region = cols if images is None else slice(0, cols.stop - cols.start)
         for basis, buffers in zip(cameras, targets):
             rays = vectors if basis is None else _scan_reflect(vectors, basis)
-            for buffer, light in zip(buffers, lights):
-                _scan_strip(buffer, region, rays, light, stripes, phase)
+            for indices in groups:
+                # Keep the dot product for each sign to preserve signed
+                # zeros at the atan2 cut. Resolve into the original order.
+                side = lights[indices[0]][1]
+                projected = rays @ side if len(indices) > 1 else None
+                for i in indices:
+                    _scan_strip(buffers[i], region, rays, lights[i], stripes, phase, projected, kernel)
+                del projected
         del rays, vectors  # Release the strip before sampling the next one.
         if images is None:
             continue
@@ -1392,8 +1428,8 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     Set compact=True to trade extra lookup work for a smaller cache.
     On large scans, eligible strips retain exact phases only for samples
     near a grayscale threshold at one or more requested offsets.
-    Long sweeps can compile the same lookup as RGB views on first use.
-    Short sweeps reuse it only when warm.
+    Long sweeps can compile the same lookup as RGB views and a separate
+    compact phase gather on first use. Short sweeps reuse warm kernels.
     Camera, crop and ray interpolation match zebra_scan. Interpolation
     reduces spline evaluations without changing the sampling grid.
     """
@@ -1452,7 +1488,7 @@ def zebra_scan_views(surface, width, height, cameras, angles, stripes=14, *, pha
     phase = _stripe_phase(phase)
     lights = _scan_lights(angles, stripes)
     blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
-                                         _scan_normals)
+                                         _scan_normals, reuse_tangents=True)
     return _scan_images(lights, blocks, shape, area, stripes, phase, bases=bases)
 
 
@@ -1471,7 +1507,7 @@ class ZebraGrid:
 
     def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
         blocks, self._shape, self._area = _scan_geometry(
-            surface, width, height, supersample, sample_pattern, crop, _scan_normals)
+            surface, width, height, supersample, sample_pattern, crop, _scan_normals, reuse_tangents=True)
         self._normals = list(blocks)
 
     def images(self, angles, stripes=14, *, camera=None, phase=0.):
@@ -1564,8 +1600,7 @@ class ZebraScan:
         _check_scan_stripes(stripes)
         indexed = self._index(stripes, repeat=False)
         if indexed is not None:
-            _, size, _ = indexed
-            return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(size), stripes)
+            return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(indexed), stripes)
 
         samples = ((cols, _scan_shades(angles, stripes, phase)) for cols, angles in self._angles)
         return _scan_accumulate(samples, self._shape, self._area)
@@ -1580,29 +1615,70 @@ class ZebraScan:
         return _scan_period(indexed, self._shape, self._area, frames, stripes)
 
 
+@lru_cache(maxsize=1)
 def _scan_guard(frames):
-    # Bound setup even for arbitrarily long lazy sweeps. Stop when
-    # there are as many candidate crossings as bins in a full turn.
+    # Every 'period' frames the phase advances by exactly 'width' bins
+    # in real arithmetic. A 240-frame sweep has 16 copies of 15 offsets.
     _, _, crossings = _stripe_intervals()
-    if int(frames) * len(crossings) >= _STRIPE_BINS:
+    copies = gcd(int(frames), _STRIPE_BINS)
+    period, width = int(frames) // copies, _STRIPE_BINS // copies
+    # Bound both the phase sequence and the crossing work before
+    # traversing a potentially unbounded lazy sweep.
+    if int(frames) >= _STRIPE_BINS or period * len(crossings) >= _STRIPE_BINS:
         return None
-    guard = np.zeros(_STRIPE_BINS, bool)
-    for shift, table in _stripe_period(_stripe_frame_table, frames):
-        # Undo the uint16 shift to mark the original source bins.
-        guard |= np.roll(table, -int(shift)) == 0
+
+    # Keep the actual floating offsets used by playback. Bound each
+    # group by its extreme residuals so rounding cannot lose a guard.
+    phases = np.fromiter(_stripe_period(float, frames), float, count=int(frames))
+    residual = phases.reshape(copies, period)
+    residual *= _PHASE_SCALE
+    shifts = np.rint(residual[0]).astype(np.intp)
+    residual -= shifts + np.arange(copies)[:, None] * width
+    if np.any(np.abs(residual) >= .5):
+        return None  # The rounded shifts might not repeat.
+    smallest, largest = residual.min(axis=0), residual.max(axis=0)
+    guard = np.zeros(width, bool)
+    # Fit both arrays of crossing indices in one table's byte budget.
+    block = max(1, _STRIPE_BINS // (2 * len(crossings) * np.dtype(np.intp).itemsize))
+    for start in range(0, period, block):
+        part = slice(start, start+block)
+        low, high = _stripe_guard_bins(crossings, smallest[part, None], largest[part, None])
+        if np.any(high - low > 1):
+            return None  # Two endpoints would miss an interior bin.
+        for bins in (low, high):
+            guard[(bins - shifts[part, None]) % width] = True
+    if guard.all():
+        return None
+    guard = np.tile(guard, copies)
+    guard.flags.writeable = False
     return guard
 
 
+@lru_cache(maxsize=1)
+def _scan_ranks():
+    # For each byte mask, count the set bits before each sample.
+    # Column eight gives the total number stored for this group.
+    bits = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1, bitorder="little")
+    ranks = np.zeros((256, 9), np.uint8)
+    np.cumsum(bits, axis=1, out=ranks[:, 1:])
+    return ranks
+
+
 def _scan_pack(source, bins, guard):
-    # Retain a direct offset into the exact phases for guarded samples.
-    # Other offsets are never read by any frame in this period.
-    positions = np.flatnonzero(guard.take(bins, mode="clip"))
-    dtype = np.min_scalar_type(positions.size)
-    if bins.size * dtype.itemsize + positions.size * source.itemsize >= source.nbytes:
+    keep = guard.take(bins, mode="clip")
+    positions = np.flatnonzero(keep)
+    # Store a mask and a starting offset per eight samples. Padding
+    # bits in the last mask are zero, so only real samples contribute.
+    masks = np.packbits(keep, bitorder="little")
+    width = np.min_scalar_type(positions.size)
+    dtype = np.dtype([("mask", np.uint8), ("start", width)])
+    if masks.size * dtype.itemsize + positions.size * source.itemsize >= source.nbytes:
         return source
-    offsets = np.empty(bins.size, dtype)
-    offsets[positions] = np.arange(positions.size, dtype=dtype)
-    return offsets, source[positions]
+    index = np.empty(masks.size, dtype)
+    index["mask"] = masks
+    index["start"][0] = 0
+    np.cumsum(_scan_ranks()[masks[:-1], 8], dtype=width, out=index["start"][1:])
+    return index, source[positions]
 
 
 def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
@@ -1613,26 +1689,67 @@ def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
         bins = None
         if index and source.size >= _SCAN_MIN_SAMPLES:
             bins = _scan_bins(source if stripes is None else stripes * source)
-        if bins is not None:
-            size = max(size, bins.size)
-            # Only a fixed sweep that has reached the frame-specific
-            # table size can discard phases. Keep earlier strips intact.
-            if frames is not None and samples < _STRIPE_BINS <= samples + bins.size:
-                guard = _scan_guard(frames)
+        if bins is None:
+            patterns.append((cols, source, None))
+            continue
+        size = max(size, bins.size)
+        # Once the sweep qualifies for frame-specific tables, they
+        # apply to every indexed strip, including earlier subpixels.
+        if frames is not None and samples < _STRIPE_BINS <= samples + bins.size:
+            guard = _scan_guard(frames)
             if guard is not None:
-                source = _scan_pack(source, bins, guard)
-            samples += bins.size
+                for i, (part, values, ids) in enumerate(patterns):
+                    if ids is not None:
+                        patterns[i] = (part, _scan_pack(values, ids, guard), ids)
+        if guard is not None:
+            source = _scan_pack(source, bins, guard)
+        samples += bins.size
         patterns.append((cols, source, bins))
     return patterns, size, samples
 
 
-def _scan_scratch(size, samples=0):
+@lru_cache(maxsize=4)
+def _scan_unpack_kernel(dtype):
+    # A separate dispatcher per record type keeps a warm narrow index
+    # from triggering compilation for a wider one on a short sweep.
+    from .raster import njit
+
+    @njit(cache=True)
+    def gather(index, exact, uncertain, ranks, phase, values):
+        for i, j in enumerate(uncertain):
+            group = index[j >> 3]
+            offset = group["start"] + ranks[group["mask"], j & 7]
+            values[i] = exact[offset] + phase
+
+    return gather if hasattr(gather, "py_func") else None
+
+
+def _scan_unpackers(patterns, frames):
+    # Count only the packed strips that can share each compilation.
+    # On the Carrera windshield this saved about 0.16 ns per indexed
+    # sample and compiled in 80–125 ms with the lookup already warm.
+    counts = {}
+    for _, source, bins in patterns:
+        if isinstance(source, tuple):
+            dtype = source[0].dtype
+            counts[dtype] = counts.get(dtype, 0) + bins.size
+    kernels = {}
+    for dtype, count in counts.items():
+        gather = _scan_unpack_kernel(dtype)
+        if gather is not None and (gather.signatures or count * frames >= 800_000_000):
+            kernels[dtype] = gather
+    return kernels
+
+
+def _scan_scratch(indexed, frames=0):
     # On the Carrera scans a cold lookup cost about 0.4 s and saved
     # 1–2 ns per indexed sample. Only a long sweep starts compilation.
+    patterns, size, samples = indexed
     lookup = _sweep_kernels()[0] if size else None
-    if lookup is None or (not lookup.signatures and samples < 400_000_000):
+    if lookup is None or (not lookup.signatures and samples * frames < 400_000_000):
         return None
-    return lookup, np.empty(size, np.uint8), np.empty(size, np.intp)
+    unpack = _scan_unpackers(patterns, frames) if frames else None
+    return lookup, np.empty(size, np.uint8), np.empty(size, np.intp), unpack
 
 
 def _scan_frame(indexed, shape, area, phase, scratch, stripes=None):
@@ -1649,7 +1766,10 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
     # On the Carrera scans a fresh table paid off by 64k indexed
     # samples, counting all strips and subpixel offsets together.
     if samples >= _STRIPE_BINS:
-        shift, table = _stripe_frame_table(float(phase))
+        # NumPy would allocate a shifted index for every sample. Move
+        # the table instead. The compiled loop already adds the shift
+        # during lookup without allocating another array.
+        shift, table = _stripe_frame_table(float(phase), align=scratch is None)
     else:
         shift = _stripe_shift(float(phase))
         table = _stripe_table() if samples else None
@@ -1657,19 +1777,18 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
         if bins is None:
             gray = _scan_shades(source, stripes, phase)
         elif scratch is None:
-            gray = _scan_lookup(source, bins + shift, phase, stripes, table=table)
+            gray = _scan_lookup(source, bins + shift if shift else bins, phase, stripes, table=table)
         else:
-            lookup, values, indices = scratch
+            lookup, values, indices, unpack = scratch
             gray = values[:bins.size]
             count = lookup(bins, shift, table, gray, indices)
-            gray = _scan_transitions(source, gray, indices[:count], phase, stripes)
+            gray = _scan_transitions(source, gray, indices[:count], phase, stripes, unpack)
         yield cols, gray
         del gray
 
 
 def _scan_period(indexed, shape, area, frames, stripes=None):
-    _, size, samples = indexed
-    scratch = _scan_scratch(size, samples * int(frames))
+    scratch = _scan_scratch(indexed, int(frames))
     shade = partial(_scan_frame, indexed, shape, area, scratch=scratch, stripes=stripes)
     return _stripe_period(shade, frames)
 
@@ -1792,11 +1911,11 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     else:
         basis = _scan_basis(camera)
 
-        def evaluate(a, b):
-            return _scan_reflect(_scan_normals(a, b), basis)
+        def evaluate(a, b, *, overwrite=False, kernel=None):
+            return _scan_reflect(_scan_normals(a, b, overwrite=overwrite, kernel=kernel), basis)
 
     blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
-                                         evaluate, interpolate_rays)
+                                         evaluate, interpolate_rays, reuse_tangents=True)
     return lights, blocks, shape, area
 
 
@@ -1871,8 +1990,8 @@ def _scan_axis(surface, axis, start, stop, size, period, preview, *, single_use)
 
 
 def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, evaluate,
-                   interpolate_rays=False):
-    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+                   interpolate_rays=False, *, reuse_tangents=False):
+    from .surfacing import Surface, _BASIS_CACHE_MAX_ENTRY
 
     left, top, right, bottom = _scan_bounds(width, height, crop)
     width, height = int(width), int(height)
@@ -1892,6 +2011,18 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     Bv = _scan_axis(surface, "v", height-bottom, height-top, height, period, preview,
                     single_use=strata is not None and shape[1] <= step)
     poles = _normal_poles(surface)
+    # Native polynomial products own two fresh grids of three planes.
+    # Custom partials may borrow their inputs and a rational grid would
+    # retain the fourth (weight) plane in every cached strip.
+    reuse = (reuse_tangents and getattr(surface._partials, "__func__", None) is Surface._partials
+             and surface.weights is None)
+    if reuse and min(step, *shape) > 1:
+        # Count tangent pairs, independent of the number of lights or views.
+        # A smooth preview starts with just the four corner grids.
+        samples = shape[0] * shape[1] * (4 if preview else k*k)
+        kernel = _scan_ray_kernel_for_grid(samples, top=evaluate is _scan_rays)
+        if kernel is not None:
+            evaluate = partial(evaluate, kernel=kernel)
 
     def offsets():
         for index in range(k*k):
@@ -1915,6 +2046,8 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
         grid = surface._partials(u, v, values=poles, order=1)
         if nu == 1 or nv == 1:
             return evaluate(grid[1, 0][:nu, :nv], grid[0, 1][:nu, :nv])
+        if reuse:
+            return evaluate(grid[1, 0], grid[0, 1], overwrite=True)
         return evaluate(grid[1, 0], grid[0, 1])
 
     def strips():
@@ -1999,19 +2132,46 @@ def _scan_copy_steep(target, exact, mask):
         np.copyto(dst, src, where=mask)
 
 
-def _scan_cross(a, b, *, out=None):
+def _scan_cross(a, b, *, out=None, overwrite=False):
     # Spline tangents are contiguous per coordinate. Pack XYZ together
     # for the length reduction to keep the rounding of _zebra_normals.
     ax, ay, az = np.moveaxis(a, -1, 0)
     bx, by, bz = np.moveaxis(b, -1, 0)
-    xyz = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
+    x = ay*bz - az*by
+    length = None
+    if overwrite:
+        # After X, only Y still needs az and bz. After Y, only Z
+        # needs the other four planes. Leave all of b free for packing.
+        y = np.multiply(az, bx, out=az)
+        y -= np.multiply(ax, bz, out=bz)
+        z = np.multiply(ax, by, out=ax)
+        z -= np.multiply(ay, bx, out=ay)
+        xyz = x, y, z
+        length = ay.ravel()
+        if out is None:
+            out = b.transpose(2, 0, 1).reshape(b.shape)
+    else:
+        xyz = x, az*bx - ax*bz, ax*by - ay*bx
     packed = np.stack(xyz, axis=-1, out=out).reshape(-1, 3)
-    return xyz, packed, _normal_lengths(packed)
+    return xyz, packed, _normal_lengths(packed, out=length)
 
 
-def _scan_normals(a, b):
+def _scan_vectors(a, b, kernel, *, top):
+    u = a.transpose(2, 0, 1).reshape(3, -1)
+    v = b.transpose(2, 0, 1).reshape(3, -1)
+    # Normal planes can replace the corresponding tangent planes one
+    # sample at a time. Packed top rays would overwrite later tangents.
+    out = np.empty((u.shape[1], 3)) if top else v
+    if not kernel(u, v, out, top):
+        raise ValueError("undefined surface normal on the zebra grid")
+    return out
+
+
+def _scan_normals(a, b, *, overwrite=False, kernel=None):
     """Keep each component contiguous for repeated camera transforms."""
-    xyz, packed, length = _scan_cross(a, b)
+    if overwrite and kernel is not None:
+        return _scan_vectors(a, b, kernel, top=False)
+    xyz, packed, length = _scan_cross(a, b, overwrite=overwrite)
     # Once the length reduction has read the packed triples, reuse their
     # storage for the normalized planes. The source components are separate.
     normals = packed.reshape(3, -1)
@@ -2020,10 +2180,13 @@ def _scan_normals(a, b):
     return normals
 
 
-def _scan_rays(a, b):
+def _scan_rays(a, b, *, overwrite=False, kernel=None):
     """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
+    if overwrite and kernel is not None:
+        return _scan_vectors(a, b, kernel, top=True)
+
     # Reuse the packed cross product for the rays.
-    (x, y, z), rays, length = _scan_cross(a, b)
+    (x, y, z), rays, length = _scan_cross(a, b, overwrite=overwrite)
     length = length.reshape(z.shape)
     z /= length
     scale = -2. * z
@@ -2050,14 +2213,122 @@ def _scan_direct(values):
 
 # The warm lookup broke even near 2k samples on the Carrera scan.
 _SCAN_MIN_SAMPLES = 4096
+# On the Carrera scan the fused lookup saved about 1 ns per sample.
+# Importing numba and compiling took up to 1.5 s from scratch, but
+# only 90 ms to compile after evaluating the quintic spline basis.
+_SCAN_COLD_SAMPLES = 1_600_000_000
+_SCAN_COMPILE_SAMPLES = 128_000_000
+
+
+def _compiled_kernel(factory):
+    # Avoid importing numba just to check. A cached dispatcher may
+    # still be cold, for example after a batch of flat mirrors.
+    if factory.cache_info().currsize:
+        kernel = factory()
+        if getattr(kernel, "signatures", ()):
+            return kernel
+    return None
+
+
+def _scan_ray_kernel_for_grid(samples, *, top=True):
+    # The Carrera tilted scan saved about 4 ns per normal. With the
+    # quintic basis warm, allow 230 ms to compile. Fusing the top
+    # reflection too pays off sooner. Cold import took up to 1.3 s.
+    if samples >= 330_000_000:
+        return _scan_ray_kernel()
+    if samples >= (40_000_000 if top else 58_000_000):
+        from .surfacing import _quintic_basis_kernel
+        if _compiled_kernel(_quintic_basis_kernel) is not None:
+            return _scan_ray_kernel()
+    return _compiled_kernel(_scan_ray_kernel) if samples >= _SCAN_MIN_SAMPLES else None
+
+
+@lru_cache(maxsize=1)
+def _scan_ray_kernel():
+    """Fuse the cross product, normalization and optional top reflection without fast math."""
+    from .raster import njit
+
+    @njit(cache=True, error_model="numpy")
+    def vectors(a, b, out, top):
+        valid = True
+        for i in range(a.shape[1]):
+            x = a[1, i]*b[2, i] - a[2, i]*b[1, i]
+            y = a[2, i]*b[0, i] - a[0, i]*b[2, i]
+            z = a[0, i]*b[1, i] - a[1, i]*b[0, i]
+            length = np.sqrt(x*x + z*z + y*y)
+            valid &= (length > 0.) & np.isfinite(length)
+            x /= length
+            y /= length
+            z /= length
+            if top:
+                scale = -2. * z
+                out[i, 0] = 0. - x*scale
+                out[i, 1] = 0. - y*scale
+                out[i, 2] = -1. - z*scale
+            else:
+                out[0, i] = x
+                out[1, i] = y
+                out[2, i] = z
+        return valid
+
+    if not hasattr(vectors, "py_func"):
+        return None
+    # einsum on packed triples can reduce in a different order on
+    # other NumPy builds. A last bit can flip the stripe at grazing
+    # incidence. Slopes in sixths distinguish all three orders even
+    # after the square root. Check both outputs before opting in.
+    u, v = np.mgrid[-6:7, -6:7] / 6.
+    a = np.stack((np.ones_like(u), np.zeros_like(u), u)).transpose(1, 2, 0)
+    b = np.stack((np.zeros_like(v), np.ones_like(v), v)).transpose(1, 2, 0)
+    for evaluate in (_scan_rays, _scan_normals):
+        packed = evaluate(a, b)
+        fused = evaluate(a, b, overwrite=True, kernel=vectors)
+        if not np.array_equal(packed.view(np.uint64), fused.view(np.uint64)):
+            return None
+    return vectors
+
+
+def _scan_kernel_for_batch(samples):
+    if samples >= _SCAN_COLD_SAMPLES:
+        return _scan_shading_kernel()
+    if samples >= _SCAN_COMPILE_SAMPLES:
+        from .surfacing import _quintic_basis_kernel
+        if _compiled_kernel(_quintic_basis_kernel) is not None:
+            return _scan_shading_kernel()
+    return _compiled_kernel(_scan_shading_kernel)
+
+
+@lru_cache(maxsize=1)
+def _scan_shading_kernel():
+    """Index disposable phases and record ambiguous samples in one pass."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def shade(values, table, gray, uncertain):
+        count = 0
+        for i in range(len(values)):
+            # Match _scan_bins, including negative turns and half-bin ties.
+            key = np.int32(np.rint(values[i] * _PHASE_SCALE))
+            level = table[np.uint16(key)]
+            gray[i] = level
+            if level == 0:
+                uncertain[count] = i
+                count += 1
+        return count
+
+    return shade if hasattr(shade, "py_func") else None
+
+
+def _scan_indexable(values):
+    # Keep short strips and uniform mirrors on the direct path.
+    limit = np.iinfo(np.int32).max / _PHASE_SCALE
+    return (values.size >= _SCAN_MIN_SAMPLES and values.dtype == np.float64
+            and -limit < values.min() < values.max() < limit)
 
 
 def _scan_bins(values):
     """Round phases within signed range, then wrap to one revolution."""
-    # Keep short strips and uniform mirrors on the direct path.
-    limit = np.iinfo(np.int32).max / _PHASE_SCALE
-    if (values.size < _SCAN_MIN_SAMPLES or values.dtype != np.float64
-            or not (-limit < values.min() < values.max() < limit)):
+    if not _scan_indexable(values):
         return None
 
     # The signed range bounds roundoff for _stripe_frame_table.
@@ -2066,8 +2337,15 @@ def _scan_bins(values):
     return scaled.astype(np.int32).astype(np.uint16)
 
 
-def _scan_gray(values):
+def _scan_gray(values, kernel=None):
     """Consume a strip of phases, looking up only unambiguous gray levels."""
+    if kernel is not None:
+        if not _scan_indexable(values):
+            return _scan_direct(values)
+        gray = np.empty(values.size, np.uint8)
+        uncertain = np.empty(values.size, np.intp)
+        count = kernel(values, _stripe_table(centered=True), gray, uncertain)
+        return _scan_transitions(values, gray, uncertain[:count], 0.)
     bins = _scan_bins(values)
     if bins is None:
         return _scan_direct(values)
@@ -2076,33 +2354,45 @@ def _scan_gray(values):
 
 
 def _scan_lookup(pattern, bins, phase, stripes=None, *, table=None):
-    # uint16 addition already wrapped the indices into the table.
     if table is None:
         table = _stripe_table()
-    gray = table.take(bins, mode="clip")
+    # Every uint16 index is in range for a full turn. The wrap loop
+    # can skip clipping both ends of the range on each lookup.
+    gray = table.take(bins, mode="wrap")
     return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase, stripes)
 
 
-def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
+def _scan_transitions(pattern, gray, uncertain, phase, stripes=None, unpack=None):
     # The RGB renderer rounds differently. Recompute ambiguous scan bytes
     # at their original phases before accumulating subpixel samples.
     if not uncertain.size:
         return gray
     full = uncertain.size == gray.size
     if isinstance(pattern, tuple):
-        offsets, exact = pattern
-        source = exact[offsets[uncertain]]
+        index, exact = pattern
+        gather = unpack.get(index.dtype) if unpack and stripes is None else None
+        if gather is not None:
+            # Only gather and add here. Keep the same NumPy sin and tanh
+            # calls even when the result is one ulp from a byte change.
+            values = np.empty(uncertain.size)
+            gather(index, exact, uncertain, _scan_ranks(), phase, values)
+        else:
+            group, bit = uncertain >> 3, uncertain & 7
+            offsets = index["start"][group] + _scan_ranks()[index["mask"][group], bit]
+            values = _scan_values(exact[offsets], stripes, phase)
     else:
         source = pattern if full else pattern[uncertain]
-    values = _scan_values(source, stripes, phase)
+        values = _scan_values(source, stripes, phase)
     if full:
         return _scan_direct(values)
     gray[uncertain] = _scan_direct(values)
     return gray
 
 
-def _scan_strip(image, cols, rays, light, stripes, phase=0.):
-    _scan_samples(image, cols, _scan_shades(_stripe_angles(rays, light), stripes, phase))
+def _scan_strip(image, cols, rays, light, stripes, phase=0., projected=None, kernel=None):
+    # Unlike a cached scan, release the angles before indexing the gray table.
+    values = _scan_values(_stripe_angles(rays, light, projected), stripes, phase)
+    _scan_samples(image, cols, _scan_gray(values, kernel))
 
 
 def _scan_shades(angles, stripes, phase):
@@ -2870,24 +3160,26 @@ def _stripe_block_size(itemsize):
     return max(2, _BASIS_CACHE_MAX_ENTRY // (4 * itemsize))
 
 
-def _project_stripe_angles(rays, axes, out):
+def _project_stripe_angles(rays, axes, out, projected=None):
     up, side = axes
     np.matmul(rays, up, out=out)
-    np.arctan2(out, rays @ side, out=out)
+    np.arctan2(out, rays @ side if projected is None else projected, out=out)
 
 
-def _stripe_angles(refl, axes):
+def _stripe_angles(refl, axes, projected=None):
+    """Return per-ray angles, optionally reusing the strip's side projection."""
     from .surfacing import _probe_blocks
 
     up, side = axes
     step = _stripe_block_size(refl.itemsize)
     if len(refl) <= step:
         angles = refl @ up
-        return np.arctan2(angles, refl @ side, out=angles)
+        return np.arctan2(angles, refl @ side if projected is None else projected, out=angles)
 
     angles = np.empty(len(refl), dtype=np.result_type(refl, up, side))
     for block in _probe_blocks(len(refl), step):
-        _project_stripe_angles(refl[block], axes, angles[block])
+        part = None if projected is None else projected[block]
+        _project_stripe_angles(refl[block], axes, angles[block], part)
     return angles
 
 
@@ -2982,22 +3274,36 @@ def _stripe_table(*, centered=False):
     return table
 
 
-def _stripe_frame_table(phase):
-    """Guard just the source bins that can straddle a byte change at this phase."""
-    scaled = float(_stripe_phase(phase)) * _PHASE_SCALE
-    shift = round(scaled)
-    levels, _, crossings = _stripe_intervals()
-    table = levels.copy()
+def _stripe_guard_bins(crossings, residual, max_residual=None):
     # For residual d in [-.5, .5], bin b covers b + d +/- .5. This
     # includes b itself, so its byte is safe unless the interval contains
     # a crossing. Guard the nearest bin to each crossing minus d, or both
     # neighbours at a tie. Negative indices wrap across zero.
-    edges = crossings - (scaled - shift)
+    upper = crossings - residual
+    lower = upper if max_residual is None else crossings - max_residual
     # Same four-error allowance as _stripe_lookup, now bounded by the
     # signed 32-bit range of the unwrapped source bins.
     error = _PHASE_ROUNDOFF * np.iinfo(np.int32).max
-    table[np.rint(edges - error).astype(np.intp)] = 0
-    table[np.rint(edges + error).astype(np.intp)] = 0
+    return np.rint(lower - error).astype(np.intp), np.rint(upper + error).astype(np.intp)
+
+
+def _stripe_frame_table(phase, *, align=False):
+    """Guard just the source bins that can straddle a byte change at this phase."""
+    scaled = float(_stripe_phase(phase)) * _PHASE_SCALE
+    shift = round(scaled)
+    levels, _, crossings = _stripe_intervals()
+    low, high = _stripe_guard_bins(crossings, scaled - shift)
+    if align and shift:
+        # The entry at b must equal the guarded level at b + shift.
+        # Rotate the levels while copying, and move both guards back
+        # by the same integer offset as in _scan_guard.
+        table = np.concatenate((levels[shift:], levels[:shift]))
+        table[(low - shift).astype(np.uint16)] = 0
+        table[(high - shift).astype(np.uint16)] = 0
+        return np.uint16(0), table
+    table = levels.copy()
+    table[low] = 0
+    table[high] = 0
     return np.uint16(shift % _STRIPE_BINS), table
 
 

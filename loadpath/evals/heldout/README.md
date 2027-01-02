@@ -69,3 +69,45 @@ python -m loadpath.evals.heldout table runs/NAME
 The scorer leaves a warning about this machine's free memory out of the
 "clean check" count: it is about the machine, not the study. A diagnosis
 case (`pass.diagnosis`) counts as first try when `check` says what is wrong.
+
+## Parts lists: `loadpath product` on products nobody here has used
+
+`python -m loadpath.evals.heldout.bom OUT [--plan]` ([bom/](bom), #249): a smartwatch, a 19-key pocket keyboard with speakers, a pocket hardware wallet, a round desk air monitor and a macro pad with a
+motor wheel. Each is openly licensed (GPL-3.0, or CERN-OHL-S-2.0 for the hardware), its files are pinned by address, commit and sha256, and none is kept here. The answer key was written before the
+first run. The rules above hold here too, and one more: **do not read `answers.json`, `products.py` or `RESULTS.md` in bom/ while working on the library.** They say which line and which opening went
+wrong. What the library's authors get is this:
+
+| 2026-12-31, main af248d68 | lines sorted right | parts with a body | openings given to the right part | questions that stop it | sound brief once answered | every part placed by `loadpath enclosure` |
+|---|---|---|---|---|---|---|
+| smartwatch | 5 of 6 | 2 of 2 | 1 of 6; answered 6 | 2 | yes | no, 4.8 min, 5.4 GB |
+| keyboard | 43 of 45 | 1 of 5; answered 3 | 1 of 38; answered 13 | 20 | no | - |
+| wallet | 14 of 27 | 1 of 1 | 0 of 4; answered 4 | 17 | yes | no, 1.3 min, 1.3 GB |
+| air monitor | crash | | | | | - |
+| the same with its board file for KiCad 10, added after the first run | 9 of 12 | 2 of 4; answered 3 | 1 of 4; answered 3 | 9 | yes | no, 2.6 min, 2.2 GB |
+| macro pad | 26 of 29 | 3 of 6; answered 4 | 0 of 12; answered 4 | 13 | yes | no (5 of 7 pieces), 30 min, 12.2 GB |
+| together, without the crash | 97 of 119 (82%) | 9 of 18; answered 13 | 3 of 64 (5%); answered 30 (47%) | 61 | 4 of 5 | 0 of 4 |
+| the library's own five (docs/PRODUCT.md) | 158 of 165 (96%) | 9 of 16; answered 12 | 11 of 27 (41%); answered 21 (78%) | 40 | 5 of 5 | - |
+
+The first figure is from the form and the list alone; "answered" is with each question answered from the maker's documents by a fixed rule, else by its offer. A brief takes 1 to 11 s and up to 0.4 GB.
+
+What goes wrong, by kind:
+
+| kind | how many |
+|---|---|
+| lines: chip resistors and capacitors listed by value and an Eagle-style package name, not known as such, and each asked about | 13 of 22 |
+| lines: switches or pads that are soldered to a listed board, taken as parts of their own in the case | 4 of 22 |
+| lines: another kind taken for it (a panel, a cable, a consumable, a row that names several printed parts), or a part number that loses characters | 5 of 22 |
+| parts: no size on the list or known here; asked about, and the maker's documents settle 4 of 8 | 8 of 9 without a body |
+| parts: sorted as something else, so never asked about | 1 of 9 without a body |
+| openings: a row of like holes read as one group, where each hole is a thing of its own | 28 of 61 missed alone, 28 of 34 answered |
+| openings: a hole in the floor of a shallow recess, not read | 1 |
+| openings read but given to nothing, alone: over a switch that is in the board's own file | 13 |
+| ... a window with a panel behind it | 4 |
+| ... a connector or card slot of a listed board that no connector was read from, or whose place did not match | 6 |
+| ... a light, a slide switch, a touch pad, a grille, an air opening | 9 |
+| openings still missed once answered, but for the 29 above: no part with a size to put behind it, or holes of two grilles read as one | 5 |
+| board file: the format of KiCad's unreleased 10.99, which ends in a `TypeError`, not a sentence | 1 of 5 boards' products |
+| no sound brief: a board whose connectors reach the outside is 0.2 mm longer than the form | 1 of 5 |
+| not placed: the board does not go into the form its maker has it in: 0.65, 2.0, 7.1 and 7.6 mm short | 4 of 4 planned |
+
+Not judged: the finished part, and how a person words a list by hand. Assumed, not from the makers: what each person says about material and use.

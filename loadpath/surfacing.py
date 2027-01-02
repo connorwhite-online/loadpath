@@ -36,6 +36,8 @@ does:
   optionally limiting peak error, checked on quadratic crowns and sampled
   Porsche bodywork. Repeated height projections are checked against
   fresh projections and the triangle bounds on six reopened Carrera windows.
+  First-batch reuse checked against fresh solves with appended witnesses,
+  changed violations and the same six windows after STEP readback.
   Blocked probe scans are checked against full products on those windows
   and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
@@ -52,6 +54,10 @@ does:
   and on releases, rounded residuals and parallel constraints.
   Predicting a single release was checked against fresh QR on
   adjacent contacts and on the six Carrera windows through STEP.
+  Checked competing releases against fresh QR on coupled samples
+  and the joined Carrera windshield's quarter-cell projections.
+  Checked contact predictions across weight changes on a coupled
+  height fit and against fresh projections on the joined windshield.
   Bounded residuals checked against prescribed minimum-norm solutions,
   sparse Carrera samples and the same six reopened windows.
   Predicting fully binding residuals checked on opposite contacts
@@ -117,7 +123,8 @@ does:
 - `face`, `sew_solid`, `mesh`, `write_step`, `sdf`: the result as a
   face, a closed solid, a trimesh, a STEP file a CAD user can open, and a
   signed distance function for loadpath's field pipelines (an exact skin
-  in, a field model's cuts and halves on it).
+  in, a field model's cuts and halves on it). STEP trim curves checked
+  on a quintic panel and the Carrera windows after compact exports.
 
 `booleans` (fuse, cut, common) joins and trims the results on copies, checks
 the outcome and reports instead of raising; `softedge.soften` rounds chosen
@@ -2305,12 +2312,16 @@ def _probe_heights(z, U, W, block, rectangle, out):
         np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=out[rows])
 
 
-def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
+def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None, first_batch=None):
     """Project the heights into slabs using only active point constraints.
 
     XY is reproduced by the affine part of the spline. Each bound is
     therefore linear in the height poles. Evaluate all rows in factored
     form. Build the dual system only for active rows and violations.
+
+    For append-only probes with the grid, P, modes, keep and peak fixed,
+    pass an empty list as first_batch and reuse it across calls. Use warm
+    instead when the free net or the weights can change.
     """
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
@@ -2370,6 +2381,15 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
                 new.sort()
             sel = np.union1d(active, new) if len(active) else new
             sign = np.sign(error[sel])
+        if iteration == 0 and first_batch and warm is None:
+            # The same ordered rows and signed free errors give the same
+            # first dual problem. Appending a probe can change rounding
+            # in the last block, so compare the actual errors too.
+            indices, initial, binding, corrected = first_batch[0]
+            if np.array_equal(sel, indices) and np.array_equal(start[sel], initial):
+                Z, active = corrected, binding
+                error = residual(Z)  # Include every new witness.
+                continue
         # Selection is sorted with grid rows first. Reuse the signed
         # projected rows while the basis and mode matrix are fixed.
         ng = sel.searchsorted(grid.size)
@@ -2407,6 +2427,9 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         Z = P - (modes @ (keep * (alpha @ M))).reshape(P.shape)
         if not np.isfinite(Z).all() or np.array_equal(Z, previous):
             break
+        if iteration == 0 and first_batch is not None and warm is None:
+            if sel.nbytes + initial.nbytes + active.nbytes + Z.nbytes <= _BASIS_CACHE_MAX_ENTRY:
+                first_batch[:] = [(sel, initial, active, Z)]
         error = residual(Z)
     if reuse:
         # A bad prediction (including a reversal of all active signs)
@@ -2814,7 +2837,7 @@ _ProjectionStep = namedtuple("_ProjectionStep", "key ids rows rhs weights factor
 _ActiveHeights = namedtuple("_ActiveHeights", "ids signs rows factors")
 
 
-def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=None):
+def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=None, seed=None):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d.
@@ -2822,6 +2845,10 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     Pass an empty list for either active (the last binding system) or
     path (a bounded prefix of pivots). Keep h0, peak and modes fixed.
     Only append samples between calls and recheck every trial.
+
+    For changing weights on the same samples, pass a seed list instead.
+    It keeps only sample indices and signs. Retry with an empty list
+    if the proposed contacts cannot be resolved.
     """
     from scipy.linalg import qr_delete, qr_insert
     from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
@@ -2831,6 +2858,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     start = err = evaluate(h0) - z
     h = h0
     ids, rows = [], []
+    track_signs = active is not None or seed is not None
     # The active rows are independent. Keep their right hand sides
     # and multipliers in the same order through insertions and drops.
     rhs = np.empty(min(len(z), len(h0)))
@@ -2853,6 +2881,14 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         if info or status or not np.isfinite(candidate).all():
             raise ValueError("cannot resolve max_deviation multipliers")
         return candidate, y
+
+    def first_release(candidate, neg):
+        # Move from the current nonnegative multipliers toward the
+        # proposed ones until the first multiplier reaches zero.
+        old = weights[neg]
+        steps = old / (old - candidate[neg])
+        first = steps.argmin()
+        return neg[first], steps[first]
 
     def worst_error(heights):
         errors = evaluate(heights) - z
@@ -2932,6 +2968,23 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         ids, signs, rows, factors = active[0]
         h, err, i = solve_contacts(active[0])
         ids, signs, rows = ids.copy(), signs.copy(), rows.copy()
+    elif seed and abs(err[i]) > peak:
+        # A changed metric changes every signed row. Predict which
+        # contacts survive by dropping negative multipliers together.
+        # This is only a proposal. Refactor the survivors, check the
+        # dual again and let any released sample re-enter below.
+        signed = [side * (row(j) @ modes) for j, side in seed]
+        r = np.linalg.qr(np.asarray(signed).T, mode="r")
+        values = np.array([side * start[j] - target for j, side in seed])
+        candidate, _ = multipliers(r, values)
+        for (j, side), a, w in zip(seed, signed, candidate, strict=True):
+            if w >= 0:
+                ids.append(j)
+                signs.append(side)
+                rows.append(a)
+        if ids:
+            factors = np.linalg.qr(np.asarray(rows).T)
+            h, err, i = solve_contacts(_ActiveHeights(ids, signs, rows, factors))
 
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
@@ -2965,7 +3018,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             factors = resume.factors
             resume = None
         ids.append(i)
-        if active is not None:
+        if track_signs:
             signs.append(sign)
         rows.append(sign * (row(i) @ modes))
         n = len(ids)
@@ -2980,15 +3033,15 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             try:
                 factors = qr_insert(*factors, rows[-1], n-1, which="col", rcond=margin)
                 candidate, y = multipliers(factors[1], rhs[:n])
-                # With just one negative multiplier, only that row
-                # can leave first. Try removing it without committing
-                # the release until the reduced solve confirms slack.
+                # Several multipliers can turn negative together, yet
+                # releasing the first may restore all the others. Try
+                # just that deletion and verify slack before committing.
                 drop = None
                 feasible = candidate.min() >= 0
                 if not feasible:
                     neg = np.flatnonzero(candidate < 0)
-                    if len(neg) == 1 and neg[0] < n-1:
-                        drop = neg[0]
+                    if neg[-1] < n-1:
+                        drop = neg[0] if len(neg) == 1 else first_release(candidate, neg)[0]
                         factors = qr_delete(*factors, drop, which="col", overwrite_qr=True)
                         reduced = np.concatenate((rhs[:drop], rhs[drop+1:n]))
                         candidate, y = multipliers(factors[1], reduced)
@@ -3002,7 +3055,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
                             n -= 1
                             rhs[:n] = reduced
                             del ids[drop], rows[drop]
-                            if active is not None:
+                            if track_signs:
                                 del signs[drop]
                             if path is not None:
                                 # qr_delete can return views retaining the
@@ -3047,16 +3100,12 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
                 if path is not None:
                     remember()
                 break
-            # Only advance until the first active multiplier reaches zero.
-            neg = np.flatnonzero(candidate < 0)
-            steps = weights[neg] / (weights[neg] - candidate[neg])
-            first = steps.argmin()
-            drop = neg[first]
-            weights[:n] += steps[first] * (candidate - weights[:n])
+            drop, step_size = first_release(candidate, np.flatnonzero(candidate < 0))
+            weights[:n] += step_size * (candidate - weights[:n])
             weights[drop:n-1] = weights[drop+1:n]
             rhs[drop:n-1] = rhs[drop+1:n]
             del ids[drop], rows[drop]
-            if active is not None:
+            if track_signs:
                 del signs[drop]
         else:
             break
@@ -3070,6 +3119,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         raise ValueError("could not resolve max_deviation with this panel net")
     if active is not None and ids:
         active[:] = [_ActiveHeights(ids, signs, rows, factors)]
+    if seed is not None:
+        seed[:] = zip(ids, signs, strict=True)
     return h, np.sqrt(np.mean(err**2))
 
 
@@ -4258,12 +4309,13 @@ def _write_full_precision_step(transfer, path):
 
 
 def write_step(shapes, path, names=None, *, full_precision=False):
-    """Write OpenCascade shapes (or Surfaces) to one STEP file. Use
+    """Write OpenCascade shapes (or Surfaces) with their UV trim curves. Use
     `full_precision=True` for 17 significant digits when rounding control
     points would disturb a curvature comb on readback."""
     from OCP.BRep import BRep_Builder
     from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Controller, STEPControl_Writer
     from OCP.TopoDS import TopoDS_Compound
     if not isinstance(shapes, (list, tuple)):
         shapes = [shapes]
@@ -4272,9 +4324,20 @@ def write_step(shapes, path, names=None, *, full_precision=False):
     b.MakeCompound(comp)
     for s in shapes:
         b.Add(comp, s.face() if isinstance(s, Surface) else s)
-    w = STEPControl_Writer()
-    if w.Transfer(comp, STEPControl_AsIs) != IFSelect_RetDone:
-        raise RuntimeError(f"write_step: could not transfer shapes for {path}")
+    # Compact STEP exports can leave pcurves disabled process-wide.
+    # Reprojecting a 3D edge on import can lose even an exact UV side.
+    STEPControl_Controller.Init_s()
+    mode = "write.surfacecurve.mode"
+    previous = Interface_Static.IVal_s(mode)
+    if previous != 1 and not Interface_Static.SetIVal_s(mode, 1):
+        raise RuntimeError("write_step: could not enable STEP surface curves")
+    try:
+        w = STEPControl_Writer()
+        if w.Transfer(comp, STEPControl_AsIs) != IFSelect_RetDone:
+            raise RuntimeError(f"write_step: could not transfer shapes for {path}")
+    finally:
+        if previous != 1:
+            Interface_Static.SetIVal_s(mode, previous)
     if full_precision:
         _write_full_precision_step(w, path)
     elif w.Write(str(path)) != IFSelect_RetDone:

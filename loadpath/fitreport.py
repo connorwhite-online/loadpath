@@ -60,7 +60,7 @@ def block(measures, printed, groups, components) -> dict:
     parts, needs = {}, []
     for i in [*printed, *components]:
         d = components.get(i) or {}
-        ask = {"in": i in groups or len(printed) > 1 and i in printed, "seats": i in groups, "held": i in groups,
+        ask = {"in": i in groups or len(printed) > 1 and i in printed, "seats": i in groups or len(printed) > 1 and i in printed, "held": i in groups,
                "linesUp": bool((d.get("alignTo") or {}).get("opening")), "room": bool(d.get("mates") or d.get("connector")),
                "closes": len(printed) > 1 and i in printed}
         parts[i] = {}

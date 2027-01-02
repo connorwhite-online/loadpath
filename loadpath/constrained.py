@@ -14,6 +14,9 @@ loop in study.py closes the remaining gap against the verified mesh.
   adaptive normalization of Le et al. 2010, which rescales the P-mean to
   the true maximum from the previous iteration. Cells touching loads and
   supports are left out, as in verification. One adjoint solve per case.
+- Contact with a body a load comes through (mate.py): the joint's stress
+  under a rigid footing on the design's own contact, aggregated the same
+  way. The footing is statically determinate, so it needs no solve.
 - Deflection: compliance over the load's magnitude is the displacement at
   the load along its direction; self-adjoint, no extra solve.
 - Everything else (filter, robust erosion, projection continuation,
@@ -117,7 +120,7 @@ _VM = np.array([
 class Limits:
     def __init__(self, stress: float | None, deflection: float | None, modulus: float,
                  buckling: float | None = None, bond: tuple | None = None,
-                 contact_band: float | None = None, radius: float | None = None):
+                 contact_band: float | None = None, radius: float | None = None, joint: float | None = None):
         self.stress = stress            # MPa, allowable peak von Mises
         self.deflection = deflection    # mm at the loads
         self.modulus = modulus          # MPa, to turn unit-E displacements into mm
@@ -141,6 +144,9 @@ class Limits:
         # within this distance of each node, then judged (_Averaged). None:
         # the peak of each cell's corners, as before.
         self.radius = radius
+        # how much of the joint to a body a load comes through (mate.Joint) may be used: its peak stress over what
+        # the joint takes, or the pressure over what the part takes, read as a rigid footing on the design's contact
+        self.joint = joint
 
 
 class _Averaged:
@@ -390,8 +396,9 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
     defl_cases = [c for c in real if limits.deflection is not None and load_size[c] > 0]
     stress_cases = list(real) if limits.stress is not None else []
     buck_cases = [c for c in real if limits.buckling is not None and np.any(domain.loads[c])]
-    m = len(defl_cases) + len(stress_cases) + len(buck_cases)
-    if m == len(buck_cases):
+    joined = list(getattr(domain, "mate_joints", ())) if limits.joint is not None else []
+    m = len(defl_cases) + len(stress_cases) + len(buck_cases) + len(joined)
+    if not defl_cases and not stress_cases:
         raise ValueError("optimize_constrained needs a stress or deflection limit")
     buck = None
     if buck_cases:
@@ -506,7 +513,7 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
     mma = MMA(len(free), m, xmin=0.0, xmax=1.0, move=min(opts.move, 0.1))
     move_cap = mma.move
     worst_prev = np.inf
-    kappa = [1.0] * cases
+    kappa = [1.0] * (cases + len(joined))         # (the joints' after the cases')
     us = [None] * cases
     lams = [None] * cases
     beta = float(opts.beta_start)
@@ -744,6 +751,27 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
                 cons.append(g - 1.0)
                 grads.append(to_x(g_xe))
                 record[f"stress.{domain.case_names[c]}"] = smax * limits.stress
+
+        for j, joint in enumerate(joined):
+            def peak(uses, k=cases + j):
+                """dg / d(uses) of their P-mean, normalized as the stress is."""
+                nonlocal smax, pm
+                smax = float(uses.max())
+                sc = max(smax, 1e-30)
+                pm = sc * float(np.mean((uses / sc) ** _P)) ** (1.0 / _P)
+                kappa[k] = _normalize(kappa[k], smax, pm, it)
+                return kappa[k] * (uses / max(pm, 1e-30)) ** (_P - 1) / len(uses)
+
+            smax = pm = 0.0
+            # (the blueprint, the part delivered: at the design space's edge the eroded design has lost the last
+            # cells under the face to the void the filter sees past it, and with them the contact)
+            mat_j, dmat_j = material(np.maximum(xp, 0.0))
+            _, g_c = joint.use(mat_j[joint.cells], peak)
+            g_xp = np.zeros(n)
+            g_xp[joint.cells] = g_c * (dmat_j if share is None else dmat_j[joint.cells])
+            cons.append(kappa[cases + j] * pm / limits.joint - 1.0)
+            grads.append(ht @ (printed_grad(am_b, g_xp) * dpb / hs) / limits.joint)
+            record[f"joint.{joint.name}"] = smax
 
         if buck is not None:
             # linear buckling of the eroded design, as stress and stiffness

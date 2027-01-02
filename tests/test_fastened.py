@@ -2,11 +2,12 @@
 # ci-group: study
 import math
 
+import manifold3d
 import numpy as np
 import pytest
 
 from loadpath.evals.fits import box, mesh, rod
-from loadpath.fastened import driver_room, fastenings
+from loadpath.fastened import driver_room, edges, fastenings
 from loadpath.interior import _Reading, grade
 
 
@@ -150,9 +151,178 @@ def test_holes_read_the_same_either_way():
 def test_the_screws_a_split_drew_are_the_ones_looked_for(tmp_path):
     import json
 
-    from loadpath.interior import _joint
+    from loadpath.interior import _joined, _joint
     one = {"id": "screw-1", "size": "M2", "base": {"seat": [1, 2, 3], "direction": "+z"}}
     (tmp_path / "enclosure.json").write_text(json.dumps({"split": {"screws": [
         {**one, "cover": {"insert": 3.2}}, {**one, "cover": None, "threadIn": "board"}]}}))
     assert _joint(str(tmp_path)) == {"by": "screw", "screws": [{"size": "M2", "head": [1, 2, 3], "toward": "+z", "insert": 3.2},
                                                               {"size": "M2", "head": [1, 2, 3], "toward": "+z", "into": "nut"}]}
+    assert _joined(str(tmp_path)) == "-cover"
+    # both on into the board's nuts: the cover has no hole, and it is the back they hold
+    (tmp_path / "enclosure.json").write_text(json.dumps({"split": {"screws": [{**one, "cover": None, "threadIn": "board"}] * 2}}))
+    assert _joined(str(tmp_path)) == "-base"
+
+
+def nutted(wide=5.85, kind="behind", deep=3.2, nut=None, drawn=False, process="sls"):
+    """The lid on a 12 mm post with a 3.6 mm hole and a pocket for an M3 nut, `wide` across flats, its seat 6 mm under the post's top."""
+    def hexagon(s, h, z):
+        return manifold3d.Manifold.cylinder(h, s / math.sqrt(3), circular_segments=6).translate((10, 15, z))
+    base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + rod(12, 20, (10, 15, 0)) - rod(3.6, 30, (10, 15, -5))
+    base -= {"behind": lambda: hexagon(wide, 20, -6), "shut": lambda: hexagon(wide, deep, 14 - deep), "round": lambda: rod(wide, 20, (10, 15, -6)),
+             "side": lambda: hexagon(wide, deep, 14 - deep) + box((20, wide, deep), (-10, 15 - wide / 2, 14 - deep)),
+             "upward": lambda: hexagon(wide, 3.2, 17), "none": lambda: rod(1, 1, (0, 0, 40))}[kind]()
+    p = lid(hole=3.4, screws=[{"size": "M3", "head": [10, 15, 22], "toward": "-z", "length": 12, **({"nut": nut} if nut else {})}])
+    p["parts"][0]["shape"] = mesh(base)
+    for q in p["parts"]:
+        q["process"] = process
+    if drawn:
+        p["components"].append({"id": "nut", "shape": mesh(hexagon(5.5, 2.4, 11.6) - rod(3, 9, (10, 15, 9)))})
+    return p
+
+
+@pytest.mark.parametrize("nut, drawn", [(True, False), (None, False), (None, True)])
+def test_a_nut_in_its_pocket_is_the_thread(nut, drawn):
+    for kind in ("behind", "side"):
+        s, = read(nutted(kind=kind, nut=nut, drawn=drawn))["screws"]
+        assert s["verdict"] in ("pass", "warn") and s["nut"] and s["engaged"] == pytest.approx(2.15, abs=0.06), s
+        assert s["trap"]["in"] == kind and s["trap"]["wide"] == pytest.approx(5.85, abs=0.03) and s["code"] == "line"         # only the lid's play warns
+
+
+@pytest.mark.parametrize("fault, say", [
+    ({"wide": 6.3}, "turns in its pocket"), ({"wide": 6.4, "kind": "round"}, "turns in its pocket"), ({"wide": 5.2}, "no M3 nut goes into"),
+    ({"kind": "upward"}, "open toward the head"), ({"kind": "shut"}, "shut inside"), ({"kind": "side", "deep": 1.9}, "of height for its nut")])
+@pytest.mark.parametrize("drawn", [False, True])
+def test_a_nut_that_turns_or_does_not_go_in_or_has_no_seat_fails(fault, say, drawn):
+    q = read(nutted(**fault, nut=None if drawn else True, drawn=drawn))
+    assert q["verdict"] == "fail" and say in q["why"], q
+
+
+def test_a_nut_is_not_decided_where_nothing_round_it_shows_what_holds_it():
+    assert read(nutted(kind="none", nut=True))["verdict"] == "unmeasured"
+    assert "stop for it" in read(nutted(kind="shut", nut=True, process="fdm"))["why"]                     # layers can be stopped, powder cannot
+    q = read(nutted(wide=6.5, nut={"flats": [6.1, 6.3], "height": [2.3, 2.5]}))                              # a maker's own nut
+    assert q["verdict"] in ("pass", "warn") and q["screws"][0]["engaged"] == pytest.approx(2.3, abs=0.06), q
+
+
+def sunk(across=6.4, thick=3.0, angle=90, **said):
+    """The lid, `thick` mm, held by an M3 through a 3.4 mm hole with a countersink `across` mm wide (0 for none)."""
+    t = math.tan(math.radians(angle / 2))
+    top = box((40, 30, thick), (0, 0, 20)) - rod(3.4, thick + 2, (10, 15, 19))
+    if across:
+        h = min((across - 3.4) / 2 / t, thick)
+        top -= rod(across - 2 * h * t, h, (10, 15, 20 + thick - h), across)
+    p = lid(pilot=2.5, screws=[{"size": "M3", "head": [10, 15, 20 + thick], "toward": "-z", "length": 10, **said}])
+    p["parts"][1]["shape"] = mesh(top)
+    return p
+
+
+@pytest.mark.parametrize("kw", [{}, {"headShape": "countersunk"}, {"headShape": "countersunk socket", "across": 6.8}])
+def test_a_countersunk_head_lies_in_its_countersink_flush(kw):
+    r = _Reading(sunk(**kw), None)
+    s, = fastenings(r)["lid"]["screws"]
+    assert s["verdict"] == "warn" and s["code"] == "line" and s["countersink"]["angle"] == pytest.approx(90, abs=2), s              # only the lid's play warns
+    assert s["seat"][2] == pytest.approx(23, abs=0.1) and s["engaged"] == pytest.approx(7, abs=0.1)        # ISO measures its length from its flat end
+    assert driver_room(r, "lid", {"coin": 0, "lid": 1})["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("fault, say", [
+    ({"across": 0, "headShape": "countersunk"}, "no countersink"), ({"across": 4.1, "headShape": "countersunk"}, "4.09 mm across at 90"),
+    ({"angle": 118, "headShape": "countersunk"}, "at 118"), ({"angle": 60, "headShape": "countersunk"}, "at 60"),
+    ({"thick": 1.2, "headShape": "countersunk"}, "into base before it bears"), ({"headShape": "pan"}, "edge alone"), ({"headShape": "socket"}, "edge alone")])
+def test_a_head_that_does_not_lie_in_its_countersink_fails(fault, say):
+    q = read(sunk(**fault))
+    assert q["verdict"] == "fail" and say in q["why"], q
+
+
+def test_a_broken_edge_is_no_countersink_and_a_shallow_one_leaves_the_head_proud():
+    assert "countersink" not in read(sunk(across=4.0, headShape="socket"))["screws"][0]
+    assert "countersink" not in read(sunk(across=4.0))["screws"][0]
+    q = read(sunk(across=5.2, headShape="countersunk"))                                                   # the cone goes on to 6.3 mm
+    assert q["verdict"] == "warn" and "0.5" in q["why"].split("proud")[0][-10:], q
+    assert read(sunk(headShape="button", size="M2"))["verdict"] == "unmeasured"                              # no such head in ISO 7380
+
+
+def spread(at, thick=2.0, tongue=False, pull=None, length=8, rubber=False):
+    """A 40 x 30 lid held by an M2.5 at each of `at`, with or without a tongue of the tray over the middle of its far edge."""
+    tray, top = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)), box((40, 30, thick), (0, 0, 20))
+    for x, y in at:
+        tray = tray + rod(7, 18, (x, y, 2)) - rod(2.2, 12, (x, y, 8))
+        top -= rod(3.4, thick + 2, (x, y, 19))
+    if tongue:
+        tray += box((10, 2, 2 + thick), (15, 30, 19.5)) + box((10, 4, 2), (15, 28, 20.1 + thick))
+    p = lid(screws=[{"size": "M2.5", "head": [x, y, 20 + thick], "toward": "-z", "length": length} for x, y in at])
+    if rubber:
+        p["parts"][0].update(material="agilus30", process="jetting", accuracy=0.3)
+    for q, m in zip(p["parts"], (tray, top)):
+        q["shape"] = mesh(m)
+    if pull:
+        p["parts"][1]["held"]["pull"] = pull
+    return edges(_Reading(p, None), "lid")
+
+
+ROW, CORNERS = ((5, 5), (35, 5)), ((5, 5), (35, 5), (5, 25), (35, 25))
+
+
+def test_screws_along_one_edge_leave_the_other_to_lift():
+    e = spread(ROW)
+    # PA12 at 50 MPa in the 33.2 x 2 mm of lid left beside two 3.4 mm holes, 25 mm from the edge
+    assert e["verdict"] == "fail" and e["oneLine"] and e["toward"] == pytest.approx([0, 1, 0], abs=0.01), e
+    assert e["pull"] == pytest.approx(50 * 33.2 * 2 ** 2 / 6 / 25, rel=0.02)
+    assert spread(((5, 5),))["verdict"] == "fail"
+    assert spread(ROW, thick=4.0)["verdict"] == "pass" and spread(ROW, pull=20)["verdict"] == "pass"
+
+
+def test_screws_spread_round_or_a_tongue_opposite_hold_the_edges():
+    e = spread(CORNERS)
+    assert e["verdict"] == "pass" and not e["oneLine"] and e["reach"] == pytest.approx(5, abs=0.1), e
+    e = spread(ROW, tongue=True)
+    assert e["verdict"] != "fail" and not e["oneLine"] and e["reach"] < 10, e
+
+
+def test_a_little_thread_holds_in_nylon_and_not_in_rubber():
+    short = {"at": ROW + ((20, 25),), "length": 4.6}                                                            # 2.6 mm of thread: just over one diameter
+    e = spread(**short, rubber=True)
+    assert e["verdict"] == "fail" and e["pull"] == pytest.approx(3 * 0.6 * 2.4 * 0.5 * math.pi * 2.5 * 2.6, rel=0.03), e
+    assert spread(**short)["verdict"] != "fail" and spread(ROW + ((20, 25),), length=8, rubber=True)["verdict"] != "fail"
+
+
+def test_the_edges_have_a_row_of_their_own():
+    rep = grade(lid(), fit_only=True)
+    row = next(r for m in rep["measures"] for r in m["rows"] if r["subject"] == "lid: edges")
+    assert row["verdict"] == "fail" and row["fit"] == "closes" and rep["fit"]["parts"]["lid"]["closes"] == "fail"
+
+
+def sized(size, hole, pilot, scale=1.0, head=None, **said):
+    """The lid of `lid`, all but its holes `scale` times as large, held by one screw of `size`; `head`: a socket head's pocket, mm across."""
+    k = scale
+    tray = box((40 * k, 30 * k, 20 * k), (0, 0, 0)) - box((36 * k, 26 * k, 19 * k), (2 * k, 2 * k, 2 * k))
+    tray += rod(max(7 * k, pilot + 4), 18 * k, (10 * k, 15 * k, 2 * k)) - rod(0.1, 1, (0, 0, -9))
+    tray -= rod(pilot, 15 * k, (10 * k, 15 * k, 5 * k))
+    top = box((40 * k, 30 * k, 2 * k), (0, 0, 20 * k)) - rod(hole, 4 * k, (10 * k, 15 * k, 19 * k))
+    if head:
+        top += box((40 * k, 30 * k, 2 * k), (0, 0, 22 * k)) - rod(head, 4 * k, (10 * k, 15 * k, 21 * k))
+    p = lid(screws=[{"size": size, "head": [10 * k, 15 * k, 22 * k], "toward": "-z", **said}])
+    p["parts"][0]["shape"], p["parts"][1]["shape"] = mesh(tray), mesh(top)
+    return p
+
+
+@pytest.mark.parametrize("size, d, hole, pilot, scale, length", [("#4-40", 2.84, 3.6, 2.4, 1, 9.525), ("10-32", 4.83, 5.6, 4.0, 1.5, 15.875),
+                                                                ("1/4-20", 6.35, 7.2, 5.3, 2, 25.4), ("M12", 12, 13.6, 10.0, 3, 40), ("M20", 20, 22, 17, 4, 60)])
+def test_inch_and_large_screws_are_read_by_their_names(size, d, hole, pilot, scale, length):
+    s, = read(sized(size, hole, pilot, scale, length=length))["screws"]
+    assert s["verdict"] in ("pass", "warn") and s["engaged"] == pytest.approx(length - 2 * scale, abs=0.1), s
+    wrong = read(sized(size, d - 0.2, pilot, scale, length=length))
+    assert wrong["verdict"] == "fail" and "does not pass" in wrong["why"], wrong
+    loose = read(sized(size, hole, d + 0.6, scale, length=length))
+    assert loose["verdict"] == "fail" and "holds nothing" in loose["why"], loose
+
+
+def test_a_sizes_head_comes_from_its_own_table():
+    from loadpath.fastened import NUTS, SUNK, _size
+    assert read(sized("M12", 13.6, 10, 3, length=40))["screws"][0]["headRadius"] == 9 and read(sized("#4-40", 3.6, 2.4, length=9))["screws"][0]["headRadius"] == 2.325
+    assert NUTS[2.84][:2] == (6.35, 6.121) and SUNK["countersunk"][2.84] == (6.48, 5.54)
+    assert [_size({"size": q}) for q in ("M3x0.5", "4-40", "#6", "1/4-20 UNC", "2.5")] == [3, 2.84, 3.51, 6.35, 2.5]
+    with pytest.raises(ValueError, match="threads to the inch"):
+        _size({"size": "#4-32"})
+    assert "give the `length`" in read(sized("#4-40", 3.6, 2.4))["why"]
+    assert "no socket head of #12" in read(sized("#12", 6.2, 4.6, 2, length=20))["why"]                     # never a guessed head

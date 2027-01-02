@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: step
 """A made-up assembled board as a STEP file: one closed body comes out, its named USB-C and side button become mouths where they stand, a
 plug into another board and a socket in the middle do not, and a chip drawn above the copper is not left floating."""
 import sys
@@ -94,5 +94,56 @@ def test_a_line_with_another_kind_of_file_is_for_someone_else(step):
     assert p.kind == "display" and p.value("size") == [30, 20, 2] and p.mouths == []
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))
+@pytest.mark.parametrize("name, kind", [("USB_TYPE_MALE_31C_J10A", "usb-c"), ("USB-C plug", "usb-c"), ("AUDIO_3.5MM_JACK_MALE", "audio-3.5"), ("HRO USB-C v9", None),
+                                        ("USB_C_FEMALE_16P", None), ("wall plug", None)])
+def test_a_plug_is_told_by_its_name(name, kind):
+    got = boardstep._plug_kind(name)
+    assert (got and got[0]) == kind
+
+
+def test_a_header_socket_is_told_by_its_holes():
+    trimesh = pytest.importorskip("trimesh")
+    m3 = pytest.importorskip("manifold3d")
+
+    def block(pitch, n=(20, 2)):
+        k = m3.Manifold.cube((pitch * n[0], pitch * n[1], 8.5)).translate((0, 0, -8.5))
+        for i in range(n[0]):
+            for j in range(n[1]):
+                k = k - m3.Manifold.cube((0.7, 0.7, 6.0), True).translate((pitch * (i + 0.5), pitch * (j + 0.5), -6.5))
+        q = k.to_mesh()
+        return trimesh.Trimesh(q.vert_properties[:, :3], q.tri_verts)
+    lo, hi = np.array([-10, -10, 0]), np.array([70, 40, 1.6])
+    face, at, pins = boardstep._socket(block(2.54), 2, lo, hi)
+    assert face == "-z" and at == pytest.approx([25.4, 2.54, -8.5]) and len(pins) == 40
+    assert boardstep._socket(block(2.0), 2, lo, hi) is None                            # another pitch is another header
+    assert boardstep._socket(trimesh.creation.box((50.8, 5.08, 8.5)), 2, lo, hi) is None
+
+
+def _drilled(s, *holes):
+    """A solid with round holes along z: (x, y, radius)."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    for x, y, r in holes:
+        s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, -50), gp_Dir(0, 0, 1)), r, 100).Shape()).Shape()
+    return s
+
+
+@pytest.mark.parametrize("z", [0.0, 7.5])
+def test_empty_screw_holes_and_soldered_nuts_are_read_off_the_file(tmp_path, z):
+    pcb = _drilled(_solid(0, 0, z, 40, 25, z + 1.6, "")[1], (4, 4, 1.35), (36, 21, 1.35), (20, 12, 1.6), (30, 6, 0.5))
+    nut = _drilled(_solid(2, 17, z + 1.6, 6, 21, z + 4.1, "")[1], (4, 19, 1.05))
+    _write([("PCB", pcb), ("SMD_Nut_M2 v2", nut), _solid(18, 10, z - 1.0, 22, 14, z + 5.0, "ENCODER_PEG"), _solid(10, 18, z + 1.6, 16, 23, z + 3, "QFN")], tmp_path / "b.step")
+    p = boardstep.read_board_step(tmp_path / "b.step")
+    free, taken = ([h for h in p.value("holes") if ("why" in h) == w] for w in (False, True))
+    assert [(h["at"], h["drill"]) for h in free] == [([4.0, 4.0], 2.7), ([36.0, 21.0], 2.7)]           # a via is no screw's
+    assert [h["at"] for h in taken] == [[20.0, 12.0]] and "ENCODER_PEG" in taken[0]["why"]
+    assert [(n["at"], n["screw"], n["face"]) for n in p.value("nuts")] == [([4.0, 19.0], "M2", "+z")]
+    assert p.value("thickness") == 1.6 and "mount" not in p.component                                     # what an empty hole is for a STEP does not say
+    assert abs(p.solid.bounds[0][2] + 1.0) < 0.02                                                        # the underside at z = 0, where a brief's holes are
+    from loadpath import devboards
+    line = lambda n, text, role, **k: SimpleNamespace(n=n, name=text, text=text, role=role, quantity=2, **{"thread": None, **k})
+    own, k = line(1, "Main PCB", "place"), line(2, "M2.5x6 screws for the board", "fastener", thread=[2.5, 6.0])
+    got = devboards.screws_for(p, [own, k], own)
+    assert got["how"] == "given" and [h["at"] for h in got["mount"]["holes"]] == [[4.0, 4.0], [36.0, 21.0]] and got["mount"]["threadLength"] == 4.4
+    assert devboards.screws_for(p, [own], own)["mount"] is None

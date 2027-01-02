@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,8 +16,9 @@ pytest.importorskip("manifold3d")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from loadpath import mcp_server  # noqa: E402
+from loadpath import mcp_server, unevenness  # noqa: E402
 from loadpath.delivery import NOT_FINISHED, delivery  # noqa: E402
+from loadpath.shapes import MeshShape  # noqa: E402
 from loadpath.surfaceread import finished, product, read, sentences  # noqa: E402
 from test_transitions import _box, _part, _study  # noqa: E402
 
@@ -35,7 +37,7 @@ def _delivered(surface, passes=True):
 def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
     s = read(_study(), _torn())
     f = s["findings"][0]
-    assert s["ok"] is False and s["checks"] == {"joints": "1 found", "flats": "clean"}, s
+    assert s["ok"] is False and s["checks"] == {"joints": "1 found", "facets": "clean", "flats": "clean"}, s
     assert f["what"] == "ragged edge" and f["where"] == "pad" and 0 <= f["at"][0] <= 30 and f["at"][2] == pytest.approx(2, abs=0.1), f
     d = _delivered(s)
     assert d["passes"] is True and d["finished"] is False and d["surface"] == s        # strong, and said not to be done
@@ -54,7 +56,7 @@ def test_many_faults_of_one_place_are_one_warning():
 def test_a_drawn_joint_is_finished():
     s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])))
     d = _delivered(s)
-    assert s["ok"] is True and s["checks"] == {"joints": "clean", "flats": "clean"} and d["finished"] is True and s["notRead"]
+    assert s["ok"] is True and s["checks"] == {"joints": "clean", "facets": "clean", "flats": "clean"} and d["finished"] is True and s["notRead"]
     assert not [w for w in d["warnings"] if w.startswith("surface")] and not d["makeIt"].startswith(NOT_FINISHED)
     assert _delivered(s, passes=False)["finished"] is False
 
@@ -172,3 +174,33 @@ def test_verify_reads_an_edited_part(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_raw_facets_are_named_and_what_is_drawn_so_is_not():
+    """A stub's end of bare triangles, away from every kept region, had no reading (issue #224: a motor mount's side posts)."""
+    stub = trimesh.creation.icosphere(subdivisions=1, radius=2.5)
+    stub.vertices *= 1 + 0.25 * np.random.default_rng(1).uniform(-1, 1, len(stub.vertices))[:, None]
+    stub.apply_translation([15, 15, 20])
+    rough = _part(_box([0, 0, 1], [30, 30, 20])).union(stub, engine="manifold")
+    st = _study()
+    s = read(st, rough)
+    f = [x for x in s["findings"] if x["check"] == "facets"]
+    assert s["ok"] is False and len(f) == 1 and np.linalg.norm(np.subtract(f[0]["at"], [15, 15, 22])) < 3, s
+    assert unevenness.facets(rough) and not unevenness.facets(rough, [MeshShape(stub)])          # a knurl somebody drew
+    # chamfered sockets and tessellated rounds are edges between drawn faces
+    plate = _box([0, 0, 0], [30, 30, 4])
+    for x in range(4, 28, 4):
+        pin = trimesh.convex.convex_hull(np.array([[x + a * r, 10 + b * r, z] for r, z in ((0.6, -1), (0.6, 3.5), (1.2, 4.1)) for a in (-1, 1) for b in (-1, 1)]))
+        plate = plate.difference([pin, trimesh.creation.cylinder(0.8, 12, sections=24).apply_translation([x, 20, 2])], engine="manifold")
+    assert unevenness.facets(plate) == []
+
+
+def test_a_products_own_lumps_count_and_its_makers_outside_does_not():
+    lump = trimesh.creation.icosphere(subdivisions=1, radius=2.5)
+    lump.vertices *= 1 + 0.25 * np.random.default_rng(1).uniform(-1, 1, len(lump.vertices))[:, None]
+    wall, kept = _box([-10, -6, -16], [10, 6, 0]), lump.copy().apply_translation([0, -6, -8])
+    half = wall.union(kept, engine="manifold")
+    st = _study(preserve=False)
+    st.preserve = [SimpleNamespace(id="mount", shape=MeshShape(kept))]                 # (a mount we grew is a kept region of the half)
+    n = [len([f for f in product({"base": (st, half)}, outside)["findings"] if f["check"] == "facets"]) for outside in (wall, half)]
+    assert n[0] and not n[1], n

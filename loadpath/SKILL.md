@@ -843,8 +843,10 @@ surfacing; the designer's model replaces it through `loadpath exterior`.
 enclosure`).** Use it whenever the outside is fixed (a rendering, a
 surfacing model) and the inside is yours, not only for push pads. The
 brief is the exterior, its `openings` (ports, doors; draw each just
-through the skin), the designer's `fixed` geometry, and the `components`:
-CAD or a `size` box, `mass` (kg), `watts`, and where it goes. Leave
+through the skin; where the exterior has none drawn, a plain box is cut as the
+outline of the part in it plus its fit's gap, so a USB-C port has round ends;
+give a `slot`, `cylinder` or mesh to fix the shape yourself), the
+designer's `fixed` geometry, and the `components`: CAD or a `size` box, `mass` (kg), `watts`, and where it goes. Leave
 placement to loadpath when the designer did not draw it (`place: "auto"`,
 the default for a `size` or any rule): `rotate` (any, an axis, none),
 `against` a side (a battery on the floor), `alignTo {opening, face,

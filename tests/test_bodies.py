@@ -77,6 +77,24 @@ def test_unread_is_never_a_pass():
     assert bodies._gate([(True, "")])["verdict"] == "pass"
 
 
+def test_a_product_that_lists_no_wires_is_not_finished_whatever_was_assumed_for_it():
+    cell, wire = [{"id": "cell"}], {"id": "lead", "from": "cell", "to": "board"}
+    fits = {"rows": [{"verdict": "pass", "subject": "cell leads", "why": "room for AWG 28"}]}
+    assert bodies._wiring({"components": cell}, {"rows": [{"verdict": "info", "subject": "wires", "why": "none said"}]})["verdict"] == "unmeasured"
+    assert bodies._wiring({"components": cell}, fits)["unmeasured"] == ["no wires listed (`wires`, docs/WIRES.md)"]
+    assert bodies._wiring({"components": cell, "wires": [wire]}, fits)["verdict"] == "pass"
+    near = {"rows": [*fits["rows"], {"verdict": "unmeasured", "subject": "lead", "why": "too close for the grid"}]}
+    assert bodies._wiring({"components": cell, "wires": [wire]}, near)["verdict"] == "unmeasured"
+    assert bodies._wiring({"components": cell}, {"rows": [{"verdict": "fail", "subject": "lead", "why": "no way"}]})["verdict"] == "fail"
+
+
+def test_the_six_answers_of_a_fit_show_the_worst_part_and_how_many():
+    part = dict.fromkeys(("in", "seats", "held", "linesUp", "room", "closes"), "n/a")
+    fit = {"verdict": "fail", "parts": {"board": {**part, "in": "pass", "held": "fail"}, "cell": {**part, "in": "undecided", "held": "pass"}}}
+    last = bodies._fits([{"product": "lamp", "fit": fit}, {"product": "pod"}])[-2:]
+    assert last == ["| lamp | undecided 1 of 2 | - | FAIL 1 of 2 | - | - | - | FAIL |", "| pod | - | - | - | - | - | - | unmeasured |"]
+
+
 def test_a_product_with_nothing_delivered_is_a_row_that_says_so(tmp_path, capsys):
     d = tmp_path / "enc"
     d.mkdir()
@@ -88,3 +106,18 @@ def test_a_product_with_nothing_delivered_is_a_row_that_says_so(tmp_path, capsys
     assert "0 of 1 products finished" in said and "| lamp | no: nothing delivered |" in said and "| 426 | 3.0 |" in said
     assert json.loads((d / "bodies" / "body.json").read_text())["finished"] is False
     assert bodies.main([str(tmp_path / "enc" / "bodies")]) == 2
+
+
+def test_a_drawn_region_that_cannot_be_read_is_unread_and_the_row_goes_on(monkeypatch):
+    from shapely.errors import GEOSException
+
+    from loadpath import drawncheck
+    monkeypatch.setattr(drawncheck, "drawn_check", lambda *_: (_ for _ in ()).throw(GEOSException("TopologyException: free hole")))
+    assert bodies._regions(None, None, "base") == [{"id": "drawn regions", "error": "TopologyException: free hole"}]
+
+
+def test_the_worst_load_is_named_with_its_place_and_layers():
+    from loadpath.enclosure import worst_case
+    rows = [{"name": "drop", "safetyFactor": 2.0, "peakAt": [1.04, 2, 3]}, {"name": "pull", "safetyFactor": 3.0, "interlayerSafetyFactor": 1.33, "interlayerAt": [4, 5, 6], "peakAt": [0, 0, 0]}]
+    assert worst_case(rows) == {"name": "pull", "safetyFactor": 1.33, "peakAt": [4.0, 5.0, 6.0], "acrossLayers": True}
+    assert worst_case(rows[:1])["peakAt"] == [1.0, 2.0, 3.0] and worst_case([]) is None and worst_case(None) is None

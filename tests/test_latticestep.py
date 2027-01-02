@@ -156,6 +156,28 @@ def test_open_lattice_keeps_a_sealed_hole_as_a_cavity():
         assert abs(st["volume"] - mesh.volume) < 0.03 * mesh.volume, (st["volume"], mesh.volume)
 
 
+def test_a_whole_sphere_is_a_shell_of_its_own():
+    """Sewn beside a box, a sphere of one face comes back in no shell; half of one is open and is none."""
+    if not available():
+        print("  (skipped: no OpenCascade)")
+        return
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
+
+    from loadpath.latticestep import _faces_list, _sewn_shells, _shell_solid
+    from loadpath.step import _volume
+
+    sew = BRepBuilderAPI_Sewing(1e-4)
+    for s in (BRepPrimAPI_MakeBox(9.0, 9.0, 9.0).Shape(), BRepPrimAPI_MakeSphere(1.6).Shape()):
+        for f in _faces_list(s):
+            sew.Add(f)
+    sew.Perform()
+    got = sorted(abs(_volume(_shell_solid(s))) for s in _sewn_shells(sew.SewedShape()))
+    assert np.allclose(got, [4.0 / 3.0 * np.pi * 1.6**3, 729.0]), got
+    dome = _faces_list(BRepPrimAPI_MakeSphere(1.6, 0.0, 0.5 * np.pi).Shape())[0]
+    assert _sewn_shells(dome) == []
+
+
 def test_cavities_needs_a_sheet_lattice():
     if not available():
         print("  (skipped: no OpenCascade)")

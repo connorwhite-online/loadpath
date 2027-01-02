@@ -272,6 +272,141 @@ def test_real_enclosure():
         json.dump(rep, fh, default=float)
 
 
+def _mini(*footprints, edge=(-15, -10, 15, 10)):
+    """read_board of a 30 x 20 mm board with only these footprints on it."""
+    x0, y0, x1, y1 = edge
+    path = os.path.join(_DIR, "mini.kicad_pcb")
+    with open(path, "w") as fh:
+        fh.write(f'(kicad_pcb (general (thickness 1.6)) (gr_rect (start {x0} {y0}) (end {x1} {y1}) (layer "Edge.Cuts"))\n'
+                 + "\n".join(footprints) + ")")
+    return kicad.read_board(path)
+
+
+def _fp(name, ref="U1", at="0 0", value="", pads="", extra="", box=(-2, -2, 2, 2)):
+    """A footprint with a fab outline (KiCad's y points down)."""
+    return (f'(footprint "{name}" (layer "F.Cu") (at {at}) (property "Reference" "{ref}") (property "Value" "{value}") {extra} '
+            f'(fp_rect (start {box[0]} {box[1]}) (end {box[2]} {box[3]}) (layer "F.Fab")) {pads})')
+
+
+def test_a_part_marked_not_fitted_is_not_on_the_board():
+    parts = [_fp("Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "TP3", extra="(attr through_hole dnp)"),
+             _fp("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U13", at="8 0", extra='(property "DNP" "yes")'),
+             _fp("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U2", at="-8 0")]
+    b = _mini(*parts)
+    assert [p["ref"] for p in b["parts"]] == ["U2"] and sorted(b["notFitted"]) == ["TP3", "U13"]
+    assert any("not fitted" in w and "U13" in w for w in b["warnings"])
+    b = kicad.read_board(b["file"], heights={"TP3": 8.5})              # asked for by name: it is fitted here
+    assert {p["ref"] for p in b["parts"]} == {"TP3", "U2"}
+
+
+def test_heights_from_names_as_libraries_write_them():
+    h = lambda n: kicad._name_height(n)[0]
+    # KiCad 5's libraries name a chip with no metric twin; the read was 3 mm for every one of them
+    assert h("Capacitors_SMD:C_0603") == 0.90 and h("Resistors_SMD:R_0402") == 0.40 and h("Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder") == 0.50
+    # the height in the name: IPC-7351's hundredths, KiCad's _H
+    assert h("TLV62568DRLT:SOT50P160X60-6N") == 0.60 and h("QFN50P500X500X100-33N") == 1.00 and h("CAPC1608X90N") == 0.90
+    assert h("Button_Switch_THT:SW_PUSH_1P1T_6x3.5mm_H4.3_APEM_MJTP1243") == 4.3 and h("SW_PUSH_6mm_H5mm") == 5.0
+    assert h("Package_TO_SOT_SMD:SOT-583-8") == 0.70 and h("Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal") == 4.85
+    assert h("Fuse:Fuse_0805_2012Metric") == 1.45                            # a resettable one is thicker than a resistor
+    assert h("mjtp1117:MJTP1117") is None and h("EKMC163111") is None        # a part number is not a height
+    # a power inductor's own number, only where its first pair is the side as drawn
+    sq = lambda a: [[0, 0], [a, 0], [a, a], [0, a]]
+    assert kicad._inductor_height("L_APV_ANR5040", sq(5.0)) == 4.0 and kicad._inductor_height("SRN6045TA", sq(6.0)) == 4.5
+    assert kicad._inductor_height("IHLP2020BZ", sq(5.2)) is None and kicad._inductor_height("L_Taiyo-Yuden_NR-40xx", sq(4.0)) is None
+
+
+def test_a_height_it_cannot_know_is_asked_for():
+    pad = '(pad "1" thru_hole circle (at -1.8 0) (size 1.5 1.5) (drill 0.8)) (pad "2" thru_hole circle (at 1.8 0) (size 1.5 1.5) (drill 0.8))'
+    pir = (f'(footprint "x:PIR" (layer "F.Cu") (at 5 2) (property "Reference" "U15") (property "Part Number" "EKMC1603111") (property "Manufacturer" "Panasonic") {pad})')
+    b = _mini(_fp("x:SW_X", "SW1", at="-8 5"), _fp("x:SW_X", "SW2", at="-8 -5"), pir,
+              _fp("x:Y", "U2", at="0 -5", extra='(property "MAXIMUM_PACKAGE_HEIGHT" "1.45mm")'))
+    assert {p["ref"]: p["height"] for p in b["parts"]}["U2"] == 1.45
+    ask = b["heightsWanted"]
+    assert [a["refs"] for a in ask] == [["SW1", "SW2"], ["U15"]] and ask[1]["part"] == "Panasonic EKMC1603111" and ask[1]["planFrom"] == "pads"
+    w = next(w for w in b["warnings"] if "SHORT" in w)
+    assert "U15 (Panasonic EKMC1603111" in w and "pads alone" in w
+    b = kicad.read_board(b["file"], heights={"U15": [22, 20, 20.2], "SW1": 1.6, "SW2": 1.6})
+    p = _parts(b)["U15"]
+    assert not b["heightsWanted"] and p["height"] == 20.2 and np.allclose(np.ptp(p["plan"], axis=0), [22, 20]) and np.allclose(np.mean(p["plan"], axis=0), [5, -2])
+
+
+def test_an_unknown_part_on_pins_is_taken_tall_and_what_stands_on_a_header_is_said():
+    pins = '(pad "1" thru_hole circle (at -1 0) (size 1.5 1.5) (drill 0.8)) (pad "2" thru_hole circle (at 1 0) (size 1.5 1.5) (drill 0.8))'
+    m = lambda n, z, hide="": f'(model "${{KIPRJMOD}}/3d/{n}.step" {hide} (offset (xyz 0 0 {z})) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))'
+    f = [_fp("x:SW_ODD", "SW1", pads=pins), _fp("x:ODD", "U1", at="8 0"),
+         _fp("x:PinSocket_2x04_P2.00mm_Vertical_SMD", "J6", at="-8 0", extra=m("RADAR", 8.65) + m("791091003", 0.3) + m("OLD", 20, "(hide yes)"))]
+    b = _mini(*f)
+    assert {p["ref"]: p["height"] for p in b["parts"]} == {"SW1": 8.5, "U1": 3.0, "J6": 8.5}
+    assert _parts(b)["J6"]["carries"] == [{"model": "RADAR", "from": 8.65}] and any("J6" in w and "RADAR from about 8.65" in w for w in b["warnings"])
+    assert {p["height"] for p in kicad.read_board(b["file"], default_height=2.0)["parts"]} == {2.0}
+    b = kicad.read_board(b["file"], heights={"J6": 12.0})
+    assert "carries" not in _parts(b)["J6"] and not any("RADAR" in w for w in b["warnings"])
+
+
+def test_leads_stand_as_far_as_their_part_leaves_them():
+    pins = lambda d: f'(pad "1" thru_hole circle (at -1 0) (size 1.5 1.5) (drill {d})) (pad "2" thru_hole circle (at 1 0) (size 1.5 1.5) (drill {d}))'
+    parts = [_fp("Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal", "J5", pads=pins(0.75)), _fp("x:TGS5141", "U16", at="8 0", pads=pins(0.8)),
+             _fp("x:MODULE", "U6", at="-8 0", pads=pins(0.3))]                # vias under a module's hot pad are no leads
+    P = _parts(_mini(*parts))
+    z = lambda P, r: P[r]["leads"]["z"][0]
+    assert abs(z(P, "J5") + 1.8) < 1e-6 and z(P, "U16") == -2.5 and "leads" not in P["U6"] and not P["U6"]["throughHole"]
+    P = _parts(kicad.read_board(os.path.join(_DIR, "mini.kicad_pcb"), lead_protrusion={"U16": 4.0}))
+    assert z(P, "U16") == -4.0 and abs(z(P, "J5") + 1.8) < 1e-6 and P["U16"]["leads"]["from"] == "brief"
+
+
+def test_what_makes_heat_is_named_and_its_watts_asked_for():
+    d = lambda t: f'(property "Description" "{t}")'
+    so = "Package_TO_SOT_SMD:SOT-23-5"
+    b = _mini(_fp(so, "U1", value="ME6211C33M5G-N"), _fp(so, "U2", at="6 0", value="X1", extra=d("Synchronous Buck Converter, 1A")),
+              _fp(so, "U3", at="-6 0", value="X2", extra=d("4-channel ESD protection diode array for USB chargers")),
+              _fp(so, "Q1", at="0 6", value="BSS138", extra=d("50V Vds, 0.22A Id, N-Channel MOSFET")), _fp(so, "Q2", at="6 6", value="X3", extra=d("30V Vds, 3.4A Id, N-Channel MOSFET")),
+              _fp("Package_TO_SOT_SMD:SOT-223-3_TabPin2", "U4", at="-6 6", value="3V3"), _fp(so, "U5", at="-6 -6", value="X4", extra='(property "Power" "350mW")'))
+    h = {x["ref"]: x for x in b["heatSources"]}
+    assert {r: x["kind"] for r, x in h.items()} == {"U1": "linear regulator", "U2": "switching converter", "Q2": "power switch", "U4": "power package", "U5": "given"}
+    assert h["U5"]["watts"] == 0.35 and all(h[r]["watts"] is None for r in ("U1", "U2", "Q2", "U4"))         # named, never guessed
+    w = next(w for w in b["warnings"] if "give power in watts" in w)
+    assert "U1 (linear regulator, ME6211C33M5G-N: (volts in - volts out) x current)" in w and "U5" not in w and "U3" not in w
+    b = kicad.read_board(b["file"], power={"U1": 0.2, "U2": 0.0, "Q2": 0.0, "U4": 0.1})
+    assert not any("give power in watts" in w for w in b["warnings"])
+
+
+def _smd(num, x, y, w=0.6, h=1.2):
+    return f'(pad "{num}" smd rect (at {x} {y}) (size {w} {h}) (layers "F.Cu"))'
+
+
+def test_which_way_a_connector_opens_by_its_contacts():
+    # contacts along the back (KiCad's -y, the board's +y), hold-downs toward the mouth
+    row = " ".join(_smd(k + 1, 0.5 * k - 1, -2, 0.3) for k in range(5))
+    hold = _smd("MP", -2.5, 1) + _smd("MP", 2.5, 1)
+    out = lambda *f: {p["ref"]: p.get("connector", {}) for p in _mini(*f)["parts"]}
+    c = out(_fp("x:HRS_FH34SRJ-5S", "J1", at="0 0", pads=row + hold, box=(-3, -2, 3, 2)),
+            # 1 mm inside the +y edge with its mouth inward: a battery's socket, not one that opens through the wall
+            _fp("x:BATT", "J2", at="-10 -7", pads=row + hold, box=(-3, -2, 3, 2)),
+            # JST's letters say a top entry, hold-downs or not
+            _fp("x:JST_BM05B-GHS-TBT", "J3", at="8 0", pads=row + hold, box=(-3, -2, 3, 2)),
+            # a screw terminal's row is near its middle: the edge it sits at decides
+            _fp("TerminalBlock:TerminalBlock_2P", "J4", at="10 -6", pads=_smd(1, -1, 0.4) + _smd(2, 1, 0.4), box=(-3, -3.8, 3, 3.8)))
+    assert (c["J1"]["out"], c["J1"]["how"]) == ("-y", "contacts") and abs(c["J1"]["mouth"][1] + 2) < 1e-6
+    assert (c["J2"]["out"], c["J2"]["how"]) == ("-y", "contacts")
+    u = out(_fp("Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical", "J5", at="12 0", pads=_smd(1, 1.5, 0) + _smd(2, 0, 1.5) + _smd(2, 0, -1.5)),
+            _fp("Connector_Coaxial:IPEX_20279-001E", "J6", at="-12 0", pads=_smd(1, 1.5, 0) + _smd(2, 0, 1.5) + _smd(2, 0, -1.5)))
+    assert {u["J5"]["out"], u["J6"]["out"]} == {"+z"}                     # an antenna's socket at the edge still plugs from above
+    assert c["J3"]["out"] == "+z" and (c["J4"]["out"], c["J4"]["how"]) == ("+y", "board edge")
+    # the same mouth in the frame the product is drawn in: turned half a turn about y, and moved
+    turned = np.diag([-1.0, 1, -1, 1])
+    turned[:3, 3] = [5, 0, 10]
+    b = _mini(_fp("x:HRS_FH34SRJ-5S", "J1", at="4 0", pads=row + hold, box=(-3, -2, 3, 2)), _fp("x:ODD", "J9", at="-8 0", pads=_smd(1, 0, 0)))
+    (q,) = kicad.ports(b, ["J1"], turned)
+    assert q["id"] == "J1" and q["direction"] == "-y" and np.allclose(q["at"], [1, -2, 10 - 1.6 - 1.5])
+    assert any("give connectors.J9.out" in w for w in b["warnings"])
+    for refs in (["J9"], ["J2"]):                         # not known, not there: said, never left out
+        try:
+            kicad.ports(b, refs)
+            raise AssertionError(refs)
+        except ValueError as e:
+            assert refs[0] in str(e)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

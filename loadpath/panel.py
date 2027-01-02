@@ -20,6 +20,8 @@ Checked early comb rejection against full grades on the trial blends
 of the joined Carrera windows.
 Checked direct grid sampling against indexed first hits on irregular
 axes and all fitting and withheld grids of the joined Carrera windows.
+Checked ordered window selection against the mask on sparse and dense
+views of the full Carrera assembly and crossing triangles on the rim.
 """
 import math
 import os
@@ -160,16 +162,21 @@ def load_panel_mesh(source, *, material=None):
 
 
 @njit(cache=True, boundscheck=True)
-def _window_mask(vertices, faces, scale, iu, iv, x, y):
-    """Reject a face only when all corners lie beyond the same side."""
+def _window_indices(vertices, faces, scale, iu, iv, x, y, dtype):
+    """Collect surviving face indices in order while testing their corners."""
     code = np.empty(len(vertices), np.uint8)
     for i in range(len(vertices)):
         u, v = vertices[i, iu] * scale, vertices[i, iv] * scale
         code[i] = (u < x[0]) | ((u > x[-1]) << 1) | ((v < y[0]) << 2) | ((v > y[-1]) << 3)
-    keep = np.empty(len(faces), np.bool_)
+    # A small window can miss almost the entire assembly. Write only
+    # survivors instead of building and rescanning a full face mask.
+    keep = np.empty(len(faces), dtype)
+    n = 0
     for k in range(len(faces)):
-        keep[k] = (code[faces[k, 0]] & code[faces[k, 1]] & code[faces[k, 2]]) == 0
-    return keep
+        if (code[faces[k, 0]] & code[faces[k, 1]] & code[faces[k, 2]]) == 0:
+            keep[n] = k
+            n += 1
+    return keep[:n]
 
 
 def _visible_mesh(source, scale, frame, x, y):
@@ -178,18 +185,22 @@ def _visible_mesh(source, scale, frame, x, y):
 
     mesh = load_panel_mesh(source)
     vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
-    if hasattr(_window_mask, "py_func"):
+    if hasattr(_window_indices, "py_func"):
         # Scale before comparing so a hit on the window rim rounds the
         # same way as in the final frame.
         iu, iv = frame[:2].argmax(axis=1)
-        faces = faces[_window_mask(vertices, faces, float(scale), iu, iv, x, y)]
+        dtype = np.int32 if len(faces) <= np.iinfo(np.int32).max else np.intp
+        keep = _window_indices(vertices, faces, float(scale), iu, iv, x, y, dtype)
+        if len(keep) != len(faces):
+            faces = faces.take(keep, axis=0)
+        del keep
         # Transform only referenced vertices. Preserve face order and sharing.
         used = np.zeros(len(vertices), bool)
         used[faces] = True
         ids = np.flatnonzero(used)
         index = np.empty(len(vertices), np.intp)
         index[ids] = np.arange(len(ids))
-        vertices, faces = (vertices[ids] @ frame.T) * scale, index[faces]
+        vertices, faces = (vertices.take(ids, axis=0) @ frame.T) * scale, index[faces]
     else:
         vertices = (vertices @ frame.T) * scale
         u, v = vertices[:, :2].T
@@ -536,8 +547,12 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     projectedFraction is the subsequent step toward the constrained fit,
     before any turnCorrection or subcellCorrection. The latter refits
     an accepted step against interior rays. Both corrections can sample
-    quarter cells and subdivide them once. Fit statistics still describe
-    the original grid.
+    quarter cells and subdivide them once. If all candidates fail,
+    subcellRefit tries the same knots with quarter stations on each
+    axis. On this refit, projectedFraction marks a further step that
+    reduced jerk and lowered RMS, p99 and peak on both grids.
+    subcellMax covers the expanded grid. The usual fit statistics
+    still describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -605,14 +620,15 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is not None:
                 return trial, projected, grade
 
-        for candidate, stats, improve in _refair(x, y, z, tolerance, cuts, polish=polish):
+        candidates = _refair(x, y, z, tolerance, cuts, polish=polish, sample=None if accepted else sample)
+        for candidate, stats, improve in candidates:
             if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
                 if improve is not None:
                     continue
                 break
             trial = place(candidate)
-            if improve is not None or accepted:
-                grade = polished_grade(trial, blend=improve is not None)
+            if improve is not None or accepted or stats.get("subcellRefit"):
+                grade = polished_grade(trial, blend="leastSquaresFraction" in stats)
             else:
                 grade = turned.grade(trial, "A")
             if grade is None or not grade["pass"]:

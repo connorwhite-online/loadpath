@@ -6,6 +6,9 @@ as boxes from Raspberry Pi's own dimensions (85 x 56 mm; Ethernet and USB centre
 three of the frame's ports, the side board's two USB, audio, card and Ethernet-side jacks on five more, the two 40-pin
 headers on each other, and the cover's posts in the frame with no overlap. The front (light ring) faces -z.
 
+Wiring: none by cable. The front board plugs onto the Pi's 40-pin header and the side board's own plugs (HDMI, USB-C, sound) go into the Pi's sockets; a 2 x 8 header joins the
+two (github.com/ubopod/ubo-pcb, boards/ubo-sideboard/v1.5.2-kicad/README.md, read 2026-12-31).
+
 As built: the frame is an extrusion milled for ports, with card slots for the boards; the cover's four posts take the
 screws and its louvres let the Pi breathe. The three boards plug into each other and go in as one stack.
 
@@ -81,8 +84,8 @@ def build():
         "components": [
             {"id": "pi", "shape": "pi.stl", "mass": 0.046, "watts": 5.0, "rotate": "none", "margin": 0.1,
              "through": [*PORTS, "front"]},          # the stack's nine jacks each at its own hole, not one centred on it
-            {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.1},
-            {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.1}],
+            {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.1, "joint": "plug"},
+            {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.1, "joint": "plug"}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "+z",
         "loads": {"use": {"place": "table"}},
@@ -94,7 +97,7 @@ def build():
                   {"id": "ring", "shape": "ring.stl", "process": "fdm", "material": "petg", "held": "unknown", "build": "+z"}],
         "components": [
             {"id": "pi", "shape": "../pi.stl", "mass": 0.046, "alignTo": {"opening": "ethernet"}},
-            {"id": "side", "shape": "../side.stl", "installedOn": "pi", "mass": 0.035},
-            {"id": "face", "shape": "../face.stl", "installedOn": "pi", "mass": 0.045}],
+            {"id": "side", "shape": "../side.stl", "installedOn": "pi", "mass": 0.035, "joint": "plug"},
+            {"id": "face", "shape": "../face.stl", "installedOn": "pi", "mass": 0.045, "joint": "plug"}],
         "openings": [{"id": k, "shape": f"../{k}.stl", "inward": "-x"} for k in PORTS]}
     return brief, meshes, {"case": part["case"], "cover": part["cover"], "ring": part["ring"]}, product

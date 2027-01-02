@@ -33,6 +33,17 @@ the components and what the product has to survive:
 }
 ```
 
+An opening says where the exterior opens. If the designer drew the port, it is
+cut exactly as drawn. If the wall there is whole and the opening is a plain
+box, the hole is the outline of the part in it, with the gap its fit needs all
+round (`portshape.py`): a USB-C port has round ends though a box was asked, and a
+round button gets a round hole. An opening given its own shape keeps it, and the
+short way to give one is a slot:
+`{"type": "slot", "center": [0, -28, 1.5], "axis": "y", "size": [9.9, 4.1], "length": 4}`.
+`openings` in `enclosure.json` says for each what was asked, what was cut, which
+part it followed and why; a square port drawn for a round plug, and a hole cut
+wider than asked, are warnings.
+
 A board can be its KiCad file instead of an STL and a mass:
 `{"id": "board", "kicad": {"file": "board.kicad_pcb", "connectors": {"J1":
 {"opening": "usb-port"}}}}` reads the outline, every part's height and
@@ -80,6 +91,15 @@ swelling is reduced (`growthAsked`, with a warning). Clearance is never
 given up. A part that still does not fit is refused by name, with what it
 meets and the missing distance (`blocked[id].short`).
 
+**When one after another leaves a part out**, all of them are fitted at once
+(`jointfit.py`): which way each is turned and which side of which other it
+lies are chosen together on boxes that cover the parts, then the solids are
+moved to their clearances. What comes out has to pass what any layout does,
+`against` and `near` included. If nothing does, the parts are put in again one
+after another, in other orders. Where cables, an antenna, heat or a centre of
+mass have a say it is the other way about: other orders first, and all at once
+only if those leave a part out too.
+
 **When no quarter turn fits**, the turns the form itself gives are tried
 (`formturns.py`): the part flat to the form's own large faces, square to the
 edges where they meet, then along the cavity's long way, then the nearest of
@@ -104,6 +124,22 @@ Cables are not laid in it, and `against` and `near` do not count. It takes
 it out, a number sets the seconds. When placement missed a layout that
 exists, it says that too: everything fits the form as drawn
 (`formgrowth.py`, `jointfit.py`).
+
+How small a form still holds a brief's parts is the same question the other
+way round: `python -m loadpath.evals.shrink brief.json` takes lengths out,
+4 mm and doubling, then halved, until a part has no place or a rule is broken.
+Ports, radii, placed parts and press points stay as drawn, and every clearance,
+socket, press line and way in is read off the solids each time. Only
+the layout is run: no wall, rib or strength.
+
+| product | drawn, mm | smallest, mm | volume, cm3 | what stops it |
+|---|---|---|---|---|
+| remote | 150 x 44 x 22 | 124 x 44 x 21 | 134.4 to 104.9 (78%) | the board's length, the battery holder's height |
+| band pod | 42 x 30 x 15 | 42 x 30 x 12 | 15.9 to 12.2 (77%) | the board under the cell; x and y are curved all along |
+| desk hub | 70 x 34 x 18 | 61 x 33 x 11 | 40.2 to 19.6 (49%) | the board's way in, then the wall's curve |
+| smart button | 56 x 56 x 17 | as drawn | 33.3 | round and domed: no straight length to take out |
+
+(2027-01-01, to 1 mm, each axis alone and then together.)
 
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
@@ -190,6 +226,9 @@ from how the part goes in:
 - *Above it*, ribs from the other half that come down over the same places,
   so a squeeze goes through the part's edge and not across a board. In a
   one-piece shell, a clip that springs over the edge instead.
+- *Behind a part that slid into its port*, a finger it holds bent aside on its
+  way in, and that springs in behind it once it is home
+  ([picture](images/interiors/slid-board-fingers.png)).
 - *A cell under a board*, nothing that presses on it: tape on the floor under
   it, raised where the cell stands clear of it, listed for you to buy.
 
@@ -224,8 +263,8 @@ open needs sloped backs or screws.
 
 **4. It writes the loads.** Say where the product is used, `use: {"place":
 "table"}` (or `wall`, `hand`, `pocket`, `worn`), and they follow from its
-own weight and plug: it stands, two fingers lift it or hold it while the
-plug is pulled out, and it falls only where it is carried (`drop: true`, or
+own weight and plug: it stands, two fingers lift it, and hold it by the
+sides away from the port while the plug is pulled out, and it falls only where it is carried (`drop: true`, or
 a height in m, where you know better). The push that snaps its halves shut
 and the pull on their joints come from the snaps. Walls are then as thick as
 that needs or the process can make, and no thicker: nothing asks for the
@@ -270,7 +309,8 @@ numbers (connectors.py): `usb-c` is 20 N in, 20 N out (the top of the
 spec's 5-20 N and 8-20 N ranges, the stiffest new socket), and 8 N across
 the plug's thin side and 20 N across its wide side, 15 mm out from the
 socket's front edge (the 4-axis continuity test); `usb-a` and
-`usb-micro-b` are there too. Any number overrides (`insert`, `withdraw`,
+`usb-micro-b` are there too, and `hdmi-a`, `hdmi-c`, `hdmi-d`, `audio-3.5`, `barrel`, `microsd` and `rj45`, each from a maker's own
+specification: of those only `hdmi-d` has a side force. Any number overrides (`insert`, `withdraw`,
 `side {thin, wide}`, `lever`). `abuse: true` adds the wrenching moments at
 which the plug itself may break (USB-C 2.0 N·m and 3.5 N·m), held to a
 safety factor of 1 of their own (the product only has to outlast the
@@ -483,6 +523,12 @@ nothing about how they are held. The run took 16 minutes on four cores
 - `assembly.steps` is the order a person follows: tape, battery, board, motor,
   then the cover until its hooks click. The hooks have square backs, so this
   one does not open again; slope them or use screws where it must.
+
+Each half is also written as a STEP solid beside its STL (`halfstep.py`; not by `--quick`). Its flat walls,
+ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at, no point farther
+than 0.03 mm from the STL. The fillets, what the optimizer grew and an
+outside that curves freely are still facets. `checks.json` says how many under
+`parts.<half>.step`, or why no file was written.
 
 `checks.json` reads the delivered halves, not the optimizer's grid:
 

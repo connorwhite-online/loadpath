@@ -40,6 +40,25 @@ under a rigid footing, and its safety factor on `mateStrength` (MPa: glue, a
 tape; TAPE is a structural foam tape's). Without one the joint is taken to be
 as strong as the part. The goal's safety factor holds for it too.
 
+The optimizer that holds limits and minimizes mass (constrained.py) holds
+that joint as one of them (`Joint`, constrained.Limits.joint): the same rigid
+footing, on the design's own last cells under the face. Stress is left out at
+a contact, so with no such limit it took the contact for free: a hung body on
+a 60 x 36 mm face was held by 6 cells of 240, 3.2 times over what its tape
+takes; with it, by 34, inside the limit. The search has no limits and prices
+contact by stiffness alone, so it does not see a resting body tip, and
+goal.method auto always tries the limits there (a shelf bracket: 32 g from the
+search, 19.6 g from the limits). Where the joint holds the body auto keeps the
+search's part: the limits get a lighter one (the handlebar mount's 52 g to
+some 38 g on a coarse grid), but a part this far from its strength comes out
+of them with stray prongs that carry nothing. goal.method "constrained" still
+asks for it.
+
+A body that only rests there (no `mateStrength`) has to stay put on what the
+part gives it: where the load's line passes beside the contact it tips, and
+the joint's safety factor is 0. A shelf bracket passed at 16 g on four tips
+inboard of its load, held by a pull nothing there could give.
+
 Assumed: a body pulled off the face is held to the contact evenly (bonded or
 strapped), and one whose load would tip it off the whole face, or points along
 it or any way, is held both ways (screwed). The checks give the part none of
@@ -58,7 +77,7 @@ import dataclasses
 import numpy as np
 
 __all__ = ["FACE_FILM", "TAPE", "Mated", "body_kept_out", "body_springs", "carry_to_face", "contact_report", "contacts",
-           "expand_mates", "mate_centre", "mated_faces", "mated_loads", "parse_mate", "pushes_only", "rolled_rim"]
+           "expand_mates", "joint_holds", "joints", "mate_centre", "mated_faces", "mated_loads", "parse_mate", "pushes_only", "rolled_rim"]
 
 # the body as a plate: PLATE_CELLS thick, PLATE times the print's modulus (metal on plastic: steel on PA12 is 120,
 # aluminium 40); along the face, its skin's share of the print's
@@ -153,6 +172,12 @@ def mated_loads(study) -> dict:
     """{(case, load): Load} of the loads that come through a body."""
     return {(ci, li): ld for ci, c in enumerate(study.load_cases) for li, ld in enumerate(c.loads)
             if getattr(ld, "mate", None) is not None}
+
+
+def joint_holds(study) -> bool:
+    """Whether some body is held by its joint (a tape, glue, screws) rather than resting where its load presses it."""
+    return any(ld.mate_strength is not None or ld.direction is not None or not pushes_only(study, ld)
+               or float(ld.force @ ld.mate) >= 0 for ld in mated_loads(study).values())
 
 
 def _shape(study, ld):
@@ -392,6 +417,11 @@ class _Contact:
 
     def solve(self, force, moment, at):
         """Tractions (n, 3) per unit share."""
+        along, q, _ = self._parts(force, moment, at)
+        return along + q[:, None] * self.n
+
+    def _parts(self, force, moment, at):
+        """(along the face, square to it, the points it bears on)."""
         force = np.asarray(force, float)
         m = np.asarray(moment, float) + np.cross(np.asarray(at, float) - self.o, force)
         flat = self.along.transpose(0, 2, 1)                      # (points, 3 motions, xyz)
@@ -402,11 +432,24 @@ class _Contact:
         # tipping about e: q = (c0 + c1 y1 + c2 y2) n, moment about e2 = -size y1 q, about e1 = size y2 q
         w = np.r_[force @ self.n, -(m @ self.e[1]) / self.size, (m @ self.e[0]) / self.size]
         c = np.linalg.lstsq(np.einsum("i,ij,ik->jk", self.s, self.off, self.off), w, rcond=1e-12)[0]
-        q = self.off @ c
+        q, on = self.off @ c, np.ones(len(self.s), bool)
         if self.one_way and abs(w[0]) > 0 and _surrounds(self.off[self.s > 0, 1:], w[1:] / w[0]):
             sign = np.sign(w[0])
             q = sign * np.maximum(self.off @ self._press(sign * w, sign * c), 0.0)
-        return along + q[:, None] * self.n
+            on = q != 0
+        return along, q, on
+
+    def pull_back(self, along, q, on, g):
+        """d(sum g . traction) / d(share), for points in one plane. The
+        wrench is fixed, so more share anywhere lowers every traction:
+        K c = w, dc = -K^-1 dK c."""
+        flat = self.along.transpose(0, 2, 1)
+        k = np.einsum("i,ijx,ikx->jk", self.s, flat, flat)
+        lam = np.linalg.pinv(k, rcond=1e-12) @ np.einsum("ijx,ix->j", flat, g)
+        out = -np.einsum("ijx,j,ix->i", flat, lam, along)
+        off = self.off * on[:, None]
+        lam = np.linalg.lstsq(np.einsum("i,ij,ik->jk", self.s, off, off), off.T @ (g @ self.n), rcond=1e-12)[0]
+        return out - (off @ lam) * q
 
     def _press(self, w, c):
         """c of the pressures max(0, off . c) that carry w: Newton on the convex energy they minimize."""
@@ -467,13 +510,82 @@ def contacts(study, mesh, strength: float) -> list:
         use = max(float(joint.max()) / row["strength"], float(press.max()) / strength)
         row.update(area=round(float(area.sum()), 1), pull=float(pull.max()), shear=float(shear.max()),
                    press=float(press.max()), safetyFactor=min(1.0 / use, 1e3) if use > 0 else 1e3)
+        if rests and ld.mate_strength is None and m.tips(c, area):
+            row.update(tips=True, safetyFactor=0.0)      # it would take a pull, and nothing there is said to pull
     return rows
+
+
+@dataclasses.dataclass
+class Joint:
+    """One body's contact as the limit-driven optimizer sees it
+    (constrained.py): the last design cell under each point of the face, and
+    how far the joint there is used under the rigid footing `contacts` reads.
+    A cell bears as it is stiff (density^PENALTY) and its use fades with its
+    density, as stress does there: grey spread over the face is no contact."""
+    name: str
+    mated: "Mated"
+    cells: np.ndarray
+    pts: np.ndarray         # each cell's foot on the face
+    area: float             # mm^2 of face under one cell
+    glued: bool             # the joint holds pull and shear, against `joint` MPa
+    joint: float
+    part: float             # MPa the part takes, pressed on
+
+    def use(self, rho, back=None):
+        """(uses, 2 n: the joint's and the pressed part's, d(back . uses) / d rho)."""
+        from .simp import PENALTY
+
+        rho = np.maximum(rho, 1e-3)
+        way = self.mated.way
+        foot = _Contact(self.pts, self.area * rho ** PENALTY, way, self.mated.one_way)
+        along, q, on = foot._parts(self.mated.force, self.mated.moment, self.mated.at)
+        held = np.hypot(np.linalg.norm(along, axis=1), np.maximum(q, 0.0)) if self.glued else np.zeros(len(q))
+        press = np.maximum(-q, 0.0)
+        out = np.r_[rho * held / self.joint, rho * press / self.part]
+        if back is None:
+            return out, None
+        a, b = back(out).reshape(2, -1)
+        g = (a * rho / (np.maximum(held, 1e-30) * self.joint))[:, None] * (along + np.maximum(q, 0.0)[:, None] * way) \
+            * self.glued - (b * rho / self.part * (press > 0))[:, None] * way
+        d_share = foot.pull_back(along, q, on, g)
+        return out, a * held / self.joint + b * press / self.part + d_share * self.area * PENALTY * rho ** (PENALTY - 1)
+
+
+def joints(study, centers, pitch) -> list:
+    """The Joints of a study's bodies on the design's cells. Not for a force
+    from any direction (the limits do not take one)."""
+    out = []
+    for (ci, li), ld in mated_loads(study).items():
+        if ld.direction is not None:
+            continue
+        sh, top, way = _face_of(study, ld)
+        ax = int(np.argmax(np.abs(way)))
+        h = (centers - top) @ way
+        foot = centers - h[:, None] * way
+        near = np.flatnonzero((h > -2.0 * pitch) & (h < 0.5 * pitch))
+        near = near[sh.sdf(foot[near] - 1e-3 * way) <= 0]
+        if not len(near):
+            continue
+        # the last cell of each column of the grid
+        col = np.round(np.delete(centers[near], ax, axis=1) / pitch * 2).astype(int)
+        order = np.lexsort((-h[near], col[:, 1], col[:, 0]))
+        first = np.r_[True, np.any(np.diff(col[order], axis=0) != 0, axis=1)]
+        cells = near[order[first]]
+        m = Mated.of(study, ld)
+        rests = m.one_way and float(m.force @ way) < 0
+        strength = float(study.material.strength)
+        out.append(Joint(f"{study.load_cases[ci].name}.{li}", m, cells, foot[cells], pitch ** 2 / abs(way[ax]),
+                         not (rests and ld.mate_strength is None), float(ld.mate_strength or strength), strength))
+    return out
 
 
 def contact_report(study, mesh, strength: float, goal_sf) -> tuple:
     """(rows for report["contacts"], warnings)."""
     rows = contacts(study, mesh, strength)
-    warn = [f"{r['case']}: the part gives the body its load comes through {r['area']:.0f} mm2 of flat contact, and the "
+    warn = [f"{r['case']}: the body its load comes through would tip off the {r['area']:.0f} mm2 of flat contact the "
+            "part gives it: the load's line passes beside it. It needs contact round that line (a larger "
+            "volumeFraction), or a joint that holds it down (loads[].mateStrength)"
+            if r.get("tips") else f"{r['case']}: the part gives the body its load comes through {r['area']:.0f} mm2 of flat contact, and the "
             f"joint there holds at a safety factor of {r['safetyFactor']:.2g}, under {goal_sf:g}: it needs more contact "
             "(a larger volumeFraction) or a stronger joint (loads[].mateStrength)"
             for r in rows if goal_sf and r["safetyFactor"] < goal_sf]

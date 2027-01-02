@@ -31,8 +31,10 @@ behind it. `interior.grade` runs these on the same columns as its own.
 - `openings: open`: each opening the brief drew is open through the
   housing, slot by slot. What fills it on purpose (a dome, a
   socket) is a component and does not count.
-- `wiring`: room for each plug inside, the fingers that put it on, and each
-  lead at its width and least bend (plugroom.py). wires.py lays real cables,
+- `wiring`: every part that takes current is joined to the rest, by a lead whose
+  ends, joints, thickness, length and bend are said or by its own contacts
+  (wiringneeds.py); room for each plug inside, the fingers that put it on, and
+  each lead at its width and least bend (plugroom.py). wires.py lays real cables,
   and an enclosure with `wires` runs it.
 - `service`: the bodies that stand in a cell's way out, and whether one of
   them is glued.
@@ -65,6 +67,7 @@ import math
 import numpy as np
 
 from .plugroom import SOURCES as ROOM
+from .wiringneeds import SOURCES as NEEDS
 
 SOURCES = {
     "shell": {"what": "a rigid MJF PA12 wall is 2 mm; the wall of a hollowed SLS PA12 model is 2 to 3 mm. A whole product "
@@ -86,7 +89,7 @@ SOURCES = {
                       "Taking it for a fingertip on the case is a choice",
               "from": "IEC 62368-1 annex T, as listed in published test reports", "read": "2026-12-31"},
     "plate": {"what": "deflection of a clamped round plate under a push at its centre", "from": "Roark, flat circular plates"},
-    **ROOM,
+    **ROOM, **NEEDS,
 }
 RIGID, THICK = 2.0, 3.0     # mm: SOURCES "shell"
 RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls tall, 2 walls apart (SOURCES "ribs")
@@ -459,6 +462,40 @@ def open_rows(r) -> list[dict]:
                          (f"{len(lost)} of {size} closed" if len(slots) > 1 else f"{worst:.0f}% of it is filled") + " by the housing"
                          if lost else f"{size} open right through the housing", unit="% filled", limit={"max": SHUT},
                          fix="cut the opening the brief drew", **({"at": lost[:6]} if lost else {})))
+    return rows + shape_rows(r)
+
+
+def shape_rows(r) -> list[dict]:
+    """Each opening's outline in the housing against the one drawn, and a square one in front of a round-ended part."""
+    from . import featureshape as fs
+    from .interior import _mesh_of, _row
+    from .shapes import manifold_from_trimesh
+    given = [o for o in r.p.get("openings") or [] if o.get("shape") is not None and o.get("inward") is not None]
+    if not given:
+        return []
+    acc = r.accuracy()[0]
+    ext = _mesh_of(r.p["exterior"], r.base) if r.p.get("exterior") is not None else None
+    try:
+        got = fs.openings({b.id: manifold_from_trimesh(b.mesh) for b in r.parts},
+                          [{**o, "shape": _mesh_of(o["shape"], r.base)} for o in given], ext, acc)
+    except ValueError as e:                            # a mesh that is not closed has no exact section
+        return [_row(f"{o.get('id')}: shape", None, "unmeasured", str(e)) for o in given]
+    rows = []
+    for g in got:
+        rows.append(_row(f"{g['id']}: shape", g.get("worst"), {True: "pass", False: "fail", None: "unmeasured"}[g["ok"]], fs.said(g),
+                         limit={"max": g.get("limit")}, fix="cut the outline drawn, and nothing else, through the wall",
+                         **{k: g[k] for k in ("at", "share", "into", "beyond", "stands") if k in g}))
+        for i, b in r.comps.items():
+            if g["id"] not in ((b.d.get("alignTo") or {}).get("opening"), *(b.d.get("through") or [])):
+                continue
+            words = b.id.lower().replace("-", "").replace("_", "")
+            kind = b.d.get("connector") or ("usb-c" if "usbc" in words or "typec" in words else None)
+            off = fs.round_part(b.mesh, g["cut"], np.asarray(g["inward"]), kind)
+            if off is not None and off > g.get("limit", fs.FILE):
+                rows.append(_row(f"{i} in {g['id']}: square opening", off, "warn" if g["drawn"] else "fail",
+                                 f"{i} ends round and its opening is a rectangle" + (" the exterior draws" if g["drawn"] else "")
+                                 + f": its corners stand {off:.2f} mm farther off than its sides", limit={"max": g.get("limit")},
+                                 fix="give the opening the part's own outline and one gap all round"))
     return rows
 
 
@@ -502,6 +539,8 @@ def _wires(r):
     for i, w in enumerate(r.p.get("wires") or []):
         ends = [e.get("body") or e.get("component") if isinstance(e, dict) else e for e in (w.get("from"), w.get("to"))]
         d = w.get("diameter")
+        if d is None and w.get("cable") is None:
+            continue                                        # wiringneeds.py says that its thickness is not said
         if d is None:
             k = cable(w["cable"])
             d = getattr(k, "od", None) or getattr(k, "thickness", None) or 1.0
@@ -515,14 +554,19 @@ def _wires(r):
 
 
 def wiring(r) -> dict:
-    """Room for each plug, the fingers on it, and each lead (plugroom.py)."""
-    from .interior import _measure, _row
-    from .plugroom import rows
-    title = "Room for plugs, cables and fingers"
-    got = rows(r, _wires(r))
-    if not got:
-        return _measure("wiring", title, [_row("wires", None, "info", "none said (`wires`, `mates`), and no pouch cell")], ())
-    return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "u.fl", "ffc"))
+    """Room for each plug, the fingers on it, and each lead (plugroom.py); then whether every connection the product needs is there and
+    fully said (wiringneeds.py)."""
+    from .interior import _measure
+    from . import plugroom, wiringneeds
+    title = "Every connection made, with room for its plug, cable and fingers"
+    if r.p.get("wires"):
+        r.p = {**r.p, "wires": wiringneeds.plain(r.p["wires"], r.comps)}
+    got = plugroom.rows(r, _wires(r))
+    for q in got:                                           # a lead thinner than a cell: its way may be thinner than one too
+        if q["verdict"] == "fail" and (q.get("limit") or {}).get("min", r.h) < r.h:
+            q.update(verdict="unmeasured", why=f"{q['why']}: not shown, it is thinner than the {r.h:g} mm grid this was looked for on")
+    got += wiringneeds.rows(r)
+    return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "jst-gh", "u.fl", "ffc"))
 
 
 def service(r) -> dict:
@@ -743,8 +787,29 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
     return tips
 
 
+def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
+    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within a cell's width of where it was
+    one cell back (45 degrees), so a gap that ends at the ribs' tops goes no further."""
+    at, got, edge = {}, set(patch.tolist()), list(patch)
+    for a, q in enumerate(cell.tolist()):
+        at.setdefault(q, []).append(a)
+    for _ in range(steps):
+        new = []
+        for a in edge:
+            u, v = divmod(int(cell[a]), nv)
+            for q in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
+                for e in at.get(q[0] * nv + q[1], ()) if 0 <= q[1] < nv else ():
+                    if e not in got and abs(lo[e] - lo[a]) <= h and abs(hi[e] - hi[a]) <= h:
+                        got.add(e)
+                        new.append(e)
+        edge = new
+    return np.array(sorted(got))
+
+
 def _slots(r, b) -> list[dict]:
-    """The narrow air gaps of a part, widest patch first (see `slots`)."""
+    """The narrow air gaps of a part, widest patch first (see `slots`). Only the foot of a gap, where both ribs' blends run in
+    under a gap wider than the ribs, is none: powder falls out of what opens upward (read on sections of the 67 mm puck,
+    1.2 mm ribs 2.0 apart, 1.1 at the floor)."""
     from scipy import ndimage
 
     from .interior import TOUCH, Columns, _shared
@@ -754,6 +819,7 @@ def _slots(r, b) -> list[dict]:
         i = np.flatnonzero(c.cell[1:] == c.cell[:-1])
         wide, side = c.lo[i + 1] - c.hi[i], np.minimum((c.hi - c.lo)[i], (c.hi - c.lo)[i + 1])
         ok = (wide > TOUCH) & (wide < side)
+        every, thick, kept = (c.cell[i], c.hi[i], c.lo[i + 1]), side, np.flatnonzero(ok)
         i, wide, side = i[ok], wide[ok], side[ok]
         air = Columns(k, c.u0, c.v0, c.h, c.nu, c.nv, c.cell[i], c.hi[i], c.lo[i + 1])
         free = np.ones(len(i), bool)                    # a lip's groove or a seat has its part in it
@@ -761,7 +827,7 @@ def _slots(r, b) -> list[dict]:
             free &= _shared(air, r.cols(o, k))[0] <= TOUCH
         if not free.any():
             continue
-        air, wide, side = air.take(free), wide[free], side[free]
+        air, wide, side, kept = air.take(free), wide[free], side[free], kept[free]
         m = air.mask()
         lab, n = ndimage.label(m)
         own, deep = lab.ravel()[air.cell], (2 * c.h * ndimage.distance_transform_edt(m) - c.h).ravel()[air.cell]
@@ -769,6 +835,9 @@ def _slots(r, b) -> list[dict]:
             j = np.flatnonzero(own == q)
             w, d = float(np.median(wide[j])), float(deep[j].max())
             if d > w + c.h:
+                g = _along(c.nv, c.h, *every, kept[j], int(math.ceil(d / c.h)))
+                if np.median((every[2] - every[1])[g]) >= np.median(thick[g]):
+                    continue
                 a = j[len(j) // 2]
                 out.append({"width": round(w, 2), "depth": round(d, 2), "area": round(len(j) * c.h ** 2, 1),
                             "beside": round(float(np.median(side[j])), 2),

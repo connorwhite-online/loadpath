@@ -11,7 +11,7 @@ import pytest
 import scipy.sparse.linalg as spla
 
 from loadpath import crosscheck as cc
-from loadpath import tetsolve
+from loadpath import meshops, tetsolve
 
 
 def _block(n=(10, 4, 4), h=1.0):
@@ -165,6 +165,75 @@ def test_little_free_memory_takes_fewer_cases_at_once(monkeypatch):
     got = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
     assert wide == [2, 2, 1]
     assert all(np.linalg.norm(a - b) <= 1e-6 * np.linalg.norm(b) for a, b in zip(got, us))
+
+
+def test_the_checks_own_budget_bounds_the_cases_at_once(monkeypatch):
+    """Free memory is every search's: a check beside others stays in its own share, with the same answers."""
+    nodes, conn, edges, nv, fixed, loads = _cantilever()
+    loads = [loads[i % len(loads)] for i in range(5)]
+    us = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    wide, cg = [], tetsolve.cg
+    monkeypatch.setattr(tetsolve, "cg", lambda B, *a, **k: wide.append(B.shape[1]) or cg(B, *a, **k))
+    monkeypatch.setenv("LOADPATH_TET_MEMORY", "0.0001")
+    got = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    assert wide == [cc._CG_COLUMNS, 2]
+    assert all(np.linalg.norm(a - b) <= 1e-6 * np.linalg.norm(b) for a, b in zip(got, us))
+
+
+def test_a_factor_that_does_not_fit_leaves_nothing_behind():
+    """The exception, the future that carried it and the frame that read it held each other, and the matrix."""
+    import gc
+    import weakref
+
+    import scipy.sparse as sp
+
+    from loadpath.nonlinear import _have_pardiso, _Pardiso
+
+    if not _have_pardiso():
+        pytest.skip("no PARDISO")
+
+    def refused():
+        k = sp.eye(3000, format="csr")
+        with pytest.raises(MemoryError):
+            _Pardiso(k, budget=10.0)
+        return weakref.ref(k.data)
+
+    gc.disable()
+    try:
+        assert refused()() is None
+    finally:
+        gc.enable()
+
+
+def test_large_checks_of_one_run_take_turns(monkeypatch, tmp_path):
+    lock = tmp_path / "turn.lock"
+    lock.touch()
+    monkeypatch.setenv("LOADPATH_TET_TURN", str(lock))
+    fcntl = pytest.importorskip("fcntl")
+    large = int(2 * cc.SMALL_BYTES / cc._BYTES_PER_TET)
+
+    def free():
+        with open(lock) as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+            return True
+
+    with cc._turn(large):
+        assert not free()
+        with cc._turn(1000):            # a small one goes beside it
+            pass
+    assert free()
+    with cc._turn(50_000):
+        assert free()
+    monkeypatch.setenv("LOADPATH_THREADS", "1")
+    monkeypatch.setenv("LOADPATH_TURN_THREADS", "2")
+    with cc._turn(50_000, seated=True):     # (its factor: 1.5 GB)
+        assert not free() and cc._threads() == 2
+    assert cc._threads() == 1
+    monkeypatch.setenv("LOADPATH_THREADS", "64")
+    meshops._cap_threads()              # (numba's own number again, for the tests after)
 
 
 def test_a_solve_repeats_to_the_bit():

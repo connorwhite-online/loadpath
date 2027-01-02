@@ -88,3 +88,29 @@ def test_a_deep_holes_lining_has_to_go_all_the_way_round(round_):
     assert _depth(solid, hole, 2, 1.0, 0.0, 1.2) == pytest.approx(3.0, abs=1e-3)
     s = product({"base": ({}, wall)}, exterior=solid, openings=[{"id": "button", "tool": hole, "inward": "+z"}], skin=1.2)
     assert [f["where"] for f in s["findings"] if f["where"] == "button"] == ([] if round_ == 1 else ["button"])
+
+
+def test_a_side_down_a_rounded_wall_is_a_slope_and_a_torn_one_is_not():
+    """A puck's pockets run down its rounded floor: their edges fall evenly there, and read 5% ragged. Torn on the way down they are."""
+    from loadpath.rimcheck import _wander
+    fall = np.r_[np.zeros(40), np.linspace(0, 6, 30) ** 1.5, np.full(40, 15.0)]
+    assert _wander(fall, True) == 0.0 and _wander(fall) > 1.0
+    torn = fall.copy()
+    torn[45:65:4] += 1.5
+    assert _wander(torn, True) > 1.0
+
+
+def test_a_bite_out_of_the_lips_end_is_seen():
+    """A puck passed with a 0.5 mm notch between the lip's foot and the wall, half a millimetre past the pocket `rims` walks round."""
+    import manifold3d as m3d
+
+    from loadpath.rimcheck import lip_ends
+    from loadpath.shapes import trimesh_from_manifold
+
+    def box(lo, hi):
+        return m3d.Manifold.cube([b - a for a, b in zip(lo, hi)]).translate(lo)
+    half = box([-20, 0, -8], [20, 1.2, 0]) + box([4, -1.8, -1.5], [20, 0.3, 1.6])          # a wall, and a lip from x = 4 on with its foot in it
+    end = {"id": "end", "at": [4, 0, 0], "along": [1, 0, 0], "inward": [0, -1, 0], "into": [0, 0, -1]}
+    whole, bitten = (lip_ends(trimesh_from_manifold(m), [end])[0] for m in (half, half - box([3, -0.6, -2], [4.8, 0, 0.1])))
+    assert whole["ok"] and whole["ragged"] == 0 and not bitten["ok"] and bitten["ragged"] > 0.2, (whole, bitten)
+    assert not lip_ends(trimesh_from_manifold(half), [{**end, "at": [-10, 0, 0]}])              # no lip there

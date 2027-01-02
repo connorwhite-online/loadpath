@@ -155,25 +155,53 @@ the lip's top was ragged by 0.1 mm (cut flat since 492639df), and the wall droop
 The score, 82 of 88: five misses are the light, which has 0.08 mm round it in its hole, as the maker drew it. The sixth, a lumpy
 wall on the cover, is wrong: the wall there is flat to 0.02 mm, and what it flags is the line where a flat seat meets the dome.
 
-## 2026-12-31, late: the first one to show (1239ae96)
+## 2026-12-31, late: the first one to show (1239ae96, corrected at 79411363)
 
-**The Raspberry Pi 3 case is a drawn part.** By eye, before its score: one even 1.5 mm wall with a round inside every corner, six
-small ribs that carry the board and locate it, four posts from the cover that keep it down, six snaps in the lip, no screws.
-Every edge is crisp, and nothing on it does no work.
+**The Raspberry Pi 3 case is a drawn part, but its first version was not the maker's outside.** Its slots and ports had square corners
+where the maker's are round. This review missed it and Connor saw it. Two causes, and one reading that should have said so:
+
+- The brief drew every opening as a box. Openings are now read off the maker's own file (`mouth`), in all the products here.
+- An opening that wraps over an edge was cut 1.7 mm too long, because the wall beside it was swept away with it (9b170482).
+- No reading compared the openings with the maker's. `python -m loadpath.evals.interiors` now does, and with `--built` it reads the delivered
+  parts. On this case: 0.0 mm² shut and 0.0 mm² opened, 0.25 and 0.5 mm deep, everywhere but the underside.
+
+![the maker's beside loadpath's, same camera](images/interiors/pi3case-radii.png)
+
+Inside: one even 1.5 mm wall with a round inside every corner, small ribs that carry the board and locate it, posts from the cover that
+keep it down, six snaps in the lip, no screws.
 
 ![both halves, from two sides](images/interiors/pi3case-31dec-halves.png)
 
 | | housing | parts | closes | weakest load |
 |---|---|---|---|---|
 | the maker's | 30.2 cm³ | 2, and 4 screws | the plate slides into the hood | not read |
-| loadpath's, PETG | 24.1 cm³ | 2 | six snaps | 5.5 of 1.5 |
+| loadpath's, PETG | 24.0 cm³ | 2 | six snaps | 5.5 of 1.5 |
 
-It is not printed. The wall is the brief's and more than the loads ask for, and the snap bars bridge a 2.1 mm slit that wants a little
-support. The run said 58 of 59: a snap bar 1.0 mm square was read as 0.6 mm, because a grid cell past its free corner counted as
-material (fixed in 74489e12; the same parts read 59 of 59).
+78 of 79 readings on bac12537, same shape and weight: a 0.15 mm step deep behind a USB opening is the miss. Most of the saving is the wall: 1.5 mm for the maker's 2. The underside differs on purpose: the maker's sliding plate
+leaves a joint line and two grooves there, which a snapped case has no use for. It is not printed. The wall is the brief's and more than the
+loads ask for, and the snap bars bridge a 2.1 mm slit that wants a little support.
 
 **The board case** held 53 of 54 at 6.0 cm³ for the maker's 8.1. Its brief had cut the button and pin holes twice as deep as the wall, and
 each got a needless tube. Drawn right, the board gets twelve side ribs that leave no place for a snap (#166).
 
 **The Raspberry Pi computer** went 7 mm off its nine socket holes, because any place with the holes somewhere in the computer's bounding box
 was as good as any other. It now goes where its maker put it (7fdd59b0), and one rib is all that holds it (#166).
+
+## 2027-01-01: whole products again (e642bf65)
+
+| product | plastic | score | by eye | cause, and the fix |
+|---|---|---|---|---|
+| pendant | 1.51 g | 87 of 90 | back half clean; the cover has a crowd of ribs by the light and motor, and a ragged pocket in the wall | the board has 0.04 to 0.11 mm of play and needs 0.36 (#166) |
+| watch | 7.1 g | 60 of 84 | back clean; the front holds now, 1.86 of 1.5 where its socket fingers read 0.69 (#203); each button's flange stands in a collar of plastic | its brief drew the button holes 2.3 mm deep in a 1.2 mm wall, so each got a tube. The score also asked the cover for screw holes, where the screws run through the back into the board, as the maker's do. 5a1b420a |
+| dev board case | 10.6 g | 57 of 60 | **not good**: the base is a block with a dish in it | its four snap straps were drawn 0.23 mm thick of 0.8, the strength mesh lost them, and the undesigned block was delivered. 206852cf |
+| Raspberry Pi computer | base only | stopped | the inside of its round corner is fluted, 0.29 mm deep in a 1.6 mm wall | what comes off beside a port was read off a coarse grid. cb4b1f16 |
+| room sensor | back only | stopped on loose crumbs | wavy webs behind four of the air sensor's ribs | 3113df62, 6b2b3d38 |
+
+![a snap's strap, before and after](images/interiors/devboard-snap-strap.png)
+
+57 of 60 was the score of a block. A part the designer gave up on now fails and says which load met nothing (799832f8).
+
+**The dev board case again, in full (6eefc8a3): a good inside, not finished.** An even 1.2 mm tray with four snaps and eight small stops, 5.3 cm3 of
+plastic where the maker's has 8.1, outside as the maker's, safety 1.83 and 1.69 of 1.5, 59 of 61. Left: the straps are 0.8 mm where a filament
+part needs 1.0, the USB-C hole is a rectangle as the maker's is, and the lid can slide 0.45 mm one way along the box and 0.80 the other
+before its lip stops it (the maker's: 0.3 to 0.4 both ways), which would show as a step at the seam. The other four have not been run again yet.

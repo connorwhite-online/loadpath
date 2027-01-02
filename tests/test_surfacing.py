@@ -1004,6 +1004,33 @@ def test_scattered_projection_predicts_one_release_only_if_the_old_site_has_slac
     np.testing.assert_array_equal(restored, h)
 
 
+def test_scattered_projection_predicts_the_first_of_two_competing_releases():
+    from scipy.linalg import lapack
+    from unittest.mock import patch
+
+    # Inserting site 2 drives (1, 1/2) toward (-2, -7/4). Site 1
+    # reaches zero first (2/9 vs 1/3), even though site 0 has the
+    # more negative proposal. Dropping site 1 restores site 0 to 1/10.
+    modes = np.eye(4)
+    modes[2] = [1/4, 3/16, 1/16, 0.]
+    modes[3, 2] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, 25/64 + target, -target])
+    args = np.zeros(4), z, 1., lambda h: h, np.eye(4).__getitem__, modes
+    with patch("scipy.linalg.qr_insert", side_effect=np.linalg.LinAlgError):
+        fresh, error = S._project_heights(*args)
+    path = []
+    with patch.object(lapack, "dgeqrf", wraps=lapack.dgeqrf) as factor:
+        h, rms = S._project_heights(*args, path=path)
+
+    # Only the initial and final contacts require full factorizations.
+    assert [call.args[0].shape[1] for call in factor.call_args_list] == [1, 3]
+    assert path[-1].ids == [0, 2]
+    assert abs(h[1] - z[1]) < target and abs(h - z).max() <= 1.
+    np.testing.assert_array_equal(h, fresh)
+    assert rms == error
+
+
 def test_scattered_projection_drops_two_contacts_before_expanding_the_orthogonal_factor():
     from unittest.mock import patch
     from scipy.linalg import lapack
@@ -1133,6 +1160,40 @@ def test_scattered_projection_reuses_the_last_active_rows_and_releases_a_neighbo
         assert visited == expected
         np.testing.assert_allclose(h, fresh, rtol=0, atol=1e-14)
         np.testing.assert_allclose(rms, error, rtol=0, atol=1e-14)
+
+
+def test_scattered_projection_rebuilds_signed_contacts_when_the_metric_changes():
+    eye, seed = np.eye(3), []
+    t = 1 - np.sqrt(np.finfo(float).eps)
+
+    def project(free, scale=1., coupling=0.):
+        scans = []
+
+        def evaluate(h):
+            scans.append(h)
+            return h
+
+        modes = eye.copy()
+        modes[:, 0] = [scale, 0., scale * coupling]
+        h, rms = S._project_heights(np.array(free), np.zeros(3), 1., evaluate,
+                                    eye.__getitem__, modes, seed=seed)
+        np.testing.assert_allclose(rms, np.linalg.norm(h) / np.sqrt(3), rtol=0, atol=1e-14)
+        return h, len(scans)
+
+    project([3., -2., 0.])
+    # Changing h[0] by d also moves h[2] by coupling * d. The
+    # predicted pair suffices after rebuilding its signed rows.
+    h, scans = project([2.5, -2., 0.], 2., .25)
+    np.testing.assert_allclose(h, [t, -t, .25 * (t - 2.5)], rtol=0, atol=1e-14)
+    assert scans == 2
+    # Stronger coupling adds a contact. With zero coupling, pinning
+    # that third height is feasible but suboptimal. Then switch sides.
+    np.testing.assert_allclose(project([3., -2., 0.], 1., 1.)[0], [t, -t, -t], rtol=0, atol=1e-14)
+    np.testing.assert_allclose(project([3., -2., 0.])[0], [t, -t, 0.], rtol=0, atol=1e-14)
+    np.testing.assert_allclose(project([-3., 2., 0.])[0], [-t, t, 0.], rtol=0, atol=1e-14)
+    assert set(seed) == {(0, -1), (1, 1)}
+    project([0., 0., 0.])
+    assert not seed
 
 
 def test_scattered_projection_refreshes_active_rhs_after_appending_a_sample():
@@ -1955,6 +2016,139 @@ def test_triangle_normal_area_refines_the_grid_as_a_quintic_contour_grows():
                                               limit_deg=limit, area_precision=precision)
             row, = result["overLimit"]
             assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + precision
+
+
+def test_triangle_normal_area_encloses_the_degree_limit_even_before_refinement():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # For z = u^p the normal crosses the supplied obtuse limit at
+    # p u^(p-1) = tan(180 - limit). The quadratic needs no bisection.
+    for p, w, d in [(2, 1/256, 2), (5, 1/8, 4)]:
+        u, v = np.meshgrid(np.linspace(0., 1., p+1), [0., 1.], indexing="ij")
+        panel = S.Surface(np.stack((u, v, (u == 1.).astype(float)), axis=-1), p, 1)
+        uv = np.array([[0., 0.], [w, 0.], [0., w]])
+        xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+        limit = 180 - np.degrees(np.arctan(p*(w/d)**(p-1)))
+        crossing = (np.tan(np.radians(180-limit))/p)**(1/(p-1))
+        exact = 1 - (1-crossing/w)**2
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 64 * panel.poles.nbytes):
+            result = triangle_normal_peak(panel.face(), xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+
+
+def test_triangle_normal_area_resolves_reversed_shallow_slopes_in_degrees():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = a u². On the reversed facet the passing strip ends at
+    # tan(180 - L)/(2a). One degree ulp moves the cut appreciably.
+    a, w = 1.e-11, 1/256
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 2, 1).face()
+    uv = np.array([[0., 0.], [w, 0.], [0., w]])
+    xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+    angle = 180. - np.degrees(np.arctan(a*w))
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120):
+        for limit in (np.nextafter(angle, 0.), angle, np.nextafter(angle, 180.)):
+            fraction = 1 - (1 - np.tan(np.radians(180.-limit))/(2*a*w))**2
+            result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+            row, = result["overLimit"]
+            assert row["lowerFraction"] <= fraction <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+            assert result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_keeps_roundoff_on_cancelling_reversed_slopes():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # A small angle can hide cancellation inside N x axis on a tilted
+    # sheet or in Su itself near the stationary point of u² - 2cu.
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    for c, width, slope, a in [(0., 1., 1., 2.**-40), (.2, 2.**-40, 0., 1.)]:
+        z = slope*u + a*((u == 1.) - 2*c*u)
+        face = S.Surface(np.stack((u, v, z), axis=-1), 2, 1).face()
+        uv = np.array([[c, 0.], [c+width, 0.], [c, width]])
+        xyz = np.column_stack((-uv[:, 0], uv[:, 1], -slope*uv[:, 0]))
+        angle = 180. - np.degrees(np.arctan(a*width/(1 + slope*(slope+a*width))))
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120), \
+                np.testing.assert_raises_regex(ValueError, "working set"):
+            triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=angle, area_precision=1.e-6)
+
+
+def test_triangle_normal_area_resolves_a_thin_reversed_source_facet():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # The exact source normal is proportional to (-a, 0, -1). Its first
+    # component loses significant digits when the two edges nearly agree.
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    for a in (.1, 1.e-9, 1.e-11):
+        face = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 2, 1).face()
+        xyz = np.array([[0., 0., 0.], [-1., 1., a], [-1., 1.+2.**-43, a]])
+        limit = 180. - np.degrees(np.arctan(2*a))
+        slope = np.tan(np.radians(180. - limit))
+        cut = (slope-a)/(2*a*(1+slope*a))
+        fraction = 1 - (1-cut)**2
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*120):
+            result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001,
+                                          limit_deg=limit, area_precision=1.e-6)
+        peak = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001)
+        assert peak["lowerDeg"] == result["lowerDeg"]
+        expected = 180. - np.degrees(np.arctan(a))
+        assert abs(peak["lowerDeg"] - expected) <= np.spacing(expected)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= fraction <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+
+
+def test_triangle_normal_area_keeps_a_shallow_crossing_beside_a_reversed_facet():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = a u³ cuts the first triangle at u = 1/2. An allowance based
+    # on the other facet's 180 degree peak would exhaust the work budget.
+    a = 3.e-11
+    u, v = np.meshgrid(np.linspace(0., 1., 4), [0., 1.], indexing="ij")
+    panel = S.Surface(np.stack((u, v, a*(u == 1.)), axis=-1), 3, 1)
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16 * panel.poles.nbytes):
+        result = triangle_normal_peak(panel.face(), xyz, [[0, 1, 2], [0, 2, 1]], uv, .001,
+                                      limit_deg=np.degrees(np.arctan(3*a/4)), area_precision=1.e-6)
+    near, far = result["overLimit"]
+    assert near["lowerFraction"] <= .25 <= near["upperFraction"] <= near["lowerFraction"] + 1.e-6
+    assert far["lowerFraction"] == far["upperFraction"] == 1.
+
+
+def test_triangle_normal_area_resolves_an_affine_normal_of_varying_length():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # x = (u + u²)/2 changes the normal length on a tilted plane.
+    u, v = np.meshgrid([0., .25, 1.], [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    # With z=u² the normal turns but stays perpendicular to the y axis.
+    for z, source, angle in [(u, xyz, 45.), ((u == 1.).astype(float), xyz[:, [0, 2, 1]], 90.)]:
+        face = S.Surface(np.stack((u, v, z), axis=-1), 2, 1).face()
+        result = triangle_normal_peak(face, source, [[0, 1, 2]], uv, .001,
+                                      limit_deg=np.nextafter(angle, 0.), area_precision=1.e-6)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] == row["upperFraction"] == 1. and result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_does_not_retire_an_almost_constant_direction():
+    from loadpath.panelerror import _area_candidates
+
+    # (1+e)(1+2e) rounds to 1+3e, hiding the 2e² turn in a cross product.
+    e = np.spacing(1.)
+    vertices = np.array([[0., 0., -1-e, 0., 1.], [1., 0., -1-3*e, 0., 1+2*e], [0., 1., -1-e, 0., 1.]])
+    entries = [dict(triangle=0, angleDeg=np.nextafter(45., 90.))]
+    assert _area_candidates(entries, vertices, np.array([[0, 1, 2]]), np.zeros((1, 2)),
+                            np.array([[0., 0., 1.]]), 45.) == entries
 
 
 def test_triangle_normal_area_keeps_roundoff_at_a_refined_dyadic_crossing():
@@ -2828,6 +3022,43 @@ def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
     assert fit.fit["rmsDeviation"] <= .17
 
 
+def test_surface_step_keeps_exact_uv_sides_after_compact_export():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_Controller
+    from loadpath import classa, step
+
+    x, y = np.mgrid[-20.:20.:7j, -10.:10.:7j]
+    panel = S.Surface(np.stack((x, y, np.cos(x/6)*np.sin(y/4)), axis=-1), 5, 5)
+    STEPControl_Controller.Init_s()
+    mode = "write.surfacecurve.mode"
+    original = Interface_Static.IVal_s(mode)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "panel.step")
+            step.write_step(panel.face(), path, pcurves=False)
+            with open(path) as f:
+                assert "PCURVE(" not in f.read()
+            for full in (True, False):
+                Interface_Static.SetIVal_s(mode, 0)
+                S.write_step(panel, path, full_precision=full)
+                assert Interface_Static.IVal_s(mode) == 0
+                face, = classa._topology(step.read_step(path))[0]
+                geom = BRep_Tool.Surface_s(face)
+                assert classa._uv_rectangle(face, *geom.Bounds())
+                if full:
+                    np.testing.assert_array_equal(S.Surface.from_geom(geom).poles, panel.poles)
+
+            with patch("OCP.STEPControl.STEPControl_Writer") as writer:
+                writer.return_value.Transfer.return_value = None
+                with np.testing.assert_raises_regex(RuntimeError, "could not transfer"):
+                    S.write_step(panel, path)
+            assert Interface_Static.IVal_s(mode) == 0
+    finally:
+        Interface_Static.SetIVal_s(mode, original)
+
+
 def test_panel_limit_between_samples_survives_step():
     from loadpath import classa, step
     from loadpath.panelerror import triangle_peak
@@ -3148,6 +3379,44 @@ def test_height_projection_reuses_only_fixed_rectangle_layout():
         assert S._probe_rectangle(U, other, 8, warm=warm) is None
         assert S._probe_rectangle(U, other, 8, warm=warm) is None
         assert find.call_count == 3
+
+
+def test_height_projection_rechecks_appended_witnesses_after_reusing_first_batch():
+    from unittest.mock import patch
+    from scipy.optimize import nnls
+
+    grid = np.zeros((2, 3))
+    probes = np.array([.8, -.42, .65])
+    U = np.array([[1., 0.], [1., 0.], [0., 1.]])
+    W = np.array([[1., 0., 0.], [.5, .5, 0.], [1., 0., 0.]])
+    modes, keep = np.eye(6), np.ones(6)
+    first = []
+
+    def project(n):
+        args = grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n], grid, modes, keep, .5
+        with patch("scipy.optimize.nnls", wraps=nnls) as solve:
+            expected = S._limit_heights(*args)
+            calls = solve.call_count
+            solve.reset_mock()
+            actual = S._limit_heights(*args, first_batch=first)
+        assert expected is not None
+        np.testing.assert_array_equal(actual, expected)
+        return calls, solve.call_count
+
+    assert project(1) == (1, 1)
+    # The second probe is feasible at the free net but the first
+    # correction violates it. Only the second solve is still needed.
+    assert project(2) == (2, 1)
+    # A larger first batch invalidates the old correction.
+    assert project(3) == (2, 2)
+    assert project(3) == (2, 1)
+    # Even a rounding change in the initial errors forces a fresh solve.
+    probes[0] = np.nextafter(probes[0], 1.)
+    assert project(3) == (2, 2)
+    first.clear()
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 1):
+        assert project(3) == (2, 2)
+        assert not first
 
 
 def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
@@ -3867,6 +4136,140 @@ def test_bracket_penalty_keeps_the_walks_confirmations_and_actual_intervals():
         k = np.full(13, -2*(eps*12))
         k[i:i+4] = (eps*12)*np.array([-.5, -1.4, -1., -.8])
         assert legs(k, np.ones(13)) == expected
+
+
+def test_ordinary_repair_penalizes_only_turns_beyond_the_allowance():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x*y], axis=-1), 5, 5)
+    # One section has two legal turns, another has four. Each reversal
+    # is confirmed one station later, including at the far boundary.
+    k = np.zeros_like(x)
+    k[:, 1] = [2., 5., 2., 5., 5., 5.]
+    k[:, 2] = [2., 5., 2., 5., 2., 5.]
+    k *= np.radians(classa.KINK_DEG)
+    speed = np.full(x.size, 5.)
+    combs = ((speed, k.ravel()), (speed, np.zeros_like(speed)))
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)), \
+            patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
+        args = surface, (1., 1.), (t, t), np.eye(x.size)
+        assert highlight._bracket_penalty(*args) is None
+        coverage = np.zeros(2)
+        rows, angles = highlight._bracket_penalty(*args, excess=True, coverage=coverage)
+    # Two excess turns on one of six sections, counted once in each walk.
+    np.testing.assert_array_equal(coverage, [2 / 6, 0.])
+    assert rows.shape == (len(angles), x.size)
+    assert [call.args[-2:] for call in leg.call_args_list] == [(3, 4), (4, 5)] * 2
+
+
+def test_comb_repair_weights_each_extremum_by_its_surface_strip():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    # Unequal spans and transverse widths. Measure the area of a tilted
+    # graph from its tangents independently of the two comb speeds.
+    t = np.linspace(0., 1., 6)
+    u, v = np.meshgrid(t, [0., .25, 1.], indexing="ij")
+    x, y = np.meshgrid(5*t, 8*t, indexing="ij")
+    face = S.Surface(np.stack((x, y, x*y), axis=-1), 5, 5)
+    ones, zeros = np.ones_like(u), np.zeros_like(u)
+    a = np.stack((5*ones, zeros, 40*v), axis=-1)
+    b = np.stack((zeros, 8*ones, 40*u), axis=-1)
+    area = np.linalg.norm(np.cross(a, b), axis=-1)
+    widths = np.array([1/8, 1/2, 3/8])
+    total = np.array([.1, .2, .2, .2, .2, .1]) @ area @ widths
+    # Divide each area element by the walk speed to recover width
+    # perpendicular to the tangent, then scale by the projected span.
+    width = area * 5/np.linalg.norm(a, axis=-1)
+    # The excess extrema at 3 and 4 are confirmed at 4 and 5. The
+    # return walk must weight the original stations 2 and 1.
+    expected = np.concatenate([(width[idx]*widths).T.ravel() for idx in ([3, 4], [2, 1])]) / total
+    eps = np.radians(classa.KINK_DEG)
+    k = eps*np.repeat([2., 5., 2., 5., 2., 5.], 3)
+    combs = ((np.linalg.norm(a, axis=-1).ravel(), k),
+             (np.linalg.norm(b, axis=-1).ravel(), np.zeros_like(k)))
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)), \
+            patch.object(highlight, "_turn_leg", return_value=(eps, np.ones_like(x))):
+        rows, angles = highlight._bracket_penalty(face, (5., 8.), (t, v[0]), np.eye(x.size), excess=True)
+    np.testing.assert_allclose(angles**2, expected, rtol=1e-13)
+    np.testing.assert_allclose(rows[:, 0]*eps, angles, rtol=1e-13)
+
+
+def test_repair_brackets_hidden_reversals_without_inflating_span_coverage():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x**4 + x*y], axis=-1), 5, 5)
+    # After the flat rest only the bracketed walk sees turns 3, 4, 6.
+    # The ordinary reverse walk sees 2, 4, 5. Each has one excess leg.
+    k = np.radians(classa.KINK_DEG)*np.array([0., 3., 0., 3., 2.1, 2.6, 2.61, 1., 1.])
+    speed = 8*np.array([1., 1., 1., 1., 3., 1., 1., 1., 1.])
+    for n in (2, 19):
+        axes = np.linspace(0., 1., 9), np.linspace(0., 1., n)
+        combs = ((speed.repeat(n), k.repeat(n)), (np.ones(9*n), np.zeros(9*n)))
+        args = surface, (1., 1.), axes, np.eye(x.size)
+        coverage = np.zeros(2)
+        saved = {}
+        reused_coverage = np.zeros(2)
+        with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
+            ordinary, angles = highlight._bracket_penalty(*args, excess=True, ordinary=saved)
+            with patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
+                augmented = highlight._bracket_penalty(*args, excess=True, coverage=coverage, augment=True)
+            with patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as new_leg:
+                reused = highlight._bracket_penalty(*args, excess=True, coverage=reused_coverage,
+                                                    augment=True, ordinary=saved)
+        assert len(ordinary) == len(angles) == n
+        if n == 19:
+            # 38 rows exceed the 36-pole budget. The ordinary proposal
+            # is still available, without a traversal-dependent subset.
+            assert augmented is None
+            assert reused is None
+            continue
+        rows, values = augmented
+        # The same section needs a new leg going forward even though
+        # its reverse walk has already supplied a gradient.
+        assert [call.args[-2:] for call in new_leg.call_args_list] == [(6, 7)]*n
+        np.testing.assert_array_equal(reused[0], rows)
+        np.testing.assert_array_equal(reused[1], values)
+        np.testing.assert_array_equal(reused_coverage, coverage)
+        np.testing.assert_array_equal(coverage, [1., 0.])
+        np.testing.assert_allclose(rows[:n], ordinary)
+        np.testing.assert_array_equal(values[:n], angles)
+        assert len(rows) == len(values) == 2*n
+        assert [call.args[-2:] for call in leg.call_args_list] == [(6, 7)]*n + [(5, 6)]*n
+
+
+def test_repair_brackets_count_only_paired_hidden_walks_toward_smoothing():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x**4 + x*y], axis=-1), 5, 5)
+    axes = np.linspace(0., 1., 9), np.linspace(0., 1., 4)
+    # A symmetric dip gives one ordinary turn and three bracketed
+    # turns from either end. The last two sections need a bracket
+    # from opposite ends, so they must not pair with each other.
+    dip = [1., 4., 3.1, 3.3, 4., 3.3, 3.1, 4., 1.]
+    rest = [0., 3., 0., 3., 2.1, 2.6, 2.61, 1., 1.]
+    k = np.radians(classa.KINK_DEG)*np.column_stack((dip, np.zeros(9), rest, rest[::-1]))
+    speed = np.full_like(k, 8.)
+    speed[4, 2:] *= 3
+    combs = ((speed.ravel(), k.ravel()), (np.ones(k.size), np.zeros(k.size)))
+    args = surface, (1., 1.), axes, np.eye(x.size)
+    saved = {}
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
+        for augment, count, share in [(False, 2, 2/4), (True, 6, 4/4)]:
+            coverage = np.zeros(2)
+            rows, angles = highlight._bracket_penalty(*args, excess=True, coverage=coverage,
+                                                      augment=augment, ordinary=saved)
+            assert len(rows) == len(angles) == count
+            np.testing.assert_array_equal(coverage, [share, 0.])
 
 
 def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():

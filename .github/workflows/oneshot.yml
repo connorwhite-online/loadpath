@@ -52,7 +52,10 @@ jobs:
       - name: From the picture to the product
         run: |
           mkdir -p out
-          timeout 13500 python -m loadpath.evals.oneshot "$NAME" out --dims > oneshot.log 2>&1 || true
+          # 14 of the runner's 16 GB: past them the design is stopped and its files are kept, where the runner itself would go and take all with it
+          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G \
+            timeout 13500 python -m loadpath.evals.oneshot "$NAME" out --dims > oneshot.log 2>&1 || true
+          sudo chown -R "$(id -u)" out oneshot.log
           mv oneshot.log out/
           tail -n 15 out/oneshot.log
           test -f out/result/score.json

@@ -66,6 +66,16 @@ _SHAPES = {
         "x-requireOne": [["p0", "p1"], ["center", "length"]],
         "additionalProperties": False,
     },
+    "slot": {
+        "type": "object",
+        "description": "Slot with round ends (a stadium), straight through along `axis`: a USB-C port, a pill button, an air "
+                       "slot. size [long, short] is overall, its ends' radius half the short side.",
+        "properties": {"type": {"const": "slot"}, "center": _VEC3, "axis": _AXIS, "length": {**_POS, "description": "mm along axis"},
+                       "size": {"type": "array", "items": _POS, "minItems": 2, "maxItems": 2, "description": "[long, short] mm"},
+                       "long": {**_AXIS, "description": "the way its long side runs (default: the first of x, y, z across axis)"}},
+        "required": ["type", "center", "size", "length"],
+        "additionalProperties": False,
+    },
     "cone": {
         "type": "object",
         "description": "Flat-capped cone (frustum): a countersink, a taper. Radius r0 at p0, r1 at p1.",
@@ -218,12 +228,12 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "hull": "hull", "sphere": "sphere", "streams": "streams",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "slot": "slot", "cone": "cone", "hull": "hull", "sphere": "sphere", "streams": "streams",
                 "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},
@@ -272,7 +282,8 @@ _KEEP_OUT = {
                                           "report fits gives the as-built band and whether the fit holds."},
                    "connector": {"type": "object", "properties": {
                        "type": {"type": "string", "description": "connectors.CONNECTORS key: usb-c, usb-a, "
-                                                               "usb-micro-b (or give insert and withdraw)"},
+                                                               "usb-micro-b, hdmi-a, hdmi-c, hdmi-d, audio-3.5, "
+                                                               "barrel, microsd, rj45 (or give insert and withdraw)"},
                        "out": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
                                "description": "the way the plug comes out of the socket"},
                        "wide": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
@@ -2883,7 +2894,7 @@ _FIELD_OPS = {
                      "shape": {"$ref": "#/$defs/shape"},
                      "signed": {"type": "boolean", "description": "with input: keep the sign (negative inside)"}},
                     require_one=[["input"], ["points"], ["segment"], ["plane"], ["shape"]]),
-    "shape": _op("shape", "An exact primitive solid (box, cylinder, tube, sphere, union), as in a study.",
+    "shape": _op("shape", "An exact primitive solid (box, cylinder, tube, slot, sphere, union), as in a study.",
                  {"shape": {"$ref": "#/$defs/shape"}}, ["shape"]),
     "mesh": _op("mesh", "A closed mesh (STL/3MF/OBJ) as a solid: exact distance near its surface, so it "
                         "re-meshes smooth.",
@@ -3670,7 +3681,7 @@ _PRESS = {"type": "object", "properties": {
 _CONNECTOR = {"type": "object", "properties": {
     "component": {"type": "string", "description": "the socket's component id (a board's connector: "
                                                    "installedOn the board, whose mount takes the loads)"},
-    "type": {"enum": ["usb-c", "usb-a", "usb-micro-b"],
+    "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5", "barrel", "microsd", "rj45"],
              "description": "the plug's spec loads (default usb-c: 20 N in, 20 N out, 8 N / 20 N sideways at "
                             "15 mm); any of the numbers below overrides it"},
     "name": {"type": "string", "description": "case name prefix (default the component id)"},
@@ -3707,8 +3718,11 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
                "description": "folders to find the footprints' 3D models in (also KiCad's own model folder "
                               "variables and the board's folder)"},
     "useModels": {"type": "boolean", "description": "read 3D models for part bodies and heights (default true)"},
-    "heights": {**_REF_MAP, "description": "mm a part stands off its face, by reference (over model and "
-                                           "package)"},
+    "heights": {"type": "object", "additionalProperties": {"anyOf": [
+        {"type": "number", "minimum": 0},
+        {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 3, "maxItems": 3}]},
+        "description": "mm a part stands off its face, by reference (over model and package); [x, y, height]: its whole body on the "
+                       "board, centred on its pads, when its footprint draws only the pads"},
     "power": {**_REF_MAP, "description": "W of heat a part gives off, by reference (over a footprint Power "
                                          "field)"},
     "maxTemp": {**_REF_MAP, "description": "C a part must stay under, by reference"},
@@ -3720,8 +3734,8 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
         "out": {**_SIGNED_AXIS, "description": "which way it faces on the board, when the board cannot say"},
         "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "usb-mini-b", "usb-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5",
                           "barrel", "microsd"],
-                 "description": "the socket, when the footprint name does not say (plug loads are known for the first three; "
-                                "the others need insert and withdraw)"},
+                 "description": "the socket, when the footprint name does not say (plug loads are known for all but "
+                                "usb-mini-b and usb-b, which need insert and withdraw)"},
         "plugLoads": {"type": "boolean", "description": "write its plug loads (loads.connector) when aligned "
                                                         "to an opening and typed (default true)"},
         "insert": _POS, "withdraw": _POS, "side": {"type": "object"}, "lever": _POS, "abuse": {"type": "boolean"},
@@ -3730,10 +3744,11 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
     "separate": {"type": "array", "items": {"type": "string"},
                  "description": "more parts (references) to make components of their own, installed on the "
                                 "board (connectors and parts with power always are)"},
-    "defaultHeight": {**_POS, "description": "mm for a part with no model, field or known package (default 3; "
+    "defaultHeight": {**_POS, "description": "mm for a part with no model, field or known package (default 3, and 8.5 for a through-hole part or a socket; "
                                              "each one is listed)"},
-    "leadProtrusion": {"type": "number", "minimum": 0, "description": "mm through-hole leads stand out of the far "
-                                                                      "face (default 1.5)"},
+    "leadProtrusion": {"anyOf": [{"type": "number", "minimum": 0}, {**_REF_MAP}],
+                       "description": "mm through-hole leads stand out of the far face, for all or by reference (default: a header's or "
+                                      "switch's own pins less the board, else 2.5, the most IPC-A-610 lets a trimmed lead stand)"},
     "edgeReach": {"type": "number", "minimum": 0, "description": "mm from the board edge a connector faces out "
                                                                  "over it (default 2)"},
     "copperFill": {"type": "number", "minimum": 0, "maximum": 1,
@@ -3761,7 +3776,9 @@ ENCLOSURE_SCHEMA = {
             "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS},
             "required": ["shape"], "additionalProperties": False}]},
             "description": "where the exterior opens into the interior (a port, a door): no skin across them, a "
-                           "component may reach into one (alignTo), and assembly paths come in through them. "
+                                          "component may reach into one (alignTo), and assembly paths come in through them. "
+                           "What the exterior draws there stays as drawn; where it draws nothing, a box is cut as the outline of "
+                           "the part in it and the gap its fit needs, any other shape as given (portshape.py). "
                            "inward defaults to the axis toward the exterior's centre"},
         "fixed": {"type": "array", "items": {"type": "object", "properties": {
             "id": {"type": "string"}, "shape": _HANDOFF_SHAPE}, "required": ["shape"],
@@ -3801,8 +3818,17 @@ ENCLOSURE_SCHEMA = {
             "near": {"type": "array", "items": {"type": "string"}, "description": "components to keep it close to"},
             "through": {"type": "array", "items": {"type": "string"}, "description":
                         "openings it stands out of besides the one in alignTo (a lens, a knob, a light pipe on a board)"},
+            "mouth": {"type": "object", "properties": {
+                "face": {"type": "string", "pattern": "^[+-][xyz]$"}, "centre": _VEC3,
+                "outline": {"type": "array", "minItems": 3, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
+                "connector": {"type": "string"}},
+                "required": ["face", "centre", "outline"], "additionalProperties": False,
+                "description": "its outline where it shows through the wall, when its CAD does not say: a closed loop of [u, v] mm about "
+                               "centre, along its own two axes across face, in x, y, z order (partrecord.Mouth). An opening given as a "
+                               "box where the exterior draws none is cut round it"},
             "margin": {"type": "number", "minimum": 0, "description": "mm of room kept round it (default "
                                                                       "placement.margin, else from tolerances)"},
+            "connector": {"type": "string", "description": "the socket this part is ('usb-c', 'jst-ph-2'): the opening it shows in takes its outline, and its plug is known"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "
                                                              "assembled with it; its CAD in that one's frame"},
             "kind": {"type": "string", "description": "what it is, for the interior report (docs/INTERIOR.md): "
@@ -3980,7 +4006,11 @@ _PORT_LIMITS = {
     "maxSide": {**_POS, "description": "N across it"},
     "maxMoment": {**_POS, "description": "N mm about it"}}
 _SIGNED = {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3]}
+_JOINT = {                                                    # how an end is joined (wiringneeds.py)
+    "joint": {"enum": ["plug", "solder", "crimp", "spring", "hinge"], "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"},
+    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"}}
 _WIRE_PORT = {"type": "object", "properties": {
+    "component": {"type": "string", "description": "the part the port is on"}, **_JOINT,
     "at": {**_VEC3, "description": "mm: where the cable leaves the connector"},
     "direction": {**_SIGNED, "description": "the way the cable leaves it"},
     "up": {**_SIGNED, "description": "a flat cable's face normal there (which way its contacts face)"},
@@ -4003,6 +4033,10 @@ def _wire_item(port):
                                           "round plus slack"},
         "slack": {"type": "number", "minimum": 0, "description": "over the route's length (default 0.08)"},
         "minLength": _POS,
+        "minBendRadius": {"anyOf": [_POS, {"type": "object", "properties": {"static": _POS, "dynamic": _POS}, "additionalProperties": False}],
+                          "description": "mm, for the wiring report; give it in `cable` too, which is what the lead is laid by"},
+        "sources": {"type": "object", "additionalProperties": {"type": "string"},
+                    "description": "where each figure is from, by field ('length', 'cable', ...); one that starts with 'assumed' is reported as that"},
         "current": {"type": "number", "minimum": 0, "description": "A: resistance, voltage drop, self-heating"},
         "via": _VIA,
         "routes": {"type": "integer", "minimum": 1, "maximum": 4, "description": "ways round to try (default 1)"},
@@ -4082,12 +4116,21 @@ _ENC["components"]["items"]["properties"]["ports"] = {
         "id": {"type": "string"},
         "at": {**_VEC3, "description": "mm, in the component's own frame: where a cable leaves it"},
         "direction": {**_SIGNED, "description": "the way the cable leaves, in the component's own frame"},
-        "up": {**_SIGNED, "description": "a flat cable's face normal there"},
+        "up": {**_SIGNED, "description": "a flat cable's face normal there"}, **_JOINT,
         **_PORT_LIMITS}, "required": ["id", "at", "direction"], "additionalProperties": False},
     "description": "its connectors: where cables leave it and which way (wires)"}
+_ENC["components"]["items"]["properties"]["joint"] = {
+    "anyOf": [{"enum": ["solder", "plug", "spring", "none"]}, {"type": "object", "properties": {
+        "by": {"enum": ["solder", "plug", "spring", "none"]}, "to": {"type": "string", "description": "the part it is joined to (default: what it is on, else the nearest board)"},
+        "lead": {**_POS, "description": "mm of its own tail or flex that bridges the way"}, "source": {"type": "string"}},
+        "required": ["by"], "additionalProperties": False}],
+    "description": "how it gets its current with no cable of the product's: soldered, plugged board to board, by spring contacts (a cell in a holder); "
+                   "none: it takes no current (a printed button, a cover). Checked against where the parts stand (wiringneeds.py)"}
 _ENC["wires"] = {
     "type": "array", "items": _wire_item({"anyOf": [
-        {"type": "string", "pattern": r"^[^.]+\.[^.]+$", "description": "'component.port'"}, _WIRE_PORT]}),
+        {"type": "string", "pattern": r"^[^.]+\.[^.]+$", "description": "'component.port'"}, _WIRE_PORT,
+        {**_WIRE_PORT, "required": ["component"], "description": "a part, where nobody says where on it the cable leaves: it is not laid in the layout, and the finished "
+                                                                 "product is searched for a way from anywhere on it"}]}),
     "description": "the cables between the components' ports (or fixed points in product coordinates). A "
                    "layout is kept only if every cable can be laid in it within its bend radius and length; "
                    "each is then followed along its part's way in, and its channel is kept clear of material"}

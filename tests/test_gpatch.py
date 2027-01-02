@@ -59,3 +59,18 @@ def test_the_layout_does_not_cut_through_a_thin_plate():
     CV, _, F, _ = coarsen(m, np.zeros(len(m.faces), int), 200)
     assert len(F) < 0.2 * len(m.faces)
     assert (_across(m, CV[F]) > 1.05).sum() == 0
+
+
+def test_a_part_exact_all_over_is_not_sent_back_to_facets(tmp_path):
+    """A box round a sealed sphere has no edge between two free patches. The net of them was empty, the smooth export
+    stopped on that, and facets were written."""
+    from loadpath.fields import FieldGraph
+    from loadpath.step import export_step
+
+    g = FieldGraph({"nodes": {
+        "box": {"op": "shape", "shape": {"type": "box", "min": [-4, -4, -4], "max": [4, 4, 4]}},
+        "hole": {"op": "shape", "shape": {"type": "sphere", "center": [0, 0, 0], "r": 1.6}},
+        "part": {"op": "subtract", "inputs": ["box", "hole"]}}, "output": "part", "mesh": {"pitch": 0.6}})
+    rep = export_step(g.mesh(), str(tmp_path / "part.step"), surface="smooth", patches=200)
+    assert rep["valid"] and not [n for n in rep["decimated"] if "warning" in n], rep["decimated"]
+    assert abs(rep["volume"] - (512.0 - 4.0 / 3.0 * np.pi * 1.6**3)) < 0.1

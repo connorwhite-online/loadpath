@@ -1058,11 +1058,12 @@ def _unfolded_flats(mesh, tol=1e-7):
     return trimesh.Trimesh(V, F, process=False) if changed else mesh
 
 
-def _mesh_solid(mesh, cutters, want, notes):
+def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     """The closed `mesh` (`want` mm^3) as an OpenCascade solid, a compound
     of solids if it is several bodies: its triangles lying on the
     `cutters`' cylinders as faces on those cylinders, the rest planar
-    facets (_cut_on_mesh)."""
+    facets (_cut_on_mesh). `slack`: mm^3 the cylinders may hold beyond the
+    mesh's chords, where a maker's own facets are coarse."""
     import scipy.sparse as sp
     import trimesh
     from OCP.BRep import BRep_Builder, BRep_Tool
@@ -1219,7 +1220,7 @@ def _mesh_solid(mesh, cutters, want, notes):
         bb.MakeCompound(solid)
         for sol in solids:
             bb.Add(solid, sol)
-    if abs(_volume(solid) - want) > 1e-3 * want + 1e-6:
+    if abs(_volume(solid) - want) > 1e-3 * want + 1e-6 + slack:
         raise RuntimeError(f"the solid's volume {_volume(solid):.3f} is not the cut mesh's {want:.3f}")
     if fell:
         notes.append({"warning": f"{len(fell)} stretch(es) of cutter surface would not make a face on the "
@@ -1742,7 +1743,7 @@ def _faces_report(shape, exact_planes):
 
 
 def _planes(shape, out):
-    from .shapes import Box, Cylinder, Shell, Union
+    from .shapes import Box, Cylinder, Shell, Slot, Union
 
     if isinstance(shape, Box):
         for a in range(3):
@@ -1751,6 +1752,9 @@ def _planes(shape, out):
             out += [(shape.lo.copy(), n), (shape.hi.copy(), n.copy())]
     elif isinstance(shape, Cylinder):
         out += [(shape.p0.copy(), shape.axis.copy()), (shape.p1.copy(), shape.axis.copy())]
+    elif isinstance(shape, Slot):
+        for n, far in ((shape.axis, 0.5 * shape.length), (shape.R[1], shape.r)):
+            out += [(shape.center - far * n, n.copy()), (shape.center + far * n, n.copy())]
     elif isinstance(shape, Union):
         for s in shape.shapes:
             _planes(s, out)

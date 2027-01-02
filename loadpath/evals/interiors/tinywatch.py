@@ -6,6 +6,10 @@ its three switches behind the case's three button holes, its USB-C on the port's
 
 Assumed: display 1.8 mm thick, the outline of the front's window less 0.15 mm (1.69 in module), 7 g; cell a stock 402025 (4 x 20 x 25 mm), 4 g
 (the seller lists cells to 6 x 25 x 30; one 28 x 25 leaves 0.66 mm of case at the back's rounded edge); board 6 g; a 300 g drop; the display bonded in its window.
+
+Wiring: "requiring soldering of the battery wires directly to the PCB" (https://www.lectronz.com/products/tinywatch-s3, read 2026-12-31). The pads are not in the
+STEP file, so that lead may leave the board anywhere. The display's flat plugs into the board's Molex 503480-1800, on the back, its mouth toward the
+bottom edge, which the flat has to come round (both are read off the board's STEP). A haptic motor stuck to the back is on the seller's list and not modelled here, nor are its leads.
 """
 from __future__ import annotations
 
@@ -23,6 +27,17 @@ def window_fill(front, gap=0.15, thick=1.8):
     m = trimesh.creation.extrude_polygon(Polygon(hole).buffer(-gap), thick)
     m.apply_translation([0, 0, -thick])
     return m
+
+
+# the board's connector, its mouth 10.15 mm below the middle; the flat leaves the display's lower end, behind it
+FLAT = {"id": "display-flat", "cable": {"type": "fpc", "width": 9.5, "thickness": 0.12, "minBendRadius": 0.72}, "sources": {
+    "plug": "Molex 503480-1800, 18 ways at 0.5 mm: the board's own STEP", "cable": "assumed: 0.12 mm thick behind its stiffener, 19 pitches wide",
+    "minBendRadius": "6 x its thickness, a single-sided flex creased once (IPC-2223 as given by https://jlcpcb.com/blog/flex-pcb-bend-radius, read 2026-12-31)",
+    "length": "assumed: the maker publishes none", "from.at": "assumed: it lies on the display's back to the board's edge, in the 0.5 mm between them"}}
+CELL = {"id": "battery-lead", "cable": {"type": "bundle", "wires": 2, "awg": 26, "insulation": "pvc"}, "sources": {
+    "cable": "UL1007 AWG 26, the leads of a 602530 cell, the largest the maker allows (LP602530T datasheet, "
+             "https://cdn.hackaday.io/files/1910878175466208/DataSheet-LP602530T-500W.pdf, read 2026-12-31); assumed for this cell",
+    "length": "assumed: cut to length and soldered; that cell comes with 50 to 70 mm"}}
 
 
 def build():
@@ -48,8 +63,10 @@ def build():
     display = window_fill(front)
     for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload); the board sits 0.25 mm to the left
         m.apply_translation([0.35 if k == "button-right" else -0.1, 0, 0])
-    port = mouth(front, "x", -18.0, (-7.5, -7.5), (4.5, -1.8), -20.0, -16.4)
-    hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 16.4, sx * 20.0)))
+    # each as deep as the 1.2 mm wall, which bulges to x 18.7 and stands at 18.4 by a hole's top: drawn as deep as the maker's
+    # thicker wall, 2.3 mm, they are passages, and the tube that lines one ran through its button's flange
+    port = mouth(front, "x", -18.0, (-7.5, -7.5), (4.5, -1.8), -20.0, -17.2)
+    hole = lambda sx, y: mouth(front, "x", sx * 18.0, (y - 2.6, -7.2), (y + 2.6, -2.1), *sorted((sx * 17.2, sx * 20.0)))
     holes = {"hole-right": hole(1, 8.03), "hole-left": hole(-1, 8.03), "hole-low": hole(-1, -10.37)}
     cuts = [window, port, *holes.values()]
     ext = minus(outer([front, back], cuts), *cuts)
@@ -63,13 +80,16 @@ def build():
         "openings": [{"id": "window", "shape": "window.stl", "inward": "-z"}, {"id": "port", "shape": "port.stl", "inward": "+x"},
                      *({"id": k, "shape": k + ".stl", "inward": "-x" if k == "hole-right" else "+x"} for k in holes)],
         "components": [
-            {"id": "board", "shape": "board.stl", "mass": 0.006, "watts": 0.3, "rotate": "none", "margin": 0.1},
+            {"id": "board", "shape": "board.stl", "mass": 0.006, "watts": 0.3, "rotate": "none", "margin": 0.1,
+             "ports": [{"id": "batt", "at": [0.0, 17.0, -3.4], "direction": "-z", "joint": "solder"}]},      # assumed: near the end the cell leaves free
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-x", "recess": 1.9}},      # as built: the mouth is 1.9 mm inside
-            {"id": "battery", "size": [25.0, 20.0, 4.0], "mass": 0.004, "rotate": "z", "against": "-z", "margin": 0.2},
-            *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002} for k in caps),
+            {"id": "battery", "size": [25.0, 20.0, 4.0], "mass": 0.004, "rotate": "z", "against": "-z", "margin": 0.2,
+             "ports": [{"id": "leads", "at": [12.5, 0.0, 0.0], "direction": "+x", "joint": "solder"}]},
+            *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002, "joint": "none", "through": [k.replace("button", "hole")]} for k in caps),
             {"id": "display", "shape": "display.stl", "place": "given", "external": True, "mount": False, "mass": 0.007,
-             "held": "glue"}],
+             "held": "glue", "joint": {"by": "plug", "to": "board", "lead": 18, "source": "the module's own flat; its length is assumed"}}],
+        "wires": [{**CELL, "from": "battery.leads", "to": "board.batt"}],
         "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},      # the maker's two M2 go in from the back
         "rest": "-z",
         "loads": {"use": {"place": "worn"}, "connector": {"component": "usbc", "type": "usb-c"}},
@@ -84,8 +104,11 @@ def build():
             {"id": "board", "shape": "../board.stl", "mass": 0.006, "held": "screw"},
             {"id": "usbc", "shape": "../usbc.stl", "installedOn": "board", "alignTo": {"opening": "port"}},
             {"id": "battery", "shape": "battery.stl", "mass": 0.004, "kind": "pouch-cell", "held": "tape"},
-            *({"id": k, "shape": f"../{k}.stl"} for k in caps),
+            *({"id": k, "shape": f"../{k}.stl", "joint": "none"} for k in caps),      # printed; the switches are on the board
             {"id": "display", "shape": "../display.stl", "mass": 0.007, "held": "glue", "external": True}],
+        "wires": [{**CELL, "from": {"component": "battery", "joint": "solder"}, "to": {"component": "board", "joint": "solder"}, "length": 25},
+                  {**FLAT, "from": {"component": "display", "at": [0.64, -18.6, -2.05], "direction": "-y", "joint": "solder"},
+                   "to": {"component": "board", "at": [0.64, -10.2, -3.75], "direction": "-y", "joint": "plug", "plug": "ffc-18x0.5"}, "length": 18}],
         "openings": [{"id": "port", "shape": "../port.stl", "inward": "+x"}]}
     battery = box([-12.5, -10.0, -11.4], [12.5, 10.0, -7.4])        # between the back's screw posts
     return brief, meshes, {"front": front, "back": back, "battery": battery}, product

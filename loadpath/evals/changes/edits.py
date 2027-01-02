@@ -312,18 +312,26 @@ def _overlap(a, b):
 
 
 def _one_body(mesh):
-    """The boolean's main body, with edges shorter than 5 um collapsed (an STL rounds them away and tears). Faceted
-    walls that nearly coincide leave specks; anything larger than a speck means the edit cut the part in two, which
-    is an error in the edit and not a part to benchmark."""
+    """The boolean's main body, with edges shorter than 5 um collapsed (an STL rounds them away and tears), or less
+    where that folds the surface through itself (so-arm-base-mount: 58 crossing faces at 5 um, none at 2, and every
+    part cut from it was refused). Faceted walls that nearly coincide leave specks; anything larger than a speck means
+    the edit cut the part in two, which is an error in the edit and not a part to benchmark."""
     import manifold3d
     import trimesh
 
+    from ...buildcheck import sound_check
+
     man = manifold3d.Manifold(manifold3d.Mesh(np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces, np.uint32)))
-    pieces = sorted(man.simplify(0.005).decompose(), key=lambda m: -m.volume())
-    if sum(m.volume() for m in pieces[1:]) > 1e-3 * pieces[0].volume():
-        raise NotApplicable("moving the hole cuts the part in two")
-    out = pieces[0].to_mesh()
-    return trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts)
+    for eps in (0.005, 0.002, 0.001, 0.0005):
+        pieces = sorted(man.simplify(eps).decompose(), key=lambda m: -m.volume())
+        if sum(m.volume() for m in pieces[1:]) > 1e-3 * pieces[0].volume():
+            raise NotApplicable("moving the hole cuts the part in two")
+        out = pieces[0].to_mesh()
+        part = trimesh.Trimesh(out.vert_properties[:, :3], out.tri_verts)
+        sound = sound_check(part)
+        if sound["ok"]:
+            return part
+    raise NotApplicable(f"the edited part is not sound: {sound['detail']}")
 
 
 def _opened(part, s, by=0.5):

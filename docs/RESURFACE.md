@@ -133,6 +133,39 @@ Numba initialized and the mesh decoded, the first roof selection and
 projection took a median 665 ms with an empty cache and 13 ms with
 cached code across three fresh processes each.
 
+The compiled window selector now records surviving triangle indices
+in source order during the corner test. This avoids scanning the full
+face mask again to find a few rows. When every face survives it skips
+the face copy. It still transforms only referenced vertices, in source
+order. A triangle touching the window rim remains eligible.
+
+Against `3da4e649` the five `--joined --polish` windows kept 178 to
+5,433 triangles each out of 652,660. The cropped vertices and faces
+matched byte for byte here and in 30 more windows covering all six
+view directions (centred at 1%, 12.5%, 50%, 90% and 100% of the two
+projected extents). So did all 47,045 interleaved heights, five STEP
+data sections and nine images. Reopened positions and normals matched
+on 768 × 768 independent cell centres per window and 200,000 fresh
+random rays per window (PCG64 seed 24201). The wiper control still
+failed distance.
+
+With the assembly already decoded, selecting the five windows took
+41.01 → 28.81 ms across 80 alternating warm pairs on one logical CPU
+with one BLAS thread (median paired change −24.9%, 95% interval
+−28.1% to −20.3%, resampling opposite orders as above). Selecting
+the entire assembly from +Y took 57.42 → 35.60 ms over 32 pairs.
+The temporary index buffer reserves four bytes per face on this mesh,
+up from one for the mask. It uses native indices above the signed
+32-bit count. Peak traced allocations over eight separate pairs
+stayed at 3.91 MiB for the five selections and fell from 44.43 to
+29.49 MiB for the full view.
+
+In 32 more pairs with one decode per batch, the five window preparation
+stages together took 34.06 → 25.38 ms (paired change −25.3%, interval
+−33.8% to −5.6%). The full batch including fitting, export and routine
+checks took 1.367 → 1.369 s (+1.8%, interval −5.5% to +9.0%). This
+does not establish an end-to-end speedup.
+
 The projector now reads one triangle at a time from the vertex and
 face arrays. It keeps both ends of each projected interval, including
 hits exactly on the rim. Stable sorting takes advantage of the ordered
@@ -193,7 +226,8 @@ Other parts of the same material can still be visible through an opening.
 
 The default `--grid 49` sets 49 × 49 fitting rays. With `--polish`,
 corrections can also sample four quarter points per cell and subdivide
-selected rows and columns once.
+selected rows and columns once. A final band refit can also sample the
+quarter stations along the original grid lines.
 The first fit uses the fewest tested poles that meet the p99 tolerance,
 penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.
@@ -307,6 +341,351 @@ still fails the distance check.
 | Hood | 0.357 → 0.357 | 2.973 → 2.973 | 5 → 5 |
 | Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
 | Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
+
+### Refitting a rejected band at quarter cells
+
+If the initial fit failed and every accurate band failed the whole-face
+checks, `--polish` retries the fit on the finest accurate knot
+layout. The original interpolation reserve can make the band so narrow
+that a spline follows small ripples in the measurements. Keep the same
+jerk penalty and insert the quarter and three-quarter stations in both
+axes. The widest remaining interval is half as long, so the quadratic
+interpolation reserve falls to one quarter. The 145 × 145 fitting grid
+includes the original 49 × 49 heights and excludes all 7,008 validation
+rays. Missing subcell hits rule out the retry.
+
+The four interior rays per cell also measure bending missed by the coarse
+second differences. Compare their heights with bilinear interpolation of
+the original corners. On a quadratic the interpolation error at fraction
+`t` scales with `t (1 − t)`. Either quarter gives a factor of 3/16, while
+the midpoint of a half-width interval gives 1/16. The mixed term is
+bilinear. Use one third of the RMS discrepancy as a second estimate of
+the reserve. On a saddle the two curvatures can cancel at all four
+interior sites. The two quarter stations on each cell edge isolate one
+direction at a time. For a third estimate, take the largest mean square
+per cell across its interior and each of its four edges, average those
+values across cells, then take the square root and divide by three.
+All 9,408 edge rays already belong to the fitting grid.
+
+Try each larger reserve below tolerance in descending order, keeping
+the coarse solve last. If a tighter fit or its whole-face grade fails,
+continue to the next band. These estimates assume locally quadratic
+heights. Keep the independent midpoint checks even on a successful fit.
+
+Require every expanded-grid error to be within tolerance. Screen open
+curvature walks in both directions at 12 through 36 stations and require
+the adaptive and 72-station A+ checks before splitting. On success
+`fit.subcellRefit` is true and `fit.subcellMax` covers the expanded grid.
+The other fit errors still refer to the original samples.
+
+On the pinned `--joined --polish` command against `79411363`, only the
+windshield changed. The previous 7 × 8 fit missed the distance limit.
+The 13 × 21 refit passed before splitting and the four reopened faces
+kept A+ at 72, 129, 257 and 389 stations. The command exited 0 with
+all four intended windows passing and the wiper control still failing.
+
+| Reopened windshield | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered rays | 0.2440 → 0.2252 | 0.6553 → 0.4756 | 0.8270 → 0.5673 | 243 → 10 |
+| 50,000 benchmark rays | 0.2460 → 0.2249 | 0.6200 → 0.4685 | 0.8231 → 0.5753 | 1,877 → 40 |
+| 768 × 768 cell centres | 0.2446 → 0.2247 | 0.6146 → 0.4675 | 0.8439 → 0.5993 | 21,445 → 498 |
+
+On the last grid 21,061 rays came inside tolerance and 114 moved outside.
+The 270,336 full-width curvature walks described below had five excesses
+before and zero after. The cost is a larger STEP (13,417 → 34,750 bytes)
+and a slower fit. In 20 alternating warm pairs against `fccbcf2d` on one
+logical CPU with one BLAS thread, median windshield fit time rose from
+481 to 1,218 ms. Including one decode, five exports and checks, median
+batch time rose from 1.282 to 2.016 s. The median within-pair increase
+was 67% (95% bootstrap interval 53–81%, resampling adjacent pairs of
+opposite order). All five reports matched their respective benchmark
+runs apart from timing.
+
+The subsequent [bump scoring change](CLASS-A.md#scoring-candidate-bump-windows)
+cut the cost of checking the dense windshield. Against `74f35e81`, in
+40 alternating warm pairs on one logical CPU with one BLAS thread,
+median windshield fit time fell from 1,142 to 740 ms and median batch
+time from 1.936 to 1.571 s. The median within-pair time saving was 22.3%
+(95% bootstrap interval 11.7–27.7% with the same resampling). All five
+STEP data sections, four zebra comparisons and five deviation maps were
+byte-identical. The four intended windows retained A+ on readback.
+
+With the [bound for shorter windows](CLASS-A.md#bounding-shorter-windows),
+the same benchmark against `f954af59` took 2.027 → 1.565 s per batch
+and 781 → 571 ms for the windshield fit (medians). Across 40 alternating
+warm pairs on one logical CPU with one BLAS thread, the median paired
+batch saving was 18.5% (95% interval 10.3–23.0%, resampling adjacent
+opposite-order pairs). The other four fits together showed no clear
+change. All five STEP data sections and nine images matched byte for
+byte. The independent 768 × 768 grid and 200,000 fresh random rays per
+window showed no change in positions or normals.
+
+#### Measuring the reserve on the fitting rays
+
+Against `3fe40ce9` on the same joined polish command, only the
+windshield changed. Its reserve grew from 0.01698 to 0.02253 mm on
+the same 13 × 21 net. The tighter band passed on the first try.
+Moving the withheld cell centres by 1 mm failed validation without
+changing the fit or STEP geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.4756 → 0.4688 | 0.5673 → 0.5616 | 10 → 9 |
+| 50,000 benchmark rays | 0.4685 → 0.4629 | 0.5753 → 0.5697 | 40 → 31 |
+| 768 × 768 cell centres | 0.4675 → 0.4622 | 0.5993 → 0.5937 | 498 → 416 |
+| 200,000 random rays (PCG64 seed 22701, third window) | 0.4675 → 0.4623 | 0.5970 → 0.5914 | 184 → 153 |
+
+On the 768² grid, 83 rays came inside tolerance and one moved outside.
+The worst bump across adaptive, 72, 129, 257 and 389 stations grew
+from 0.381° to 0.406°. The four faces stayed A+ and all 270,336
+cross-seam walks passed. With the 48 lights below, RMS stripe variation
+rose from 5.24 to 5.42 µrad/mm² and the boundary peak from 36.23 to
+37.04 µrad/mm². Integrated squared third derivatives rose 7.9%.
+
+Replaying the windshield refit alone took 91 → 103 ms median CPU
+time in 40 alternating warm pairs on one CPU. The five-window batch
+with one decode took 1.142 → 1.397 s with other local checks running
+and 1.081 → 1.150 s in isolation. In 20 pairs each, median paired
+changes were +18.0% and +0.7% (95% intervals +12.0% to +39.7% and
+−6.8% to +20.0%, resampling as above). A rejected tighter fit can
+cost a second solve.
+
+#### Allowing for bends along cell edges
+
+Against `a8ef24d4`, the edge measurements increased the windshield
+reserve from 0.02253 to 0.02376 mm on the same 13 × 21 net. The first
+band passed. The other four STEP data sections matched byte for byte.
+Shifting the withheld centres or either set of withheld edge midpoints
+by 1 mm in separate runs failed validation each time without changing
+the fit or STEP geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.4688 → 0.4672 | 0.5616 → 0.5603 | 9 → 9 |
+| 50,000 benchmark rays | 0.4629 → 0.4618 | 0.5697 → 0.5685 | 31 → 31 |
+| 768 × 768 cell centres | 0.4622 → 0.4611 | 0.5937 → 0.5924 | 416 → 401 |
+| 200,000 random rays (PCG64 seed 23101, third window) | 0.4624 → 0.4612 | 0.6023 → 0.6011 | 152 → 147 |
+
+On the 768² grid, 15 rays came inside tolerance and none moved outside.
+The largest bump across the same five inspections grew from 0.406° to
+0.410°. All four faces stayed A+ and all 270,336 walks passed. The
+tighter fit cost some fairness. RMS stripe variation under 48 lights
+rose from 5.42 to 5.46 µrad/mm², the boundary peak from 37.04 to
+37.14 µrad/mm² and integrated squared third derivatives by 1.7%.
+
+Median CPU time for the refit alone was 85.7 → 89.6 ms in 40 warm
+pairs. The five-window batch took 1.093 → 1.165 s with separate
+packages and 1.065 → 1.066 s sharing compiled kernels. In 20 alternating
+pairs each on one logical CPU, median paired changes were −2.7% and
+−0.4% (95% intervals −7.3% to +19.6% and −9.7% to +11.1%, resampling
+as above). Neither run resolved a speed change. A rejected edge band
+can cost one extra solve.
+
+#### Checking bends inside a quarter-cell refit
+
+The four outer edges can miss a bend between them. Apply the same
+quarter-point chord test along the two interior rows and columns of
+each cell. Also estimate the error of bilinear interpolation across
+the central half-width square. All 16 heights are fitting samples.
+
+On a cubic at stations 0, ¼, ¾ and 1 the midpoint weights are
+(−1, 4, 4, −1) / 6. Apply these along both axes and subtract the
+bilinear prediction at the centre. With C the mean of the corners,
+E the mean of the eight edge quarters and I the mean of the four
+inner quarters, the difference is (C − 8E + 7I) / 9. Include its
+square in the per-cell maximum after accounting for the factor of
+three in the chord test. This estimates interpolation error on a
+local cubic. A mesh can have a crease between samples. Keep the
+independent validation and the earlier bands as fallbacks.
+
+Against `ed0404ca` on the joined polish command, only the windshield
+changed. The reserve rose from 0.023755 to 0.023859 mm on the same
+13 × 21 net. Rejecting the first candidate recovered the previous
+fit. Shifting any withheld midpoint group by 1 mm failed validation
+without changing the exported geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.46666 → 0.46651 | 0.56065 → 0.56049 | 9 → 9 |
+| 50,000 benchmark rays | 0.46159 → 0.46149 | 0.56897 → 0.56882 | 30 → 30 |
+| 768 × 768 cell centres | 0.46069 → 0.46058 | 0.59288 → 0.59273 | 412 → 410 |
+| 200,000 random rays (PCG64 seed 23801, third window) | 0.46084 → 0.46072 | 0.58574 → 0.58558 | 146 → 143 |
+
+Two grid rays moved inside tolerance and none moved out. The largest
+local error increase was 0.00063 mm. The worst bump across adaptive,
+72, 129, 257 and 389 stations rose from 0.434° to 0.441°. Integrated
+squared third derivatives rose 0.14% and RMS stripe variation under
+48 lights rose from 5.443 to 5.446 µrad/mm². All 270,336 cross-seam
+walks passed. The four intended windows retained A+ and the wiper
+control still failed distance.
+
+The five-window batch with one decode, STEP export and checks took
+1.231 → 1.265 s over 24 alternating warm pairs on one logical CPU with
+shared compiled dependencies (median paired change +4.7%, 95% interval
+−9.7% to +16.6%). Separate packages with other checks on other cores
+took 1.305 → 1.412 s over 20 pairs (+7.8%, interval −13.5% to +34.2%).
+Neither comparison resolved a speed change. A rejected interior band
+can cost an extra solve.
+
+#### Bounding bends away from the centre
+
+The largest departure from the bilinear patch can lie between the
+centre and an inner quarter. For example, raise just the (¾, ¾)
+height by 1 mm on a flat cell. At (⅝, ⅝) the cubic and bilinear
+weights differ by (15/16)² − (3/4)² = 0.3164, enough to exceed the
+previous 0.2357 mm reserve.
+
+Subtract the inner bilinear patch from the local cubic and bisect
+the central square along both axes. The largest absolute Bernstein
+control height bounds the error on all four pieces by the convex
+hull property. Include it in the per-cell maximum before taking the
+RMS. This bounds only the local interpolant on the central square.
+The aggregate reserve remains an estimate. On 4,096 random bicubics
+the previous estimate fell below the sampled peak in 387 cases. The
+split bound covered every peak and its median ratio to the peak was
+1.167 (129 × 129 sites per square, standard normal Legendre
+coefficients on [−1, 1]², NumPy PCG64 seed 24102).
+
+Against `e6d5545f` with `--joined --polish`, only the windshield
+changed. Its reserve rose from 0.023859 to 0.024794 mm with the same
+145 × 145 fitting samples and 13 × 21 poles. Rejecting the tighter
+band recovered the previous fit. Shifting any withheld midpoint
+group by 1 mm failed validation without changing the fit.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.46651 → 0.46453 | 0.56049 → 0.55977 | 9 → 9 |
+| 50,000 benchmark rays | 0.46149 → 0.46050 | 0.56882 → 0.56810 | 30 → 30 |
+| 768 × 768 cell centres | 0.46058 → 0.45956 | 0.59273 → 0.59201 | 410 → 395 |
+| 200,000 random rays (PCG64 seed 24101, third window) | 0.45969 → 0.45866 | 0.59351 → 0.59280 | 160 → 157 |
+
+Fifteen grid rays moved inside tolerance and none moved out. Local
+error rose by up to 0.00787 mm. The worst bump across the same five
+checks rose from 0.4413° to 0.4434°. Integrated squared third
+derivatives rose 1.30% and RMS stripe variation under 48 lights rose
+from 5.446 to 5.478 µrad/mm². All 270,336 cross-seam walks passed.
+The four intended windows retained A+ and the wiper control still
+failed distance.
+
+With shared compiled dependencies, the five-window batch took
+1.218 → 1.172 s over 24 alternating warm pairs on one logical CPU
+(median paired change −5.5%, 95% interval −9.2% to +8.8%). Separate
+packages with other checks on other cores took 1.523 → 1.486 s over
+20 pairs (+0.1%, interval −20.5% to +24.6%). Neither comparison
+resolved a speed change. A rejected tighter band can cost one extra
+solve.
+
+#### Polishing a quarter-cell refit
+
+A passing refit still has room to reduce typical error. The band solver
+balances jerk against squared excesses, so freezing every excess at its
+current value can block any smoother solution. After grading the refit,
+project the same net on the expanded grid. On each training grid, keep
+rays at or below p99 within that p99. Allow only rays already above it
+to trade error up to that grid's peak. Use the tighter bound at shared
+stations. This step takes no new samples.
+
+Start with the equal-cost projection below. If its direction cannot
+reduce jerk, bisect the five remaining powers of two for the first
+weight giving a smoother target. The same ray bounds apply at every
+weight, so optimal jerk cannot rise as the weight increases. Include
+the possibility that no weight works. These six outcomes take at most
+three more solves. A refit has no follow-up turn correction to save
+solves for, so it skips the speculative first doubling used by turn
+repair. When that doubling would have worked, this costs one extra
+solve. Stop at minimum jerk along the segment and back off on
+failure. Require lower integrated squared third derivatives and lower
+RMS, p99 and peak on **both** grids. Repeat the 12–36 and 143 station
+walks in both directions and the whole-face A+ checks. On success
+`fit.projectedFraction` records the step. Otherwise retain the graded
+refit.
+
+Against `8262fa4f`, only the joined windshield changed. It took the
+full step on the same 13 × 21 net. The two training peaks decreased
+by less than 0.00000001 mm. Shifting each withheld midpoint group by
+1 mm separately failed validation without changing the fitted surface.
+
+| Reopened windshield | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered rays | 0.2217 → 0.2178 | 0.4672 → 0.4667 | 0.5603 → 0.5607 | 9 → 9 |
+| 50,000 benchmark rays | 0.2214 → 0.2175 | 0.4618 → 0.4616 | 0.5685 → 0.5690 | 31 → 30 |
+| 768 × 768 cell centres | 0.2212 → 0.2173 | 0.4611 → 0.4607 | 0.5924 → 0.5929 | 401 → 412 |
+| 200,000 random rays (PCG64 seed 23301, third window) | 0.2207 → 0.2168 | 0.4617 → 0.4613 | 0.5881 → 0.5886 | 152 → 153 |
+
+On the 768² grid, one ray came inside tolerance and 12 moved outside.
+Across the same five inspections the worst bump grew from 0.410° to
+0.434°. All four faces stayed A+ and all 270,336 walks passed. With
+48 lights, RMS stripe variation fell from 5.459 to 5.443 µrad/mm² and
+the boundary peak from 37.143 to 37.004 µrad/mm². Integrated squared
+third derivatives fell 0.60%.
+
+The extra solves and checks cost time. With shared compiled kernels,
+median windshield fit time rose from 363 to 606 ms and the five-window
+batch from 1.093 to 1.336 s. With separate packages and other local
+checks running, the batch took 1.199 → 1.495 s. In 20 alternating warm
+pairs each on one logical CPU, median paired batch increases were 21.8%
+and 28.3% (95% intervals 10.0–33.4% and 18.9–45.4%, resampling as above).
+
+Compared with `d8741782`, bisection from the start projected the joined
+windshield at 1×, 8× and 16× the initial weight instead of 1×, 2×, 16×
+and 8×. Both chose 16×. Skipping 2× saved 73 scans of the 145² grid
+and seven full QR factorizations. In 64 alternating warm pairs on one
+logical CPU with one BLAS thread, replaying the initial projection and
+search took 116.9 → 101.3 ms (median paired reduction 19.5%, 95%
+interval 13.9–23.4%, resampling as above). Reordering the weights can
+change which solve encounters a numerical failure. The graded refit
+remains the fallback.
+
+The change in total time was inconclusive. With shared compiled code
+in 40 warm pairs, median windshield fit time was 607 → 560 ms and
+the five-window batch took 1.378 → 1.340 s. The paired batch change
+was −2.0% (95% interval −6.4% to +4.1%). In 20 pairs with separate
+packages and concurrent checks on other cores, the batch took
+1.425 → 1.470 s (+3.9%, interval −11.9% to +16.4%).
+
+All five STEP data sections and nine renders matched byte for byte.
+Across 200,000 fresh rays per window (PCG64 seed 23501 in benchmark
+order), positions and normals matched exactly. Windshield p99 was
+0.4610 mm with 155 rays over 0.5 mm. The adaptive and four fixed
+inspections stayed A+ and all 270,336 walks passed.
+
+#### Predicting binding rays across jerk weights
+
+The quarter-cell refit keeps the same ray bounds while changing the
+jerk weight. Carry only the binding sample indices and their sides to
+the next weight. Rebuild the signed rows in the new fit metric, then
+use a triangular solve to predict which multipliers turn negative.
+Drop those contacts together as a prediction. Factor the survivors
+afresh, require nonnegative multipliers and check every training ray.
+Released rays can return on either side. If the prediction or a later
+pivot fails, retry the same weight from the free net.
+
+Against `490ab508` on the joined polish command, the three windshield
+projections at 1×, 8× and 16× the initial weight scanned the 145² grid
+61, 28 and 20 times, down from 61, 94 and 110. All three ended on the
+same signed contacts as fresh QR at every pivot. The largest control
+height difference was below 6 × 10⁻¹⁴ tolerance units. All five STEP
+data sections and nine PNGs matched byte for byte. Reopened positions
+and normals matched on the 768² grid and on 200,000 fresh sites per
+window (PCG64 seed 23901 in benchmark order). All 270,336 windshield
+walks passed. The four intended windows kept A+ and the wiper control
+still failed distance.
+
+Replaying the three projections took 134.68 → 64.16 ms median CPU
+time over 80 alternating warm pairs on one logical CPU with one BLAS
+thread (54.3% less within pairs, 95% interval 48.8–58.0% less,
+resampling adjacent pairs of opposite order). A poor prediction can
+cost an extra factorization and a restart. In 900 small generated
+solves, 63 of 727 predictions needed a restart. All solutions agreed
+with bounded least squares within 1.1 × 10⁻¹⁴ in those tests.
+
+With shared compiled dependencies and no concurrent benchmark, the
+windshield fit took 564 → 441 ms in 24 warm pairs (median paired
+change −18.5%, 95% interval −31.8% to −8.8%). The five windows with
+one decode, STEP export and routine checks took 1.351 → 1.203 s
+(−6.0%, interval −13.3% to −0.5%). With separate packages and other
+checks on other cores, 20 pairs gave 1.975 → 2.051 s per batch
+(+0.4%, interval −20.3% to +35.5%). That run resolved no batch gain.
 
 ### Constraining the polish on individual rays
 
@@ -834,6 +1213,39 @@ interval +30.9% to +65.0%). Median wall time for one decode, five
 exports and checks rose from 739 to 791 ms. The batch change was
 inconclusive (−2.7% to +13.9% resampling adjacent pairs together).
 
+### Reusing contacts between repair endpoints
+
+The roof turn correction and the rear glass subcell correction both
+try a second projection at twice the jerk weight. Within one repair
+the origin and bounds stay fixed. As in the quarter-cell refit, use
+only the first endpoint's binding indices and signs to predict the
+second set. Rebuild the rows in the new metric, refactor and check
+all bounds. If the prediction fails, retry from the free net. Discard
+the contacts before the next correction.
+
+Against `6eb27c7f` on the joined polish command, the second projection
+scanned the 2,409 roof constraints 46 → 7 times and the 11,729 rear
+glass constraints 31 → 11 times. Both endpoints of each repair found
+the same signed contacts as fresh QR at every pivot. Rounding changed
+the interpolated control heights by less than 10⁻¹² mm. In 600 small
+synthetic repairs, 7 of 591 contact predictions needed a restart.
+The results agreed with bounded least squares within 4 × 10⁻¹⁴ in
+normalized height units.
+
+All five STEP data sections and nine PNGs matched byte for byte.
+Reopened positions and normals matched on 768² cell centres and
+200,000 independent rays per window (PCG64 seed 24501 in benchmark
+order). Roof and rear glass each retained A+ through 389 stations
+and passed 270,336 additional curvature walks.
+
+On one logical CPU with one BLAS thread, replaying both repairs took
+19.60 → 12.92 ms median CPU time across 120 alternating warm pairs
+(median paired reduction 35.6%, 95% interval 30.6–37.7%, resampling
+adjacent pairs of opposite order). Including one decode, five fits,
+STEP exports and routine checks, the batch took 1.150 → 1.114 s
+median wall time over 24 warm pairs. The full batch result was
+inconclusive (−1.2%, interval −14.0% to +5.6%).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the
@@ -890,8 +1302,9 @@ with one decode slowed from 6.20 to 5.26 panels/s.
 
 Each new sample at the height limit adds one column to the transposed
 constraint matrix. Update its QR factors to predict the next violation.
-If the new column is nearly dependent, a multiplier turns negative or
-the prediction finds no new violation, factor all active rows afresh.
+If the new column is nearly dependent or the prediction finds no new
+violation, factor all active rows afresh. When multipliers turn negative,
+try the single release described below before refactoring.
 The final net still needs a fresh Householder solve, nonnegative
 multipliers and a check of every sample. A free net still needs no QR.
 
@@ -955,6 +1368,49 @@ reopened faces graded A+ individually, covering 88.68% of the area of
 the seven selected nodes. This checks no joins between trims.
 The largest triangle error upper bound was 1.99992 mm rounded up.
 The limit is 2 mm.
+
+### Predicting which height constraint releases first
+
+Adding a sample can make several active multipliers negative. Removing
+one constraint may restore all the others. If a multiplier would move
+from `w ≥ 0` to `v < 0`, it reaches zero at fraction `w / (w − v)`.
+Try deleting the column with the smallest such fraction, using the
+same rule as the full solve. The most negative proposal can reach
+zero later because it started farther from zero.
+
+Skip the prediction if the new contact itself has a negative multiplier.
+Accept the deletion only for predicting another violation, with all
+remaining multipliers nonnegative and the released ray strictly inside
+the tightened band. Otherwise solve the original active system afresh.
+The final constrained net still needs fresh QR and a full residual scan.
+
+Against `8c1a398f` on the joined polish command, the four windshield
+projections on 145 × 145 training rays needed 45 full factorizations,
+down from 135. Explicit orthogonal expansions fell from 64 to 19.
+Recomputing every pivot from scratch took 455 factorizations. All three
+paths requested the same 328 rows in order and produced identical
+height vectors and RMS values. Across 64 alternating warm pairs on one
+logical CPU, the four solves together took 119.73 → 95.81 ms median
+wall time. The median within-pair reduction was 18.8% (95% interval
+17.5–21.0%, resampling adjacent opposite-order pairs).
+
+All five STEP data sections, four zebra images and five deviation maps
+matched byte for byte. On the reopened windshield, RMS and p99 stayed
+at 0.2173 and 0.4607 mm on 768² independent cell centres. The same 412
+rays exceeded 0.5 mm. On 200,000 fresh random rays (PCG64 seed 23401,
+third window), p99 was 0.4610 mm and the peak was 0.5955 mm. All four
+intended panels kept A+ and the wiper control still failed on distance.
+
+Over 20 alternating pairs with shared compiled dependencies, median
+windshield fit time was 593 → 535 ms. Five windows with one decode,
+exports and routine checks took 1.270 → 1.241 s. The median paired
+changes were −7.8% and +0.7% (95% intervals −18.5% to +4.2% and
+−10.8% to +8.3%). Neither resolved an overall speed change.
+
+Across two passes of the disjoint `--reselect --fair` trim search in
+[CLASS-A.md](CLASS-A.md), both solvers agreed on all 436 projections.
+All 163 reopened faces retained A+ individually over 88.68% of the
+selected source area. They share no joins.
 
 ### Combining the sparse fairness terms
 
@@ -1149,6 +1605,210 @@ Including one decode, STEP export and checks, the batch took 736 →
 728 ms (interval −6.9% to +4.8%). Only scoring showed a clear time
 gain. With caching disabled and fresh compilation after library warmup,
 the first seven fits took 803 → 997 ms over eight alternating pairs.
+
+### Choosing a step when rays cross the band
+
+Keep a full Newton step whenever it lowers the objective. If it fails,
+look along the same direction. A ray with error `e` and projected
+direction `s` has error `e − t s` at step `t`. Outside the band it adds
+`−s × signed excess` to half the objective derivative and `s²` to the
+slope of that derivative. Inside, both contributions vanish. The jerk
+term contributes a linear derivative. Solve for a zero within the
+current quadratic piece and bisect if the proposed zero leaves the
+bracket. Recompute the full objective to check for strict decrease.
+Keep halving as a fallback. The search uses the existing compiled
+trial path and one extra grid within the 2 MiB workspace limit.
+
+Against `14158b2c` on the joined polish command, the eight band fits
+used 295 → 239 Newton solves and 1,075 → 422 full objective evaluations.
+The new method also ran 181 derivative searches after rejected steps.
+Three exported panels changed slightly. On both 768² cell centres and
+200,000 independent random sites per window (PCG64 seed 23601 in
+benchmark order), the largest reopened position change was below
+1.2 × 10⁻⁹ mm. The four intended windows kept A+ and the wiper control
+still failed distance. All 270,336 windshield walks passed and all
+nine PNGs matched byte for byte.
+
+On one logical CPU with one BLAS thread, median CPU time for all eight
+fits fell from 163.1 to 137.3 ms in 80 alternating warm pairs (15.1%
+less within pairs, 95% interval 11.9–16.7% less, resampling adjacent
+pairs of opposite order). The first call to the extra kernel with
+caching disabled cost 303 ms median CPU time over eight compilations
+after library warmup. The search can also take more Newton solves on
+some inputs. Across 64 generated scans, 12 needed more solves while
+the total fell from 1,609 to 1,423.
+
+The five-window batch with one decode, STEP export and routine checks
+took 1.858 → 1.621 s across 20 warm pairs with separate packages and
+other checks running on other cores (paired change −10.6%, 95% interval
+−28.4% to −1.0%). With shared compiled kernels and no concurrent local
+benchmark, 24 pairs gave 1.197 → 1.213 s (+0.5%, interval −11.3% to
++8.2%). The full batch speed change remains uncertain.
+
+### Skipping rays inside the band throughout a step
+
+The first derivative scan already evaluates `e − s`. If both `e` and
+`e − s` lie in the closed band, so does every intermediate error.
+These rays contribute zero throughout the search. Pack the remaining
+errors and slopes in their original order into the same scratch arrays.
+Keep rays outside at either end, even those entering the band on the
+first scan. Every candidate still faces the full objective check.
+
+Against `b6dc361b` on the joined polish command, the 181 searches
+visited 13,550,155 → 3,594,505 rays across all derivative scans.
+All eight band fits returned identical control nets with the same
+239 Newton solves and 422 full objective evaluations. All five STEP
+data sections and nine PNGs matched byte for byte. Reopened positions
+and normals matched on the 768² grid and 200,000 fresh sites per
+window (PCG64 seed 23701 in benchmark order). The four intended
+windows kept A+ and the wiper control still failed distance.
+
+On one logical CPU with one BLAS thread, replaying the 181 searches
+took 13.98 → 6.99 ms median CPU time over 100 alternating warm pairs.
+The eight complete band fits used 8.9% less CPU time within 80 pairs
+(95% interval 6.6–11.0% less, resampling adjacent pairs of opposite
+order). Filtering costs time if few rays can be skipped. When every
+ray crossed both limits, 40 pairs of 48 synthetic searches took 6.9%
+more CPU time within pairs. With caching disabled, the first call
+after library warmup took 384 → 503 ms over eight compilations.
+
+The full five-window batch with one decode, STEP export and routine
+checks showed no clear speed change. Sharing compiled dependencies
+over 24 warm pairs gave 1.492 → 1.381 s (paired change −1.5%, 95%
+interval −10.2% to +4.6%). Separate packages with other checks on
+other cores gave 1.383 → 1.428 s over 20 pairs (+4.2%, interval
+−4.5% to +7.0%).
+
+### Reusing signed errors after a shortened step
+
+The derivative search needs the signed height error at every ray,
+including rays inside the band where the excess is zero. Preserve
+these errors while testing a full Newton step. Accepting the full
+step discards them. On rejection, use the saved grid if available
+or project the current net again. The search compacts that grid in
+place, so each shorter trial refills it while computing the excesses.
+Only an accepted trial supplies errors for the next iteration. This
+uses the existing scratch grid and its 2 MiB limit.
+
+Against `79270cbc` on the joined polish command, the 177 derivative
+searches needed 31 fresh projections of the current net, down from
+177. That saved 1,188,626 repeated height evaluations. All 413 trial
+scores and excess vectors, 234 Newton directions, 177 search inputs
+and proposals and eight control nets matched exactly. On 64 synthetic
+scans both versions took 1,609 Newton steps and returned the same nets.
+
+All five STEP data sections and nine PNGs matched byte for byte. The
+reopened positions and normals matched on 768² independent cell centres
+and 200,000 fresh sites per window (PCG64 seed 24301 in benchmark order).
+All 270,336 windshield curvature walks passed. The four intended windows
+retained A+ and the wiper control still failed distance.
+
+Replay the recorded Newton updates to time scoring and line search
+without assembling and solving the systems. On one logical CPU with
+one BLAS thread, 120 alternating warm pairs took 44.40 → 41.32 ms
+median CPU time (paired change −8.2%, 95% interval −11.8% to −5.8%).
+The eight band fits including live solves took 123.58 → 112.54 ms
+over 80 pairs (−7.6%, interval −11.4% to −2.4%). The full batch with
+one decode, five exports and routine checks took 1.083 → 1.150 s
+wall time over 24 pairs (+11.0%, interval −2.4% to +15.7%).
+The full batch result is inconclusive.
+
+Saving errors adds a write on shortened trials and saves work only
+if the next full step fails. With caching disabled and the libraries
+warm, compiling the excess routine for both a full and a shorter
+trial took 133 → 275 ms median CPU time over eight pairs. At that
+revision the shorter trial needed a second compiled specialization.
+
+### Compiling trial scoring once
+
+For a full Newton step, pass an empty view of the heights to the
+compiled scorer. A shorter step passes the grid for signed errors.
+Both are contiguous arrays of doubles, so Numba can reuse the same
+code. Check any supplied buffer against the ray count before making
+the substitution. Only a missing buffer may skip the writes.
+
+Against `6b2b3d38` on one CPU with one BLAS thread, scoring a full
+and then a shortened trial on a 145 × 145 grid took 358 → 163 ms
+median CPU time with fresh compilation. The full trial alone showed
+no clear gain. In a separate test, start all five band kernels
+uncompiled and solve the eight fits from the joined polish command.
+Median CPU time fell from 2,170 to 1,890 ms over 16 alternating pairs
+(median paired change −12.7%, 95% interval −15.0% to −7.3%).
+Both tests disable disk caching after library warmup.
+
+Creating the view still costs time on each full trial.
+The eight warm fits took 122.51 → 117.91 ms median CPU time over
+80 alternating pairs (−1.1%, interval −6.9% to +2.0%).
+Including one decode, five STEP exports and routine checks, the
+warm batch took 1.107 → 1.127 s wall time over 24 pairs (+2.9%,
+interval −7.0% to +7.1%). Neither warm result was conclusive.
+
+All 413 trial scores and excess vectors, 234 Newton directions and
+eight control nets matched exactly. The five STEP data sections and
+nine images were byte-identical. Reopened positions and normals
+matched on 768² shifted grid points and 200,000 fresh rays per
+window (PCG64 seed 24401 in benchmark order). The four intended
+windows retained A+ and the wiper control still failed distance.
+
+### Factoring the damping term on a rectangular scan
+
+The band solver stabilizes each Newton step using all training rays.
+For the base matrix, two small axis Grams can replace the sum over
+tensor rows. Reuse the jerk matrix's sparse structure when it contains
+every overlapping pole pair. Changing summation order can change the
+last bits, so use the axis product only if both bounds on the original
+sum round identically after damping and addition to the jerk term.
+Otherwise accumulate in ray order. This check costs extra on ambiguous
+inputs. Active products still use the individual rays.
+
+Compare the pinned `--joined --polish` run with `7ca73521`. Three of
+eight fits skipped the full sum, including the 145 × 145 windshield
+refit. All 305 Newton matrices, right-hand sides and steps matched
+exactly, as did 1,062 trial excess vectors, all five STEP data sections
+and nine images. Reopened positions and normals matched on 768 × 768
+cell centres and 200,000 fresh rays per window (PCG64 seed 22801).
+The four intended windows kept A+ and the wiper control failed distance.
+
+With one logical CPU and one BLAS thread, replaying the eight fits in
+80 alternating warm pairs took 25.27 → 12.40 ms of median CPU time for
+setup alone (53.3% less within pairs, 95% bootstrap interval 49.2–57.5%
+less). The windshield refit including setup took 90.77 → 84.60 ms
+(6.0% less, interval 2.0–10.3% less). The eight fits together took
+185.46 → 177.55 ms (interval −8.5% to +1.4%).
+In 20 more pairs, one decode, five exports and routine checks took
+1.252 → 1.188 s (interval −10.0% to +2.0%). Both comparisons varied
+only the system builder with the same compiled kernels. The setup
+saving was clear but the full batch interval included zero.
+
+#### Recomputing only uncertain damping entries
+
+If the two bounds round differently, identify the corresponding pole
+pairs. Both triangles share the same ray sum, even if adding the jerk
+term cancels it on only one side. Form each of the two tensor weights
+before multiplying them and accumulate the products in training-ray
+order. Use the full sum if the dense axes do not fit the Gram workspace,
+the two outer products together exceed its memory budget, or visiting
+every ray for each pair would take at least as many visits as there
+are nonzero tensor weights.
+
+Against `aef714f9` on the same joined polish command, five fits that
+formerly needed full sums required just 6, 16, 4, 8 and 20 distinct
+pairs. The two temporary grids held 2,401 doubles each. The other
+three fits needed no replay. All 295 Newton matrices, right-hand sides
+and steps and 1,075 trial excess vectors matched exactly. So did the
+five STEP data sections and nine PNGs. On readback, all four intended
+windows stayed A+ and the wiper control still failed distance. Positions
+and normals matched on 768 × 768 cell centres and 200,000 independent
+random rays per window (PCG64 seed 23201).
+
+In 80 alternating warm pairs on one logical CPU with one BLAS thread,
+median CPU time for setup across the eight fits fell from 12.67 to
+10.09 ms. The median within-pair saving was 20.9% (95% interval 15.8%
+to 24.2%, resampling adjacent pairs of opposite order). The complete
+fits including setup took 191.97 → 192.79 ms (paired change +2.8%,
+interval −3.4% to +6.3%). With shared compiled kernels, one decode,
+five exports and routine checks took 1.247 → 1.272 s over 20 pairs
+(+0.3%, interval −7.9% to +13.8%). Only setup showed a clear saving.
 
 ### Reusing geometry on STEP readback
 

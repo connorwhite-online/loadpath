@@ -5,7 +5,7 @@ had, on exact distances.
 
 Run: `python3 tests/test_formgrowth.py` (half a minute).
 """
-# ci-group: enclosure
+# ci-group: study
 import numpy as np
 
 from loadpath.evals.packing import MARGIN, SKIN, _box, _cut, _round_box, _solid, _tm, least_room

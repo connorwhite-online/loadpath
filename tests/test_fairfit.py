@@ -4192,6 +4192,32 @@ def test_extra_light_banks_use_their_own_frequencies():
         np.testing.assert_allclose(bank, expected, atol=1e-7)
 
 
+def test_screen_partials_match_independent_steps_and_bound_the_batch():
+    from unittest.mock import patch
+    from loadpath import highlight as h
+
+    rng = np.random.default_rng(27)
+    jet = rng.normal(size=(45, 9))
+    jet[0] = 0.
+    jet[1, :5] = 0.  # Stationary phase with nonzero third derivatives.
+    jet[2, [1, 3, 4]] = 0.  # One nonzero principal curvature.
+    jet.flags.writeable = False
+    _, weights = h._quadrature((6, 10), 3)
+    for energy in ("highlight", "highlight4", "isotropic"):
+        loss = h._ScreenLoss(jet, energy, 53., weights)
+        expected = []
+        for i in range(9):
+            moved = jet.astype(complex)
+            moved[:, i] += 1e-30j
+            expected.append(loss(moved).imag * 1e30)
+        with patch.object(loss, "_stripes", wraps=loss._stripes) as stripes:
+            actual = h._partials(loss, jet)
+            assert [len(call.args[0]) for call in stripes.call_args_list] == [6 * len(jet)]
+        np.testing.assert_array_equal(actual, np.stack(expected, axis=-1))
+        with patch.object(h.S, "_BASIS_CACHE_MAX_ENTRY", 1), patch.object(loss, "partials", side_effect=AssertionError):
+            np.testing.assert_array_equal(h._partials(loss, jet), actual)
+
+
 def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     from loadpath import highlight
     x, y = np.mgrid[0:100:17j, 0:60:15j]
@@ -5936,10 +5962,109 @@ def test_comb_repair_removes_a_turn_added_by_an_off_grid_probe():
     assert losses(repaired)[1] < losses(anchor)[1]
 
 
-def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
-    from unittest.mock import patch
-    from loadpath import highlight, panelerror
+def test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations():
+    from loadpath import classa, highlight
 
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/9), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(4.), 36.]
+    opts = dict(axis=1, poles=(7, 8), peak_samples=[probe], refine_loss="repair")
+    initial = highlight.fit(points, refine=1, **opts)
+    polished = highlight.fit(points, refine=2, **opts)
+    # The combined loss used to restore a third turn on the default
+    # comb even though the 12, 36, 72 and 143 station checks all passed.
+    for s in (initial, polished):
+        assert s.fit["repairStatus"] == "accepted"
+        metrics, = classa.face_metrics(s.face())
+        assert not metrics["wiggle"]
+        assert np.linalg.norm(s(*probe[:2]) - probe[2:]) <= .5
+
+
+def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, surfacing
+
+    # Scale the near-edge bump from test_classa. At the smaller scales
+    # only the nested grid sees the return lobe clearly.
+    z = np.array([-5.47, -4.312, -4.085, -3.642, -3.793, -5.566,
+                  -9.532, -15.27, -20.864, -27.52, -35.578, -43.606])
+    x, y = np.mgrid[0.:800.:12j, 0.:60.:6j]
+
+    def face(scale):
+        height = np.broadcast_to(scale*z[:, None], x.shape)
+        return surfacing.Surface(np.stack((x, y, height), -1), 5, 5).face()
+
+    small, sublimit, visible, larger = map(face, (.3, .6, .9, 1.))
+    coarse, = classa.face_metrics(visible)
+    fine, = classa.face_metrics(visible, grid=143)
+    assert coarse["extrema"] == fine["extrema"] == 1
+    assert coarse["bump"]["deg"] < classa.KINK_DEG <= fine["bump"]["deg"]
+    screen = highlight._repair_screen(sublimit)
+    assert highlight._repair_screen(small)(sublimit, 143)
+    assert screen(visible) and not screen(visible, 143)
+    assert not highlight._repair_screen(visible)(larger, 143)
+    assert highlight._repair_screen(larger)(visible, 143)
+    # After a successful retry, polishing may keep or reduce the
+    # nested peak. Both bumps here are below the visibility limit.
+    protected = highlight._repair_screen(small, protect_retry=True)
+    assert protected(sublimit) and not protected(sublimit, 143)
+    assert protected(small, 143)
+    assert highlight._repair_screen(sublimit, protect_retry=True)(small, 143)
+
+    # Seed both readings of an accepted retry. Each new trial still
+    # needs a full reading, including a tie on the protected grid.
+    peaks = {None: classa.face_metrics(small)[0]["bump"]["deg"]}
+    assert screen(small, 143, record=peaks)
+    assert peaks[143] == classa.face_metrics(small, grid=143)[0]["bump"]["deg"]
+    seeded = highlight._repair_screen(small, protect_retry=True, peaks=peaks)
+    with patch.object(classa, "face_metrics", wraps=classa.face_metrics) as read:
+        assert seeded(sublimit) and not seeded(sublimit, 143)
+        assert seeded(small, 143)
+        assert read.call_count == 3
+
+
+def test_comb_repair_stops_on_a_repeated_visible_bump_only():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, surfacing
+
+    x, y = np.meshgrid(800*surfacing._greville(12, 5), 60*surfacing._greville(6, 5), indexing="ij")
+
+    def face(height, transpose=False):
+        z = np.zeros_like(x)
+        z[6] = height
+        net = np.stack((x, y, z), -1)
+        return surfacing.Surface(net.swapaxes(0, 1) if transpose else net, 5, 5).face()
+
+    clean, visible = face(2.2), face(2.3)
+    # The extra lobe crosses the limit only on the second refinement.
+    report, = classa.face_metrics(visible)
+    assert report["grid"] == 113 and report["bump"]["deg"] >= classa.KINK_DEG
+    screen = highlight._repair_screen(clean)
+    assert not screen(visible) and screen(clean)
+    assert highlight._repair_screen(visible)(visible)
+    if not hasattr(classa._regular_comb_grid, "py_func"):
+        return
+    with patch.object(classa, "face_metrics", wraps=classa.face_metrics) as full:
+        assert not screen(visible) and not screen(face(2.3, transpose=True))
+        full.assert_not_called()
+        assert screen(clean)
+        full.assert_called_once()
+
+    # A visible fine grid does not license skipping the adaptive
+    # trigger on the preceding grid. An unresolved strip also defers.
+    original = classa._worst_bump
+
+    def missing_lobe(k, *args):
+        return (0., 0, 0) if len(k) == 57 else original(k, *args)
+
+    with patch.object(classa, "_worst_bump", missing_lobe):
+        assert not classa._visible_panel_bump(visible)
+        assert screen(visible)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 1):
+        assert not classa._visible_panel_bump(visible)
+
+
+def _comb_repair_scan():
     x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
     points = np.stack((x, .4*np.sin(x/6)*np.cos(y/9), y), -1)
     samples = np.array([[0., 0., 0., 0., 0.], [0., 1., 0., 0., 80.],
@@ -5947,6 +6072,202 @@ def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
                         [.375, .45, 22.5, .65 + .4*np.sin(3.75)*np.cos(4.), 36.]])
     triangles = [[0, 1, 2], [1, 2, 3]]
     opts = dict(axis=1, poles=(7, 8), peak_samples=samples, peak_triangles=triangles, triangle_precision=.0001)
+    return points, samples, triangles, opts
+
+
+def test_comb_repair_smooths_only_the_affected_directions():
+    from loadpath import highlight
+
+    # Assemble the two physical third derivatives directly on an unequal grid.
+    poles, lengths = (7, 8), (60., 80.)
+    nodes, weights = highlight._quadrature(poles, 3)
+    dense = highlight._matrix(poles, lengths, nodes)
+    tensor = highlight._TensorBasis(poles, lengths, nodes, None)
+    c, delta = np.random.default_rng(162).normal(size=(2, np.prod(poles)))
+    for coverage in ([0., .5], [.25, 1.]):
+        J = np.vstack([np.sqrt(w) * weights * dense[:, i] for w, i in zip(coverage, (5, 8))])
+        expected = J.T @ J
+        for basis in (dense, tensor):
+            H, g = highlight._smooth_sections(basis, basis @ c, delta, weights, coverage)
+            np.testing.assert_allclose(H, expected, rtol=0, atol=1e-13 * abs(expected).max())
+            rhs = expected @ (delta - c)
+            np.testing.assert_allclose(g, rhs, rtol=0, atol=1e-13 * abs(rhs).max())
+
+
+def test_comb_repair_two_derivatives_match_full_jet_on_both_axis_orders():
+    from loadpath import highlight
+
+    rng = np.random.default_rng(811)
+    for poles in ((7, 9), (9, 7)):
+        nodes, weights = highlight._quadrature(poles, 6)
+        transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+        basis = highlight._TensorBasis(poles, (58., 83.), nodes, transforms)
+        c, delta = rng.normal(size=(2, np.prod(poles)))
+        jet = basis @ c
+        weights *= np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+        for coverage in ([1., 0.], [.25, .75]):
+            def directional(values):
+                return values[:, [5, 8]] * (weights * np.sqrt(coverage))
+
+            expected = highlight._normal_equations(basis, directional, jet, delta, directional(jet).ravel())
+            actual = highlight._smooth_sections(basis, jet, delta, weights, coverage)
+            for reduced, full in zip(actual, expected):
+                np.testing.assert_array_equal(reduced, full)
+
+
+def test_comb_repair_integrates_bending_across_quintic_sections():
+    from loadpath import highlight
+
+    # The last Bernstein pole gives u^5 v^5. Its third u derivative
+    # is 60 u^2 v^5. Integrate its square on the unit square.
+    c = np.zeros(36)
+    c[-1] = 1.
+    nodes, weights = highlight._quadrature((6, 6), 6)
+    basis = highlight._TensorBasis((6, 6), (1., 1.), nodes, None)
+    H, _ = highlight._smooth_sections(basis, basis @ c, c, weights, [1., 0.])
+    np.testing.assert_allclose(c @ H @ c / np.sum(weights**2), 60**2 / (5*11), rtol=1e-13)
+
+
+def test_comb_repair_resolves_new_sections_and_keeps_original_descent_check():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, paneltrim
+
+    points, _, _, opts = _comb_repair_scan()
+    metrics, penalty = classa.face_metrics, highlight._bracket_penalty
+    grids = []
+
+    def visible(face, grid=None):
+        m, = metrics(face, grid=grid)
+        if not grids:
+            m["bump"]["deg"] = classa.KINK_DEG
+        grids.append(grid)
+        return [m]
+
+    def additional(*args, augment=False, **kwargs):
+        rows, angles = penalty(*args, **kwargs)
+        if augment:
+            # Simulate agreement on one extra transverse section.
+            kwargs["coverage"][0] += 2 / len(args[2][1])
+            return np.vstack((rows, rows)), np.tile(angles, 2)
+        return rows, angles
+
+    with patch.object(classa, "face_metrics", visible), \
+            patch.object(highlight, "_bracket_penalty", additional), \
+            patch.object(highlight, "_smooth_sections", wraps=highlight._smooth_sections) as smooth, \
+            patch.object(paneltrim, "_regular_trim", wraps=paneltrim._regular_trim) as regular, \
+            patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
+        highlight.fit(points, refine_loss="repair", refine=3, **opts)
+        first, ordinary, extra = solve.call_args_list
+        spans = np.prod(np.subtract(opts["poles"], 5))
+        assert [len(call.args[3].weights) for call in (first, ordinary, extra)] == [9*spans, 9*spans, 36*spans]
+        # Recover the surface area of a unit projected cell from the
+        # starting tangents. Only the new sections use it before squaring.
+        for solve_call, terms, order in zip((ordinary, extra), smooth.call_args_list, (3, 6), strict=True):
+            net = solve_call.args[0]
+            nodes, weights = highlight._quadrature(net.shape, order)
+            dx, dz = (highlight._matrix(net.shape, (60., 80.), nodes) @ net.ravel())[:, :2].T
+            one, zero = np.ones_like(dx), np.zeros_like(dx)
+            normal = np.cross(np.c_[one, dx, zero], np.c_[zero, dz, one])
+            area = np.linalg.norm(normal, axis=1, keepdims=True)
+            factor = area if solve_call is extra else np.sqrt(area)
+            np.testing.assert_allclose(terms.args[3], weights * factor, rtol=1e-13, atol=0)
+            coverage = solve_call.kwargs["turn_penalty"][1]
+            if solve_call is ordinary:
+                np.testing.assert_array_equal(terms.args[4], coverage)
+            else:
+                # Remove the component of the other tangent parallel to
+                # the walk. Its remaining length is the physical width.
+                u, v = np.c_[one, dx, zero], np.c_[zero, dz, one]
+                widths = []
+                for walk, cross in ((u, v), (v, u)):
+                    along = (walk * cross).sum(axis=1) / (walk * walk).sum(axis=1)
+                    widths.append(np.linalg.norm(cross - along[:, None] * walk, axis=1))
+                expected = np.column_stack(widths)**2 * coverage
+                np.testing.assert_allclose(terms.args[4], expected, rtol=1e-13, atol=0)
+        # Even a passing comb cannot admit a rise on the original rule.
+        regular.return_value = True
+        start = extra.args[0]
+        assert extra.kwargs["screen"](np.zeros_like(start))
+        assert not extra.kwargs["screen"](2*start)
+
+
+def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelerror
+
+    # Exercise a non-Z height axis. Force just the first bump reading
+    # to the limit, keeping the actual turn walks, solve and certificate.
+    points, samples, triangles, opts = _comb_repair_scan()
+    first = highlight.fit(points, refine_loss="repair", refine=1, **opts)
+    metrics = classa.face_metrics
+
+    def trial(reject=(), budget=2):
+        calls = []
+
+        def read(face, grid=None):
+            m, = metrics(face, grid=grid)
+            if not calls:
+                m["bump"]["deg"] = classa.KINK_DEG
+            elif grid in reject:
+                m["wiggle"] = True
+                m["extrema"] = m["extremaLimit"] + 1
+            calls.append(grid)
+            return [m]
+
+        with patch.object(classa, "face_metrics", read), \
+                patch.object(highlight, "_smooth_sections", wraps=highlight._smooth_sections) as smooth, \
+                patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
+            s = highlight.fit(points, refine_loss="repair", refine=budget, **opts)
+        assert solve.call_count == budget and solve.call_args.kwargs["turn_penalty"] is not None
+        if budget == 3:
+            # The bracketed retry compares against the ordinary retry's
+            # measured peak without grading that same face a second time.
+            assert calls == [None, None, 143, None, 143]
+        # Recover the actual area per unit of XZ projection from the
+        # two tangents of the starting graph, before the retry moves it.
+        start = solve.call_args.args[0]
+        nodes, weights = highlight._quadrature(start.shape, 3)
+        dx, dz = (highlight._matrix(start.shape, (60., 80.), nodes) @ start.ravel())[:, :2].T
+        ones, zeros = np.ones_like(dx), np.zeros_like(dx)
+        normal = np.cross(np.c_[ones, dx, zeros], np.c_[zeros, dz, ones])
+        area = np.linalg.norm(normal, axis=1, keepdims=True)
+        assert smooth.call_count == budget - 1
+        for call in smooth.call_args_list:
+            np.testing.assert_allclose(call.args[3]**2, weights**2 * area, rtol=1e-13, atol=0)
+        return s
+
+    retried = trial()
+    assert not np.array_equal(retried.poles, first.poles)
+    assert not metrics(retried.face())[0]["wiggle"]
+    peak = panelerror.triangle_peak(retried.face(), samples[:4, 2:], triangles, samples[:4, :2], .00005)
+    assert retried.fit["trianglePeak"] == peak and peak["upper"] <= .5
+    for grid in (None, 143):
+        kept = trial([grid])
+        np.testing.assert_array_equal(kept.poles, first.poles)
+        assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+    # Supply a second set of legs to exercise the third solve. On this
+    # scan it raises the nested peak while still staying below one degree.
+    # Roll back to the ordinary retry, including its triangle certificate.
+    penalty = highlight._bracket_penalty
+
+    def repeated(*args, augment=False, **kwargs):
+        rows, angles = penalty(*args, **kwargs)
+        if augment:
+            return np.vstack((rows, rows)), np.tile(angles, 2)
+        return rows, angles
+
+    with patch.object(highlight, "_bracket_penalty", repeated):
+        kept = trial(budget=3)
+    np.testing.assert_array_equal(kept.poles, retried.poles)
+    assert kept.fit["trianglePeak"] == peak
+
+
+def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    points, samples, triangles, opts = _comb_repair_scan()
     original = highlight.fit(points, **opts)
     opts.update(refine_loss="repair", refine=2)
     result = highlight.fit(points, **opts)
@@ -5975,6 +6296,34 @@ def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
         return last
 
     assert result.fit["trianglePeak"] != first.fit["trianglePeak"]
+    # Reject only the final dense check, after certification.
+    def accept_default_only(face, grid=None):
+        return grid is None
+
+    with patch.object(highlight, "_repair_screen", return_value=accept_default_only):
+        kept = highlight.fit(points, **opts)
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+    # Two later steps clear the default screen but fail the dense one.
+    # The earlier polish still has its own valid triangle certificate.
+    rejected = []
+
+    def accept_earlier(face, grid=None):
+        if grid is None:
+            return True
+        trial = panelerror.triangle_peak(face, samples[:4, 2:], triangles, samples[:4, :2], .00005)
+        if trial == peak:
+            return True
+        rejected.append(trial)
+        return False
+
+    with patch.object(highlight, "_repair_screen", return_value=accept_earlier):
+        kept = highlight.fit(points, **dict(opts, refine=4))
+    assert len(rejected) == 2 and rejected[0] != rejected[1]
+    np.testing.assert_array_equal(kept.poles, result.poles)
+    assert kept.fit["trianglePeak"] == peak
+
     with patch.object(panelerror, "_triangle_peak", limited):
         kept = highlight.fit(points, **opts)
     assert kept.fit["repairStatus"] == "accepted"
@@ -7605,6 +7954,7 @@ if __name__ == "__main__":
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
+              test_screen_partials_match_independent_steps_and_bound_the_batch,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_scan_projection_avoids_a_dense_sample_by_pole_matrix,
               test_curvature_frame_on_packed_grids_and_active_sites,
@@ -7765,6 +8115,11 @@ if __name__ == "__main__":
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
               test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
+              test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations,
+              test_comb_repair_polish_checks_visible_bumps_even_with_one_turn,
+              test_comb_repair_smooths_only_the_affected_directions,
+              test_comb_repair_stops_on_a_repeated_visible_bump_only,
+              test_comb_repair_retries_a_visible_bump_within_the_step_budget,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit,

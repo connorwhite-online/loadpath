@@ -136,6 +136,22 @@ def test_what_may_be_no_port_is_not_sure_and_says_why(form):
     assert got and all(not o.sure and o.why for o in got)
 
 
+@pytest.mark.parametrize("box,deep,slot", [((-33.8, -23.8, 33.8, 15), 1.2, None), ((-20, -12, 20, 12), 2.0, (-1.5, 0, 1.5, 40))],
+                         ids=["corners that cut the rounded edge", "a ribbon's slot to the edge"])
+def test_a_wide_shallow_window_with_a_gap_in_its_rim_is_read(box, deep, slot):
+    body = BODY - prism(rect(*box), 16 - deep, 20)
+    o, = po.read_openings(body - prism(rect(*slot), 16 - deep, 20) if slot else body)
+    assert (o.face, o.kind, o.sure) == ("+z", "opening", True) and "gap" in o.why
+    assert np.allclose([o.centre[0] - o.size[0] / 2, o.centre[1] - o.size[1] / 2, o.centre[0] + o.size[0] / 2, o.centre[1] + o.size[1] / 2], box, atol=0.05)
+    assert o.depth == pytest.approx(deep, abs=0.05)
+
+
+@pytest.mark.parametrize("cut", [prism(rect(-8, -40, 8, 40), 14, 20), prism(rect(-40, -40, 0, 40), 14, 20), prism(rect(-20, -12, 20, 40), 14, 20)],
+                         ids=["a channel open at both ends", "a step", "a bay open at one side"])
+def test_a_cut_with_a_wide_way_out_is_no_window(cut):
+    assert po.read_openings(BODY - cut) == []
+
+
 def test_letters_are_one_entry_and_a_grille_is_a_group():
     dots = [prism(rect(x, y, x + 1.5, y + 9), 12, 20) for x in range(-20, -4, 3) for y in (0,)]
     marks = [prism(rect(x, -8, x + 1.0 + 0.25 * i, -4), 15.2, 20) for i, x in enumerate(range(0, 21, 3))]
@@ -219,3 +235,66 @@ def test_two_loose_fits_do_not_place_a_board_whose_sockets_have_no_hole():
     b.mouths += [Mouth(f"usb {i}", "-y", [x, -24.6, 8], po.outline("usb-c")[0], "usb-c") for i, x in enumerate((-10, 20))]
     r = po.match([b], SHELL - prism(Point(0, 0).buffer(2), 12, 20))
     assert not any(m["sure"] for m in r["matched"]) and not r["places"]
+
+
+def named(*at, kind="light", size=(1.6, 0.8), use="look"):
+    """Lights told by their names in a board's file alone, lying on the board's top face."""
+    u, v = size[0] / 2, size[1] / 2
+    return [Mouth(f"{kind} {i}", "+z", [x, y, 7.0], [[-u, -v], [u, -v], [u, v], [-u, v]], use=use, source=Figure(kind, "code", "its name in a file")) for i, (x, y) in enumerate(at)]
+
+
+def test_a_light_known_by_its_name_is_taken_for_the_hole_over_it_and_the_rest_are_not_asked_about():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), (0, 0), (12, -4), (3, 5))
+    r = po.match([b], HOLED)
+    assert {m["mouth"]: m["sure"] for m in r["matched"]} == {"usb": True, "light 0": True}
+    assert not r["proposed"] and not r["idle"] and {m["mouth"] for m in r["inside"]} == {"light 1", "light 2", "light 3"}
+
+
+def test_lights_known_by_their_names_place_no_board():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), (0, 0), (12, -4), (3, 5))
+    r = po.match([b], HOLED - front(Polygon(np.array(USB.exterior.coords) - [18, 0]), 6))      # two holes the socket fits as well in: a light does not choose
+    assert not any(m["sure"] for m in r["matched"]) and not r["places"]
+    for lit in (named((-10, 5), (0, 0)), named((-10, 5))):                                   # a light over a hole somewhere, and no socket to say where the board is
+        b.mouths = lit
+        r = po.match([b], SHELL - prism(Point(-10, 5).buffer(2), 12, 20) - prism(Point(0, 0).buffer(2), 12, 20))
+        assert not r["matched"] and not r["proposed"] and not r["places"] and len(r["idle"]) == 2 and len(r["inside"]) == len(lit)
+
+
+def test_an_eyes_hole_is_told_by_its_middle_not_its_size():
+    b = board(lamp=False)
+    b.mouths += named((-10, 5), kind="eye")
+    form = SHELL - front(USB, 6) - prism(Point(-10, 5).buffer(5.5), 12, 20)
+    assert {m["mouth"]: m["sure"] for m in po.match([b], form)["matched"]} == {"usb": True, "eye 0": True}
+    b.mouths[1:] = named((-7, 5), kind="eye")
+    r = po.match([b], form)
+    assert [m["mouth"] for m in r["matched"]] == ["usb"] and len(r["idle"]) == 1
+
+
+def disc(d):
+    return np.array(Point(0, 0).buffer(d / 2).exterior.coords)[:-1].tolist()
+
+
+def grille(x, y, across, pitch=3.0, d=2.0):
+    """Cutters for a round field of holes through the top."""
+    n = int(across / pitch) + 1
+    at = [(i * pitch, j * pitch) for i in range(-n, n + 1) for j in range(-n, n + 1) if np.hypot(i, j) * pitch <= (across - d) / 2]
+    return [prism(Point(x + u, y + v).buffer(d / 2), 12, 20) for u, v in at]
+
+
+def test_a_fan_blows_through_its_grille_and_a_speaker_keeps_its_own():
+    fan = Part("fan", "fan", "fan", solid=trimesh.creation.box((30, 30, 10)).apply_translation((0, 0, 5)), mouths=[Mouth("air", "+z", [0, 0, 10], disc(28), use="air")])
+    cone = Part("speaker", "speaker", "speaker", solid=trimesh.creation.cylinder(radius=7, height=4).apply_translation((0, 0, 2)), mouths=[Mouth("cone", "+z", [0, 0, 4], disc(14), use="sound")])
+    form = SHELL
+    for c in grille(-14, 0, 29) + grille(18, 0, 14, 2.4, 1.6):
+        form = form - c
+    r = po.match([fan, cone], form)
+    assert {m["part"]: round(m["opening"].centre[0]) for m in r["matched"]} == {"fan": -14, "speaker": 18} and not r["idle"] and not r["proposed"]
+    small = SHELL                                                                      # a few air holes are not where a fan that size blows
+    for c in grille(18, 0, 14, 2.4, 1.6):
+        small = small - c
+    r = po.match([fan], small)
+    assert not r["matched"] and [o.kind for o in r["idle"]] == ["grille"]
+    plug = Part("usb", "usb", "connector", mouths=[Mouth("usb", "+z", [0, 0, 0], po.outline("usb-c")[0], "usb-c")])
+    assert not po.match([plug], small)["matched"]

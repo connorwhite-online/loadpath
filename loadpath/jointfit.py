@@ -25,7 +25,12 @@ What comes out is checked once more against the faces themselves in the
 grown form (`formgrowth`). A part a rule lines up with an opening or a press
 point is held where placement put it, on its own end of the form.
 
-Checked in tests/test_formgrowth.py.
+`layouts` asks the same two steps for the form as drawn, `d` zero: what
+`placement.place` tries when one part after another left some out. It knows
+the turns a part is allowed, the clearances and what is held, and nothing of
+costs, cables or ways in: those are asked of what it finds.
+
+Checked in tests/test_formgrowth.py and tests/test_placement.py.
 """
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ import time
 
 import numpy as np
 
-__all__ = ["least"]
+__all__ = ["layouts", "least"]
 
 _DIRS = np.array([v for v in itertools.product((-1, 0, 1), repeat=3) if any(v)]
                  + [p for a, b in itertools.product((-1, 1), (-1, 1)) for q in ((a, 2 * b, 0), (2 * a, b, 0))
@@ -94,7 +99,7 @@ def _cells(lv, s):
 class _Boxes:
     """The parts as boxes and the form as planes: which way round, which side of which, and the least growth."""
 
-    def __init__(self, groups, held, solids, V, skin, mouths, cuts, limit):
+    def __init__(self, groups, held, solids, V, skin, mouths, cuts, limit, against=(), near=()):
         from scipy.sparse import coo_matrix
         self.groups, self.held, self.cuts, self.limit = groups, held, cuts, float(limit)
         # how far a part may reach into an opening is left to the solids, and what stands in the form is only covered
@@ -107,8 +112,10 @@ class _Boxes:
             L, H = np.vstack([b[0] for b in bx]), np.vstack([b[1] for b in bx])
             seen = {}
             for R in ([held[g.id][0]] if g.id in held else g.rots):
-                a, b = L @ R.T, H @ R.T
-                a, b = np.minimum(a, b), np.maximum(a, b)
+                # the box round the turned box, which it is itself only at a quarter turn
+                a, b = 0.5 * (L + H) @ R.T, 0.5 * (H - L) @ np.abs(R).T
+                a, b = a - b, a + b
+                self.exact &= bool(np.allclose(np.abs(R).max(axis=0), 1.0, atol=1e-6))
                 S = np.array(g.kept(R))
                 a, b = a + S.min(axis=0), b + S.max(axis=0)
                 key = tuple(np.round(np.sort(np.hstack([a, b]).round(3), axis=0), 2).ravel())
@@ -158,20 +165,37 @@ class _Boxes:
                     row(d, hi=float((V @ u).max()) - (0.0 if any(u @ a > 0 for a in mouths) else skin + g.margin))
         span = float(np.linalg.norm(np.ptp(V, axis=0))) + 2.0 * self.limit
         stand = [(g, b) for g in groups for b in range(half_of[g.id])]
-        things = [(lo, hi, near, far) for lo, hi, near, far in solids]
-        self.sides = n
+        self.sides, self.span = [], span        # per pair of boxes: its first column and its first row
+        self.shut = []                          # sides a part may not lie on: beyond one that is against that side
         for i, (g, a) in enumerate(stand):
             for j, (o, b) in enumerate(stand[i + 1:]):
                 if o.id == g.id or (g.id in held and o.id in held):
                     continue
+                self.sides.append((n, len(rows) + 1))
+                self.shut += [n + 2 * k + int((w == g.id) != (sg > 0)) for w, k, sg in against if w in (g.id, o.id)]
                 n = self._apart(row, add, n, span, max(g.margin, o.margin),
                                 lambda k, s, g=g, a=a: edge(g, a, k, s), lambda k, s, o=o, b=b: edge(o, b, k, s))
-            for lo, hi, near, far in things:
+            for lo, hi, at_lo, at_hi in solids:
                 if g.id in held:
                     continue
+                self.sides.append((n, len(rows) + 1))
                 n = self._apart(row, add, n, span, g.margin, lambda k, s, g=g, a=a: edge(g, a, k, s),
-                                lambda k, s, lo=lo, hi=hi, near=near, far=far: (
-                                    {0: float((far if s > 0 else near)[k])}, float((hi if s > 0 else lo)[k])))
+                                lambda k, s, lo=lo, hi=hi, at_lo=at_lo, at_hi=at_hi: (
+                                    {0: float((at_hi if s > 0 else at_lo)[k])}, float((hi if s > 0 else lo)[k])))
+        for one, two, gap in near:
+            for k, (p, q) in itertools.product(range(3), ((one, two), (two, one))):
+                # the box round p begins no more than the gap past the end of the one round q
+                d, c = {}, gap
+                for g, sg in ((p, -1.0), (q, 1.0)):
+                    ends = [float((sg * b[:, k] + h[:, k]).max()) for _, b, h in self.turns[g]]
+                    if g in held:
+                        c += sg * float(held[g][1][k]) + ends[0]
+                        add(d, 0, -sg * float(held[g][2][k]))
+                    else:
+                        add(d, self.at[g] + k, -sg)
+                        for i, v in enumerate(ends):
+                            add(d, self.pick[g] + i, -v)
+                row(d, hi=c)
         self.n = n
         I, J, X = [], [], []
         for r, d in enumerate(rows):
@@ -203,13 +227,14 @@ class _Boxes:
         from scipy.optimize import Bounds, LinearConstraint, milp
         from scipy.sparse import csr_matrix, vstack
         A, lo, hi = self.A, self.lo, self.hi
-        for cols in self.used:
+        for cols, most in self.used:
             A = vstack([A, csr_matrix((np.ones(len(cols)), (np.zeros(len(cols), int), cols)), shape=(1, self.n))])
-            lo, hi = np.r_[lo, -np.inf], np.r_[hi, len(cols) - 1.0]
+            lo, hi = np.r_[lo, -np.inf], np.r_[hi, float(most)]
         whole = np.ones(self.n)
         whole[0] = 0
         lb, ub = np.zeros(self.n), np.ones(self.n)
         ub[0] = self.limit
+        ub[self.shut] = 0.0
         for g, k in self.at.items():
             whole[k:k + 3] = 0
             lb[k:k + 3], ub[k:k + 3] = self.V.min(axis=0) - self.limit, self.V.max(axis=0) + self.limit
@@ -227,8 +252,17 @@ class _Boxes:
             i = int(np.argmax(r.x[k:k + len(self.turns[g.id])]))
             cols.append(k + i)
             poses[g.id] = (self.turns[g.id][i][0], r.x[self.at[g.id]:self.at[g.id] + 3].copy())
-        self.used.append(cols)
+        self.used.append((cols, len(cols) - 1))
+        self.x = r.x
         return float(r.x[0]), poses, (float(r.mip_dual_bound) if r.mip_dual_bound is not None else 0.0)
+
+    def other_sides(self):
+        """The turns of the last answer may come again, with some part on a side of another it is not on now."""
+        cols, _ = self.used[-1]
+        room = self.hi - self.A @ self.x
+        clear = [n + i for n, r in self.sides for i in range(6) if room[r + i] >= self.span * (1.0 - self.x[n + i]) - 1e-6]
+        # every pair has at least one of its sides chosen, and while it lies as it does now that is one of these
+        self.used[-1] = (cols + clear, len(cols) + len(self.sides) - 1)
 
 
 def _together(poses, d, groups, held, solids, cavity, grown, limit, late, spare=0.01, rounds=80):
@@ -351,3 +385,34 @@ def least(groups, held, solids, boxes, cavity, skin, mouths, V, grown, cuts, lim
     if floor is not None:
         out["atLeast"] = float(floor)
     return out
+
+
+def layouts(groups, held, solids, boxes, cavity, skin, mouths, V, middle, limit, left, take, against=(), near=()) -> None:
+    """Layouts of all the parts in the form as drawn, {group id: (R, t)},
+    near to fitting, handed to `take` one after another until it says True,
+    the boxes have no more or the time is up. take says None of one that
+    does not fit: the next has other turns; and False of one that fits and is
+    no use (no way in): the next may have the same turns the other way about.
+    against: [(group id, axis, 1.0 | -1.0)]: no other part lies further that
+    way than it does, so it can go up to that side. near: [(id, id, mm)]: the
+    boxes round the two are no further apart than that, along any axis.
+    The rest is what `least` takes. Where the parts are not boxes their covers
+    may lap over what the solids have room for: the sides are then chosen in a
+    form let out by the least up to `limit` mm at `middle`, and the solids
+    taken back into the drawn one."""
+    from .formgrowth import Grown
+    P = _Boxes(groups, held, boxes, V, skin, mouths, (0, 1, 2), limit, against, near)
+    if P.exact:
+        P.limit = 0.0                       # the boxes are the parts: they fit as they are or not at all
+    as_drawn = Grown({}, 0.0)
+    while left() > 0.0:
+        r = P.next(left())
+        if r is None or r[1] is None:
+            return
+        let_in = Grown(dict(enumerate(middle)), r[0])
+        said = take(_together({k: (R, let_in.back(t)) for k, (R, t) in r[1].items()}, 0.0, groups, held, solids, cavity,
+                              lambda d: as_drawn, 0.0, lambda: left() <= 0.0)[0])
+        if said:
+            return
+        if said is False:
+            P.other_sides()

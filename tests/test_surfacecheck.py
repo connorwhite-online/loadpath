@@ -292,6 +292,34 @@ def test_zebra_stripe_angles_bound_projection_scratch_and_keep_the_branch_cut():
             assert np.shares_memory(angles, call.kwargs["out"])
 
 
+def test_zebra_scan_shares_side_projections_without_flipping_grazing_rays():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    rays = np.random.default_rng(17).normal(size=(65, 3))
+    rays[30:35] = [(-1., -0., -0.), (1., 0., -0.), (-0., -1., 0.),
+                   (0., 1., -1e-20), (0., -1., 1e-20)]
+    rays.setflags(write=False)
+    lights = list(Q._scan_lights([35., 90., 0., 125., 35., 89.9999999], 10.5))
+    for strip in (rays, rays.T.copy().T):
+        def render(batch):
+            return Q._scan_images(batch, [(slice(0, 13), strip)], (5, 13), 1, 10.5, .31)
+
+        # Interleave both side directions across a projection block and its
+        # tail. Fractional stripes expose a sign change at the atan2 cut.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*strip.itemsize):
+            expected = [render([light])[0] for light in lights]
+            with patch.object(np, "arctan2", wraps=np.arctan2) as atan:
+                actual = render(lights)
+        np.testing.assert_array_equal(actual, expected)
+        for block in (slice(0, 32), slice(32, 65)):
+            chunk = strip[block]
+            sides = [c.args[1] for c in atan.call_args_list if len(c.args[1]) == len(chunk)]
+            assert len(sides) == len(lights)
+            assert len({s.ctypes.data for s in sides}) == 2
+            assert {s.tobytes() for s in sides} == {(chunk @ axis).tobytes() for _, axis in lights}
+
+
 def test_zebra_scan_shares_reflections_across_lights_and_strips():
     from unittest.mock import patch
     from loadpath import surfacing
@@ -1242,6 +1270,85 @@ def test_zebra_scan_sweep_indexes_each_strip_once():
         np.testing.assert_array_equal(frame, still)
 
 
+def test_zebra_scan_guard_matches_shading_tables_without_building_them():
+    from unittest.mock import patch
+
+    # Include fractional and integral bin shifts and a partial final
+    # block at the longest period eligible for compact storage.
+    for frames in (7, 64, np.int64(164)):
+        expected = np.zeros(Q._STRIPE_BINS, bool)
+        for shift, table in Q._stripe_period(Q._stripe_frame_table, frames):
+            expected |= np.roll(table, -int(shift)) == 0
+        with patch.object(Q, "_stripe_frame_table", side_effect=AssertionError):
+            guard = Q._scan_guard(frames)
+            assert Q._scan_guard(frames) is guard and not guard.flags.writeable
+        np.testing.assert_array_equal(guard, expected)
+    assert Q._scan_guard(165) is None
+
+
+def test_zebra_scan_repeats_compact_guards_only_at_whole_bin_offsets():
+    from unittest.mock import patch
+
+    # Beyond 164 frames, the distinct fractional offsets can still
+    # fit the setup budget. Include a power of two and mixed factors.
+    for frames in (166, np.int64(240), 256, 360):
+        expected = np.zeros(Q._STRIPE_BINS, bool)
+        for shift, table in Q._stripe_period(Q._stripe_frame_table, frames):
+            expected |= np.roll(table, -int(shift)) == 0
+        guard = Q._scan_guard(frames)
+        assert guard is not None and not guard.flags.writeable
+        np.testing.assert_array_equal(guard, expected)
+
+    # Even a single fractional offset must not trigger a huge schedule.
+    with patch.object(Q, "_stripe_period", side_effect=AssertionError):
+        assert Q._scan_guard(330) is None  # 165 distinct offsets
+        assert Q._scan_guard(Q._STRIPE_BINS) is None
+
+
+def test_zebra_scan_long_compact_sweep_keeps_exact_transition_samples():
+    frames = 240
+    phase = 2*np.pi*137/frames
+    up = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    edges = np.r_[up, np.pi-up] - phase
+    source = np.r_[np.arange(Q._STRIPE_BINS)/Q._PHASE_SCALE, edges,
+                   np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    indexed = Q._scan_patterns([(slice(0, source.size), source)], frames=frames)
+    (_, (index, exact), _), = indexed[0]
+    assert index.nbytes + exact.nbytes < source.nbytes
+    for i in (0, 1, 14, 15, 137, 239):
+        offset = 2*np.pi*i/frames
+        (_, gray), = Q._scan_frame_samples(indexed, offset, None, None)
+        np.testing.assert_array_equal(gray, Q._scan_direct(source + offset))
+
+
+def test_zebra_scan_aligned_table_matches_every_shifted_bin_and_guard():
+    # Include a half-bin tie, negative guard positions, and a phase
+    # that rounds up to a full turn even after phase normalization.
+    bins = np.arange(Q._STRIPE_BINS, dtype=np.uint16)
+    for phase in (0., 1.5/Q._PHASE_SCALE, -.5/Q._PHASE_SCALE, -.31,
+                  np.nextafter(2*np.pi, 0.), 17.):
+        shift, table = Q._stripe_frame_table(phase)
+        offset, aligned = Q._stripe_frame_table(phase, align=True)
+        assert offset == 0
+        np.testing.assert_array_equal(aligned, table[bins + shift])
+
+
+def test_zebra_scan_numpy_sweep_reuses_compact_indices_without_shifting():
+    from unittest.mock import patch
+
+    source = np.arange(Q._STRIPE_BINS) / Q._PHASE_SCALE
+    cols = slice(0, source.size)
+    indexed = Q._scan_patterns([(cols, source)], frames=7)
+    (_, packed, bins), = indexed[0]
+    assert isinstance(packed, tuple)
+    bins.flags.writeable = False
+    with patch.object(Q, "_scan_lookup", wraps=Q._scan_lookup) as lookup:
+        for phase in Q._stripe_period(float, 7):
+            (_, gray), = Q._scan_frame_samples(indexed, phase, None, None)
+            assert lookup.call_args.args[1] is bins
+            np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.
@@ -1259,10 +1366,80 @@ def test_zebra_scan_sweep_packs_only_possible_transitions():
     for phase, image in zip(phases, images, strict=True):
         np.testing.assert_array_equal(image[0], Q._scan_direct(source + phase))
 
+    # Exercise the long-sweep kernels at the same seven exact phases.
+    scratch = Q._scan_scratch(indexed, 1 << 20)
+    if Q._sweep_kernels()[0] is not None:
+        assert offsets.dtype in scratch[-1]
+        for phase in phases:
+            (_, gray), = Q._scan_frame_samples(indexed, phase, scratch, None)
+            np.testing.assert_array_equal(gray, Q._scan_direct(source + phase))
+
     # Every phase is needed at the first frame. Packing would cost more.
     dense = np.resize(np.r_[up, np.pi-up], source.size)
     indexed = Q._scan_patterns([(cols, dense)], frames=frames)
     assert indexed[0][0][1] is dense
+
+
+def test_zebra_scan_packed_offsets_cover_partial_groups_and_wide_indices():
+    # Leave holes within and between groups, ending on a guarded sample.
+    # The final offset has to survive both byte and word boundaries.
+    for count in (255, 256, 65535, 65536, 65537):
+        positions = np.arange(count) * 3
+        source = np.arange(positions[-1] + 1) * .031
+        bins = np.zeros(source.size, np.uint16)
+        bins[positions] = 1
+        packed = Q._scan_pack(source, bins, np.array([False, True]))
+        index, exact = packed
+        assert index.nbytes < source.size
+        np.testing.assert_array_equal(exact, source[positions])
+        gray = np.full(source.size, 40, np.uint8)
+        actual = Q._scan_transitions(packed, gray, positions, .13)
+        np.testing.assert_array_equal(actual[positions], Q._scan_direct(source[positions] + .13))
+        gather = Q._scan_unpack_kernel(index.dtype)
+        if gather is not None:
+            values = np.empty(count)
+            gather(index, exact, positions, Q._scan_ranks(), .13, values)
+            np.testing.assert_array_equal(values, source[positions] + .13)
+
+
+def test_zebra_scan_compiles_only_for_sufficient_work_at_each_packed_width():
+    from unittest.mock import Mock, patch
+
+    # A small tail with narrow offsets should not pay for a second
+    # compilation. Dense strips do not contribute to either workload.
+    def strip(size):
+        bins = np.zeros(size, np.uint16)
+        bins[::32] = 1
+        packed = Q._scan_pack(np.arange(size, dtype=float), bins, np.array([False, True]))
+        return slice(None), packed, bins
+
+    tail, body = strip(4096), strip(65536)
+    narrow, wide = (s[1][0].dtype for s in (tail, body))
+    kernels = {dtype: Mock(signatures=[]) for dtype in (narrow, wide)}
+    dense = (slice(None), np.empty(65536), np.empty(65536, np.uint16))
+    patterns = [body] * 32 + [tail]
+    with patch.object(Q, "_scan_unpack_kernel", side_effect=kernels.get):
+        assert not Q._scan_unpackers([dense] * 32 + [tail], 512)
+        assert not Q._scan_unpackers(patterns, 7)
+        assert Q._scan_unpackers(patterns, 512) == {wide: kernels[wide]}
+        kernels[wide].signatures = [object()]
+        assert Q._scan_unpackers(patterns, 7) == {wide: kernels[wide]}
+
+
+def test_zebra_scan_compacts_earlier_offsets_only_with_frame_tables():
+    # Four offsets qualify together. An intervening uniform strip has
+    # no phase index and must stay on the direct shading path.
+    phase = np.linspace(-np.pi, np.pi, Q._STRIPE_BINS // 4)
+    flat = np.zeros_like(phase)
+    strips = [(slice(0, 128), p) for p in (phase, flat, phase, phase, phase)]
+    short, _, _ = Q._scan_patterns(strips[:-1], frames=5)
+    assert all(source is p for (_, source, _), (_, p) in zip(short, strips[:-1], strict=True))
+    packed, _, _ = Q._scan_patterns(strips, frames=5)
+    for _, source, bins in packed:
+        if bins is None:
+            assert source is flat
+        else:
+            assert isinstance(source, tuple)
 
 
 def test_zebra_scan_compact_sweeps_use_the_requested_period_only():
@@ -1417,6 +1594,46 @@ def test_zebra_scan_reuses_packed_cross_products_for_normal_planes():
     np.testing.assert_array_equal(normals.T.view(np.uint64), expected.view(np.uint64))
 
 
+def test_zebra_scan_recycles_only_disposable_tangent_grids():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :3]
+    poles = np.stack((u, v, (u-1)*(v-1)/2), axis=2)
+    panel = _Panel(poles, 2, 2)
+    camera = Camera(direction="top")
+    # Two full strips and a padded singleton. Retain all the views to
+    # catch aliasing across both strip boundaries and subpixel offsets.
+    args = panel, 9, 5
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*5*8):
+        reference, _, _ = Q._scan_geometry(*args, 2, "rotated", None, Q._zebra_normals)
+        expected = list(reference)
+        with patch.object(Q, "_scan_cross", wraps=Q._scan_cross) as cross:
+            normals = Q.ZebraGrid(*args, supersample=2, sample_pattern="rotated")._normals
+            _, blocks, _, _ = Q._scan_setup(*args, [35.], 10.5, 2, "rotated", None)
+            rays = list(blocks)
+        for (cols, n), (_, actual), (_, reflected) in zip(expected, normals, rays, strict=True):
+            np.testing.assert_array_equal(actual.T.view(np.uint64), n.view(np.uint64))
+            target = Q._reflected_rays(n, None, camera)
+            np.testing.assert_array_equal(reflected.view(np.uint64), target.view(np.uint64))
+        for (cols, values), call in zip(normals + rays, cross.call_args_list, strict=True):
+            assert np.shares_memory(values, call.args[1]) == (cols.stop - cols.start == 4)
+
+    # A custom evaluator may return borrowed planes. A rational grid
+    # would keep a fourth plane alive for the lifetime of the snapshot.
+    class Borrowed(_Panel):
+        def _partials(self, *args, **kwargs):
+            grid = super()._partials(*args, **kwargs)
+            for part in grid.values():
+                part.flags.writeable = False
+            return grid
+
+    for surface in (Borrowed(poles, 2, 2), _Panel(poles, 2, 2, weights=1.+u+v)):
+        with patch.object(Q, "_scan_cross", wraps=Q._scan_cross) as cross:
+            (_, values), = Q.ZebraGrid(surface, 9, 5)._normals
+        assert all(not np.shares_memory(values, part) for part in cross.call_args.args)
+
+
 def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     cam = Camera(direction="top")
     u, v = np.mgrid[:3, :2]
@@ -1448,6 +1665,107 @@ def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     np.testing.assert_array_equal(image, gray.reshape(-1, 3).T[::-1])
 
 
+def test_zebra_scan_fused_rays_match_packed_normals_or_fall_back():
+    from unittest.mock import patch
+
+    # Simulate an einsum build which adds X and Y first. Last-bit
+    # differences must keep this installation on the NumPy path.
+    def xyz(n, *, out=None):
+        x, y, z = n.T
+        return np.sqrt(x*x + y*y + z*z, out=out)
+
+    with patch.object(Q, "_normal_lengths", xyz):
+        assert Q._scan_ray_kernel.__wrapped__() is None
+
+    kernel = Q._scan_ray_kernel()
+    rng = np.random.default_rng(83)
+    a, b = rng.normal(size=(2, 3, 53, 97)).transpose(0, 2, 3, 1)
+    a[0, :3] = [[1., 0., 0.], [0., 0., 1.], [1., 0., -1.]]
+    b[0, :3] = [0., 1., 0.]
+    expected = Q._scan_rays(a, b)
+    rays = Q._scan_rays(a.copy(order="K"), b.copy(order="K"), overwrite=True, kernel=kernel)
+    np.testing.assert_array_equal(rays.view(np.uint64), expected.view(np.uint64))
+    b[-1, -1] = a[-1, -1]
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q._scan_rays(a, b, overwrite=True, kernel=kernel)
+
+
+def test_zebra_scan_fused_normal_planes_preserve_bits_and_reuse_storage():
+    kernel = Q._scan_ray_kernel()
+    rng = np.random.default_rng(28)
+    a, b = rng.normal(size=(2, 3, 13, 17)).transpose(0, 2, 3, 1)
+    a[0, :2] = [[1., 0., -0.], [0., 0., 1.]]
+    b[0, :2] = [0., 1., 0.]
+    expected = Q._zebra_normals(a, b)
+    target = b.copy(order="K")
+    normals = Q._scan_normals(a.copy(order="K"), target, overwrite=True, kernel=kernel)
+    assert normals.flags.c_contiguous and np.shares_memory(normals, target)
+    np.testing.assert_array_equal(normals.T.view(np.uint64), expected.view(np.uint64))
+
+    b[-1, -1] = a[-1, -1]
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q._scan_normals(a, b, overwrite=True, kernel=kernel)
+
+
+def test_zebra_scan_shares_normal_kernel_across_oblique_views_and_grids():
+    from unittest.mock import Mock, call, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    camera = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    args = panel, 9, 5
+    opts = dict(supersample=2, sample_pattern="rotated")
+    lights = [35., 125.], 10.5
+    kernel = Q._scan_ray_kernel()
+    traced = Mock(wraps=kernel) if kernel is not None else None
+    # Two four-column strips and a padded singleton for each offset.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*5*8):
+        with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=None):
+            expected = Q.ZebraGrid(*args, **opts)
+        with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=traced) as select:
+            grid = Q.ZebraGrid(*args, **opts)
+            tilted = Q.zebra_scan(*args, *lights, camera=camera, **opts)
+            views = Q.zebra_scan_views(*args, [Camera(direction="top"), camera], *lights, **opts)
+        assert select.call_args_list == [call(9*5*4, top=False)] * 3
+        if traced is not None:
+            assert traced.call_count == 3*2*4
+    for (_, old), (_, new) in zip(expected._normals, grid._normals, strict=True):
+        np.testing.assert_array_equal(old.view(np.uint64), new.view(np.uint64))
+    reference = expected.images(*lights, camera=camera)
+    np.testing.assert_array_equal(tilted, reference)
+    np.testing.assert_array_equal(views, [expected.images(*lights), reference])
+
+
+def test_zebra_scan_compiles_reflections_for_rays_only_once_across_lights():
+    from functools import lru_cache
+    from unittest.mock import Mock, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    args = panel, 80, 64, [35., 90., 125., 35.], 10.5
+    opts = dict(phase=.31, supersample=2, sample_pattern="rotated")
+    with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=None):
+        reference = Q.zebra_scan(*args, **opts)
+    kernel = Q._scan_ray_kernel()
+    with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=kernel) as select:
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), reference)
+        select.assert_called_once_with(80*64*4, top=True)
+
+    basis = lru_cache(maxsize=1)(lambda: Mock(signatures=[]))
+    factory = lru_cache(maxsize=1)(lambda: Mock(signatures=[object()]))
+    with patch.object(surfacing, "_quintic_basis_kernel", basis), patch.object(Q, "_scan_ray_kernel", factory):
+        assert Q._scan_ray_kernel_for_grid(40_000_000) is None
+        assert Q._scan_ray_kernel_for_grid(58_000_000, top=False) is None
+        basis().signatures = [object()]
+        assert Q._scan_ray_kernel_for_grid(80*64*4) is None
+        assert Q._scan_ray_kernel_for_grid(40_000_000, top=False) is None
+        assert Q._scan_ray_kernel_for_grid(40_000_000) is factory()
+        assert Q._scan_ray_kernel_for_grid(80*64*4) is factory()
+        assert Q._scan_ray_kernel_for_grid(80*64*4, top=False) is factory()
+        factory.cache_clear()
+        assert Q._scan_ray_kernel_for_grid(58_000_000, top=False) is factory()
+
+
 def test_zebra_scan_lookup_keeps_quantization_across_turns():
     from unittest.mock import patch
 
@@ -1462,13 +1780,47 @@ def test_zebra_scan_lookup_keeps_quantization_across_turns():
     with patch.object(Q, "_stripe_table", wraps=Q._stripe_table) as table:
         np.testing.assert_array_equal(Q._scan_gray(phase.copy()), expected)
         assert table.called
+    kernel = Q._scan_shading_kernel()
+    np.testing.assert_array_equal(Q._scan_gray(phase.copy(), kernel), expected)
 
     # A complete strip can fall on transitions. Large finite phases
     # must never be narrowed to a signed integer before wrapping.
     for p in (np.resize(edges, phase.size), phase*1e8):
+        expected = (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8)
         with np.errstate(invalid="raise"):
-            actual = Q._scan_gray(p.copy())
-        np.testing.assert_array_equal(actual, (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8))
+            np.testing.assert_array_equal(Q._scan_gray(p.copy()), expected)
+            np.testing.assert_array_equal(Q._scan_gray(p.copy(), kernel), expected)
+
+
+def test_zebra_scan_only_compiles_for_large_batches_then_reuses_for_frames():
+    from functools import lru_cache
+    from unittest.mock import Mock, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    args = panel, 80, 64, [35., 125., 90.], 10.5
+    opts = dict(phase=.31, supersample=2, sample_pattern="rotated")
+    with patch.object(Q, "_scan_kernel_for_batch", return_value=None), \
+            patch.object(Q, "_scan_bins", return_value=None):
+        direct = Q.zebra_scan(*args, **opts)
+
+    # Simulate a cold process even if earlier tests compiled both kernels.
+    basis = lru_cache(maxsize=1)(lambda: Mock(signatures=[]))
+    factory = lru_cache(maxsize=1)(Q._scan_shading_kernel.__wrapped__)
+    with patch.object(surfacing, "_quintic_basis_kernel", basis), \
+            patch.object(Q, "_scan_shading_kernel", factory), \
+            patch.object(Q, "_SCAN_COMPILE_SAMPLES", 80*64*3*4):
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), direct)
+        assert not factory.cache_info().currsize
+        basis().signatures = [object()]
+        np.testing.assert_array_equal(list(Q.zebra_scan_frames(*args, **opts)), direct)
+        assert not factory.cache_info().currsize
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), direct)
+        assert factory.cache_info().currsize
+        if factory() is not None:
+            with patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as bins:
+                np.testing.assert_array_equal(list(Q.zebra_scan_frames(*args, **opts)), direct)
+                bins.assert_not_called()
 
 
 def test_zebra_scan_preshifted_strip_rechecks_one_bin_per_byte_transition():

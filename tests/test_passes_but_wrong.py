@@ -203,3 +203,20 @@ def test_unfolding_leaves_sound_and_truly_crossed_parts_alone():
     rep = {"bodies": 1}
     _sound(rep, out)
     assert rep["sound"]["ok"] is False
+
+
+def test_a_fold_in_a_flat_face_is_redrawn():
+    # one corner of a flat face's grid dragged over its neighbours, the face rough by 0.3 um: closed, and crossing itself
+    from loadpath.crease import crossing_faces
+    from loadpath.reconstruct import _redraw_flat_folds
+
+    box = trimesh.creation.box((10, 10, 10)).subdivide().subdivide().subdivide()
+    v, f = np.array(box.vertices), np.asarray(box.faces)
+    top = (v[:, 2] > 4.99) & (np.abs(v[:, :2]) < 4.99).all(1)
+    v[np.argmin(np.linalg.norm(v - (0, 0, 5), axis=1))] += (2.0, 0.7, 0)
+    v[top, 2] += np.random.default_rng(0).uniform(-3e-4, 3e-4, top.sum())
+    crossed = crossing_faces(v, f, np.arange(len(f)))
+    g = _redraw_flat_folds(v, f, crossed)
+    out = trimesh.Trimesh(v, g, process=False)
+    assert len(crossed) and not len(crossing_faces(v, g, np.arange(len(g))))
+    assert out.is_watertight and out.volume == pytest.approx(1000.0, abs=0.01)

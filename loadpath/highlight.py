@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+Batched screen derivatives were checked against nine separate complex
+steps for all three stripe losses and STEP readback on the six windows.
 Checked backtracking after a new triangle constraint on a scalar
 projection and the reopened Carrera windshield under 32 lights.
 Checked angular compression on a nearly unconstrained graph, a guarded
@@ -121,6 +123,28 @@ Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
+The retry for a visible bump targets excess reversals of the original
+projection. The retry weights directional smoothing by the surface
+area of that projection. Checked against tangent cross products on
+a rippled scan and the six reopened Carrera windows.
+Bracketed reversals were checked on mixed turn walks and a dense
+comb sweep on the reopened Carrera windshield.
+Higher-order quadrature for newly affected sections is checked against
+quintic bending integrals, rippled scans and dense STEP sections.
+The bending per projected cell and its transverse strip width are checked
+against projected tangents and the reopened Carrera windshield under strip lights.
+The two directional bending terms were checked against the full nine
+derivatives on rectangular nets and STEP readback on six Carrera windows.
+Reusing the first height correction across triangle witnesses was checked
+against fresh projections and STEP readback on six Carrera windows.
+Strip widths at excess turns were checked against tangent cross products
+on a tilted graph and on rippled scans and the reopened Carrera windows.
+Shared turn gradients were compared with independent assemblies on
+mixed walks and the reopened Carrera windows.
+Reusing the accepted retry's bump readings is checked against fresh
+comb reports on a near-edge bump and six reopened Carrera windows.
+Polish rollback is checked against shorter fits of the reopened Carrera
+windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
 the rear glass at independent comb densities after STEP export.
 """
@@ -254,10 +278,10 @@ class _TensorBasis:
         jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
-    def adjoint(self, rows):
+    def adjoint(self, rows, derivs=fairfit._DERIVS):
         """Apply the transpose to one or more sets of local derivatives."""
         rhs = np.zeros((*rows.shape[:-3], *self.poles))
-        for a, (i, j) in enumerate(fairfit._DERIVS):
+        for a, (i, j) in enumerate(derivs):
             rhs += self.u[i].T @ rows[..., a] @ self.v[j]
         return rhs
 
@@ -312,9 +336,14 @@ class _TensorBasis:
             rhs = self.adjoint(projected.reshape(*self.grid, width))
             del projected
 
+        return self._hessian(derivs, local), rhs.ravel()
+
+    def _hessian(self, derivs, local):
+        """Lift the local Gram matrices for the listed derivatives to pole space."""
         # Contract the shorter pole axis first. Its pair products occur
         # once per derivative pair, the longer ones only once per group.
         nu, nv = self.poles
+        width = len(derivs)
         local = local.reshape(*self.grid, width, width)
         if nu > nv:
             reversed_orders = [(j, i) for i, j in derivs]
@@ -323,7 +352,7 @@ class _TensorBasis:
             gram = self._gram(self.u, self.v, derivs, local)
         # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
         H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
-        return H + H.T, rhs.ravel()
+        return H + H.T
 
     def _gram(self, u, v, derivs, local):
         from scipy.linalg.blas import dgemm
@@ -384,7 +413,58 @@ class _TensorBasis:
         return gram
 
 
+class _ScreenLoss:
+    """Curvature and orthographic stripes at the same quadrature sites."""
+
+    def __init__(self, jet, energy, diagonal, quadrature):
+        self.energy = energy
+        self.diagonal = diagonal
+        self.quadrature = quadrature
+        # Balance both terms at the least-squares start on the training grid.
+        stripe = np.linalg.norm(self._stripes(jet) * quadrature)
+        self.weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
+
+    def _stripes(self, jet):
+        if self.energy == "isotropic":
+            return _isotropic(jet, self.diagonal)
+        return _residual(jet, self.diagonal, crossed=self.energy == "highlight4")
+
+    def __call__(self, jet):
+        return np.column_stack((fairfit.graph_variation(jet), self.weight * self._stripes(jet))) * self.quadrature
+
+    def partials(self, jet):
+        # Batch independent complex steps, keeping sites contiguous.
+        # Curvature mixes all four third derivatives in the tangent frame.
+        n = len(jet)
+        steps = np.empty((9, 9, n), complex)
+        steps[:] = jet.T[:, None, :]
+        np.einsum("iin->in", steps)[:] += 1e-30j
+        curvature = fairfit.graph_variation(steps.reshape(9, -1).T).reshape(9, n, 4)
+
+        # For any stripe phase F(p,q), the third derivatives only enter
+        # Hessian slot ij as F_p z_xij + F_q z_yij. Frequency and the
+        # isotropic transform depend only on lower derivatives. Perturb
+        # xxx and yyy together to read both coefficients from xx and yy.
+        steps[8, 5] += 1e-30j
+        stripes = self.weight * self._stripes(steps[:, :6].reshape(9, -1).T).reshape(6, n, -1)
+        out = np.zeros((n, 4 + stripes.shape[2], 9))
+        out[:, :4] = ((curvature * self.quadrature).imag * 1e30).transpose(1, 2, 0)
+        values = (stripes * self.quadrature).imag * 1e30
+        out[:, 4:, :5] = values[:5].transpose(1, 2, 0)
+        pair = values[5].reshape(n, -1, 4)[:, :, ::3]
+        # Per light, rows xx, xy, yx, yy against columns xxx, xxy, xyy, yyy.
+        third = out[:, 4:, 5:].reshape(n, -1, 4, 4)
+        third[:, :, 0, :2] = pair
+        third[:, :, 1, 1:3] = pair
+        third[:, :, 2, 1:3] = pair
+        third[:, :, 3, 2:] = pair
+        return out
+
+
 def _partials(residual, jet, *, face_slopes=None):
+    # Bound the complex step matrix. Larger screens use one column at a time.
+    if isinstance(residual, _ScreenLoss) and 9 * jet.size * np.dtype(complex).itemsize <= S._BASIS_CACHE_MAX_ENTRY:
+        return residual.partials(jet)
     if isinstance(residual, _GridLoss):
         return residual.partials(jet)
     # Each perturbation and the graph formulas read one column at a time.
@@ -433,21 +513,51 @@ def _linearise(residual, jet, basis):
     return J.reshape(-1, basis.shape[-1])
 
 
+def _penalize_turns(H, g, penalty, energy, delta):
+    # Linearize the offending angular excursions only for the proposal.
+    # The original nonlinear acceptance energies stay unchanged.
+    rows, angles = penalty
+    weighted = energy * rows.T
+    H += weighted @ rows
+    g += weighted @ (rows @ delta - angles)
+
+
 def _normal_equations(basis, residual, jet, delta, r):
     if isinstance(basis, _TensorBasis):
         if isinstance(residual, _GridLoss):
             H, g = basis.normal_equations(residual.linearize(basis, jet, r), delta, r)
             if residual.penalty is not None:
-                # Linearize the offending angular excursions only for
-                # the proposal. Keep all three acceptance energies intact.
-                rows, angles = residual.penalty
-                weighted = residual.reference[0] * rows.T
-                H += weighted @ rows
-                g += weighted @ (rows @ delta - angles)
+                _penalize_turns(H, g, residual.penalty, residual.reference[0], delta)
             return H, g
         return basis.normal_equations(_partials(residual, jet), delta, r)
     J = _linearise(residual, jet, basis)
     return J.T @ J, J.T @ (J @ delta - r)
+
+
+def _smooth_sections(basis, jet, delta, weights, section_weights):
+    """A local turn correction can move a bump to a neighbouring section.
+    Fair the full span along each affected axis in the proposal only.
+    The third height derivative has units of curvature per length, like
+    the variation residual. Backtracking still uses the original loss.
+    """
+    scale = weights * np.sqrt(section_weights)
+    orders = ((3, 0), (0, 3))
+    pure = [fairfit._DERIVS.index(order) for order in orders]
+
+    if isinstance(basis, _TensorBasis):
+        # Each residual depends on just its own third derivative. Perturb
+        # both together, preserving the complex-step rounding of _partials.
+        slope = (1e-30j * scale).imag * 1e30
+        error = slope * (basis @ delta)[:, pure] - jet[:, pure] * scale
+        rhs = basis.adjoint((error * slope).reshape(*basis.grid, 2), orders)
+        local = np.zeros((len(jet), 2, 2))
+        local[:, 0, 0], local[:, 1, 1] = (slope * slope).T
+        return basis._hessian(orders, local), rhs.ravel()
+
+    def directional(values):
+        return values[:, pure] * scale
+
+    return _normal_equations(basis, directional, jet, delta, directional(jet).ravel())
 
 
 def _balanced_rim_equations(basis, loss, jet, delta, r):
@@ -824,6 +934,48 @@ def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
     return loss, evaluate
 
 
+def _repair_screen(repaired, *, protect_retry=False, peaks=None):
+    """Compare trials against one accepted repair at each comb density.
+
+    Key peaks by requested grid, keeping the adaptive default separate.
+    Record a retry's readings separately until it passes both checks.
+    """
+    from . import classa
+
+    # The cheap turn screen omits bump angles. A face can pass it
+    # and still have a self-cancelling bump, or an extra turn between
+    # stations found when the grader refines around a small bump.
+    baseline = {} if peaks is None else peaks.copy()
+    reject_visible = False
+
+    def preserves(polished, grid=None, *, record=None):
+        nonlocal reject_visible
+        # Once a visible trial has lost to a clean default comb, the
+        # next backtrack can lose on a single bump. Fixed grids and
+        # already visible baselines still need the actual peak angles.
+        if grid is None and reject_visible and classa._visible_panel_bump(polished):
+            return False
+        after, = classa.face_metrics(polished, grid=grid)
+        if after["singular"] or after["extrema"] > after["extremaLimit"]:
+            return False
+        bump = after["bump"]["deg"]
+        if record is not None:
+            record[grid] = bump
+        # After a successful bump correction, even a sublimit rise
+        # on the nested grid can reintroduce a visible lobe between
+        # stations. Keep the retry's measured peak there as a ceiling.
+        if bump < classa.KINK_DEG and not (protect_retry and grid is not None):
+            return True
+        if grid not in baseline:
+            before, = classa.face_metrics(repaired, grid=grid)
+            baseline[grid] = before["bump"]["deg"]
+        if grid is None:
+            reject_visible = baseline[grid] < classa.KINK_DEG
+        return bump <= baseline[grid]
+
+    return preserves
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
         focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, compress_lights=False):
@@ -858,9 +1010,31 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     and point limits. The point limits alone leave gaps between probes.
     With refine_loss='repair', leave a regular projected net unchanged.
     Otherwise spend one step reducing curvature variation alone to remove
-    extra comb turns. Use remaining steps on the original combined loss,
+    extra comb turns. If a visible bump remains, spend one available
+    step retrying from the projection with a penalty on excess turns.
+    Weight each excess turn by the surface width perpendicular to
+    its walk, relative to the mean surface area per projected length.
+    Integrate directional smoothing over the surface, in proportion
+    to the share of sections with excess reversals summed over the
+    forward and reverse walks. The retry must pass the default bump
+    and turn checks and introduce no new or larger visible bump on
+    the finest nested comb. If it succeeds and another step remains,
+    try adding reversals revealed by bracketing a confirmation.
+    Count these extra walks toward smoothing only where both directions
+    reveal excess turns by bracketing alone. If this increases the
+    smoothing share, weight the bending per projected cell by the
+    surface width perpendicular to its walk. Use six Gauss points per
+    span and require descent on the original rule too.
+    Retain the first retry if the second increases the peak angle on
+    the finest nested comb.
+    Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
-    of curvature variation below its starting value. Stripe energy can
+    of curvature variation below its starting value. Shorten polishing
+    steps that fail the default turn check or grow a bump to or beyond
+    KINK_DEG. Keep the last polish that also passes on the finest
+    nested grid, retaining the retry's peak angle or better there
+    after a successful retry. If none pass, keep the unpolished
+    repair. Repair can leave a visible bump. Stripe energy can
     increase relative to the irregular fit.
     repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
     returns the original projected net, which may still have extra turns.
@@ -1052,13 +1226,6 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     else:
         basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
-    # Give the two terms equal importance at the shared least-squares
-    # start. Only the training grid enters this normalization.
-    def stripe_loss(jet):
-        if energy == "isotropic":
-            return _isotropic(jet, diagonal)
-        return _residual(jet, diagonal, crossed=energy == "highlight4")
-
     full_field = highlights
     if compress_lights and type(highlights) is Field:
         highlights = highlights._compressed()
@@ -1066,11 +1233,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if energy in ("fairfit", "angular"):
         residual = _GraphLoss(highlights, quadrature)
     else:
-        stripe = np.linalg.norm(stripe_loss(jet) * quadrature)
-        weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
-
-        def residual(jet):
-            return np.column_stack((fairfit.graph_variation(jet), weight * stripe_loss(jet))) * quadrature
+        residual = _ScreenLoss(jet, energy, diagonal, quadrature)
 
     multiplier = None
     r = residual(jet).ravel()
@@ -1197,9 +1360,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 return False
 
         warm = None
+        first_batch = [] if certify is not None else None
 
         def project(trial, directions, weights):
-            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit, warm=warm)
+            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit,
+                                    warm=warm, first_batch=first_batch)
 
         for _ in range(modes.shape[0] + 1):
             # Project from the soft net each time. A new constraint can
@@ -1211,6 +1376,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 break
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
+        first_batch = None  # Refinement changes both the free net and its metric.
         if refine:
             del V, modes  # Refinement builds a new eigensystem at the projected net.
             # Predict active points during the multiplier search only,
@@ -1218,16 +1384,23 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             warm = S._HeightActiveSet()
             if refine_loss != "quadratic":
                 from .classa import _BSplineFace
-                from .paneltrim import _regular_trim
+                from .paneltrim import _MIDPOINT_GRID, _regular_trim
 
                 comb = _BSplineFace.from_surface(surface, cache_grid=True)
 
-                def regular(candidate):
-                    # Spreading a local peak out can add a curvature turn
-                    # elsewhere. Check before committing a triangle bound.
+                def trial_face(candidate):
                     trial = net.copy()
                     trial[:, :, axis] = candidate
-                    face = S.Surface(trial, 5, 5).face()
+                    return S.Surface(trial, 5, 5).face()
+
+                def regular(candidate, inspect=None):
+                    # Spreading a local peak out can add a curvature turn
+                    # elsewhere. Check before committing a triangle bound.
+                    face = trial_face(candidate)
+                    # A recurring bump can rule out the polish before
+                    # walking all four fixed grids again.
+                    if inspect is not None and not inspect(face):
+                        return False
                     comb.origin[axis] = candidate[0, 0]
                     comb.A[:, :, axis] = candidate - comb.origin[axis]
                     return _regular_trim(face, nested_comb=True, evaluator=comb,
@@ -1251,6 +1424,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                       accept_loss=loss.decreases_on_face_and_rim if balance_rim else None)
                 accepted = heights is not projected
             elif refine_loss == "repair":
+                from . import classa
+
                 repair_status = "skipped"
                 if not regular(heights):
                     # A relative stripe loss can favour extra curvature
@@ -1267,12 +1442,93 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return np.sum(curvature(basis @ c)**2)
 
                         ceiling = variation(start)
+                        repaired = trial_face(heights)
+                        remaining = refine - 1
+                        metrics, = classa.face_metrics(repaired)
+                        inspect = _repair_screen(repaired, peaks={None: metrics["bump"]["deg"]})
+                        if metrics["bump"]["deg"] >= classa.KINK_DEG:
+                            # Retry from the same RMS ball. The turn gradients
+                            # use a local graph with height in coordinate 2.
+                            graph = net[:, :, [x, y, axis]]
+                            graph[:, :, 2] = start
+                            walks = (np.linspace(0, 1, _MIDPOINT_GRID),)*2
+                            projection = S.Surface(graph, 5, 5)
+                            # Both retries start on this same projection.
+                            ordinary = {} if remaining > 1 else None
+                            retry_basis, retry_loss, retry_screen = basis, curvature, regular
+                            # Preserve the ordinary retry as a fallback. A
+                            # bracket can reveal an extra reversal but its
+                            # correction may worsen the fine-grid bump.
+                            for augment in (False, True):
+                                if not remaining:
+                                    break
+                                coverage = np.zeros(2)
+                                penalty = _bracket_penalty(projection, lengths, walks, transform,
+                                                           excess=True, coverage=coverage, augment=augment,
+                                                           ordinary=ordinary)
+                                if penalty is None:
+                                    break
+                                new_sections = False
+                                if not augment:
+                                    ordinary_coverage = coverage
+                                elif np.any(coverage > ordinary_coverage):
+                                    # Both walks found a missed reversal. Resolve
+                                    # bending across sections too. The pure third
+                                    # derivative is quadratic along the walk but
+                                    # still quintic across it, so its square needs
+                                    # six Gauss points before area weighting.
+                                    new_sections = True
+                                    sites, weights = _quadrature(poles, 6)
+                                    retry_basis = _TensorBasis(poles, lengths, sites, inv)
+                                    retry_loss = _GraphLoss(None, weights)
+                                    # Keep the original three-point descent test
+                                    # as well as the finer solve's own test.
+                                    initial = curvature(basis @ (Ts[0] @ start @ Ts[1].T).ravel()).ravel()
+                                    initial_energy = initial @ initial
+
+                                    def retry_screen(h):
+                                        return variation(h) < initial_energy and regular(h)
+
+                                remaining -= 1
+                                bound = check
+                                retry = _refine(start, project, retry_basis, retry_loss, origin, Ts, transform,
+                                                1, None, certify, screen=retry_screen,
+                                                turn_penalty=(penalty, coverage, new_sections))
+                                if retry is start:
+                                    break
+                                face = trial_face(retry)
+                                after, = classa.face_metrics(face)
+                                peaks = {None: after["bump"]["deg"]}
+                                if (after["wiggle"] or after["singular"]
+                                        or not inspect(face, _MIDPOINT_GRID, record=peaks)):
+                                    # certify() already installed the retry's bound.
+                                    check = bound
+                                    break
+                                heights = retry
+                                inspect = _repair_screen(face, protect_retry=True, peaks=peaks)
+                            del ordinary
+                        polished = []
 
                         def preserve(h):
-                            return variation(h) < ceiling and regular(h)
+                            return variation(h) < ceiling and regular(h, inspect)
 
-                        heights = _refine(heights, project, basis, residual, origin, Ts, transform,
-                                          refine - 1, None, certify, screen=preserve)
+                        def certify_polish(h):
+                            if certify is not None and not certify(h):
+                                return False
+                            polished.append((h, check))
+                            return True
+
+                        bound = check
+                        if remaining:
+                            _refine(heights, project, basis, residual, origin, Ts, transform,
+                                    remaining, None, certify_polish, screen=preserve)
+                        # Accepted steps decrease the combined loss. Check
+                        # the best first, outside line search and retries.
+                        check = bound
+                        for candidate, certificate in reversed(polished):
+                            if inspect(trial_face(candidate), _MIDPOINT_GRID):
+                                heights, check = candidate, certificate
+                                break
             else:
                 # Start with the fourth power. A direct jump to the sixth
                 # can concentrate the correction at a few extreme samples.
@@ -1715,10 +1971,34 @@ def _walk_lengths(speed_rows, t, step):
     return speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
 
 
-def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False):
-    """Penalize extra curvature turns revealed by bracketing a reversal.
+def _turn_weights(combs, span, axes):
+    """Weight a turn by its strip width perpendicular to the walk.
+
+    The leg already uses arc length. Divide the surface area element
+    by the walk speed to avoid counting that stretch twice. Normalize
+    by the mean width (total area divided by projected walk span).
+    Freeze the weights at the projection, as for directional smoothing.
+    """
+    shape = tuple(map(len, axes))
+    # Squared section speeds per projected length are 1 + slope².
+    u, v = (np.abs(speed/length).reshape(shape) for (speed, _), length in zip(combs, span))
+    area = np.sqrt(np.maximum(1., u*u + v*v - 1.))
+    du, dv = (np.diff(np.r_[t[0], (t[:-1] + t[1:])/2, t[-1]]) for t in axes)
+    area /= du @ area @ dv
+    # Rows index transverse strips, columns index stations along a walk.
+    return dv[:, None]*(area/u).T, du[:, None]*(area/v)
+
+
+def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False,
+                     coverage=None, augment=False, ordinary=None):
+    """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
+    In excess mode the ordinary walks determine whether to retry.
+    With augment=True, require additional local corrections where only
+    the bracketed walk exceeded the allowance. Include these walks in
+    coverage only if both directions agree. An optional ordinary row
+    cache belongs to one fixed projection, span and pair of axes.
     """
     from . import classa
 
@@ -1734,28 +2014,41 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
     limit = classa.EXTREMA_OPEN
     tables = None
     confirmed = np.empty(max(shape), dtype=np.intp)
-    rows, angles = [], []
+    primary, extra = [], []
+    weights = _turn_weights(combs, span, axes) if excess else None
     for axis, (speed, curvature) in enumerate(combs):
         # The leg derivative assumes equal intervals along the walk.
         # A crossed grid may be nonuniform in the transverse direction.
         if not np.array_equal(axes[axis], np.linspace(0, 1, shape[axis])):
             continue
         speed_rows = np.moveaxis(speed.reshape(shape), axis, -1)
+        hidden_forward = set()
         for step in (1, -1):
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
             seg = _walk_lengths(speed_rows, axes[axis], step)
             K, ds, active = classa._open_rows(K, seg, eps)
-            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, True)
+            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, not excess or augment)
             for r, bracket in revisit:
-                if not bracket:
+                if not excess and not bracket:
+                    continue
+                if ordinary is not None and (axis, step, r) in ordinary:
+                    # This walk already exceeded the allowance after the
+                    # rest test. It cannot also supply a bracket-only leg.
+                    if not bracket:
+                        saved = ordinary[axis, step, r]
+                        if len(primary) + len(extra) + len(saved) > z.size:
+                            return
+                        primary.extend(saved)
+                        if coverage is not None:
+                            coverage[axis] += 1
                     continue
                 k, d = K[r], ds[r]
                 # Bracketing can start the next leg one sample before
                 # confirmation. A fresh sum from that extreme can reuse
                 # an already consumed sample or round across the threshold.
-                turns, _ = classa._turn_walk(k, d, eps, True, confirmed)
+                turns, _ = classa._turn_walk(k, d, eps, bracket, confirmed)
                 turns = classa._turns_between_rests(k, d, turns, eps)
-                if len(turns) <= limit or len(classa._open_turns(k, d, eps)) > limit:
+                if len(turns) <= limit or (bracket and len(classa._open_turns(k, d, eps)) > limit):
                     continue
                 if tables is None:
                     # Reuse the cached uniform quintic rows only for an
@@ -1766,19 +2059,46 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                     tables = _axes(z.shape, span, axes, None, knots=knots)
                 along = [a[::step] for a in tables[axis][:3]]
                 across = [a[r] for a in tables[1-axis][:2]]
-                # Exclude the leg running to the boundary. For a second
-                # pass on a repaired ripple, constrain just the last
-                # interior reversal, leaving the earlier turns free.
-                for i in (turns[-2:-1] if last_leg else turns[:-1]):
-                    if len(rows) >= z.size:
-                        return
+                # Each direction of travel measures the share of the
+                # span with excess turns. Count a section once per walk,
+                # even when several legs need corrections.
+                supplemental = excess and bracket
+                if coverage is not None:
+                    if not supplemental:
+                        coverage[axis] += 1
+                    elif step == 1:
+                        hidden_forward.add(r)
+                    elif r in hidden_forward:
+                        # A one-sided bracket guides only a local correction.
+                        # Agreement on this section counts both walks.
+                        coverage[axis] += 2
+                # The network correction excludes the leg to the boundary.
+                # A panel retry targets only reversals above the allowance.
+                legs = turns[-2:-1] if last_leg else turns[:-1]
+                if excess:
+                    legs = turns[limit:]
+                if len(primary) + len(extra) + len(legs) > z.size:
+                    return
+                terms = extra if supplemental else primary
+                for i in legs:
                     value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, confirmed[i])
-                    # One threshold-sized excursion carries the mean
-                    # curvature energy of one transverse section.
-                    unit = eps*np.sqrt(shape[1-axis])
-                    angles.append(value/unit)
-                    rows.append((row.T if axis else row).ravel()/unit)
-    if rows:
+                    # Locate the excess turn at its extremum, not at the
+                    # later station confirming it. Network walks retain
+                    # their equal weight per transverse section.
+                    if excess:
+                        unit = eps/np.sqrt(weights[axis][r, ::step][i])
+                    else:
+                        unit = eps*np.sqrt(shape[1-axis])
+                    terms.append(((row.T if axis else row).ravel()/unit, value/unit))
+                if ordinary is not None and not bracket:
+                    # Retain rows before the transform. Changing the size
+                    # of the matrix product can change its rounding.
+                    ordinary[axis, step, r] = primary[-len(legs):]
+    if primary and (not augment or extra):
+        primary.extend(extra)
+        rows, angles = zip(*primary)
+        if coverage is not None:
+            coverage /= shape[::-1]
         return np.vstack(rows) @ transform, np.asarray(angles)
 
 
@@ -2417,7 +2737,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
-            screen=None, hold_corners=False, evaluate=None, balance_rim=False, accept_loss=None):
+            screen=None, hold_corners=False, evaluate=None, balance_rim=False, accept_loss=None,
+            turn_penalty=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -2584,6 +2905,27 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     equations = _balanced_rim_equations if balance_rim else _normal_equations
     for _ in range(count):
         H, g = equations(basis, residual, jet, c - centre, r)
+        if turn_penalty is not None:
+            penalty, coverage, new_sections = turn_penalty
+            _penalize_turns(H, g, penalty, r @ r, c - centre)
+            # Ordinarily integrate squared bending over surface area.
+            # If both walks missed a reversal, penalize the bending
+            # carried by each projected cell. A steep cell represents
+            # more surface, so apply its area ratio before squaring.
+            # Freeze that ratio so flattening the slope earns no credit.
+            area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+            weights = residual.weights * (area if new_sections else np.sqrt(area))
+            section_weights = coverage
+            if new_sections:
+                # A wider strip carries the bend farther across the face.
+                # Project the transverse tangent perpendicular to each
+                # walk. Its length is the cell area divided by walk speed.
+                # Apply this width to the residual, before squaring.
+                speed = np.sqrt(1 + jet[:, :2]**2)
+                section_weights = coverage * (area / speed)**2
+            smooth, rhs = _smooth_sections(basis, jet, c - centre, weights, section_weights)
+            H += smooth
+            g += rhs
         if hold_corners:
             w, V = np.linalg.eigh(space.T @ H @ space)
             V = space @ V

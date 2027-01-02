@@ -130,6 +130,8 @@ Classifying a clear grid interior from one site is checked on a hole
 between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+Open comb derivatives are checked against full grids at one-sided knots
+and on partial sections of six reopened Carrera windows.
 Deferring mixed third derivatives in comb reports is checked against
 full derivatives on collapsed patches and the reopened Carrera panels.
 Skipping the exterior of a regular curvature grid is checked against
@@ -147,6 +149,35 @@ Using strided speeds and shared parameter intervals in fitting is checked
 against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
+Batching the net turn across a bump's right endpoints is checked
+against scalar windows on uneven sections and the joined Carrera trials.
+The ordered bump search is checked against the full calculation on
+uneven sections, trimmed and closed rows and the Carrera fitting trials.
+Dense section scans are checked against full curvature grids on open
+splines, rational patches and the six reopened Carrera windows. Paired
+walks are checked against scanning from each end separately.
+Streaming transverse speed bounds are checked against full section
+medians on tapered patches and dense cuts on the Carrera windshield.
+Sharing the best score across directions is checked against separate
+searches on the Carrera grids and on ties below the grade limit.
+Scanning inwards from both edges is checked against row order on
+Carrera fits and on tied peaks in different trimmed stretches.
+The Bernstein bounds for windows sharing either endpoint are checked
+against individual window scores, near ties and the joined Carrera grids.
+The Horner screen is checked against expanded cubic integrals on
+uneven sections, nearly tied scores and the joined Carrera grids.
+The long-window chord bound is checked against full scores on uneven
+and closed sections and on dense cuts across the reopened Carrera windshield.
+Testing form before the expanded integral is checked against the full
+search on uneven and closed sections, near ties and dense sections
+of the reopened Carrera windshield.
+Paired residual extrema are checked against a serial scan on uneven
+windows and against the original bump search on six reopened Carrera faces.
+Block bounds for the form comparison, including the cubic sampled at
+the three lobe stations, are checked against full station walks on
+uneven sections and the dense reopened Carrera windshield.
+Early bump rejection during polish is checked against full adaptive
+reports on near-edge lobes and the guarded Carrera windshield trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
@@ -446,6 +477,7 @@ INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is no
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
 SPAN_STATIONS = 4                      # comb stations per shortest knot span (`_comb_stations`)
 MIN_STATIONS = 12                      # ... and never fewer across a face
+_BUMP_REFINEMENT = 4                   # double twice on a sublimit bump
 EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
 
 CLASSES = {
@@ -900,11 +932,15 @@ class _BSplineFace:
             self._grid_bytes += size
         return rows
 
-    def _tensor_factors(self, u, v, order, limit):
+    def _tensor_basis(self, u, v, order, limit):
         nu, nv, c = self.A.shape
         Bu = self._basis_rows(self._Bu, u, order, limit)
         Bv = self._basis_rows(self._Bv, v, order, limit)
-        A2 = self.A.reshape(nu, nv * c)
+        return Bu, Bv, self.A.reshape(nu, nv * c)
+
+    def _tensor_factors(self, u, v, order, limit):
+        Bu, Bv, A2 = self._tensor_basis(u, v, order, limit)
+        _, nv, c = self.A.shape
         X = [(B @ A2).reshape(len(u), nv, c) for B in Bu]
         return X, Bv
 
@@ -5708,6 +5744,137 @@ def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
     return out
 
 
+def section_bumps(surface, axis, sections, samples, *, reverse=False):
+    """Locate narrow bumps on selected open sections of a surfacing.Surface.
+
+    For axis="u", walk u from 0 to 1 at each fixed v in sections.
+    For axis="v", fix u and walk v. The samples are evenly spaced,
+    including the ends. Set reverse=True to start at 1, or use
+    section_bumps_both to check both directions. Return one
+    {"section", "deg", "uv"} per cut in input order, with uv=None
+    for a zero score. UVs locate the peak on a fixed-UV zebra scan.
+
+    This diagnostic uses the open-section bump test in face_metrics.
+    It reads the whole parameter interval without trims or seam wrapping.
+    A peak between sections can still be missed. It does not grade a face.
+    """
+    if not isinstance(reverse, (bool, np.bool_)):
+        raise ValueError("reverse must be a boolean")
+    rows, = _section_bump_walks(surface, axis, sections, samples, (-1 if reverse else 1,))
+    return rows
+
+
+def section_bumps_both(surface, axis, sections, samples):
+    """Return (forward, reverse) as two lists of section_bumps readings.
+
+    Both lists follow the input order of the cuts. Share the spline
+    derivatives but search from each end independently. A different
+    starting end can change which extrema bracket a bump and where
+    the peak is found. The same open, untrimmed restrictions apply.
+    """
+    return _section_bump_walks(surface, axis, sections, samples, (1, -1))
+
+
+def _section_bump_walks(surface, axis, sections, samples, directions):
+    from .surfacing import Surface, _probe_block_size, _probe_blocks
+
+    if not isinstance(surface, Surface) or surface.uperiodic or surface.vperiodic:
+        raise ValueError("expected a nonperiodic spline surface")
+    if axis not in ("u", "v"):
+        raise ValueError("expected axis 'u' or 'v'")
+    if not isinstance(samples, (int, np.integer)) or samples < 5:
+        raise ValueError("a bump needs at least five stations")
+    cuts = np.asarray(sections, float)
+    if cuts.ndim != 1 or not len(cuts) or not np.all((0 <= cuts) & (cuts <= 1)):
+        raise ValueError("expected section parameters in [0, 1]")
+
+    e = _BSplineFace.from_surface(surface, cache_grid=True)
+    along = np.linspace(0., 1., int(samples))
+    steps = np.diff(along)
+    walks = [slice(None, None, d) for d in directions]
+    results = tuple([] for _ in walks)
+    eps = np.radians(KINK_DEG)
+    closed = np.zeros(1, bool)
+    # Keep complete scalar walks for the scorer, even across strip edges.
+    # Share the basis work across at least a span's worth of cuts.
+    transverse_degree = e.q if axis == "u" else e.p
+    batch = max(transverse_degree + 1, _probe_block_size(along.nbytes))
+    for rows in _probe_blocks(len(cuts), batch):
+        speed, curvature = _section_combs(e, axis, cuts[rows], along)
+        for walk, result in zip(walks, results):
+            # Even a linspace can have unequal steps. Reverse the steps
+            # with the samples and accumulate length from the new start.
+            path, ds = along[walk], steps[walk]
+            for r, t in enumerate(cuts[rows]):
+                value, _, i = _worst_bump(curvature[r:r+1, walk], speed[r:r+1, walk], ds, closed, eps,
+                                          0., np.inf)
+                uv = [float(path[i]), float(t)] if axis == "u" else [float(t), float(path[i])]
+                result.append({"section": float(t), "deg": float(np.degrees(value)), "uv": uv if value else None})
+        del speed, curvature
+    return results
+
+
+def _section_combs(e, axis, cuts, along):
+    """Stream derivative grids, retaining transverse speeds only for a possible collapse."""
+    from OCP.Precision import Precision
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY, _probe_block_size, _probe_blocks
+
+    a = 0 if axis == "u" else 1
+    # Keep a one-cut request on the same matrix products as a batch.
+    # A matrix-vector product can move a peak at the visibility limit.
+    if len(cuts) == 1:
+        cuts = cuts.repeat(2)
+    speed, curvature = np.empty((2, len(cuts), len(along)))
+    # Budget for the derivative grids, the basis and the U projection.
+    width = max(len(cuts), e.A.shape[a], e.A.shape[1])
+    block = _probe_block_size(width * e.A.shape[2] * e.A.itemsize)
+
+    def strip(cols):
+        u, v = (along[cols], cuts) if a == 0 else (cuts, along[cols])
+        D = e.grid_derivs(u, v, order=2) if e.rational else _open_comb_derivs(e, u, v, _BASIS_CACHE_MAX_ENTRY)
+        # A single cut has zero transverse extent. Both tangent scales
+        # refer to the full [0, 1] domains, independent of strip size.
+        combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                                   1., 1., Precision.Confusion_s()**2, None)
+        if combs is None:
+            raise ValueError("singular surface on a sampled section")
+        return tuple(x.reshape(len(u), len(v)).swapaxes(a, 1)
+                     for x in (combs[a][0], combs[a][1], combs[1-a][0]))
+
+    across = None
+    low, high = np.inf, 0.
+    # A taper can first show its full range at opposite edges. Visit
+    # both ends before the interior to avoid replaying most of a cut.
+    strips = list(_probe_blocks(len(along), block))
+    if len(strips) > 2:
+        strips.insert(1, strips.pop())
+    for i, cols in enumerate(strips):
+        speed[:, cols], curvature[:, cols], transverse = strip(cols)
+        if transverse.shape == speed.shape:
+            across = transverse
+            break
+        if across is None:
+            # The largest speed bounds every cut's median. If the range
+            # ever permits a collapse, recover earlier strips with the
+            # same matrix shapes and keep the remaining speeds directly.
+            low, high = min(low, transverse.min()), max(high, transverse.max())
+            if low < SINGULAR * high:
+                across = np.empty_like(speed)
+                for prior in strips[:i]:
+                    across[:, prior] = strip(prior)[2]
+        if across is not None:
+            across[:, cols] = transverse
+        del transverse
+    for speeds in (speed, across):
+        if speeds is None:
+            continue
+        for row in speeds:
+            low = row.min()
+            if low < SINGULAR * row.max() and low < SINGULAR * np.median(row):
+                raise ValueError("singular surface on a sampled section")
+    return speed, curvature
+
+
 def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
     "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
@@ -6013,6 +6180,20 @@ def _comb_derivs(e, us, vs, order, trim):
     return D
 
 
+def _open_comb_derivs(e, u, v, limit):
+    """Only the two tangents and pure second derivatives of a polynomial grid."""
+    Bu, Bv, poles = e._tensor_basis(u, v, 2, limit)
+    D = {}
+    # Keep each full matrix product for rounding, but finish both V
+    # derivatives before allocating the next U projection on long sections.
+    for a, orders in enumerate(((1, 2), (0,), (0,))):
+        x = (Bu[a] @ poles).reshape(len(u), e.A.shape[1], 3)
+        for b in orders:
+            D[a, b] = (Bv[b] @ x).reshape(-1, 3)
+        del x
+    return D
+
+
 def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None, inside=None):
     """Two curvature combs on a spline grid, with positions for closure.
 
@@ -6022,12 +6203,15 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    # Only a full polynomial chart can bypass the one-sided trim limits,
-    # periodic wrapping and rational quotient in grid_derivs.
     ends = None
-    direct = (trim is None and not need_positions and not e.rational and e.wrap is None
-              and us[0] == e.umin and us[-1] == e.umax and vs[0] == e.vmin and vs[-1] == e.vmax)
-    if direct:
+    polynomial = trim is None and not need_positions and not e.rational and e.wrap is None
+    direct = (polynomial and us[0] == e.umin and us[-1] == e.umax
+              and vs[0] == e.vmin and vs[-1] == e.vmax)
+    if polynomial and combs_only:
+        # Partial grids still need the inside limit at a trimmed knot.
+        u, v = (us, vs) if direct else e._parameters(us, vs, None)
+        D = _open_comb_derivs(e, u, v, _BASIS_CACHE_MAX_ENTRY)
+    elif direct:
         X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
         D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
     else:
@@ -6051,18 +6235,25 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
     return D, ends, combs
 
 
+def _report_needs_strips(e, m, n):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # A polynomial grid needs five temporary XYZ derivatives. A rational
+    # grid holds all ten homogeneous products until the quotient finishes.
+    scalars = len(_DERIV) * 4 if e.rational else 5 * 3
+    return scalars * m * n * e.A.itemsize > _BASIS_CACHE_MAX_ENTRY
+
+
 def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
     """Keep scalar comb grids and section ends for a dense spline report."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     m, n = len(us), len(vs)
-    # A polynomial grid needs five temporary XYZ derivatives. A rational
-    # grid holds all ten homogeneous products until the quotient finishes.
+    if not _report_needs_strips(e, m, n):
+        return None
     row_bytes = n * e.A.itemsize
     if e.rational:
-        if len(_DERIV) * 4 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
-            return None
         from .surfacing import _grid_quotient_kernel
 
         quotient = _grid_quotient_kernel()
@@ -6071,8 +6262,6 @@ def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
         orders = _DERIV
         channels = 4 + 3  # homogeneous inputs plus separate Cartesian results
     else:
-        if 5 * 3 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
-            return None
         orders = [key for key in _DERIV if key not in ((2, 1), (1, 2))]
         channels = 3
     # Split only the batch axis to preserve the rounding of each V product.
@@ -6404,7 +6593,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             # Rebuilding this grid for each row would cost cubic work.
             seg = SP * h
             if not checks_only and form is None and reference is None:
-                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps)
+                # Both directions compete for one marker on this face and grid.
+                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump, np.inf)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
             # A complete open row is one uninterrupted stretch. Use the
@@ -6504,7 +6694,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                                    "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
-        if grid is None and per_span < 4 * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+        if grid is None and per_span < _BUMP_REFINEMENT * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
             # The lobes set a bump's size, and one beside the face's edge can
             # fall within a station or two of it: three windshield fits read
             # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump
@@ -6721,9 +6911,157 @@ def _open_rows(K, seg, eps):
     return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
 
 
+@njit(cache=True, inline="always")
+def _swing_range(swing, start, stop):
+    """Residual extrema including the implicit zero at the left endpoint."""
+    # Two independent comparisons cut the dependency chain in half.
+    # Seed both with +0 as in the serial scan, including on ties at -0.
+    lo0 = hi0 = lo1 = hi1 = 0.0
+    i = start
+    while i + 1 < stop:
+        lo0, hi0 = min(lo0, swing[i]), max(hi0, swing[i])
+        lo1, hi1 = min(lo1, swing[i+1]), max(hi1, swing[i+1])
+        i += 2
+    if i < stop:
+        lo0, hi0 = min(lo0, swing[i]), max(hi0, swing[i])
+    return min(lo0, lo1), max(hi0, hi1)
+
+
 @njit(cache=True)
-def _bump(k, s, eps, lap=0):
+def _turn_chords(s, turn, block):
+    """Largest arc span and interpolation error of the measured turn."""
+    gap = error = magnitude = 0.
+    for p in range(0, len(s) - 1, block):
+        q = min(p + block, len(s) - 1)
+        width = s[q] - s[p]
+        if not np.finfo(np.float64).tiny <= width < np.inf:
+            return np.inf, np.inf, np.inf
+        gap = max(gap, width)
+        for i in range(p, q + 1):
+            t = (s[i] - s[p]) / width
+            delta = (turn[i] - turn[p]) - t * (turn[q] - turn[p])
+            if not np.isfinite(delta):
+                return np.inf, np.inf, np.inf
+            error = max(error, abs(delta))
+            magnitude = max(magnitude, abs(turn[i]))
+    return gap, error, magnitude
+
+
+@njit(cache=True)
+def _chord_loses(s, turn, block, chords, a, b, w, k0, c2, c3, c4, scale, net, best):
+    """Bound the swing AND the offset using just the ends of each block."""
+    gap, error, magnitude = chords
+    fp = np.finfo(np.float64)
+    guard = 128 * fp.eps * (b - a)
+    size = scale + magnitude + fp.tiny / fp.eps / w
+    if not (gap <= w and guard < 1 and size < fp.max / 128):
+        return False
+    inv = 1. / w
+    low = high = prev = offset = 0.
+    before = a
+    for p in range((a // block + 1) * block, b + block, block):
+        i = min(p, b)
+        t = (s[i] - s[a]) * inv
+        x = turn[i] - turn[a] - w*t * (k0 + t * (c2 + t * (c3 + t*c4)))
+        low, high = min(low, x), max(high, x)
+        offset += 0.5 * (x + prev) * ((s[i] - s[before]) * inv)
+        before, prev = i, x
+    # Clipping a block at a or b costs at most twice its error: subtract
+    # the chord through the two endpoint errors. For the integrated cubic
+    # use max |second derivative| times the squared t interval over eight.
+    bend = 2*abs(c2) + 6*abs(c3) + 12*abs(c4)
+    # Allow the integral's rounding budget per station for both sums,
+    # including the measured turn and subnormal offsets divided by w.
+    margin = 2*error + w*bend * (gap*inv)**2 / 8 + guard * size
+    # Fine trapezoids integrate a chord exactly. Their weights divided
+    # by w sum to one, so both the mean and the smaller side of the swing
+    # can move by at most margin. Each counts twice in the score.
+    return 2 * (min(-low, high) - abs(offset)) + 4*margin - abs(net) <= best
+
+
+# On the Carrera windshield, 32-station blocks amortized the interval
+# arithmetic on long windows. Short scans showed no consistent gain.
+_FORM_BLOCK = 32
+_FORM_MIN_SPAN = 2048
+
+
+@njit(cache=True)
+def _curvature_blocks(k):
+    """Range of measured curvature in each block, including the final tail."""
+    out = np.empty(((len(k) + _FORM_BLOCK - 1) // _FORM_BLOCK, 2))
+    for j in range(len(out)):
+        start = j * _FORM_BLOCK
+        low = high = k[start]
+        for i in range(start + 1, min(start + _FORM_BLOCK, len(k))):
+            low, high = min(low, k[i]), max(high, k[i])
+        out[j, 0], out[j, 1] = low, high
+    return out
+
+
+@njit(cache=True, inline="always")
+def _form_at(k, s, a, b, w, da, db, i):
+    """Evaluate the Hermite trend in the station test's operation order."""
+    t = (s[i] - s[a]) / w
+    t2, t3 = t*t, t*t*t
+    return k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+
+
+@njit(cache=True)
+def _form_dominates(k, s, blocks, a, b, w, da, db, lobes=None):
+    """Prove a sampled form range exceeds the entire added curvature range."""
+    # A cubic can turn back to the same curvature at both ends. The
+    # centre and its flanking extrema are actual stations of the final
+    # comparison, so including them still gives a lower bound.
+    lower, upper = min(k[a], k[b]), max(k[a], k[b])
+    if lobes is not None:
+        for i in lobes:
+            form = _form_at(k, s, a, b, w, da, db, i)
+            lower, upper = min(lower, form), max(upper, form)
+    change = upper - lower
+    if change == 0.:
+        return False
+    low = high = 0.
+    for j in range((a + 1) // _FORM_BLOCK, b // _FORM_BLOCK + 1):
+        # The same divisions and powers as the final form test. They
+        # are monotone on [0, 1]. Bound each signed Hermite term in its
+        # original operation order, including when a slope is negative.
+        start = j * _FORM_BLOCK
+        x = (s[max(start, a + 1)] - s[a]) / w
+        y = (s[min(start + _FORM_BLOCK - 1, b)] - s[a]) / w
+        x2, y2 = x*x, y*y
+        x3, y3 = x2*x, y2*y
+        ka0, ka1 = k[a] * (1 - 3*y2 + 2*x3), k[a] * (1 - 3*x2 + 2*y3)
+        kb0, kb1 = k[b] * (3*x2 - 2*y3), k[b] * (3*y2 - 2*x3)
+        da0, da1 = da * (x - 2*y2 + x3), da * (y - 2*x2 + y3)
+        db0, db1 = db * (x3 - y2), db * (y3 - x2)
+        form_low = min(ka0, ka1) + min(kb0, kb1) + w * (min(da0, da1) + min(db0, db1))
+        form_high = max(ka0, ka1) + max(kb0, kb1) + w * (max(da0, da1) + max(db0, db1))
+        # Including samples outside a partial end block can only widen
+        # this bound. Equality still needs the full station test.
+        low = min(low, blocks[j, 0] - form_high)
+        high = max(high, blocks[j, 1] - form_low)
+        if high - low >= change:
+            return False
+    return True
+
+
+@njit(cache=True)
+def _bump_is_form(k, s, a, b, w, da, db):
+    """Compare the two curvature ranges at every station. A tie stays in play."""
+    form_low = form_high = k[a]
+    add_low = add_high = 0.0
+    for i in range(a + 1, b + 1):
+        form = _form_at(k, s, a, b, w, da, db, i)
+        form_low, form_high = min(form_low, form), max(form_high, form)
+        add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
+    return form_high - form_low > add_high - add_low
+
+
+@njit(cache=True)
+def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
+
+    With a previous row's best, return (best, 0) unless this row beats it.
 
     Extrema alone excuse an isolated bump, since a fair section may have one
     bump and one dip and the bump's own side lobes can stay under the limit.
@@ -6755,8 +7093,11 @@ def _bump(k, s, eps, lap=0):
     sections, and on rounds, bells, joggles, rounded boxes, ellipses and
     spline overshoots, which read none.
     """
+    def net_turn(delta, w, ka, kb, da, db):
+        return delta - w * (0.5 * (ka + kb) + w * (da - db) / 12)
+
     n = len(k)
-    best, where = 0.0, 0
+    where = 0
     length = s[-1] - s[0]
     if n < 5 or not length > 0:
         return best, where
@@ -6777,8 +7118,29 @@ def _bump(k, s, eps, lap=0):
     if len(ext) < 5:
         return best, where
     turn = np.zeros(n)
+    swing = np.empty_like(turn)
+    # With stride floor(count / probes), fewer than 2*probes right
+    # endpoints are visited. Keep one measured trend per endpoint.
+    probes = 24
+    prior = np.empty((2 * probes, 5))
+    packed = s.dtype == k.dtype == np.dtype(np.float64)
+    if packed:
+        arc, bend, angle, slope, nets = np.empty((5, 2 * probes))
+    nested = packed
+    # Pad both integrated trends before pruning. Each expanded basis
+    # has absolute coefficient sum <= 2.5 and fewer than 20 operations
+    # per term. Allow for subtraction and conversion to Bernstein form
+    # too, with an absolute floor for subnormal intermediates.
+    fp = np.finfo(np.float64)
+    guard = 128 * fp.eps
+    floor = fp.tiny / fp.eps
     for i in range(1, n):
+        nested = nested and s[i] >= s[i-1]
         turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
+    block = 0
+    chords = (0., 0., 0.)
+    blocks = None
+    form_first = False
     for c in range(2, len(ext) - 2):
         left, mid, right = ext[c-1], ext[c], ext[c+1]
         wide = s[right] - s[left]
@@ -6793,48 +7155,163 @@ def _bump(k, s, eps, lap=0):
             first -= 1
         while last < n - 2 and s[last] - s[right] < wide:
             last += 1
-        for a in range(left - 1, first - 1, -max(1, (left - first) // 24)):
-            if a < 1:
-                break
+        # Visit the same endpoints longest first on both sides. All
+        # windows here mark the same centre, preserving tie order.
+        stride = max(1, (last - right) // probes)
+        end = last - (last - right - 1) % stride
+        starts = max(1, (left - first) // probes)
+        begin = first + (left - 1 - first) % starts
+        ends = range(end, right, -stride)
+        if begin >= left or end > n - 2:
+            continue
+        # Each right endpoint is shared by every left endpoint at this
+        # centre. Gather once, including the slope across its neighbours.
+        for j, b in enumerate(ends):
+            prior[j, 0] = 0.
+            if packed:
+                arc[j], bend[j], angle[j] = s[b], k[b], turn[b]
+                slope[j] = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
+        for a in range(begin, left, starts):
             da = (k[a+1] - k[a-1]) / (s[a+1] - s[a-1])
-            for b in range(right + 1, last + 1, max(1, (last - right) // 24)):
-                if b > n - 2:
-                    break
-                w = s[b] - s[a]
-                db = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
-                net = turn[b] - turn[a] - w * (0.5 * (k[a] + k[b]) + w * (da - db) / 12)
+            # Net turn is independent of the best score and prior trends.
+            # Evaluate it on contiguous rows, then visit survivors in order.
+            if packed:
+                for j in range(len(ends)):
+                    w = arc[j] - s[a]
+                    nets[j] = net_turn(angle[j] - turn[a], w, k[a], bend[j], da, slope[j])
+            span = cubic = lower = higher = 0.0
+            for j, b in enumerate(ends):
+                if packed:
+                    net, db = nets[j], slope[j]
+                else:
+                    # Preserve the original precision of the endpoint arithmetic.
+                    w = s[b] - s[a]
+                    db = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
+                    net = net_turn(turn[b] - turn[a], w, k[a], k[b], da, db)
                 if abs(net) >= eps:
                     continue
-                low = high = offset = before = 0.0
-                form_low = form_high = k[a]
-                add_low = add_high = 0.0
+                w = s[b] - s[a]
+                # Relative to the last measured window starting at a,
+                # the change in residual turn is a quartic with value,
+                # slope and second derivative zero at a. In the shorter
+                # window its Bernstein controls are 0, 0, 0, d3/4, jump.
+                # At b the new swing equals net up to rounding. The
+                # old one is still in the scratch row.
+                unit = max(1.0, w)
+                scale = unit * (abs(k[a]) + abs(k[b]) + unit * (abs(da) + abs(db) + floor))
+                safe = nested and w > 0 and scale < fp.max / 128
+                c3 = (k[b] - k[a]) - w * (2*da + db) / 3 if safe else 0.
+                if safe and span > 0:
+                    ratio = w / span
+                    d3 = w * (ratio*ratio*cubic - c3)
+                    jump = net - swing[b]
+                    lo = lower + min(0., d3 / 4, jump)
+                    hi = higher + max(0., d3 / 4, jump)
+                    if 2 * (min(-lo, hi) + guard * scale) - abs(net) <= best:
+                        continue
+                # Screen the remaining windows with the same integral in
+                # Horner form. Keep t in [0, 1] up to rounding, with a
+                # normal reciprocal. The four coefficients have the same
+                # absolute sum bound as the expanded basis. Allow twice
+                # the padding since a shorter window can reuse both
+                # these extrema and an interior swing as its endpoint.
+                checked_form = False
+                if safe and fp.tiny <= w <= 1. / fp.tiny:
+                    c4 = (k[a] - k[b]) / 2 + w * (da + db) / 4
+                    # From b towards a, subtract net to give both
+                    # residuals zero at b. The reversed trend has cubic
+                    # and quartic coefficients c3 + 4*c4 and -c4.
+                    # Its integral adds to the residual in this direction.
+                    reverse = c3 + 4*c4
+                    if prior[j, 0] > 0:
+                        ratio = w / prior[j, 0]
+                        d3 = w * (reverse - ratio*ratio*prior[j, 1])
+                        d4 = w * (ratio*ratio*ratio*prior[j, 2] - c4)
+                        lo = prior[j, 3] + net + min(0., d3 / 4, d3 + d4)
+                        hi = prior[j, 4] + net + max(0., d3 / 4, d3 + d4)
+                        if 2 * (min(-lo, hi) + guard * (scale + abs(net))) - abs(net) <= best:
+                            continue
+                    inv = 1. / w
+                    c2 = w * da / 2
+                    # On spans longer than the nominal number of trial
+                    # windows per centre, balance block size and count
+                    # to screen long windows in O(sqrt(n)) after one scan.
+                    if b - a > probes * probes:
+                        if not block:
+                            block = int(np.sqrt(n))
+                            chords = _turn_chords(s, turn, block)
+                        if _chord_loses(s, turn, block, chords, a, b, w, k[a],
+                                        c2, c3, c4, scale, net, best):
+                            continue
+                    # Reject before overwriting swing: a shorter window
+                    # may still need the previous trend at its endpoint.
+                    if b - a >= _FORM_MIN_SPAN and np.isfinite(turn[-1]):
+                        if blocks is None:
+                            blocks = _curvature_blocks(k)
+                        if _form_dominates(k, s, blocks, a, b, w, da, db, (left, mid, right)):
+                            continue
+                    for i in range(a + 1, b + 1):
+                        t = (s[i] - s[a]) * inv
+                        swing[i] = turn[i] - turn[a] - w*t * (k[a] + t * (c2 + t * (c3 + t*c4)))
+                    low, high = _swing_range(swing, a + 1, b + 1)
+                    margin = 2 * guard * (scale + max(-low, high))
+                    prior[j, 0], prior[j, 1], prior[j, 2] = w, reverse, c4
+                    prior[j, 3], prior[j, 4] = low - net - margin, high - net + margin
+                    # Overlapping windows often lose to the same form.
+                    # If it just won, compare curvature before expanding
+                    # the integral. A loss still leaves the padded Horner
+                    # range available to shorter windows.
+                    checked_form = form_first
+                    if (2 * (min(-low, high) + margin) - abs(net) <= best
+                            or (checked_form and _bump_is_form(k, s, a, b, w, da, db))):
+                        span, cubic, lower, higher = w, c3, low - margin, high + margin
+                        continue
+                    form_first = False
+                # A possible winner needs the original rounding, even on ties.
+                # Evaluate the turn left by the cubic at independent
+                # stations so the compiler can vectorize this pass.
                 for i in range(a + 1, b + 1):
                     t = (s[i] - s[a]) / w
                     t2, t3, t4 = t*t, t*t*t, t*t*t*t
-                    now = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
-                                                   + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
-                    form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
-                    form_low, form_high = min(form_low, form), max(form_high, form)
-                    add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
-                    offset += 0.5 * (now + before) * (s[i] - s[i-1])
-                    before = now
-                    low, high = min(low, now), max(high, now)
-                if form_high - form_low > add_high - add_low:
-                    continue            # the form's own swing
-                value = 2 * min(-low, high) - abs(net) - 2 * abs(offset) / w
-                if value > best:
-                    best, where = value, mid
+                    swing[i] = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
+                                                        + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                # The offset penalty can only reduce the swing. Keep
+                # the first winner on ties, even below the grade limit.
+                low, high = _swing_range(swing, a + 1, b + 1)
+                span = 0.0
+                if safe:
+                    margin = guard * (scale + max(-low, high))
+                    span, cubic, lower, higher = w, c3, low - margin, high + margin
+                upper = 2 * min(-low, high) - abs(net)
+                if w > 0 and upper <= best:
+                    continue
+                offset = before = 0.0
+                for i in range(a + 1, b + 1):
+                    offset += 0.5 * (swing[i] + before) * (s[i] - s[i-1])
+                    before = swing[i]
+                value = upper - 2 * abs(offset) / w
+                if not value > best:
+                    continue
+                if not checked_form and _bump_is_form(k, s, a, b, w, da, db):
+                    form_first = True
+                    continue
+                best, where = value, mid
     return best, where
 
 
 @njit(cache=True)
-def _worst_bump(K, speed, steps, closed, eps):
+def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
     """`_bump` over the rows of a comb grid: (rad, row, station). A trimmed
     row is read stretch by stretch, a closed one with its first half again
-    after its end, so that a bump at the seam is whole."""
-    best, row, at = 0.0, 0, 0
+    after its end, so that a bump at the seam is whole. Return (best, 0, 0)
+    unless a row strictly beats the previous direction's score. A veto
+    can stop at the first winning stretch that reaches stop_at."""
+    row = at = 0
     n = K.shape[1]
-    for r in range(len(K)):
+    # A strong bump near either edge can rule out windows farther in.
+    # Visit every row once, alternating between the two ends.
+    for scan in range(len(K)):
+        r = scan // 2 if scan % 2 == 0 else len(K) - 1 - scan // 2
         whole = closed[r] and not np.isnan(K[r]).any()
         m = n - 1 + n // 2 if whole else n      # the last station repeats the first
         k = np.empty(m)
@@ -6850,11 +7327,66 @@ def _worst_bump(K, speed, steps, closed, eps):
                 for i in range(1, len(part)):
                     j = (start + i - 1) % (n - 1) if whole else start + i - 1
                     part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
-                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0)
-                if value > best:
+                # An earlier row wins an exact tie. Lower the strict
+                # cutoff by one float only until that row has won, so
+                # later stretches cannot displace its first marker.
+                cutoff = np.nextafter(best, -np.inf) if r < row else best
+                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, cutoff)
+                if value > cutoff:
                     best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
+                    if stop_at != np.inf and value >= stop_at:
+                        return best, row, at
             start = stop + 1
     return best, row, at
+
+
+def _visible_panel_bump(face):
+    """Prove a default comb failure, or defer to the full face report.
+
+    Any positive bump on a coarse grid means the report either fails
+    there (turns or bump) or checks the next grid. A fine-grid witness
+    alone is insufficient: every preceding grid needs a positive bump.
+    """
+    if not hasattr(_regular_comb_grid, "py_func") or not _jit_errors_ok():
+        return False
+    panel = _single_panel(face)
+    if panel is None or not panel.rectangle:
+        return False
+    e = panel.evaluator
+    if not isinstance(e, _BSplineFace) or e.rational or e.wrap is not None:
+        return False
+    eps = np.radians(KINK_DEG)
+    factor = 1
+    while factor <= _BUMP_REFINEMENT:
+        axes = _comb_stations(panel, factor * MIN_STATIONS, factor * SPAN_STATIONS)
+        g = len(axes[0])
+        # Use exactly the report's products. Leave strip evaluation,
+        # singular limits and possible closed sections to the grader.
+        if _report_needs_strips(e, g, g):
+            return False
+        D, combs, _ = _report_grid(e, *axes)
+        if combs is None:
+            return False
+        # On the last grid only a visible bump matters. The search
+        # beats its cutoff strictly, so include equality at the limit.
+        last = factor == _BUMP_REFINEMENT
+        cutoff = np.nextafter(eps, 0.) if last else 0.
+        for ax, (speed, curvature) in enumerate(combs):
+            points = D[0, 0].reshape(g, g, 3).swapaxes(ax, 1)
+            closed = np.linalg.norm(points[:, 0] - points[:, -1], axis=1) <= CLASSES["A"]["G0"]
+            if closed.any():
+                return False
+            K = curvature.reshape(g, g).swapaxes(ax, 1)
+            SP = np.ascontiguousarray(speed.reshape(g, g).swapaxes(ax, 1))
+            value, _, _ = _worst_bump(K, SP, np.diff(axes[ax]), closed, eps, cutoff, eps if last else 0.)
+            if value >= eps:
+                return np.degrees(value) >= KINK_DEG
+            if not last and value > 0:
+                break
+        else:
+            return False
+        factor *= 2
+    return False
 
 
 def _open_comb_peak(K, seg, eps, *, bracket=False, stop_on_excess=False):

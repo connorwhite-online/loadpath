@@ -94,6 +94,23 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
+def test_a_short_stop_backed_by_the_wall_is_checked_at_its_foot():
+    """It does not bend, so only its bearing was checked: a dev board's 1 x 1 mm stop under 15 N passed at 5.6 and read 1.33
+    on the delivered half, at its foot, where the layers part."""
+    from types import SimpleNamespace as NS
+    job = NS(sf=1.5, st={"inPlane": 47.0}, allow=lambda d: 18.0 / 1.5, mat=NS(E=2000.0))
+    f = {"t": 1.0, "w": 1.0, "engage": 1.8, "H": 0.0, "D": 1.5, "e": 1.5, "seat": True, "n": np.array([0.0, -1.0])}
+    at = {c["id"]: c for c in mounts._rib_checks(job, NS(up=np.array([0.0, 0, 1])), f, 0.0, 15.2)}
+    assert at["stop-bearing"]["sf"] > 5 and at["stop-foot"]["sf"] == pytest.approx(1.33, abs=0.08) and not at["stop-foot"]["pass"]
+
+
+def test_a_check_just_short_of_its_goal_is_not_met():
+    """A watch's board stop at 1.498 read as 1.50: the sizing stopped there and the plan was refused for it."""
+    from loadpath.joints import _row
+    short, good = (_row("stop-bearing", 47.0 / sf, 47.0, target=1.5) for sf in (1.498, 1.5))
+    assert short["sf"] == 1.5 and mounts._met(short) < 1.0 <= mounts._met(good)
+
+
 def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
@@ -512,6 +529,22 @@ def test_a_peg_that_would_snap_off_is_left_out_where_the_others_hold(monkeypatch
     assert m["stops"]["+z"][0]["count"] == len(left)
 
 
+@pytest.mark.parametrize("kind, dropped", [("module", True), ("battery", False)])
+def test_weak_posts_go_where_a_neighbour_keeps_the_board_in(monkeypatch, kind, dropped):
+    """A room sensor's 46 mm posts at its vents took 0.04 of a knock and were kept, with its air sensor 0.4 mm behind the board all
+    along. A cell is not leaned on."""
+    board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
+    near = mounts.Part("near", _box([-9, -9, 1.0], [9, 9, 5]), mass=0.01, kind=kind)
+    near.held = "clamp"
+    brace = mounts._brace
+    monkeypatch.setattr(mounts, "_brace", lambda job, view, part, f, *a, **k: {**(brace(job, view, part, f, *a, **k) or {"id": "side-push"}), "sf": 0.04,
+                                                                             "pass": False} if f["kind"] == "press" and part.id == "board" and f["p"][0] < 0 else None)
+    _ext, r = _posted([board, near])
+    left = [f for f in r["features"] if f["kind"] == "press" and f["part"] == "board"]
+    m = r["parts"]["board"]
+    assert left and all(f["p"][0] > 0 for f in left) == dropped and not m["open"] and not m["unbalanced"], (left, m)
+
+
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
@@ -557,6 +590,12 @@ def test_a_glued_part_over_a_slope_sits_in_one_cup():
     f, = [f for f in r["features"] if f["part"] == "magnet"]
     assert f["kind"] == "pocket"
     assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
+    # and to one that rides on another part (the pendant's cell on its board: only the board's own body was looked at)
+    board = mounts.Part("board", _box([-6, -4, -5], [4, 4, -4]), mass=0.004, riders=[cell.mesh], held="snug")
+    r = mounts.hold(ext, [magnet, board], [mounts.Shell(base.id, base.up, base.solid, home={"magnet", "board"}), cover], 1.0,
+                    "pa12", "mjf", None, 0.8, 1.5)
+    f, = [f for f in r["features"] if f["part"] == "magnet"]
+    assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
 
 
 def test_a_front_boards_ledge_stands_on_the_side_wall_not_the_floor_over_it():
@@ -575,6 +614,61 @@ def test_a_front_boards_ledge_stands_on_the_side_wall_not_the_floor_over_it():
     assert f, why
     r = f["poly"][:, 0]
     assert 9 + r.max() > 15 - 1.2 + 0.4 and np.ptp(f["poly"][np.isclose(r, r.max()), 1]) > 4.0
+
+
+def _watch_front(part, **shell):
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 30, 10], True) - m3d.Manifold.cube([34, 24, 6], True).translate([0, 0, 5])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -4.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True, **shell)
+    return mounts.hold(ext, [part], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+
+
+def test_a_front_boards_ledges_stand_in_the_window_it_came_in_by():
+    """A watch's display fills its window, whose cut runs down past the board: kept out of it, the board had no ledge."""
+    from loadpath.shapes import MeshShape
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board")
+    r = _watch_front(board, cuts=[MeshShape(_box([-13.5, -10.5, -2.0], [13.5, 10.5, 6]))])
+    assert sum(q.get("count", 0) for q in r["parts"]["board"]["stops"]["-z"] if q["by"] == "seat") >= 4, r["warnings"]
+
+
+def test_a_front_boards_ledges_reach_the_outer_wall():
+    """Under a display's floor the first wall a ledge meets is that floor's own edge: a watch's ended there, 0.9 mm of it."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([36, 30, 14], True) - m3d.Manifold.cube([30, 23, 10], True).translate([0, 0, 3.9])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -6.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True,
+        cuts=[MeshShape(_box([-15, -11.5, -2.5], [15, 11.5, 8]))])
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board")
+    r = mounts.hold(ext, [board], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+    ends = [np.abs(f["pts"][:, :2]).max(0) for f in r["features"] if "pts" in f]
+    assert len(ends) >= 4 and all(x > 16.8 or y > 13.8 for x, y in ends)      # the wall is 1.2 mm of 18 and 15
+
+
+def test_a_parts_own_loads_reach_its_stops(monkeypatch, tmp_path):
+    """A plug pulls a board by its socket: for a day its 20 N went into another field of the part, and its stops were
+    sized for the board's weight (a room sensor's: 0.02 N)."""
+    given = {}
+    monkeypatch.setattr(mounts, "hold", lambda ext, parts, *a: given.update({p.id: p for p in parts}) or 1 / 0)
+    board = {"id": "board", "meshes": [_box([-12, -9, -1.4], [12, 9, 0.3])], "mass": 0.004, "com": [0, 0, 0], "kind": "board"}
+    study = {"skin": 1.2, "process": "mjf", "loadCases": [
+        {"name": "usbc-withdraw", "loads": [{"region": "mount-board", "force": [0, -20.0, 0], "at": [0, -9, 0]}]}]}
+    with pytest.raises(ZeroDivisionError):
+        mounts.draw(study, [board], None, [], str(tmp_path))
+    p = given["board"]
+    assert not p.taped and [ld["name"] for ld in p.loads] == ["usbc-withdraw"] and p.loads[0]["force"][1] == -20.0
+
+
+def test_a_screw_into_the_other_half_does_not_hold_a_board_in_this_one():
+    from loadpath.shapes import MeshShape
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board", held="screws",
+                        pulls=[np.array([-9.0, 0, -1.4]), np.array([9.0, 0, -1.4])])
+    r = _watch_front(board, avoid=[MeshShape(_box([-25, -20, -9], [25, 20, 9]))])
+    assert r["parts"]["board"]["open"] == ["-z"] and any("-z" in w for w in r["warnings"])
 
 
 def _drilled(nut):
@@ -644,6 +738,8 @@ def test_a_plan_says_which_part_or_rib_does_not_hold():
     assert not got["ok"] and len(got["why"]) == 2
     assert "coil" in got["why"][0] and "cell-rib-1" in got["why"][1] and "0.67" in got["why"][1]
     assert _holds({"split": {"seam": {"ok": False}}})["why"] == ["the halves come apart in a drop"]
+    got = _holds({"split": {"holding": {"parts": {"pi": {"open": [], "unbalanced": {"drop -z": 0.8, "drop +x": 0.1}}}}}})
+    assert not got["ok"] and got["why"][0].startswith("pi: what holds it stands on one side") and "drop -z (80%" in got["why"][0]
     # a Raspberry Pi with no way into its half, or left out, was reported as holding
     got = _holds({"placement": {"blocked": {"pi": {"reason": "pi does not fit"}}},
                   "split": {"cut": {"ok": False, "why": "no way in for ['pi'] with the other half off"}}})
@@ -751,3 +847,98 @@ def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
     assert got["by"] == "glue" and got["stress"] > 2 * 0.0004 * 9.81 * 150 / got["area"]
     assert stuck(0.0004, 40.0)["by"] == "tape" and stuck(0.004, 150.0) is None
     assert stuck(0.0004, 150.0, mounts._Job(ext, parts, sh, 0.8, "tpu", "mjf", None, 0.8, 1.5)) is None
+
+
+def test_a_part_level_with_the_seam_gets_seats_under_its_far_end():
+    """A dev board's headers put its middle 4 mm up, and its radio end stands 0.9 mm under the seam: stops as high as its middle
+    were lost past the seam or bent at 1.13 of 1.5, and with them went the seats under that end. Low stops, and a bare step where
+    the seam takes those too."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-15, -23, 0], [15, 23, 16]))
+    up, down = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0])
+    solid = manifold_from_trimesh(_box([-12.5, -21, 4.0], [12.5, 21.4, 5.6]))
+    solid = solid - manifold_from_trimesh(_box([-20, 15, 3], [20, 30, 5.3]))                # its far end, 0.3 mm under the seam
+    for x in (-12.5, 10.0):
+        solid = solid + manifold_from_trimesh(_box([x, -20, 5.5], [x + 2.5, 14, 14.0]))
+    parts = [mounts.Part("board", trimesh_from_manifold(solid), mass=0.008, legs=[(up, None)], kind="board")]
+    parts[0].com = np.array([0.0, 0.0, 8.0])
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -1.2 - d, sg * (np.asarray(p, float).reshape(-1, 3)[:, 2] - 5.6)])
+    lost = [lambda p: np.asarray(p, float).reshape(-1, 3)[:, 2] - 5.7, None]
+    sh = [mounts.Shell("base", up, wall(1.0), home={"board"}, keep=lost[0]), mounts.Shell("cover", down, wall(-1.0))]
+    r = mounts.hold(ext, parts, sh, 1.2, "pla", "fdm", None, 1.0, 1.5)
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert any(f["pts"][:, 1].max() > 19 and f["seat"] for f in ribs), [(f["seat"], f["pts"].mean(axis=0)) for f in ribs]
+    b = r["parts"]["board"]
+    assert not b["open"] and not b["unbalanced"], (b, r["warnings"])
+    assert all(c["pass"] for f in r["features"] for c in f["checks"]), r["warnings"]
+    assert all(f["pts"][:, 2].max() < 7.0 for f in ribs)
+
+
+def test_a_side_chopped_up_by_sockets_still_has_edges():
+    """A Raspberry Pi's side of sockets: five straights of 4 to 16 mm, none long enough to count, so nothing was ever tried there
+    and the computer was free to slide out through its ports (#166)."""
+    P = np.array([[-43, -28], [42, -28], [42, -23], [45, -23], [45, -10], [42, -10], [42, -5], [45, -5], [45, 8], [42, 8], [42, 12],
+                  [45, 12], [45, 28], [-43, 28.0]])
+    got = mounts._edges(P)
+    assert all(e["kind"] == "edge" for e in got)
+    right = [e for e in got if e["n"][0] > 0.9]
+    assert sorted(round(e["L"]) for e in right) == [4, 5, 5, 13, 13, 16] and sum(e["n"][0] < -0.9 for e in got) == 1
+    # a side with a long edge keeps to it
+    assert len(mounts._edges(np.array([[0, 0], [40, 0], [40, 4], [44, 4], [44, 30], [0, 30.0]]))) == 4
+
+
+def test_a_motor_gets_no_low_stop_where_the_seam_takes_the_tall_one(monkeypatch):
+    """A pendant's motor stood on four stops 1 mm up its rim instead of its glued pad, and could still turn about its middle."""
+    asked = []
+
+    def at(job, view, part, p, n, w, seat=True, t=None, low=False):
+        asked.append(low)
+        return ({"seat": seat}, None) if low else (None, mounts._SEAM)
+    monkeypatch.setattr(mounts, "_rib_at", at)
+    for kind, got in (("motor", None), ("board", {"seat": True})):
+        asked.clear()
+        assert mounts._rib(None, None, mounts.Part("x", None, kind=kind), None, None, 1.0)[0] == got
+        assert asked == ([False] if got is None else [False, True])
+
+
+def _slid(drop=150.0, plug=0.0):
+    """A board dropped into an open FDM box 10 mm over its floor and slid 11 mm into a port, with another part close
+    behind it. plug: what a plug pushes it back with, going in."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-26, -24, -14], [26, 24, 30]))
+    cavity = MeshShape(_box([-24.4, -22.4, -12.4], [24.4, 22.4, 40]))
+    up = np.array([0.0, 0.0, 1.0])
+    back = np.array([0.0, 1.0, 0.0])
+    board = mounts.Part("board", _box([-16, -21, -2], [16, 3, -0.4]), mass=0.011, legs=[(back, 11.0), (up, None)], kind="board")
+    board.loads = [{"name": "plug", "force": plug * back, "at": [0.0, -21.0, 1.3]}] if plug else []
+    cell = mounts.Part("cell", _box([-20, 15, -12], [20, 21, 20]), mass=0.03, legs=[(up, None)], order=1)
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(ext.sdf(p), -cavity.sdf(p)), home={"board", "cell"})
+    g = {f: drop for f in ("-x", "+x", "-y", "+y", "-z")}
+    return board, mounts.hold(ext, [board, cell], [shell], 1.6, "petg", "fdm", up, 1.2, 1.5, g)
+
+
+def test_a_board_slid_into_its_port_cannot_slide_back():
+    """A speaker's amp went in at the top, slid 11.4 mm into its port, and nothing stopped it going back: there was no room
+    for a finger laid out behind it (#196). One stands beside each trailing corner and springs in behind it."""
+    import trimesh
+    board, r = _slid()
+    row = r["parts"]["board"]
+    assert not row["open"] and not row["unbalanced"], r["warnings"]
+    got = [f for f in r["features"] if f["kind"] == "latch"]
+    assert len(got) == 2 and all(c["pass"] for f in got for c in f["checks"])
+    from loadpath.shapes import trimesh_from_manifold
+    for f in got:
+        m = trimesh_from_manifold(f["solid"])
+        # behind the corner as the board sits, by its catch; out of the way once bent aside by what it was sized to bend
+        assert f["solid"].decompose().__len__() == 1
+        sx = np.sign(f["p"][0])
+        over = (16 - sx * m.vertices[:, 0]).max()
+        assert over == pytest.approx(f["catch"], abs=1e-6) and m.vertices[:, 1].min() > 3.0
+        assert f["y"] >= over + f["side_gap"]["drawn"] - 1e-6
+        # by hand: a cantilever 11 mm tall, half the drop each, across its own width
+        N = 0.5 * 0.011 * 9.81 * 150
+        sigma = 6 * N * f["arm"] / (f["t"] * f["width"] ** 2)
+        push = next(c for c in f["checks"] if c["id"] == "push")
+        assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5

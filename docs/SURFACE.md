@@ -524,6 +524,37 @@ dropped. On the optimized bridge fairing the mesh first gave no gain (249 of
 483 wavy faces before, 267 of 533 at 0.1 mm, 243 of 398 at 0.3 mm) and parted
 a thin link; `meshfair.fair_mesh` now never thins a neck.
 
+Waves of two cage edges (#222). `surface-check` sizes a wave that repeats inside a face
+(`faceWiggle`, docs/CLASS-A.md). On what `loadpath surface` wrote, 149 of 252 flagged faces had half a wavelength under
+1.2 cage edges, bunched at one edge (speaker 52 of 116, tool grip 47 of 63, canopy 29 of 43, bridge 21 of 30). The
+bicubic's own ripple there (`subd.span_ripple`) is mostly under a tenth of what the face read: the control points
+alternate, following the mesh's noise within the tolerance. One bending weight served the whole part, and
+the tightest rim used the tolerance up first (on the canopy the first rung already missed, so it had no
+bending at all). Each control point now has its own weight, raised while the faces round it have tolerance to
+spare (`subd._place_bending`, up to six more closest-point iterations), never below the one weight the ladder left, and
+kept only where the 99th percentile stays where the ladder left it. Whole `loadpath surface` runs before and after,
+tolerance 0.1 mm:
+
+| | flagged faces | waves under 1.2 cage edges, summed height um | p99 mm | CPU s |
+|---|---|---|---|---|
+| drone canopy, 143 faces | 43 -> 36 | 953 -> 831 | 0.095 -> 0.097 | 111 -> 120 |
+| tool grip exterior (evals/products), 153 | 63 -> 41 | 491 -> 211 | 0.080 -> 0.081 | 239 -> 262 |
+| speaker exterior, 219 | 116 -> 112 | 1544 -> 1306 | 0.097 -> 0.098 | 375 -> 401 |
+| optimized bridge, 483 | 30 -> 22 | 270 -> 188 | 0.082 -> 0.083 | 196 -> 200 |
+| plate with a pocket and four holes, creased, 136 | 8 -> 3 | 71 -> 9 | 0.047 -> 0.046 | 278 -> 282 |
+| box, L-bracket, creased, ladder already at 131 | no round held: as before | | | 29 -> 30, 133 -> 135 |
+
+Two single worst places read worse: on the plate one pair of patches at the end of a crease meets at 0.55 degrees (0.19
+before; 99th percentile 0.0004 both), and on the bridge one star point's cap adds more curvature (5.4 /mm, 4.2 before).
+
+![Zebra stripes of the speaker and the canopy, before and after](images/surface/bending-by-place.png)
+
+Two things did not work. Weights that may fall where a face misses went to 4e-5 beside a 0.09 mm gap in the speaker's
+port, which no face of that cage reaches, and rang there. Six iterations a round, each settled before the weights move
+again, cost several times as much for about the same (speaker 1096 um, canopy 715, 22 flagged on the bridge). What this
+does not touch: waves longer than about 1.4 cage edges, which are in the mesh (above), and those beside rims tighter
+than the cage, which need a finer cage there. None of the four passes Class A.
+
 First cage from curvature (same day): the first cage's edge is now the one
 at which a cubic follows the mesh's bends to the tolerance over 99% of its
 area, h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the

@@ -265,7 +265,7 @@
           }
         ]
       },
-      "description": "where the exterior opens into the interior (a port, a door): no skin across them, a component may reach into one (alignTo), and assembly paths come in through them. inward defaults to the axis toward the exterior's centre"
+      "description": "where the exterior opens into the interior (a port, a door): no skin across them, a component may reach into one (alignTo), and assembly paths come in through them. What the exterior draws there stays as drawn; where it draws nothing, a box is cut as the outline of the part in it and the gap its fit needs, any other shape as given (portshape.py). inward defaults to the axis toward the exterior's centre"
     },
     "fixed": {
       "type": "array",
@@ -569,10 +569,54 @@
             },
             "description": "openings it stands out of besides the one in alignTo (a lens, a knob, a light pipe on a board)"
           },
+          "mouth": {
+            "type": "object",
+            "properties": {
+              "face": {
+                "type": "string",
+                "pattern": "^[+-][xyz]$"
+              },
+              "centre": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "[x, y, z]"
+              },
+              "outline": {
+                "type": "array",
+                "minItems": 3,
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "connector": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "face",
+              "centre",
+              "outline"
+            ],
+            "additionalProperties": false,
+            "description": "its outline where it shows through the wall, when its CAD does not say: a closed loop of [u, v] mm about centre, along its own two axes across face, in x, y, z order (partrecord.Mouth). An opening given as a box where the exterior draws none is cut round it"
+          },
           "margin": {
             "type": "number",
             "minimum": 0,
             "description": "mm of room kept round it (default placement.margin, else from tolerances)"
+          },
+          "connector": {
+            "type": "string",
+            "description": "the socket this part is ('usb-c', 'jst-ph-2'): the opening it shows in takes its outline, and its plug is known"
           },
           "installedOn": {
             "type": "string",
@@ -754,9 +798,23 @@
                   "heights": {
                     "type": "object",
                     "additionalProperties": {
-                      "type": "number"
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      ]
                     },
-                    "description": "mm a part stands off its face, by reference (over model and package)"
+                    "description": "mm a part stands off its face, by reference (over model and package); [x, y, height]: its whole body on the board, centred on its pads, when its footprint draws only the pads"
                   },
                   "power": {
                     "type": "object",
@@ -825,7 +883,7 @@
                             "barrel",
                             "microsd"
                           ],
-                          "description": "the socket, when the footprint name does not say (plug loads are known for the first three; the others need insert and withdraw)"
+                          "description": "the socket, when the footprint name does not say (plug loads are known for all but usb-mini-b and usb-b, which need insert and withdraw)"
                         },
                         "plugLoads": {
                           "type": "boolean",
@@ -871,12 +929,22 @@
                   "defaultHeight": {
                     "type": "number",
                     "exclusiveMinimum": 0,
-                    "description": "mm for a part with no model, field or known package (default 3; each one is listed)"
+                    "description": "mm for a part with no model, field or known package (default 3, and 8.5 for a through-hole part or a socket; each one is listed)"
                   },
                   "leadProtrusion": {
-                    "type": "number",
-                    "minimum": 0,
-                    "description": "mm through-hole leads stand out of the far face (default 1.5)"
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "number"
+                        }
+                      }
+                    ],
+                    "description": "mm through-hole leads stand out of the far face, for all or by reference (default: a header's or switch's own pins less the board, else 2.5, the most IPC-A-610 lets a trimmed lead stand)"
                   },
                   "edgeReach": {
                     "type": "number",
@@ -990,6 +1058,20 @@
                   ],
                   "description": "a flat cable's face normal there"
                 },
+                "joint": {
+                  "enum": [
+                    "plug",
+                    "solder",
+                    "crimp",
+                    "spring",
+                    "hinge"
+                  ],
+                  "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                },
+                "plug": {
+                  "type": "string",
+                  "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                },
                 "relief": {
                   "type": "number",
                   "minimum": 0,
@@ -1019,6 +1101,48 @@
               "additionalProperties": false
             },
             "description": "its connectors: where cables leave it and which way (wires)"
+          },
+          "joint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "solder",
+                  "plug",
+                  "spring",
+                  "none"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "enum": [
+                      "solder",
+                      "plug",
+                      "spring",
+                      "none"
+                    ]
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "the part it is joined to (default: what it is on, else the nearest board)"
+                  },
+                  "lead": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "mm of its own tail or flex that bridges the way"
+                  },
+                  "source": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "by"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "how it gets its current with no cable of the product's: soldered, plugged board to board, by spring contacts (a cell in a holder); none: it takes no current (a printed button, a cover). Checked against where the parts stand (wiringneeds.py)"
           },
           "antenna": {
             "type": "object",
@@ -1879,7 +2003,14 @@
                   "enum": [
                     "usb-c",
                     "usb-a",
-                    "usb-micro-b"
+                    "usb-micro-b",
+                    "hdmi-a",
+                    "hdmi-c",
+                    "hdmi-d",
+                    "audio-3.5",
+                    "barrel",
+                    "microsd",
+                    "rj45"
                   ],
                   "description": "the plug's spec loads (default usb-c: 20 N in, 20 N out, 8 N / 20 N sideways at 15 mm); any of the numbers below overrides it"
                 },
@@ -1973,7 +2104,14 @@
                     "enum": [
                       "usb-c",
                       "usb-a",
-                      "usb-micro-b"
+                      "usb-micro-b",
+                      "hdmi-a",
+                      "hdmi-c",
+                      "hdmi-d",
+                      "audio-3.5",
+                      "barrel",
+                      "microsd",
+                      "rj45"
                     ],
                     "description": "the plug's spec loads (default usb-c: 20 N in, 20 N out, 8 N / 20 N sideways at 15 mm); any of the numbers below overrides it"
                   },
@@ -2409,6 +2547,24 @@
               {
                 "type": "object",
                 "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2484,6 +2640,103 @@
                   "direction"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
+                  "at": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "mm: where the cable leaves the connector"
+                  },
+                  "direction": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[xyz]$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[x, y, z]"
+                      }
+                    ],
+                    "description": "the way the cable leaves it"
+                  },
+                  "up": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[xyz]$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[x, y, z]"
+                      }
+                    ],
+                    "description": "a flat cable's face normal there (which way its contacts face)"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "the body the port is on: it moves with it"
+                  },
+                  "relief": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "mm the cable leaves straight (a boot)"
+                  },
+                  "maxPull": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N the connector takes along its axis"
+                  },
+                  "maxSide": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N across it"
+                  },
+                  "maxMoment": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N mm about it"
+                  }
+                },
+                "required": [
+                  "component"
+                ],
+                "additionalProperties": false,
+                "description": "a part, where nobody says where on it the cable leaves: it is not laid in the layout, and the finished product is searched for a way from anywhere on it"
               }
             ]
           },
@@ -2497,6 +2750,24 @@
               {
                 "type": "object",
                 "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2572,6 +2843,103 @@
                   "direction"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
+                  "at": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "mm: where the cable leaves the connector"
+                  },
+                  "direction": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[xyz]$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[x, y, z]"
+                      }
+                    ],
+                    "description": "the way the cable leaves it"
+                  },
+                  "up": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[xyz]$"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[x, y, z]"
+                      }
+                    ],
+                    "description": "a flat cable's face normal there (which way its contacts face)"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "the body the port is on: it moves with it"
+                  },
+                  "relief": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "mm the cable leaves straight (a boot)"
+                  },
+                  "maxPull": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N the connector takes along its axis"
+                  },
+                  "maxSide": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N across it"
+                  },
+                  "maxMoment": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "N mm about it"
+                  }
+                },
+                "required": [
+                  "component"
+                ],
+                "additionalProperties": false,
+                "description": "a part, where nobody says where on it the cable leaves: it is not laid in the layout, and the finished product is searched for a way from anywhere on it"
               }
             ]
           },
@@ -2588,6 +2956,36 @@
           "minLength": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "minBendRadius": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "static": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "dynamic": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "description": "mm, for the wiring report; give it in `cable` too, which is what the lead is laid by"
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "where each figure is from, by field ('length', 'cable', ...); one that starts with 'assumed' is reported as that"
           },
           "current": {
             "type": "number",
@@ -2866,6 +3264,90 @@
           "center",
           "length"
         ]
+      ],
+      "additionalProperties": false
+    },
+    "slot": {
+      "type": "object",
+      "description": "Slot with round ends (a stadium), straight through along `axis`: a USB-C port, a pill button, an air slot. size [long, short] is overall, its ends' radius half the short side.",
+      "properties": {
+        "type": {
+          "const": "slot"
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ],
+          "description": "'x', 'y', 'z' or a direction vector"
+        },
+        "length": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "mm along axis"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[long, short] mm"
+        },
+        "long": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ],
+          "description": "the way its long side runs (default: the first of x, y, z across axis)"
+        }
+      },
+      "required": [
+        "type",
+        "center",
+        "size",
+        "length"
       ],
       "additionalProperties": false
     },
@@ -3340,14 +3822,17 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
         },
         {
           "$ref": "#/$defs/cylinder"
+        },
+        {
+          "$ref": "#/$defs/slot"
         },
         {
           "$ref": "#/$defs/cone"
@@ -3395,6 +3880,7 @@
           "box": "#/$defs/box",
           "cylinder": "#/$defs/cylinder",
           "tube": "#/$defs/cylinder",
+          "slot": "#/$defs/slot",
           "cone": "#/$defs/cone",
           "hull": "#/$defs/hull",
           "sphere": "#/$defs/sphere",

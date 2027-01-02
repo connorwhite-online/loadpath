@@ -60,6 +60,26 @@ def test_a_half_that_holds_nothing_is_read_too():
     assert 0 < r["stress"][0] < 9 and r["gap"] == [0.0]
 
 
+def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
+    """A ring of room 0.02 mm behind a cup's wall, as the plan takes off beside a port: read off the ring's own grid the wall was
+    fluted all round."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    ring = m3d.Manifold.cylinder(8, 38.78, 38.78, 256) - m3d.Manifold.cylinder(8, 36, 36, 256)
+    trimesh_from_manifold(ring.translate((0, 0, 3))).export(tmp_path / "ring.stl")
+    d = _tray(preserve=[], keepOut=[], supports=[{"shape": {"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 0, 1.2], "r": 40.1}}],
+              designSpace={"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 0, 14], "r": 40})
+    d["skin"]["openings"] = [{"shape": {"type": "mesh", "path": "ring.stl"}, "rim": True},
+                             {"shape": {"type": "cylinder", "p0": [0, 0, 12.8], "p1": [0, 0, 14.5], "r": 20}, "inward": "-z", "depth": 0.1}]
+    d["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(d, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    cut = solid(it, Ribs(1.2, 1.2, []), pitch=0.5)[0].section([0, 0, 1], [0, 0, 7]).vertices
+    r = np.hypot(cut[:, 0], cut[:, 1])
+    assert np.ptp(r[r < 39.5]) < 0.05
+
+
 def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     """A pad in the air has to have webs; one that stands on the floor is tried without."""
     tray.crossed(tray.layout(pitch=9.0), None)
@@ -93,7 +113,7 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]
-    ribs = Ribs(1.2, 1.2, tray.planes, [q.reshape(b["shape"]) for q, b in zip(z, tray.bases)])
+    ribs = Ribs(1.2, 1.2, tray.planes, tray.high(np.ravel(z), tray.bases))
     mesh, shut = solid(tray, ribs, pitch=0.36)
     assert mesh.is_watertight and shut < 1.0                       # no pocket closed in behind a rib
     assert mesh.volume == pytest.approx(phi.sum() * tray.model.dv, rel=0.05)
@@ -127,6 +147,8 @@ def test_sized_ribs_are_lighter_than_a_grid_of_equal_ones():
     best = size(it, symmetry=axes, iterations=14)
     assert best["worst"] < 1.02 and max(plain["stress"]) <= 1.0
     assert best["mass"] < plain["mass"]
+    # each rib is level, and there is none lower than it is wide
+    assert all(h == 0 or h >= it.width for h in best["ribs"].heights) and max(best["ribs"].heights) > it.width
 
 
 def test_making_follows_the_process():
@@ -180,7 +202,7 @@ def test_ribs_shut_no_pocket():
 
     def opened(raw, planes, most):
         it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4, exit=4.0)
-        it.holding, it.webs, it.most = {}, {}, most
+        it.holding, it.most = {}, most
         left = it.opened(planes)
         return left, [round(it.cap(p), 2) for p in left]
     # up to the rim they shut it, low ones leave room over them; the plane in the middle alone shuts nothing
@@ -217,14 +239,15 @@ def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monke
             fh.write(kind)
         made.append(kind)
         return {"ok": ok, "mass": mass, "ribHeight": high, "atLeastWall": True, "stl": "x.stl", "study": "tray", "wall": 1.2, "ribWidth": 1.2,
-                "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5}
+                "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5, "cases": [{"name": "rest", "safetyFactor": 9.0, "peakAt": [0, 0, 0]},
+                                                                           {"name": "pull", "safetyFactor": 1.2, "peakAt": [1, 2, 3]}]}
     monkeypatch.setattr(skinribs, "write", write)
     for sized, kind in ((9.0, "sized"), (11.0, "baseline")):
         out.update(baseline=(True, 10.0), sized=(True, sized))
         assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["design"] == kind
         assert (tmp_path / "design" / "tray.stl").read_text() == kind
     out.update(baseline=(False, 10.0), sized=(False, 9.0))
-    with pytest.raises(ValueError, match="baseline: safety factor 1.20 of 1.5"):
+    with pytest.raises(ValueError, match=r"baseline: safety factor 1.20 of 1.5 .*pull, at \[1.0, 2.0, 3.0\]"):
         design("s.json", str(tmp_path / "none"), str(tmp_path / "conventional"))
     assert not (tmp_path / "none" / "tray.stl").exists()
     # a wall at the process's least that holds with no rib leaves nothing to size
@@ -320,6 +343,18 @@ def test_a_floor_with_no_rib_on_it_is_one_plane():
     assert near.any() and np.ptp(c[near][:, 2]) < 0.01
 
 
+def test_a_wall_under_ribs_of_no_height_is_one_plane_to_the_finger():
+    """Held off by the fillet's reach and no more, they bent the field at the wall's own face, and a desk hub's four walls came
+    out in stripes 0.015 mm apart (#221)."""
+    from loadpath.flatfaces import flat_faces
+    it = Interior(study_from_dict(_tray(preserve=[], keepOut=[], loadCases=[{"name": "push", "loads": [
+        {"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]}, "force": [0, 0, -20]}]}])), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0)))
+    mesh, _ = solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)
+    floor = [f for f in flat_faces(mesh)["flats"] if f["normal"][2] > 0.99 and abs(f["at"][2] - 1.2) < 0.1]
+    assert len(floor) == 1 and floor[0]["pieces"] == 1 and floor[0]["step"] < 0.002
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)
@@ -340,6 +375,18 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert (phi * slab).sum() * it.model.dv == pytest.approx(3 * 4 * 5, rel=0.15)
     mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
+
+
+def test_no_fin_is_left_between_what_is_drawn_and_a_pocket_beside_it():
+    """A lip ended 0.3 mm short of a snap's pocket; the pocket cut through the fillet at its end and left a torn fin there."""
+    raw = _tray()
+    raw["preserve"].append({"id": "lip", "shape": {"type": "box", "min": [-20, 16.0, 6.0], "max": [0, 17.5, 13.0]}})
+    raw["keepOut"].append({"id": "snap-1-room", "bore": False, "shape": {"type": "box", "min": [0.3, 12.0, 4.0], "max": [8, 16.77, 15.0]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.3)
+    P = np.array(np.meshgrid([0.08, 0.15, 0.22], [16.55, 16.65, 16.72], np.arange(7.0, 11.5, 0.25))).reshape(3, -1).T
+    assert mesh.contains([[-5.0, 16.4, 9.0]])[0] and not mesh.contains(P).any()
 
 
 def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
@@ -390,6 +437,51 @@ def test_a_slat_between_drawn_slots_is_as_deep_as_the_wall():
     assert np.allclose(it.under(np.c_[np.full(4, 1.5), np.zeros(4), z]), z, atol=0.03)
     part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)
     assert part.contains([[1.5, 3.0, 1.0], [1.5, 3.0, 1.5]]).tolist() == [True, False]
+
+
+def test_a_pocket_a_part_stands_in_keeps_its_side_walls():
+    """A watch's display fills the recess the exterior is drawn with: its sides are outside too. (Deeper than the skin and half a
+    millimetre they are so with nothing in it, below.)"""
+    raw = _tray()
+    pocket = {"type": "box", "min": [-9, -8, -1], "max": [9, 8, 1.6]}
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], pocket]}
+    raw["skin"]["openings"] += [{"shape": pocket, "inward": "+z", "depth": 1.4}]
+    at = [[9.6, 0.0, 1.5]]
+    assert Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4).under(np.array(at))[0] == pytest.approx(1.5, abs=0.03)
+    raw["keepOut"] = (raw.get("keepOut") or []) + [{"id": "display", "bore": False, "shape": {"type": "box", "min": [-8.8, -7.8, 0], "max": [8.8, 7.8, 1.8]}}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    assert it.under(np.array(at))[0] == pytest.approx(0.6, abs=0.03)
+    assert solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)[0].contains(at)[0]
+
+
+def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
+    """A desk hub's exterior is drawn with its port 2 mm deep in a 1.2 mm wall. Filled like an air slot, the port lost the last
+    0.8 mm of its sides all the way round: every millimetre of its rim read as not drawn (#221)."""
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    raw = _tray(preserve=[], keepOut=[])
+    port = {"type": "box", "min": [-4, -3, -1], "max": [4, 3, 2.0]}
+    ext = trimesh_from_manifold(shape_from_spec(raw["designSpace"]).to_manifold() - shape_from_spec(port).to_manifold())
+    ext.export(tmp_path / "ext.stl")
+    raw["designSpace"] = {"type": "mesh", "path": "ext.stl"}
+    raw["skin"]["openings"] += [{"shape": port, "inward": "+z", "depth": 1.4}]
+    raw["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [8, -6, 0], "max": [16, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(raw, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert part.contains([[4.6, 0.0, 1.9], [-4.6, 0.0, 1.9], [0.0, 3.6, 1.9]]).all() and not part.contains([[0.0, 0.0, 1.5]]).any()
+
+
+def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():
+    """A watch's port reaches below the floor of its display's window, and stopped 0.02 mm from the window's side."""
+    raw = _tray()
+    pocket = {"type": "box", "min": [-29.0, -8, 4], "max": [29.0, 8, 15]}
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], dict(pocket, min=[-28.6, -8, 4], max=[28.6, 8, 15])]}
+    raw["skin"]["openings"] = [{"shape": dict(pocket, min=[-28.6, -8, 4], max=[28.6, 8, 15]), "inward": "-z", "depth": 1.4},
+                               {"shape": {"type": "box", "min": [30.02, -3, 0.5], "max": [32, 3, 6]}, "inward": "-x", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    at, port = np.array([[28.61, 0.37, 3.5], [28.61, 0.37, 5.0], [29.5, 0.0, 9.0], [27.0, 0.0, 2.0]]), it.openings[1]
+    film = it._films(port, [], raw["skin"]["openings"][1], 1.2)
+    assert [any(f.mesh.contains(at[k:k + 1])[0] for f in film) for k in range(4)] == [True, True, False, False]
 
 
 def test_a_hard_floor_pushes_where_the_shell_is_stiff():
@@ -524,21 +616,22 @@ def test_a_mount_on_a_thread_is_found_before_the_solve():
 
 
 def test_a_mount_that_hangs_gets_a_web_of_its_own():
-    """Two stops of one mount beside two walls, each on a 0.4 mm thread: `hanging` finds what the mount's own webs left
-    hanging, and `tie` runs a web from each such stop to the wall it stands by."""
+    """Two stops of one mount beside two walls, each on a 0.6 mm thread: it touches the wall, so it is tried without webs;
+    `hanging` finds both, and `tie` runs a web from each to the wall it stands by. Webs for the whole mount reach both too."""
     raw = _tray()
     raw["keepOut"] = []
     raw["preserve"] = [{"id": "mount-part", "shape": {"type": "union", "shapes": [
-        {"type": "box", "min": [-25.8, -2, 7], "max": [-23.6, 2, 10]}, {"type": "box", "min": [-29, -0.2, 8], "max": [-25, 0.2, 9]},
-        {"type": "box", "min": [8, 11.6, 7], "max": [12, 13.8, 10]}, {"type": "box", "min": [9.8, 13, 8], "max": [10.2, 17, 9]}]}}]
+        {"type": "box", "min": [-25.8, -2, 7], "max": [-23.6, 2, 10]}, {"type": "box", "min": [-29, -0.3, 8], "max": [-25, 0.3, 9]},
+        {"type": "box", "min": [8, 11.6, 7], "max": [12, 13.8, 10]}, {"type": "box", "min": [9.7, 13, 8], "max": [10.3, 17, 9]}]}}]
     study = study_from_dict(raw)
     it = Interior(study, 1.2, 1.2, cell=2.4)
 
-    def left():
-        it.prepare(it.crossed([]))
+    def left(every=None):
+        it.prepare(it.crossed([], every))
         return skinribs.hanging(study, solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0], 1.2)
+    assert not left(every=False)
     loose = left()
-    assert loose
+    assert len(loose) == 2
     it.tie(loose)
     assert len(it.tied) == len(loose) and not left()
 
@@ -561,6 +654,22 @@ def test_a_half_has_no_wall_of_the_other_halfs_groove():
     assert part[np.broadcast_to((x > -20) & (x < -19.2) & (z > 8.2) & (z < 19), part.shape) & (np.abs(it.ax[1])[None, :, None] < 14)].all()
 
 
+def test_a_crumb_that_hung_by_a_film_goes_with_the_film():
+    """0.005 mm of film between a block and a crumb beside it: simplifying took the film and left the crumb a body of its own."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import _thinned, trimesh_from_manifold
+
+    def box(lo, hi):
+        return m3d.Manifold.cube(tuple(np.subtract(hi, lo))).translate(tuple(lo))
+    part = box((0, 0, 0), (10, 10, 10)) + box((10.06, 4, 4), (10.2, 6, 4.2)) + box((9, 4, 4.1), (10.1, 6, 4.105))
+    assert trimesh_from_manifold(part.simplify(0.01)).body_count == 2
+    out = _thinned(trimesh_from_manifold(part), 0.01)
+    assert out.body_count == 1 and out.volume == pytest.approx(1000.0, abs=0.01)
+    two = trimesh_from_manifold(part + box((20, 0, 0), (21, 1, 1)))              # two pieces stay two
+    assert _thinned(two, 0.01).volume > 1000.9
+
+
 def test_the_largest_piece_comes_back_solid():
     """As `decompose` splits it: flakes left behind and counted, a pocket shut inside filled."""
     import manifold3d as m3d
@@ -569,3 +678,59 @@ def test_the_largest_piece_comes_back_solid():
     cube = lambda s, x: m3d.Manifold.cube((s, s, s), True).translate((x, 0, 0))                          # noqa: E731
     mesh, lost = main_piece(cube(10.0, 0) - cube(2.0, 0) + cube(1.0, 20) + cube(1.0, 30))
     assert mesh.is_watertight and mesh.body_count == 1 and abs(mesh.volume - 1000) < 1e-6 and abs(lost - 10) < 1e-6
+
+
+def test_a_wall_strong_enough_still_keeps_out_of_the_part_beside_it():
+    """Strength alone lets a thin floor press on a battery; a plug's metal socket is made to be leaned on."""
+    raw = _tray()
+    raw["preserve"][0]["shape"] = {"type": "box", "min": [-29, -6, 5.2], "max": [-20, 6, 6.4]}
+    raw["keepOut"] = [{"id": "cell", "body": True, "bore": False, "insertFrom": "+z",
+                       "shape": {"type": "box", "min": [-14, -12, 1.5], "max": [20, 12, 6]}}]
+    raw["loadCases"] = [{"name": "thumb", "loads": [{"shape": {"type": "box", "min": [-4, -4, -0.5], "max": [4, 4, 1.0]}, "force": [0, 0, 32.0]}]}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    free, kept = (baseline(it, pitches=(9.0,), walls=(1.0, 2.0), steps=2, gap_share=g) for g in (np.inf, 1.0))
+    assert max(free["gap"]) > 1.1 and max(kept["gap"]) <= 1.0 and kept["mass"] > free["mass"]
+    raw["keepOut"][0]["connector"] = {"type": "usb-c"}
+    assert baseline(Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4), pitches=(9.0,), walls=(1.0, 2.0), steps=2)["mass"] == pytest.approx(free["mass"])
+
+
+def test_a_web_is_as_tall_as_its_own_piece_with_straight_edges():
+    """Two posts of one mount, 8 and 4 mm tall, and a snap's arm up past the parting line: a web took the tallest
+    piece's height everywhere, so a puck's ribs stood over their short stops, stepped and swooped; and one bound a
+    room sensor's snaps to the floor."""
+    d = _tray()
+    d["preserve"][0]["shape"] = {"type": "union", "shapes": [
+        {"type": "box", "min": [-16, -6, 0.2], "max": [-14, 6, 8]}, {"type": "box", "min": [14, -6, 0.2], "max": [16, 6, 4]}]}
+    d["keepOut"] = []
+    d["preserve"].append({"id": "snap-1-hook", "shape": {"type": "box", "min": [-29, -6, 11.4], "max": [-27, 6, 20]}})
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    (b, sign, u, x, t), = it.lines((1, 0.0), ["mount-part"])
+    assert (b, sign, u) == (2, -1, 0)                                    # down to the floor, along x
+    for at, high in ((-15, 8), (15, 4), (-11, 5), (18, 2)):              # 45 degrees from each post's edge
+        assert np.interp(at, x, t) == pytest.approx(high, abs=it.w)
+    slope = np.diff(t) / np.diff(x)
+    assert set(np.round(slope[np.abs(slope - np.round(slope)) < 1e-3]).astype(int)) == {-1, 0, 1}
+    assert (np.abs(slope - np.round(slope)) > 1e-3).sum() <= 8           # the corners between them, a cell each
+    (b, sign, *_), = it.lines((1, 0.0), ["snap-1-hook"])
+    assert (b, sign) == (0, -1)                                          # into the wall beside it
+    it.crossed([(0, 13.5)])                                              # and its whole width stands in the post it holds
+    held = [c for (a, c), ids in it.holding.items() if "mount-part" in ids]
+    assert len(held) == 2 and all(abs(abs(c) - 15) <= 0.4 + it.w for c in held)
+
+
+def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
+    """A puck's web ends at 45 degrees: every point of its edge lay on it, and the faces between them went in steps."""
+    import trimesh
+
+    from loadpath.interiorstandard import _teeth
+    from loadpath.narrowband import narrowband_mc, straightened
+
+    def web(P):
+        rib = -skinribs._blend(0.6 - np.abs(P[:, 0] - 0.18), 4 - P[:, 2] - 0.6 * P[:, 1], 0.42)
+        return np.maximum(rib, np.maximum(np.abs(P[:, 1]) - 4.03, np.abs(P[:, 2] - 1) - 6.07))
+    V, F, _ = narrowband_mc(web, np.array([-2, -6, -7.0]), np.array([12, 34, 45]), 0.36, lipschitz=2.5)
+    V = np.asarray(V, float)
+    G = straightened(V, F)
+    before, after = trimesh.Trimesh(V, F), trimesh.Trimesh(V, G)
+    assert _teeth(before) and not _teeth(after)
+    assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)

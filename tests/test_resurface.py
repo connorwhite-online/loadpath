@@ -562,6 +562,30 @@ def test_panel_window_retains_crossings_and_rim_in_every_view():
         np.testing.assert_array_equal(mesh.faces, faces)
 
 
+def test_panel_window_preserves_sparse_face_order_and_shared_indices():
+    import trimesh
+    from loadpath import panel
+
+    # The last survivor has a large face index but shares two vertices
+    # with the first. Reversing the winding must not merge duplicates.
+    vertices = np.array([[0., 0., 1.], [3., 4., 0.], [1., 0., 1.], [4., 4., 0.],
+                         [0., 1., 1.], [3., 5., 0.], [1., 1., 1.]])
+    faces = np.tile([1, 3, 5], (2**16 + 2, 1))
+    faces[[0, 3, -1]] = [[0, 2, 4], [4, 2, 0], [4, 2, 6]]
+    mesh = trimesh.Trimesh(vertices, faces, process=False)
+    axis = np.array([0., 1.])
+    crop = panel._visible_mesh(mesh, 1., np.eye(3), axis, axis)
+    np.testing.assert_array_equal(crop.triangles, vertices[faces[[0, 3, -1]]])
+    if hasattr(panel._window_indices, "py_func"):
+        np.testing.assert_array_equal(crop.vertices, vertices[::2])
+        np.testing.assert_array_equal(crop.faces, [[0, 1, 2], [2, 1, 0], [2, 1, 3]])
+
+    full = panel._visible_mesh(crop, 1., np.eye(3), axis, axis)
+    np.testing.assert_array_equal(full.triangles, crop.triangles)
+    with np.testing.assert_raises_regex(ValueError, "window missed"):
+        panel._visible_mesh(mesh, 1., np.eye(3), axis + 8, axis)
+
+
 def test_panel_file_preserves_instance_order_and_reflected_winding():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -3226,6 +3250,88 @@ def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_tensor_damping_skips_only_unambiguous_ray_sums():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    rng = np.random.default_rng(241)
+    U, V = (sparse.csr_matrix(rng.uniform(.1, .9, size=shape)) for shape in ((17, 2), (13, 3)))
+    J = sparse.kron(U, V, format="csr")
+    m, n = J.shape
+    damping = np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
+    # The two groupings really do round differently before adding E.
+    factored = np.kron((U.T @ U).toarray(), (V.T @ V).toarray())
+    assert np.any(factored != (J.T @ J).toarray())
+    rays = rng.normal(size=m)
+    rays[::3] = 0.
+    products = panelfit._band_products
+    for case in ("stable", "cancel", "stored zero"):
+        E = sparse.csr_matrix(np.ones((n, n)) + n*np.eye(n))
+        if case == "cancel":
+            # The base loses a pair, but active rays can restore it.
+            E[0, 1] = E[1, 0] = -damping[0, 1]
+        elif case == "stored zero":
+            E[0, 1] = E[1, 0] = 0.
+        K = E + damping
+        with patch.object(panelfit, "_band_products", spec=products, wraps=products) as expand:
+            system = panelfit._band_system((U, V), E)
+            if hasattr(products, "py_func"):
+                assert expand.call_count == int(case != "stable")
+        for excess in (np.zeros(m), rays, np.zeros(m)):
+            active = J[excess != 0]
+            matrix, rhs = system(excess)
+            expected = K + active.T @ active
+            assert matrix.nnz == expected.nnz
+            np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+            np.testing.assert_array_equal(rhs, J.T @ excess)
+        np.testing.assert_array_equal((E + damping).toarray(), K.toarray())
+
+
+def test_panel_band_replays_only_uncertain_pairs_with_shared_ray_sums():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    rng = np.random.default_rng(87)
+    a, b = (rng.uniform(.1, .9, size=shape) for shape in ((17, 6), (13, 5)))
+    a[1::3, 0] = b[2::4, 1] = 0.  # gaps in each direction
+    U, V = sparse.csr_matrix(a), sparse.csr_matrix(b)
+    J = sparse.kron(U, V, format="csr")
+    m, n = J.shape
+    damping = np.sqrt(np.finfo(float).eps) * (J.T @ J) / m
+    E = sparse.csr_matrix(np.ones((n, n)) + n*np.eye(n))
+    # A shared sum can cancel on one side only. Also cover a diagonal
+    # and an off-diagonal whose two weights differ along both axes.
+    E[0, 1] = -damping[0, 1]
+    E[1, 0] = E[6, 6] = E[0, 7] = 0.
+    with patch.object(panelfit, "_pair_products", wraps=panelfit._pair_products) as replay:
+        system = panelfit._band_system((U, V), E)
+        if hasattr(panelfit._band_products, "py_func"):
+            replay.assert_called_once()
+            np.testing.assert_array_equal(replay.call_args.args[-1], [n, 6*n + 6, 7*n])
+    K = E + damping
+    for excess in (np.zeros(m), rng.normal(size=m), np.zeros(m)):
+        active = J[excess != 0]
+        matrix, rhs = system(excess)
+        expected = K + active.T @ active
+        assert matrix.nnz == expected.nnz
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(rhs, J.T @ excess)
+
+
+def test_panel_band_rejects_a_different_jerk_matrix_stride():
+    from scipy import sparse
+    from loadpath import panelfit
+
+    U = sparse.csr_matrix([[.4, .6]])
+    V = sparse.csr_matrix([[1.]])
+    # All interacting pairs are present, but the extra pole changes the stride.
+    E = sparse.csr_matrix([[2., 1., 0.], [1., 2., 0.], [0., 0., 0.]])
+    with np.testing.assert_raises(ValueError):
+        panelfit._band_system((U, V), E)
+
+
 def test_panel_band_overlapping_quintic_blocks_match_sparse_steps():
     from scipy import sparse
     from loadpath import panelfit
@@ -3298,6 +3404,118 @@ def test_panel_band_excess_preserves_active_rays_at_both_limits():
     heights[:] = targets
     panelfit._band_excess(heights, targets, band)
     assert not heights.any()
+
+
+def test_panel_band_excess_shares_kernel_and_saves_even_inactive_errors():
+    from loadpath import panelfit
+
+    heights = np.array([-2., -.25, .25, 2.])
+    targets = np.array([1., 0., 0., -1.])
+    full = heights.copy()
+    panelfit._band_excess(full, targets, .5)
+    kernel = panelfit._band_excess_inplace
+    signatures = getattr(kernel, "signatures", None)
+    saved = np.empty_like(heights)
+    panelfit._band_excess(heights, targets, .5, saved)
+    np.testing.assert_array_equal(heights, full)
+    np.testing.assert_array_equal(saved, [-3., -.25, .25, 3.])
+    assert getattr(kernel, "signatures", None) == signatures
+
+    # An explicitly supplied buffer must still have room for every ray.
+    for short in (saved[:0], saved[:-1]):
+        with np.testing.assert_raises(ValueError):
+            panelfit._band_excess(heights, targets, .5, short)
+
+
+def test_panel_band_step_follows_rays_across_both_limits():
+    from loadpath.panelfit import _band_step
+
+    # On the active interval the minimum solves
+    # curvature*t - linear = sum(slope * signed excess).
+    s = np.array([4., -4.])
+    assert _band_step(np.zeros(2), s, .5, 2., 4.5) == .25
+    assert _band_step(np.array([1.5, -1.5]), s, .5, 8., 3.) == .375
+    # The ray alone drives descent even though jerk increases.
+    assert _band_step(np.array([1.5]), s[:1], .5, 2., -1.75) == .125
+
+    # A tiny correction near .5 drops the steep ray out of the active
+    # set. The minimum is well inside the band for both rays.
+    error = np.array([-.5000000001, -.999985])
+    slope = np.array([1., 2e-5])
+    assert _band_step(error, slope, 1., 1e-12, 3.75e-13) == .375
+    assert _band_step(error, slope, 1., -1., 0.) == 0.
+    assert _band_step(np.zeros(2), s, 5., 1., 2.) == 0.
+
+
+def test_panel_band_step_skips_only_rays_inside_at_both_ends():
+    from loadpath.panelfit import _band_step
+
+    # Include exact ties crossing the entire band, rays entering it
+    # from either side, and rays leaving it from the middle.
+    error = np.array([0., 2., 1., 0., -1., -2., 0., np.nextafter(1., np.inf)])
+    slope = np.array([.25, 2., 2., 2., -2., -2., -2., 0.])
+    e, s = error.copy(), slope.copy()
+    error.flags.writeable = slope.flags.writeable = False
+    expected = _band_step(error, slope, 1., 8., 1.)
+    assert _band_step(error, slope, 1., 8., 1., overwrite=False) == expected
+    np.testing.assert_array_equal(e, error)
+    np.testing.assert_array_equal(s, slope)
+    assert _band_step(e, s, 1., 8., 1., overwrite=True) == expected == 5/16
+    keep = [1, 3, 5, 6, 7]
+    np.testing.assert_array_equal(e[:len(keep)], error[keep])
+    np.testing.assert_array_equal(s[:len(keep)], slope[keep])
+
+    # A derivative can still have an interior zero with no active rays.
+    assert _band_step(np.ones(3), np.full(3, 2.), 1., 4., 1., overwrite=True) == .25
+    assert _band_step(np.zeros(3), np.array([0., np.nan, 2.]), 1., 4., 1., overwrite=True) == 0.
+
+
+def test_panel_band_rechecks_the_proposed_step_and_keeps_halving():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    # h² + max(|2h - 2| - .25, 0)² has its minimum at .7. Both
+    # the full step from h=1 and a .95 step increase the objective.
+    a, h = np.array([[2.]]), np.ones((1, 1))
+    for proposal in (.95, 0.):
+        with patch.object(panelfit, "_band_step", return_value=proposal) as probe:
+            fit = panelfit._within_band(a, h, a, h, sparse.eye(1, format="csr"), .25)
+        if hasattr(panelfit._band_products, "py_func"):
+            probe.assert_called_once()
+        np.testing.assert_allclose(fit, .7, atol=1e-8, rtol=0)
+
+
+def test_panel_band_reuses_shortened_trial_errors_until_a_full_step():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    if not panelfit._band_fits(1):
+        return  # Only the compiled path uses the derivative search.
+    # The first ray compacts away on every search. Reject the .95
+    # proposal as well, so halving must refill both errors at h=.625.
+    a = np.array([[.25], [2.]])
+    z = np.array([[.125], [2.]])
+    h = np.ones((1, 1))
+    deltas = iter([.75, -.5, .03125, .25, 0.])
+    probes = iter([(1., .75, .95), (.625, -.5, .25), (.71875, .25, .125)])
+    grids = []
+    search = panelfit._band_step
+
+    def propose(error, slope, *args, **kwargs):
+        height, delta, step = next(probes)
+        np.testing.assert_array_equal(error, (a * height - z).ravel())
+        np.testing.assert_array_equal(slope, (a * delta).ravel())
+        grids.append(error)
+        search(error, slope, *args, **kwargs)
+        return step
+
+    with patch.object(panelfit, "_band_solver", return_value=lambda *args: np.array([next(deltas)])), \
+            patch.object(panelfit, "_band_step", propose):
+        fit = panelfit._within_band(a, h, z, h, sparse.eye(1, format="csr"), .25)
+    assert fit.item() == .6875
+    assert len(grids) == 3 and grids[0] is grids[1]
 
 
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
@@ -3405,6 +3623,232 @@ def test_panel_fairing_recovers_a_crown_inside_the_error_band():
     assert r["ok"] and r["fit"]["method"] == "band", r
     assert r["quality"]["counts"]["graded"] == 4 and r["validation"]["p99"] <= .1
     assert r["quality"]["worst"]["G3"]["value"] < 1e-8
+
+
+def test_panel_polish_resolves_a_ripple_between_the_original_fitting_rays():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # The coarse crown's second differences reserve too much of the
+    # height budget. The fit then follows the small measurement ripple.
+    def heights(mesh, u, v):
+        x, y = u[:, None], v[None, :]
+        return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
+
+    sheet = trimesh.creation.box([120, 80, 50])
+    options = dict(view="+z", window=(-50, 50, -35, 35), grid=21, tolerance=.1,
+                   seams=[("x", 0), ("y", 0)])
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", side_effect=heights) as sample:
+        base = panel.panel_step(sheet, Path(folder) / "base.step", **options)
+        assert not base["ok"] and sample.call_count == 1
+        sample.reset_mock()
+        result = panel.panel_step(sheet, Path(folder) / "polished.step", polish=True, **options)
+    assert result["ok"] and result["wholePanel"]["class"] == "A+"
+    assert result["quality"]["counts"]["graded"] == 4
+    assert result["validation"]["samples"] == 41**2 - 21**2
+    fit = result["fit"]
+    assert fit["subcellRefit"] and fit["max"] <= fit["subcellMax"] <= .1
+    assert sample.call_count == 2
+    original, refit = (call.args[1:] for call in sample.call_args_list)
+    for axis, expanded in zip(original, refit):
+        np.testing.assert_array_equal(expanded[::3], axis[::2])
+        assert not np.intersect1d(expanded, axis[1::2]).size
+
+
+def test_panel_quarter_reserve_recovers_half_pitch_error_on_a_quadratic():
+    from loadpath import panelfit
+
+    x, y = (np.sort(np.r_[a, panelfit._subcell_axis(a)]) for a in (np.arange(0., 8., 2.), np.arange(5.)))
+    u, v = x[:, None], y[None, :]
+    plane = 7 + 3*u - v + u*v
+    assert panelfit._quarter_reserve(plane) == 0
+    # The two directions contribute opposite signed midpoint errors
+    # on half-width cells of size 1 by 1/2.
+    assert panelfit._quarter_reserve(plane + u*u - v*v) == (1 - .5**2) / 4
+
+
+def test_panel_quarter_edges_expose_cancelling_curvatures():
+    from loadpath import panelfit
+
+    x, y = (np.sort(np.r_[a, panelfit._subcell_axis(a)]) for a in (np.arange(3.), np.arange(4.)))
+    u, v = x[:, None], y[None, :]
+    saddle = u*u - v*v + u*v
+    assert panelfit._quarter_reserve(saddle) == 0.
+    assert panelfit._quarter_reserve(saddle, edges=True) == 1/16
+
+    # Two different boundary edges affect two of the six cells. Take
+    # each cell's worst mean square before averaging across the grid.
+    z = np.zeros_like(saddle)
+    z[1:3, 0] = [3., -3.]
+    z[-1, -3:-1] = 3.
+    for scan in (z, z.T):
+        assert panelfit._quarter_reserve(scan) == 0.
+        np.testing.assert_allclose(panelfit._quarter_reserve(scan, edges=True), np.sqrt(2/6))
+
+
+def test_panel_quarter_reserve_detects_bends_inside_the_cell():
+    from loadpath import panelfit
+
+    # The four inner values average to zero, but each inner column
+    # bends twice as far from its chord as either outer row.
+    scan = np.outer([1., -1., -1., 1.], [0., 1., -1., 0.])
+    for grid in (scan, scan.T):
+        assert panelfit._quarter_reserve(grid, edges=True) == 1/3
+        assert panelfit._quarter_reserve(grid, interior=True) == 2/3
+
+    # A mixed biquadratic has +1 at edge quarters and -1 at all
+    # interior quarters. Its central error exceeds every line estimate.
+    t = np.array([0., .25, .75, 1.])
+    u = 16 * t * (1 - t) / 3
+    scan = u[:, None] + u - 3 * np.outer(u, u)
+    center = 2 * (4/3) - 3 * (4/3)**2
+    assert panelfit._quarter_reserve(scan, edges=True) == 1/3
+    np.testing.assert_allclose(panelfit._quarter_reserve(scan, interior=True),
+                               abs(center - scan[1:3, 1:3].mean()))
+
+
+def test_panel_quarter_reserve_bounds_a_bend_away_from_the_centre():
+    from loadpath import panelfit
+
+    # Only the (3/4, 3/4) sample is raised. At (5/8, 5/8) its cubic
+    # weights are both 15/16, while its linear weights are 3/4.
+    scan = np.zeros((4, 4))
+    scan[2, 2] = 1.
+    error = (15/16)**2 - (3/4)**2
+    assert panelfit._quarter_reserve(scan, interior=True) < error
+    # The largest split control has cubic weight 19/18 on each axis.
+    bound = (19/18)**2 - (5/6)**2
+    assert error < bound
+    t = np.array([0., .25, .75, 1.])
+    base = 2.**32 + t[:, None] * (8 + t)
+    for heights in (scan, base - scan[::-1, :], base.T + scan[:, ::-1]):
+        np.testing.assert_allclose(panelfit._quarter_reserve(heights, split=True), bound, rtol=1e-14)
+
+
+def test_panel_quarter_gap_keeps_quadratic_extrema_across_strips(monkeypatch):
+    from loadpath import panelfit
+
+    # A saddle cancels at the centre. Its maximum is at a side midpoint.
+    t = np.array([0., .25, .75, 1., 1.25, 1.75, 2.])
+    x, y = t[:, None], t[:4]
+    monkeypatch.setattr(panelfit.sf, "_BASIS_CACHE_MAX_ENTRY", 1)
+    for sign, peak in ((-1, 1/16), (1, 1/8)):
+        scan = x*x + sign * y*y
+        np.testing.assert_allclose(panelfit._quarter_gap(scan), [[peak], [peak]])
+        assert panelfit._quarter_reserve(scan, split=True) == panelfit._quarter_reserve(scan, interior=True)
+
+
+def test_panel_refit_limits_protect_both_tails_at_shared_stations():
+    from loadpath import panelfit
+
+    error = np.ones((31, 31))
+    error[::3, ::3] = 2
+    error[2::3, 2::3] = -3
+    error[0, 0], error[1, 1], error[1, 2] = -4, 8, 5
+    # Original p99 and peak are 2 and 4. Expanded p99 and peak are 3 and 8.
+    bound = panelfit._refit_limits(error).reshape(error.shape)
+    assert bound[0, 3] == 2 and bound[0, 0] == 4
+    assert bound[1, 0] == bound[2, 2] == 3 and bound[1, 2] == 8
+
+    # The expanded grid can also impose the tighter limit at a shared ray.
+    error[::3, ::3] = 1
+    error[:6:3, :6:3] = 6
+    bound = panelfit._refit_limits(error).reshape(error.shape)
+    assert bound[0, 6] == 3 and bound[0, 0] == 6
+
+
+def test_panel_refit_polish_lowers_jerk_and_both_grids_without_resampling():
+    from unittest.mock import Mock
+    from OCP.BRep import BRep_Tool
+    from loadpath import panelfit, surfacing as sf
+
+    x, y = np.linspace(-50, 50, 21), np.linspace(-35, 35, 21)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        return .005*(u*u + v*v) + .08*np.cos(3*np.pi*(u/50)) + .015*np.sin(4*np.pi*(v/35))
+
+    trials = panelfit._refair(x, y, scan(x, y), .1, ([0], [0]), polish=True, sample=scan)
+    original, fit, improve = next(row for row in trials if row[1].get("subcellRefit"))
+    sample = Mock(side_effect=AssertionError("quarter stations already sampled"))
+    projected, stats = improve(sample=sample, refine=True)
+    assert 0 < stats["projectedFraction"] <= 1 and "projectedFraction" not in fit
+    assert stats["poles"] == fit["poles"] and stats["subcellRefit"]
+    assert improve(select=lambda face, report: None) is None
+
+    def measure(face, report):
+        surface = sf.Surface.from_geom(BRep_Tool.Surface_s(face))
+        net = surface.poles[:, :, 2].ravel()
+        h = net - net.mean()
+        jerk = h @ (surface.energy("jerk", 100., 70.) @ h)
+        a, b = (np.sort(np.r_[t, panelfit._subcell_axis(t)]) for t in (x, y))
+        error = abs(surface((a + 50)/100, (b + 35)/70)[:, :, 2] - scan(a, b))
+        metrics = [jerk]
+        for grid in (error[::3, ::3], error):
+            metrics.extend([np.sqrt(np.mean(grid**2)), np.percentile(grid, 99), grid.max()])
+        np.testing.assert_allclose(metrics[1:4], [report[k] for k in ("rms", "p99", "max")])
+        np.testing.assert_allclose(error.max(), report["subcellMax"])
+        return np.array(metrics)
+
+    assert np.all(measure(projected, stats) < measure(original, fit))
+
+
+def test_panel_refit_keeps_the_interior_and_coarse_bands_after_an_edge_trial():
+    from loadpath import panelfit
+
+    x, y = np.arange(13.), np.arange(15.)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        # The extra amplitude on grid lines vanishes at the interior quarters.
+        w = .75 + .15*np.cos(2*np.pi*v)**2
+        return .05*(u*u + v*v) + .002*u**3 + w*np.sin(2*np.pi*u)
+
+    trials = panelfit._refair(x, y, scan(x, y), 1., ((), ()), polish=True, sample=scan)
+    edge, interior, coarse = [fit for _, fit, _ in trials if fit.get("subcellRefit")]
+    assert coarse["interpolationRms"] < .75/3 < interior["interpolationRms"] < .9/3 < edge["interpolationRms"]
+    assert max(fit["subcellMax"] for fit in (edge, interior, coarse)) <= 1.
+
+
+def test_panel_refit_measures_a_ripple_hidden_at_coarse_stations_and_keeps_the_fallback():
+    from loadpath import panelfit
+
+    x, y = np.arange(13.), np.arange(15.)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        return .05*(u*u + v*v) + .002*u**3 + .75*np.sin(2*np.pi*u)
+
+    # The sinusoid vanishes at integer stations but alternates by
+    # +/- .75 at the quarters. Exhaust the generator as if the caller
+    # rejected the first candidate on its world-space grade.
+    trials = panelfit._refair(x, y, scan(x, y), 1., ((), ()), polish=True, sample=scan)
+    measured, original = [fit for _, fit, _ in trials if fit.get("subcellRefit")]
+    assert original["interpolationRms"] < .75 / 3 < measured["interpolationRms"]
+    assert measured["subcellMax"] < original["subcellMax"] <= 1.
+    assert measured["p99"] < original["p99"]
+
+
+def test_panel_refit_keeps_the_last_supported_layout_and_skips_missing_rays():
+    from loadpath import panelfit
+
+    # Only one station precedes the first seam. After bisection the
+    # first two basis columns both have support only at that station.
+    x = np.arange(49.)
+    z = .001*(x[:, None]**2 + x**2) + .02*np.cos(x)
+    calls = []
+
+    def gap(u, v):
+        calls.append((len(u), len(v)))
+        raise ValueError("a subcell ray missed the mesh")
+
+    candidates = list(panelfit._refair(x, x, z, .1, ([.75], []), polish=True, sample=gap))
+    assert calls == [(145, 145)]
+    assert candidates and all(stats["poles"] == [7, 6] for _, stats, _ in candidates)
+    assert all("subcellRefit" not in stats for _, stats, _ in candidates)
 
 
 def test_panel_polish_reduces_corner_peaks_on_a_crown():
@@ -3899,6 +4343,30 @@ def test_panel_polish_bisects_the_repair_weights_without_skipping_the_first_impr
         _repair_target(project, 1., np.eye(1), 0.)
 
 
+def test_panel_refit_bisects_from_the_start_including_the_no_solution_case():
+    from loadpath.panelfit import _POLISH_TRIALS, _repair_target
+
+    def project(w):
+        weights.append(w)
+        return np.array([1 / (1 + w)]), None
+
+    # A bound equal to the preceding optimum requires a strict improvement.
+    # The final bound cannot be beaten by any allowed weight.
+    for power in range(1, _POLISH_TRIALS + 1):
+        weights = []
+        bound = np.array([1 / (1 + 2**(power - 1))])
+        args = project, 1., np.eye(1), bound @ bound
+        if power == _POLISH_TRIALS:
+            with np.testing.assert_raises_regex(ValueError, "cannot reduce jerk"):
+                _repair_target(*args, refit=True)
+        else:
+            p, w, left = _repair_target(*args, refit=True)
+            assert w == 2**power and p[0] == 1 / (1 + w)
+            assert left == _POLISH_TRIALS - 1 - len(weights)
+        assert len(set(weights)) == len(weights) <= (_POLISH_TRIALS - 1).bit_length()
+        assert all(1 < w < 2**_POLISH_TRIALS for w in weights)
+
+
 def test_panel_polish_brackets_the_repair_budget_inside_the_same_bounds():
     from loadpath.panelfit import _repair_projection
 
@@ -3918,6 +4386,37 @@ def test_panel_polish_brackets_the_repair_budget_inside_the_same_bounds():
     assert 2 < p[1] <= 2.5
     assert project(4.)[0] == 1.
     assert project(1.) is None
+
+
+def test_panel_polish_rebuilds_repair_contacts_and_retries_a_dependent_seed():
+    from unittest.mock import patch
+    from loadpath import panelfit, surfacing as sf
+
+    # Only the first coordinate costs jerk. Both signs bind at the
+    # first weight. At the second, the last row can lose rank and
+    # become slack, so the remaining constraint must be solved afresh.
+    point = np.array([0., 1.5, 0.])
+    rows = np.eye(3)[1:]
+    project = sf._project_heights
+    starts = []
+
+    def trace(*args, seed):
+        starts.append(sorted(seed))
+        return project(*args, seed=seed)
+
+    def system(w):
+        release = w == 2. and dependent
+        free = np.array([2/w, 3., 0. if release else -4.])
+        return free, np.diag([1/np.sqrt(w), 1/w, 0. if release else 1.])
+
+    for dependent in (False, True):
+        starts.clear()
+        with patch.object(sf, "_project_heights", trace):
+            p = panelfit._repair_projection(point, np.diag([1., 0., 0.]), 2., 1., system,
+                                            np.zeros(2), lambda q: q[1:], rows.__getitem__)
+        assert starts == [[], [(0, 1.), (1, -1.)]] + ([[]] if dependent else [])
+        np.testing.assert_allclose(p, [4/3, 2.5, -1/3 if dependent else -1.])
+        assert np.max(abs(p[1:] - point[1:])) <= 1.
 
 
 def test_panel_polish_extends_only_to_the_first_residual_minimum():

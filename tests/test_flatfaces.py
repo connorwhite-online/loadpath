@@ -26,6 +26,146 @@ def _top(mesh):
     return [f for f in flat_faces(mesh)["flats"] if f["normal"][2] > 0.9]
 
 
+def test_plane_seeds_rescore_a_partly_claimed_bin_in_facet_order():
+    from loadpath.flatfaces import _seeds
+
+    # Removing the large facet at height 1 leaves two 50s, tied with
+    # height 2. Subtracting from the rounded bin weight would leave 96.
+    area = np.array([100., 2.**54, 50., 110., 2.**55, 50., 99.])
+    centres = np.zeros((len(area), 3))
+    centres[:, 2] = [2, 1, 1, 3, 0, 1, 4]
+    free = np.ones(len(area), bool)
+    seeds = _seeds(np.tile([0., 0., 1.], (len(area), 1)), area, centres, free, 5.)
+    assert next(seeds).tolist() == [4]
+    free[[4, 1]] = False
+    rest = []
+    for k in seeds:
+        rest.append(k.tolist())
+        free[k] = False
+    assert rest == [[3], [2, 5], [0], [6]]
+
+
+def test_plane_seeds_recheck_claimed_blocks_and_sum_small_facets_at_the_limit():
+    from loadpath.flatfaces import LEAST, _seeds
+
+    # Each of the first two planes supplies four quarter shares. The
+    # last plane needs the exact sum even when its bin is still queued.
+    normals = np.tile([0., 0., 1.], (32, 1))
+    centres = np.zeros_like(normals)
+    centres[:, 2] = np.arange(32) // 8
+    for shortfall in (0., np.spacing(LEAST)):
+        area = np.zeros(32)
+        area[:4] = area[8:12] = LEAST / 4
+        area[16:24] = LEAST / 8
+        area[16] -= shortfall
+        free = area > 0
+        found = []
+        for group in _seeds(normals, area, centres, free, 4.):
+            found.append(group.tolist())
+            free[group] = False
+        expected = [list(range(4)), list(range(8, 12))]
+        if not shortfall:
+            expected.append(list(range(16, 24)))
+        assert found == expected
+
+
+def test_indexed_flat_candidates_keep_strict_angle_and_band_tests():
+    from loadpath.flatfaces import BAND, TILT, _plane_index
+
+    # Interleave both sides of each threshold across several tree levels.
+    cos = np.cos(np.radians(TILT))
+    near = lambda v: [np.nextafter(v, -np.inf), v, np.nextafter(v, np.inf)]
+    distance, dot, x = np.meshgrid(near(BAND) + near(-BAND), near(cos), np.arange(24.))
+    n = np.array([0., 0., 1.])
+    normals = np.c_[np.sqrt(1 - dot.ravel()**2), np.zeros(x.size), dot.ravel()]
+    points = np.c_[x.ravel(), np.zeros(x.size), distance.ravel()]
+    triangles = np.repeat(points[:, None, :], 3, axis=1)
+    candidates = _plane_index(triangles, normals, points, 25.)
+    free = np.arange(x.size) % 5 != 0
+    ids = candidates(free, np.zeros(3), n, cos)
+    got = ids[np.abs(triangles[ids] @ n).max(1) < BAND]
+    expected = np.flatnonzero(free & (normals @ n > cos) & (np.abs(points[:, 2]) < BAND))
+    assert len(expected) and np.array_equal(got, expected)
+
+
+def test_deep_plane_index_culls_mixed_leaves_without_losing_band_neighbours():
+    from loadpath.flatfaces import BAND, TILT, _plane_index, _plane_kernel
+
+    # An incomplete final block at every depth. Consecutive vertices
+    # alternate between the plane, its band limits and beyond the band.
+    i = np.arange(16**4 + 1)
+    c = np.array([1.2e6, -1.6e6, 0.])
+    n = np.array([0.6, -0.8, 0.])
+    heights = np.resize([0., -BAND, 2*BAND, BAND, -2*BAND], len(i))
+    p = c + heights[:, None]*n
+    p[:, 2] = i
+    triangles = np.repeat(p[:, None, :], 3, axis=1)
+    triangles[::7, 2] += 2*BAND*n  # The last vertex still decides.
+    normals = np.tile(n, (len(i), 1))
+    free = i % 3 != 0
+    cos = np.cos(np.radians(TILT))
+    select = _plane_index(triangles, normals, p, np.abs(triangles).max() + 1.)
+    ids = select(free, c, n, cos)
+    if _plane_kernel() is not None:
+        assert np.all(np.abs(heights[ids]) <= BAND)
+    inside = np.abs((triangles - c) @ n).max(1) < BAND
+    assert np.array_equal(ids[inside[ids]], np.flatnonzero(free & (normals @ n > cos) & inside))
+
+
+def test_plane_components_keep_area_ties_and_forget_the_previous_bridge():
+    from loadpath.flatfaces import _component_kernel, _sparse_labels
+
+    # Two interleaved strips joined only through facet 4, plus an island.
+    # The rows include the same self padding as a mesh with open edges.
+    beside = np.array([[2, 0], [3, 1], [0, 4], [1, 4], [2, 3], [5, 5]])
+    at = np.full(len(beside), -1)
+    all_ids = np.arange(len(beside))
+    split = np.array([0, 1, 2, 3, 5])
+    for label in (_sparse_labels, _component_kernel()):
+        if label is None:
+            continue
+        assert label(all_ids, beside, at).tolist() == [0, 0, 0, 0, 0, 1]
+        lab = label(split, beside, at)
+        assert lab.tolist() == [0, 1, 0, 1, 2]
+        areas = np.bincount(lab, [2., 3., 4., 3., 5.])
+        assert split[lab == areas.argmax()].tolist() == [0, 2]
+        assert (at == -1).all()
+
+
+def test_a_step_face_must_have_strictly_more_than_nine_tenths_in_the_area():
+    # Two separated patches of one STEP face split its area 90/10.
+    # Only the independent 100 mm² face contributes a reading.
+    verts = [[x, y, z] for z, width in enumerate([9., 1., 10.])
+             for x, y in [(0., 0.), (width, 0.), (width, 10.), (0., 10.)]]
+    faces = np.vstack([np.array([[0, 1, 2], [0, 2, 3]]) + i for i in (0, 4, 8)])
+    mesh = trimesh.Trimesh(verts, faces, process=False)
+    mesh.metadata["brepFace"] = np.array([0, 0, 0, 0, 1, 1])
+    row, = flat_faces(mesh)["flats"]
+    assert row["at"][2] == 2. and row["area"] == 100. and row["pieces"] == 1
+
+
+def test_local_steps_match_direct_plane_fits_with_full_and_sparse_neighbourhoods():
+    from loadpath.flatfaces import NEAR, PITCH, _local
+
+    # One dense cluster reaches the neighbour cap. A separate sparse
+    # cluster leaves missing neighbours even in the last partial batch.
+    rng = np.random.default_rng(221)
+    limit = int(5 * (NEAR / PITCH) ** 2)
+    uv = np.vstack([rng.uniform(0, NEAR / 2, (limit + 8, 2)),
+                    rng.uniform(3 * NEAR, 4 * NEAR, (13, 2))])
+    readings = np.column_stack((uv, 0.01 * np.sin(uv[:, 0] * 4) + 0.2 * uv[:, 1]))
+    expected = []
+    for point in readings:
+        delta = readings - point
+        distance = np.linalg.norm(delta[:, :2], axis=1)
+        order = np.argsort(distance)[:limit]
+        near = delta[order[distance[order] < NEAR]]
+        X = np.column_stack((np.ones(len(near)), near[:, :2]))
+        fit = np.linalg.solve(X.T @ X + 1e-9 * np.eye(3), X.T @ near[:, 2])
+        expected.append(np.ptp(near[:, 2] - X @ fit))
+    np.testing.assert_allclose(_local(readings, chunk=17), expected, rtol=1e-11, atol=1e-14)
+
+
 def test_a_flat_top_is_one_plane():
     rep = flat_faces(_slab(lambda x, y: 0 * x))
     assert rep["ok"] and rep["flatArea"] == pytest.approx(2 * 40 * 30 + 2 * 5 * (40 + 30), rel=1e-3)

@@ -27,6 +27,7 @@ corrected by hand on the way: `corrections` in the brief lists what a person had
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import subprocess
@@ -46,32 +47,24 @@ def _plugs(brief, base, marks):
     face, moved out by one gap all round: the least the picture leaves beside it, and no less than half a millimetre (a printed wall and a
     placed board are each off by a few tenths). Written on the opening as `outline` and, for the reader, `follows`."""
     import trimesh
-    from shapely.geometry import LineString, Polygon
 
     from .interior import PLUGS
+    from .portshape import QUAD, connector_of, part_outline
 
     by = {m["id"]: m for m in marks if "lost" not in m and not m.get("holes")}
     for c in brief["components"]:
-        kind = c.get("connector") or ("usb-c" if any(w in c["id"].lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")) else None)
+        kind = connector_of(c)
         o = by.get((c.get("alignTo") or {}).get("opening")) or next((by[t] for t in c.get("through", []) if t in by), None)
         if kind not in PLUGS or o is None or not isinstance(c.get("shape"), str):
             continue
         m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
         face = (c.get("alignTo") or {}).get("face", o["face"])
-        ax, side = "xyz".index(face[1]), int(face[0] == "+")
-        flat = [k for k in range(3) if k != ax]
-        cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - (1 if side else -1) * 0.5))
-        shell = Polygon(max((q[:, flat] for q in cut.discrete), key=lambda q: np.ptp(q, 0).prod())).convex_hull
+        shell, how = part_outline(m, face, [k for k in range(3) if k != "xyz".index(face[1])], (), kind)
         lo, hi = np.array(shell.bounds[:2]), np.array(shell.bounds[2:])
-        wide, thin = max(hi - lo), min(hi - lo)
-        drawn = shell.area < wide * thin - 0.5 * (1 - np.pi / 4) * thin ** 2                    # its ends are rounded; else a box stands for it
-        if not drawn:
-            half = (hi - lo - thin) / 2
-            shell = LineString([(lo + hi) / 2 - half, (lo + hi) / 2 + half]).buffer(thin / 2, quad_segs=24)
         gap = max(0.5, float((np.sort(o["size"]) - np.sort(hi - lo)).min() / 2))
-        rim = np.array(shell.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
+        rim = np.array(shell.buffer(gap, quad_segs=QUAD).exterior.coords) - (lo + hi) / 2
         o.update(outline=rim.tolist(), size=np.ptp(rim, 0).tolist(),
-                 follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": "the part's own shell" if drawn else "a round-ended slot of its size: the part is drawn as a box"})
+                 follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": how})
 
 
 def _shown(brief, base, marks):
@@ -80,10 +73,9 @@ def _shown(brief, base, marks):
     pushed the glass under the skin and left no room for anything below it. Taken where the part is too big for the reading, which cannot be since
     it is there, or fills it as closely as the picture can tell (3 sigma a side); a part well inside its opening leaves the reading as it is."""
     import trimesh
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
 
     from .interiorfits import side_gap
+    from .portshape import part_outline
 
     by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "follows"} & set(m)}, brief.get("skin", 1.6)
     for c in brief["components"]:
@@ -92,14 +84,9 @@ def _shown(brief, base, marks):
         if o is None or not isinstance(c.get("shape"), str) or c.get("rotate", "none") != "none" or to.get("face", o["face"]) != o["face"] or deep >= skin:
             continue
         m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
-        ax, side = "xyz".index(o["face"][1]), int(o["face"][0] == "+")
-        flat, out = [k for k in range(3) if k != ax], 1 if side else -1
-        cuts = []
-        for d in np.linspace(max(deep, 0.0), skin, 6)[:-1] + 0.05 - deep:                       # below the part's own face, through the skin
-            cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - out * d))
-            cuts += [Polygon(q[:, flat]).buffer(0) for q in (cut.discrete if cut is not None else []) if len(q) > 3]
-        shape = unary_union(cuts)
-        if shape.geom_type != "Polygon" or shape.is_empty:       # several stems: no one outline
+        flat = [k for k in range(3) if k != "xyz".index(o["face"][1])]
+        shape, _ = part_outline(m, o["face"], flat, np.linspace(max(deep, 0.0), skin, 6)[:-1] + 0.05 - deep)     # below its own face, through the skin
+        if shape is None:                                        # several stems: no one outline
             continue
         _round(o, c, shape, max(side_gap(c, np.ptp(m.bounds, 0), brief.get("material"), brief.get("process"))[0][k] for k in flat))
 
@@ -188,6 +175,62 @@ def _follow(brief, base, marks):
         t = np.array(a["centre"]) - box.mean(0)
         t[ax] = a["centre"][ax] - (1 if up else -1) * to.get("recess", 0.3) - box[up][ax]
         _onto(wanted, by, load, t, brief)
+
+
+def _apart(brief, base, marks):
+    """Two parts laid at their openings cannot be in one place. Where they are, one of the openings was misread, and the one that clears them with the
+    least share of its own sigma moves, along its face and by no more than three: a watch's button hole was read 0.6 mm high, the button pushed the
+    display out of its window, and the cell had no height left. What moved is kept in the opening's `apart`."""
+    import manifold3d as m3
+    import trimesh
+
+    by, parts, crews = {m["id"]: m for m in marks if "lost" not in m}, {c["id"]: c for c in brief["components"]}, {}
+    root = lambda c: root(parts[c["installedOn"]]) if c.get("installedOn") else c
+    for c in parts.values():
+        to, r = c.get("alignTo") or {}, root(c)
+        if to.get("opening") not in by or r["id"] in crews or r.get("rotate", "none") != "none" or not isinstance(c.get("shape"), str):
+            continue
+        a, face = by[to["opening"]], to.get("face", by[to["opening"]]["face"])
+        ax, up = "xyz".index(face[1]), int(face[0] == "+")
+        crew = [k for k in parts.values() if root(k) is r and isinstance(k.get("shape"), str)]
+        mesh = {k["id"]: trimesh.load(os.path.join(base, k["shape"]), force="mesh") for k in crew}
+        t = np.array(a["centre"]) - mesh[c["id"]].bounds.mean(0)
+        t[ax] = a["centre"][ax] - (1 if up else -1) * to.get("recess", 0.3) - mesh[c["id"]].bounds[up][ax]
+        solid = m3.Manifold.batch_boolean([m3.Manifold(m3.Mesh(np.asarray(m.vertices + t, np.float32), np.asarray(m.faces, np.uint32))) for m in mesh.values()], m3.OpType.Add)
+        if solid.is_empty():
+            continue
+        crews[r["id"]] = {"solid": solid, "opening": a, "margin": max(k.get("margin", 0.0) for k in crew)}
+    clear = lambda A, B, need: (A ^ B).volume() < 1e-6 and A.min_gap(B, need + 1.0) >= need
+    for _ in range(len(crews)):
+        moved = False
+        for p, q in itertools.combinations(crews, 2):
+            A, B = crews[p], crews[q]
+            need, ways = min(A["margin"], B["margin"]), []
+            if A["opening"] is B["opening"] or clear(A["solid"], B["solid"], need):
+                continue
+            for me, other in ((A, B), (B, A)):
+                o = me["opening"]
+                for k in range(3) if not o.get("told") and o["sigma"] > 0 and not o.get("moved") else ():
+                    for way in (-1, 1) if k != "xyz".index(o["face"][1]) and "xyz"[k] not in o["centredOn"] else ():
+                        gone = o.get("apart", [0.0, 0.0, 0.0])[k]
+                        at = lambda v: me["solid"].translate(tuple(way * v * np.eye(3)[k]))
+                        lo, hi = 0.0, 3 * o["sigma"] - way * gone
+                        if hi <= 0 or not clear(at(hi), other["solid"], need):
+                            continue
+                        while hi - lo > 0.005:
+                            mid = (lo + hi) / 2
+                            lo, hi = (lo, mid) if clear(at(mid), other["solid"], need) else (mid, hi)
+                        ways.append(((abs(gone + way * hi)) / o["sigma"], k, way * hi, me, at(hi)))
+            if not ways:
+                continue                                         # the layout says so, with both parts in hand
+            _, k, by_, me, solid = min(ways, key=lambda w: w[0])
+            me["solid"], moved = solid, True
+            me["opening"]["centre"][k] += float(by_)
+            gone = np.array(me["opening"].get("apart", [0.0, 0.0, 0.0]))
+            gone[k] += by_
+            me["opening"]["apart"] = gone.round(3).tolist()
+        if not moved:
+            break
 
 
 def _onto(wanted, by, load, t, brief):
@@ -307,6 +350,38 @@ def _give_corner(fit, ext, log):
     ext["cornerGave"] = {"read": float(first), "now": float(now), "sigmas": round((first - now) / sigma, 2)}
     ext["form"]["corner"][0] = float(now)
     return True
+
+
+def _leave_rim(fit, body, brief, told):
+    """An opening that is told, not shown, in the face the picture does not see says something about the edge round that face: it is no rounder than leaves a
+    rim. The fit takes that edge to be like the top's, and an Ubo's front came out with no rim at its corners, the outside torn there. So where the
+    opening leaves less than the thinnest wall, that far down the edge, the edge gets sharper, within three sigmas. Returns the body."""
+    import trimesh
+    from shapely import Point, Polygon
+
+    from .dfm_reference import limits
+
+    least = brief.get("minMember") or (limits(brief.get("process")) or {}).get("minWall", 0.0)
+    rounds = {m["id"]: m.get("round", 0.0) for m in brief.get("unseen", []) if isinstance(m, dict)}
+    holes = [_prism(m, brief.get("skin", 1.6), None, rounds[m["id"]]).vertices[:, :2] for m in told if m["face"] == "-z" and not m.get("holes")]
+    if not holes or not least or fit.slab.turned:
+        return body
+    P = [Point(p) for p in np.vstack(holes)]
+
+    def rim(b):
+        cut = b.section([0, 0, 1], [0, 0, b.bounds[0][2] + least])
+        whole = max((Polygon(q[:, :2]) for q in cut.discrete), key=lambda q: q.area)
+        return min(whole.exterior.distance(p) * (1 if whole.contains(p) else -1) for p in P)
+
+    was = fit.slab.q["bottom"]
+    if rim(body) >= least:
+        return body
+    lo, hi = max(was - 3 * float(fit.sigma["bottom"]), 0.02), was
+    for _ in range(8):
+        fit.slab.q["bottom"] = mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if rim(fit.slab.faired().mesh(16)) >= least else (lo, mid)
+    fit.slab.q["bottom"] = lo
+    return fit.slab.faired().mesh(32)
 
 
 def _write_body(fit, body, out):
@@ -471,7 +546,9 @@ def exterior_from_picture(brief, base, out):
         twin = next((f for f in found if f["id"] == m.get("like") and f.get("holes") and f["face"][1] == m["face"][1]), None)
         if twin:                                                 # the same set of holes on the other side, seen through the body
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
+    body = _leave_rim(fit, body, brief, [f for f in found if f.get("told")])
     _follow(brief, base, found)
+    _apart(brief, base, found)
     _plugs(brief, base, found)
     _shown(brief, base, found)
     seam, fit.plain = {}, body                                   # `plain`: before its groove
@@ -644,7 +721,7 @@ def _edges(out, prod, stl, enc):
 
     import trimesh
 
-    from .rimcheck import rims
+    from .rimcheck import lip_ends, rims
     from .shapes import shape_from_spec
 
     if not stl:
@@ -665,8 +742,17 @@ def _edges(out, prod, stl, enc):
             into = ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]
             found += rims(halves[home], [], [{"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "inward": into,
                                               "at": at[s["id"]]["at"]["xyz".index(n[-1])]}])["rims"]
+    snaps, lip = split.get("snaps") or {}, split.get("lip") or {}
+    if "base" in halves and lip.get("clearance") and snaps.get("width") and snaps.get("form") not in ("lip", "wall"):      # (bars in the lip have ends of their own)
+        ends, up = [], np.eye(3)["xyz".index(n[-1])] * (-1 if n[0] == "-" else 1)
+        for s in at.values():
+            u, half = np.asarray(s["inward"], float), 0.5 * snaps["width"] + lip["clearance"] + 0.5      # where `shells` ends the lip
+            w = np.cross(up, u)
+            ends += [{"id": f"lip by {s['id']}, {'one' if sg > 0 else 'other'} side", "at": np.asarray(s["at"]) + sg * half * w, "along": sg * w,
+                      "inward": u, "into": -up} for sg in (1, -1)]
+        found += lip_ends(halves["base"], ends)
     bad = sorted((r for r in found if not r["ok"]), key=lambda r: -r["ragged"])
-    return {"ok": not bad, "rims": found, "value": f"{len(found) - len(bad)} of {len(found)} openings and pockets have clean edges"
+    return {"ok": not bad, "rims": found, "value": f"{len(found) - len(bad)} of {len(found)} openings, pockets and lip ends have clean edges"
             + (f"; ragged: {', '.join('%s %.0f%%' % (r['id'], 100 * r['ragged']) for r in bad)}" if bad else "")}
 
 

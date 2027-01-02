@@ -42,7 +42,10 @@ not the grid's. A part with less play than a cell has no zero on the grid:
 there the grid proposes and exact distances decide (`_ease`), and a refusal
 says what is short, against what, and by how much. A part short of a little
 room that those already in have to spare is let in by moving them all together
-(`_ease_all`). When some part still finds no place, the parts are put in again
+(`_ease_all`). When some part still finds no place, all of them are fitted at
+once (`jointfit.layouts`), and what that finds is held to the same clearances,
+ways in, openings and `against` and `near` as any layout. Where it finds none,
+or cables, heat or a centre of mass have a say, the parts are put in again
 (`_search_again`), at most `tries` times: snug, each where it leaves the room
 there is in one piece (`Costs.open`), and with what found no place earlier.
 What all went in the first way is never searched again. Checked on the drawn
@@ -345,7 +348,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     against what is in already, when the first time leaves some out.
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
-    groups, layout cost, clearance per component, blocked, seconds}. The
+    groups, layout cost, clearance per component, blocked, found (which of
+    its tries has the best layout), seconds}. The
     matrix maps a component's own (kit) coordinates into the product's."""
     from .interiorfits import side_gap
     from .interiorlayout import Costs, _runs, swelling
@@ -767,6 +771,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     def stamp(occ, g, R, t):
         return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
 
+    def beside(g, s):
+        """The room left in state s for g: what its margin is read against, a part that asks for more standing that much nearer."""
+        read = s.setdefault("beside", {})
+        if g.margin not in read:
+            occ = s["occ"]
+            for k, RT in s["poses"].items():
+                if gb_all[k].margin > g.margin + 1e-6:
+                    occ = np.minimum(occ, _off(gb_all[k], g, RT)(P).reshape(G.n))
+            read[g.margin] = occ
+        return read[g.margin]
+
     gb_all = {x.id: x for x in groups}
     shared = {}
     rim = _Rim(exterior, skin, op_shapes) if op_shapes and groups else None
@@ -784,7 +799,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         if quick is not None:
             placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
         best = None
-        tries = [(R, t, lr) for _, _, R, t, lr in candidates(g, orientations, s["occ"], placed, 6, 2, np.inf)]
+        tries = [(R, t, lr) for _, _, R, t, lr in candidates(g, orientations, beside(g, s), placed, 6, 2, np.inf)]
         if not tries:
             # lined up, it reaches off the grid: read it where its line puts it
             tries = [(R, lr["p0"] - lr["fp"], lr) for _, R, lr in orientations if lr is not None]
@@ -801,16 +816,20 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
         sl = g.margin - lr["fit"] if opening is not None else 0.0
         things = {**{f"the {k} (fixed)": sh.sdf for k, sh in fixed}, **{k: sh.sdf for k, sh in given_shapes.items()},
-                  **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
+                  **{k: _off(gb_all[k], g, RT) for k, RT in s["poses"].items()}}
         if opening is not None and len(g.members) > 1:
             # what it carries is short of room up at the opening, where it belongs, not at the depth where it all but fits: a
-            # pendant's magnets were read 4.5 mm down, under the lid they sit in
+            # pendant's magnets were read 4.5 mm down, under the lid they sit in. No further out than it was asked to sit: past that
+            # the room it finds in the hole is not its place (a room sensor's socket went 0.8 mm on, and its board, 0.02 mm
+            # short, was said to be 0.84 mm into the corner beside the port)
             own = (_dense(g.meshes[lr["member"]], 0.6) - g.pivot) @ R.T
             fits = lambda tt: float(_exact_room(own + tt, exterior, skin, op_shapes, [], {}, [], opening, lr["recess"] - g.margin,
                                                 sl, g.through, g.rim, g.fine).min()) >= g.margin - 1e-6
+            mouth = op_shapes[opening].get("plane")
+            out = np.inf if mouth is None else float(mouth) - lr["recess"] - float((own @ lr["axis"]).max())
             step = 4 * G.h if fits(t) else 0.0
             while step > 0.02:
-                if fits(t + step * lr["axis"]) and (t + lr["fp"] - lr["p0"]) @ lr["axis"] < 30 * G.h:
+                if (t + step * lr["axis"]) @ lr["axis"] <= out + 1e-6 and fits(t + step * lr["axis"]) and (t + lr["fp"] - lr["p0"]) @ lr["axis"] < 30 * G.h:
                     t = t + step * lr["axis"]
                 else:
                     step *= 0.5
@@ -872,6 +891,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         form gives it (`_form_turns`)} for those no quarter turn has a place for: flat to the form's faces first, then
         along its cavity, then the nearest of them all turned a little."""
         denied = []
+        moved_up.clear()
         for g in groups:
             g.rim, g.swell, g.swellAsked = asked[g.id]
         states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3),
@@ -948,10 +968,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     placed["__half__"] = s["halves"]
                     if quick is not None:
                         placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                    cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen,
+                    cands = candidates(g, orientations, beside(g, s), placed, max(3 * beam, 6) * widen,
                                        1 if turned == 3 else 4 * widen, slack,
                                        ranked.setdefault((si, slack, turned, g.rim is not None, g.swell and g.swell[1]), {}),
                                        thin if snug else None)
+                    # and the very place it is asked to sit, which the grid rules out where it has less play than half a cell
+                    cands += [(cands[0][0] if cands else 0.0, ri, R, t, lr) for ri, R, lr in orientations if (t := _asked(lr, op_shapes)) is not None]
                     if not cands:
                         continue
                     for cost, ri, R, t, lr in cands:
@@ -1099,6 +1121,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 kept = (g.rim, g.swell, g.swellAsked)
                 g.rim, g.swell, g.swellAsked = asked[g.id]
                 new_states = give(*tight, 1)
+                if new_states:
+                    moved_up.append(g.id)
                 if not new_states:
                     g.rim, g.swell, g.swellAsked = kept
             if not new_states and out is not None and len(blocked) + 1 >= out:
@@ -1128,12 +1152,92 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
     asked = {g.id: (g.rim, g.swell, g.swellAsked) for g in groups}       # what each may use and wants, before any gives way
     free = {g.id: [a for a in range(3) if a not in held_axes(g)[0]] for g in groups}
+
+    def at_once(s, base, seconds, asked_for=True):
+        """All of `base` moved into the room there is together (`jointfit.layouts`), those on a line held where layout s
+        has them: the first layout to pass what every layout has to pass, or None. asked_for: only one with each part
+        on the side it is to be `against` and next to those it is to be `near` (`_as_asked`)."""
+        from .formgrowth import Grown, _mesh
+        from .jointfit import cover, layouts
+        t1 = time.time()
+        held = {g.id for g in base if g.through or any(line_rule(g, R) != (None, None) for R in g.rots)}
+        if not held <= set(s["poses"]):
+            return None
+        read_faces()
+        for g in groups:
+            g.rim, g.swell, g.swellAsked = s["took"][g.id] if g.id in held else asked[g.id]
+            g.fine = g.margin + 0.02
+        if on_progress:
+            on_progress({"stage": "placement", "message": f"fitting all {len(base)} parts at once"})
+        form, gbid = np.asarray(_mesh(exterior).vertices, float), {g.id: g for g in base}
+        middle = 0.5 * (form.min(axis=0) + form.max(axis=0))
+        far = Grown(dict(enumerate(middle)), 1.0).far
+        stand = [*fixed, *given_shapes.items()]
+        boxes = [(lo, hi, far(lo), far(hi)) for _, sh in stand for lo, hi in zip(*cover(
+            sh if hasattr(sh, "exact_sdf") else _body(_mesh(sh)))[:2], strict=True)]
+        lines = {g.id: s["lines"].get(g.id) if g.id in held else None for g in base}
+        ways = {k: np.eye(3)[free[k]] if lr is None else np.atleast_2d(lr["axis"]) for k, lr in lines.items()}
+        # a form let out by as much as the parts left out are long has room for them all
+        let_out = sum(float(np.ptp(g.verts, axis=0).max()) + 2.0 * g.margin for g in base if g.id not in s["poses"])
+        near_skin = max(g.fine for g in base)
+        env = (G, exterior, skin, op_shapes, fixed, given_shapes)
+        sides, pairs = _asks(gbid, held) if asked_for else ((), ())
+        found = []
+
+        def take(poses):
+            """None: it does not fit; False: it fits and is no use as it lies; True: this one."""
+            poses = _ease_all({g.id: poses[g.id] for g in base}, gbid, ways, lines, *env)
+            if poses is None:
+                return None
+            there = _as_asked(poses, gbid, held, *env)      # moves each as near to where it is asked to be as it gets, either way
+            if asked_for and not there:
+                return False
+            laid = 0.0
+            if judge is not None:
+                occ = occ0
+                for k, RT in poses.items():
+                    occ = stamp(occ, gbid[k], *RT)
+                laid = judge({"transforms": _member_tf(poses, gb_all, given_shapes), "new": [m for g in base for m in g.members],
+                              "room": np.minimum(room_base, occ), "origin": G.lo + 0.5 * G.h, "pitch": G.h})
+                if laid is None:
+                    return False
+            into = _settled_holds(poses, poses, gbid, access, None, given_shapes, room_base, stamp, occ0, G)
+            if into is None:
+                return False
+            cost = laid + sum(_upkeep(k, poses, 0.0, gbid, free, costs, meshes, env[1:]) for k in poses)
+            found.append({"poses": poses, "lines": lines, "ways": into, "cost": cost,
+                          "took": {g.id: (g.rim, g.swell, g.swellAsked) for g in groups}})
+            return True
+        layouts(base, {k: (*s["poses"][k], far(s["poses"][k][1])) for k in held}, stand, boxes,
+                lambda p: _exact_room(p, exterior, skin, op_shapes, [], {}, [], exact=near_skin), skin,
+                [o["axis"] for o in op_shapes.values()], form, middle, let_out, lambda: seconds - (time.time() - t1), take,
+                [(k, int(np.argmax(np.abs(d))), float(d.sum())) for k, d in sides if np.count_nonzero(d) == 1],
+                [(k, of, gap) for k, of, _, gap in pairs if of in gbid])
+        return found or None
+
+    moved_up = []                 # let in by moving up those already in, in the fill that ran last
     states, blocked = fill(order)
+    found = f"others moved up for {', '.join(moved_up)}" if moved_up else "one at a time"
     if tries and len(blocked) and states[0]["poses"]:
         again = [k for k, v in blocked.items() if not v.get("orientationConflict") and alone(gb_all[k])]
         if again:
             free_mm3 = float(np.count_nonzero(np.minimum(room_base, occ0) > 0)) * G.h ** 3 if not any(g.through for g in groups) else np.inf
-            states, blocked = _search_again(fill, order, states, blocked, again, tries, beam, free_mm3, on_progress)
+            short = len(blocked)
+            others = {k: v for k, v in blocked.items() if k not in again}
+            base, first = [g for g in order if g.id not in others], states[0]
+            # no longer than it took to get here, which is less than the tries it may spare; and what cables, heat and the
+            # centre of mass cost it does not know: with those, and for a layout with a part not where it was asked to be,
+            # it is turned to only when the tries leave a part out too
+            told = judge is None and heat is None and not w_com and not w_center
+            fits, so_far = sum(g.volume for g in base) <= free_mm3, time.time() - t0
+            once = at_once(first, base, so_far) if told and fits else None
+            if once is None:
+                states, blocked = _search_again(fill, order, states, blocked, again, tries, beam, free_mm3, on_progress)
+                found = "put in again" if len(blocked) < short else found
+                if fits and len(blocked) > len(others) and (not told or any(_asks(gb_all, ()))):
+                    once = at_once(first, base, so_far, False)
+            if once is not None:
+                states, blocked, found = once, others, "all at once"
     left_out = [k for k, v in blocked.items() if not v.get("orientationConflict") and "cables" not in v["reason"]]
     if left_out:
         # no quarter turn has a place for them, in any order tried: the turns the form gives
@@ -1149,7 +1253,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 on_progress({"stage": "placement", "message": f"{', '.join(slant)}: no quarter turn fits, trying the form's own directions"})
             got, left = fill(order, slant=slant)
             if len(left) < len(blocked):
-                states, blocked = got, left
+                states, blocked, found = got, left, "turned to the form"
     if states[0].get("took"):
         for g in groups:
             g.rim, g.swell, g.swellAsked = states[0]["took"][g.id]
@@ -1184,6 +1288,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         # the faces themselves say is short is made up, all parts moving together, or left and reported
         ways = {k: np.eye(3)[free[k]] if s["lines"].get(k) is None else np.atleast_2d(s["lines"][k]["axis"]) for k in s["poses"]}
         poses = _ease_all(s["poses"], gb, ways, s["lines"], G, *env) if s["poses"] else None
+        if poses is None and s["poses"]:
+            # a part asked to be against a side is the one that stands too near it, and that way is the only one that helps
+            poses = _ease_all(s["poses"], gb, {k: np.eye(3) if s["lines"].get(k) is None else ways[k] for k in ways}, s["lines"], G, *env)
         if poses is not None and any(np.linalg.norm(poses[k][1] - s["poses"][k][1]) > 1e-6 for k in poses):
             into = _settled_holds(poses, s["poses"], *holds)
             if into is not None:
@@ -1195,7 +1302,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 G, stamp, s["poses"], occ0, s["why"])
     for lay in layouts:
         del lay["bodies"]
-    return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked,
+    return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked, "found": found,
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
 
 
@@ -1249,7 +1356,7 @@ def _around(k, poses, gb, costs, meshes, env) -> tuple:
     moment about the exterior's centre."""
     g = gb[k]
     exterior, skin, op_shapes, fixed, given_shapes = env
-    others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items() if j != k]
+    others = [_off(gb[j], g, RT) for j, RT in poses.items() if j != k]
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim, pad=2.0)
@@ -1430,8 +1537,11 @@ def _straighten(s, gb, free, costs, heat, byid, meshes, env, straight, holds) ->
 
         def way(tt, need, k=k, g=g, R=R, d=d, shell=shell, at=at):
             return straight(k, shell + tt, lambda p: g.sdf(R, tt, p), _pbounds(g, R, tt), at, d, need)
-        # the path stops as soon as it is free, the clearance is a little further on
-        start = next(((t + move + x * u, need) for need in (g.margin, 0.0) for x in (0.0, g.margin, 2.0 * g.margin)
+        # the path stops as soon as the grid has it free, by as much as a cell too soon; the clearance is a little further on
+        near = [(need, x) for need in (g.margin, 0.0) for x in (0.0, g.margin, 2.0 * g.margin)]
+        past = [(need, x) for x in np.arange(2.0 * g.margin, 2.0 * g.margin + 2.0 * holds[-1].h, 0.5 * g.margin)[1:]
+                for need in (g.margin, 0.0)]
+        start = next(((t + move + x * u, need) for need, x in near + past
                       if float(room(full + t + move + x * u).min()) >= g.margin - 0.02 and way(t + move + x * u, need)), None)
         if start is None:
             continue
@@ -1774,7 +1884,9 @@ class _Rim:
             return np.sqrt(np.maximum(self.tree.squared_distance(*self.mesh, np.ascontiguousarray(p))[0], 0.0))
         except ImportError:
             import trimesh
-            return trimesh.proximity.closest_point(trimesh.Trimesh(*self.mesh, process=False), p)[1]
+            m, p = trimesh.Trimesh(*self.mesh, process=False), np.asarray(p, float).reshape(-1, 3)
+            # (a few at a time: trimesh refuses a question with more than 50 million faces to look at)
+            return np.concatenate([np.zeros(0)] + [trimesh.proximity.closest_point(m, p[i:i + 2000])[1] for i in range(0, len(p), 2000)])
 
     def room(self, pts, e):
         out = np.full(len(pts), -np.inf)
@@ -1868,11 +1980,15 @@ def _ease(room, pts, t, need: float, B, reach: float):
         q = pts[i] + t
         J = np.column_stack([(room(q + 0.01 * b) - room(q - 0.01 * b)) / 0.02 for b in B])
         off = (t - t0) @ B.T
-        lp = linprog(np.r_[np.zeros(k), -1.0], A_ub=np.column_stack([-J, np.ones(len(i))]), b_ub=r[i],
-                     bounds=[(max(-trust, -reach - o), min(trust, reach - o)) for o in off] + [(None, need + 0.02)])
+        # (each slide as its way forth less its way back: the shortest of all the moves that make as much room, as in
+        # `_ease_all`. A part short of room one way went 0.5 mm along the other two as well, for nothing)
+        lim = [(max(-trust, -reach - o), min(trust, reach - o)) for o in off]
+        lp = linprog(np.r_[np.full(2 * k, 1e-3), -1.0], A_ub=np.column_stack([-J, J, np.ones(len(i))]), b_ub=r[i],
+                     bounds=[(max(a, 0.0), max(z, 0.0)) for a, z in lim] + [(max(-z, 0.0), max(-a, 0.0)) for a, z in lim]
+                     + [(None, need + 0.02)])
         if lp.status != 0:
             break
-        t1 = t + lp.x[:k] @ B
+        t1 = t + (lp.x[:k] - lp.x[k:2 * k]) @ B
         r1 = room(pts + t1)
         if float(r1.min()) > w + 1e-4:
             gain = float(r1.min()) - w
@@ -1917,6 +2033,13 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
     return r
 
 
+def _off(o, g, RT):
+    """The room group g has off group o placed by RT, less what o asks for over g's own margin: each keeps its clearance,
+    whichever went in first (a cell that asked for 1.8 mm had a motor put 0.97 mm from it, which asked for 0.5)."""
+    more = max(o.margin - g.margin, 0.0)
+    return lambda p: o.room_sdf(*RT, p) - more
+
+
 def _group_points(g, R):
     """Dense points of the group turned by R, its cell's room to swell included."""
     v = np.vstack([_dense(g.meshes[m], 0.6) for m in g.members]) - g.pivot
@@ -1926,7 +2049,7 @@ def _group_points(g, R):
 def _turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, about):
     """The pose near (R, t) with the most room when the part may also turn a little about the rows of `about`."""
     from .formturns import fit
-    others = [(lambda p, gg=groups_by_id[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, None, 0.3 - g.margin, 0.0, g.through,
@@ -1934,11 +2057,17 @@ def _turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, poses
     return fit(room, _group_points(g, R), R, t, g.margin, 2.0 * G.h, about)[:2]
 
 
+def _asked(lr, op_shapes):
+    """Where a part lined up with an opening goes: on the opening's middle line, at the depth it is asked to sit. None for any other rule."""
+    mouth = op_shapes[lr["opening"]].get("plane") if lr is not None and lr["kind"] == "alignTo" else None
+    return None if mouth is None else lr["p0"] - lr["fp"] + (float(mouth) - lr["recess"] - float(lr["p0"] @ lr["axis"])) * lr["axis"]
+
+
 def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g, measure=False):
     """Snap a line rule's face onto its line, then push along the rule's
     direction as far as the exact room allows (up to a grid cell)."""
     pts0 = _group_points(g, R)
-    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
     opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
     recess = lr["recess"] if lr is not None and lr["kind"] == "alignTo" else 0.3
     mg = g.margin
@@ -1957,6 +2086,11 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         return float(room(few + tt).min()) >= mg - 1e-3 and float(room(pts0 + tt).min()) >= mg - 1e-3
 
     t = np.asarray(t, float)
+    mouth = op_shapes[opening].get("plane") if opening is not None else None
+    short = (lambda tt: np.inf) if mouth is None else lambda tt: float(mouth) - recess - float((tt + lr["fp"]) @ lr["axis"])
+    if short(t) < 0:
+        # no further out than it is asked to sit: a watch's socket, asked 1.9 mm in, went out to 0.4, and its board into the buttons' places
+        t = t + short(t) * lr["axis"]
     if lr is not None:
         fpw = t + lr["fp"]
         rel = fpw - lr["p0"]
@@ -1969,6 +2103,12 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
                 break
         else:
             t = t - lat
+    if G.h < short(t) < np.inf and not measure:
+        # where it is asked to sit, a hair off the opening's middle, before it stays more than a cell back: a watch's button, its hole
+        # told 0.06 mm too near the display, went 17 mm back into the middle of the watch for want of it
+        at, w = _ease(room, pts0, t + short(t) * lr["axis"], mg, np.eye(3), 0.75 * G.h)
+        if w >= mg - 1e-3:
+            return at, True
     pushes = []
     if lr is not None:
         pushes.append(lr["axis"])
@@ -1995,12 +2135,12 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
     for i, d in enumerate(pushes):
         # into its opening as far as the exact room allows: the recess
         # stops it (the grid may have left it short of the opening's mouth)
-        reach = 3 * G.h if not (i == 0 and opening is not None) else 30 * G.h
+        reach = 3 * G.h if not (i == 0 and opening is not None) else min(30 * G.h, max(short(t), 0.0))
         # (to a few microns: a stack from one opening to the other, a light, a board, its cell and the charger's contacts, has
         # 0.1 mm in all to spare)
         step, moved = 0.5 * G.h, 0.0
         while step > 0.004 and moved < reach:
-            if ok(t + step * d):
+            if moved + step <= reach and ok(t + step * d):
                 t = t + step * d
                 moved += step
             else:
@@ -2029,7 +2169,7 @@ def _ease_all(poses, gb, ways, lines, G, exterior, skin, op_shapes, fixed, given
                            g.margin - lr["fit"] if o else 0.0, g.through, g.rim, g.margin + 0.02) - g.margin
 
     def off_part(k, j, p):
-        return gb[j].room_sdf(poses[j][0], at[j], p) - gb[ids[max(ids.index(k), ids.index(j))]].margin
+        return gb[j].room_sdf(poses[j][0], at[j], p) - max(gb[k].margin, gb[j].margin)
 
     def read(keep=None):
         """{(part, against): (room past the clearance, points)}, of the points that can matter."""
@@ -2091,12 +2231,55 @@ def _ease_all(poses, gb, ways, lines, G, exterior, skin, op_shapes, fixed, given
     return {k: (poses[k][0], at[k]) for k in ids}
 
 
+def _asks(gb, held) -> tuple:
+    """What the parts ask of the form's sides and of each other: ([(id, direction)] of those to be `against` it, [(id,
+    the group the other part is in or "", the other part, mm)] of those to be `near`, with the gap between the two under
+    which no part of the list could go between them). held: ids a rule keeps on a line, which nothing moves off it."""
+    group = {m: k for k in gb for m in gb[k].members}
+    sides = [(k, _axis_vec(c["against"])) for k in gb if k not in held for _, c in gb[k].rules if c.get("against") is not None]
+    thin = min(float(np.ptp(g.verts, axis=0).min()) for g in gb.values())
+    pairs = {(k, group.get(n, ""), n, thin + 2.0 * gb[k].margin) for k in gb for _, c in gb[k].rules for n in c.get("near") or []}
+    return sides, sorted(p for p in pairs if p[1] != p[0] and not (p[0] in held and p[1] in held))
+
+
+def _as_asked(poses, gb, held, G, exterior, skin, op_shapes, fixed, given_shapes) -> bool:
+    """Each part pushed to the side it is asked to be `against` (in place), and whether all are as `_asks` has it:
+    stopped there by the skin or by what stands in the form, not by another part, and next to those it is to be `near`."""
+    sides, pairs = _asks(gb, held)
+    for _ in sides:                             # one may wait for the next to make way
+        most = 0.0
+        for k, _ in sides:
+            R, t = poses[k]
+            to, fits = _refine(gb[k], R, t, None, G, exterior, skin, op_shapes, fixed, given_shapes,
+                               {j: RT for j, RT in poses.items() if j != k}, gb, gb[k].rules)
+            if fits:
+                poses[k], most = (R, to), max(most, float(np.linalg.norm(to - t)))
+        if most < 0.02:
+            break
+    for k, d in sides:
+        g, (R, t) = gb[k], poses[k]
+        if float(_exact_room(_group_points(g, R) + t + 0.02 * d, exterior, skin, op_shapes, fixed, given_shapes, [], None, 0.3,
+                             0.0, g.through, g.rim, g.fine).min()) >= g.margin:
+            return False
+    for k, of, n, gap in pairs:
+        p = _group_points(gb[k], poses[k][0]) + poses[k][1]
+        if of:
+            sh, p = gb[of].shapes()[gb[of].members.index(n)], (p - poses[of][1]) @ poses[of][0]
+        elif n in given_shapes:
+            sh = given_shapes[n]
+        else:
+            continue
+        if float(sh.sdf(p).min()) >= gap:
+            return False
+    return True
+
+
 def _snug(g, R, t, free, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id):
     """The group slid along each free axis onto the nearer of what is each side of it there, where that is within the
     two cells the grid can be out by: to its clearance, by exact distances."""
     pts = _group_points(g, R)
     few = pts[::max(len(pts) // 1500, 1)]
-    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
+    others = [_off(groups_by_id[k], g, RT) for k, RT in poses.items()]
 
     def least(p):
         return float(_exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, None, 0.3, 0.0, g.through, g.rim,
