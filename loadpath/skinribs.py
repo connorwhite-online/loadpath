@@ -204,8 +204,11 @@ class Interior:
         ops = raw.get("openings")
         self.openings = skin_openings(ops, ext, study.base_dir) if ops else []
         self.outside = self._filled(ops)
-        if self.outside is not ext:
-            _exact(self.outside, wall + self.most + 2.0)
+        for q in [self.outside] * (self.outside is not ext) + [whole for whole, *_ in self.lined]:
+            _exact(q, wall + self.most + 2.0)
+        for _, port, *_ in self.lined:
+            port.exact_band(1.6 * wall, out=1.6 * wall)
+        if self.outside is not ext or self.lined:
             self.depth.reshape(-1)[inside] = self.under(P[inside])
 
         def on(shape_, pad=2.0):
@@ -361,9 +364,9 @@ class Interior:
         return sum(flat[1:], flat[0]).area() > full, any(
             f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
 
-    def _lined(self, o, q) -> bool:
-        """Whether the exterior is drawn hollow at an opening deeper than the skin, down to a floor: its sides are then drawn
-        faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
+    def _lined(self, o, q):
+        """(axis, sign, where its floor lies) if the exterior is drawn hollow at an opening deeper than the skin, down to a floor,
+        or None: its sides are then drawn faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
         A desk hub's port, drawn 2 mm deep in a 1.2 mm wall, was filled and lost the last 0.8 mm of its lining all round (#221)."""
         from shapely.geometry import Polygon
 
@@ -371,7 +374,7 @@ class Interior:
         from .surfaceread import _tool
         way, raw = o.get("inward", "+z"), self.study.raw.get("skin")
         if not (isinstance(way, str) and len(way) == 2):
-            return False
+            return None
         skin = float((raw.get("thickness") if isinstance(raw, dict) else raw) or self.wall0)
         tool, ax, sign = _tool(q), "xyz".index(way[1]), 1.0 if way[0] == "+" else -1.0
         start, end = (float(np.asarray(b.bounds())[k, ax]) if b is self.ext else float(b.bounds[k, ax])
@@ -379,53 +382,89 @@ class Interior:
         t, flat = np.arange(-0.1, sign * (end - start) + 0.15, 0.05), [k for k in range(3) if k != ax]
         loops = _outline(tool, ax, float(tool.bounds[:, ax].mean()))
         if not loops or not len(t):
-            return False
+            return None
 
         def met(P):
             """How far on from `start` each of P, taken along the way in, first lies in the exterior (inf: nowhere)."""
             Q = np.repeat(P[:, None], len(t), 1)
             Q[:, :, ax] = start + sign * t
-            there = (np.asarray(self.ext.sdf(Q.reshape(-1, 3))) < 0).reshape(len(P), -1)
-            return np.where(there.any(1), t[there.argmax(1)], np.inf)
+            d = np.asarray(self.ext.sdf(Q.reshape(-1, 3))).reshape(len(P), -1)
+            k, i = (d < 0).argmax(1), np.arange(len(P))
+            part = np.where(k > 0, d[i, k] / np.minimum(d[i, k] - d[i, k - 1], -1e-9), 0.0)
+            return np.where((d < 0).any(1), t[k] - 0.05 * np.clip(part, 0.0, 1.0), np.inf)
         mouth = met(np.concatenate(loops)[::4])
         mid = np.zeros((len(loops), 3))
         mid[:, flat] = [Polygon(loop[:, flat]).representative_point().coords[0] for loop in loops]
-        deep = met(mid).min() - np.median(mouth)
-        return bool(np.isfinite(deep) and deep > skin + 0.5)
+        mid = met(mid)
+        deep = mid.min() - np.median(mouth)
+        return (ax, sign, start + sign * float(mid.max())) if np.isfinite(deep) and deep > skin + 0.5 else None
 
     def _filled(self, ops):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
         round the slots cut through it and the web on it (a room sensor's cover). One that a part stands in over half its
         mouth is no slot but a pocket, whose sides are the outside's and have their wall (round a watch's display they were
-        left out, and the room broke into the pocket). The exterior itself where it is drawn whole."""
-        from .shapes import MeshShape, main_piece
+        left out, and the room broke into the pocket). The exterior itself where it is drawn whole. `lined` keeps, of each opening whose
+        sides are drawn faces, the exterior with that one filled as well, the opening, and its floor (axis, sign, where): for `under`."""
+        from .shapes import MeshShape, main_piece, trimesh_from_manifold
         from .sharp import exact_manifold
         from .spec import _leg_direction
         import manifold3d as m3d
-        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, q)[0]
-               and not self._lined(o, q)]
-        if not cut:
+        cut, lined = [], []
+        for o, q in zip(ops or [], self.openings):
+            if o.get("depth") is None:
+                continue
+            floor = self._lined(o, q)
+            if floor:
+                lined.append((o, q, floor))
+            elif not self._filling(o, q)[0]:
+                cut.append((o, q))
+        self.lined = []
+        if not cut and not lined:
             return self.ext
         whole = exact_manifold(self.ext)
         mesh = main_piece(whole)[0]
         T, C, N, A = mesh.triangles, mesh.triangles_center, mesh.face_normals, mesh.area_faces
-        fill = []
-        for o, q in cut:
+
+        def plugs(o, q):
             lo, hi = (np.asarray(b, float) for b in q.bounds())
             by = np.nonzero(((T.max(1) > lo - 0.2) & (T.min(1) < hi + 0.2)).all(1))[0]
             side = by[np.abs(N[by] @ np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)) < 0.5]
             # its walls are there: more of them than a wall's own square (its silhouette is read to a tenth of a millimetre)
-            if len(side) and A[side[np.abs(np.asarray(q.sdf(C[side]))) < 0.15]].sum() > self.wall0 ** 2:
-                for b in exact_manifold(q).decompose():
-                    box = np.array(b.bounding_box()).reshape(2, 3)
-                    c, size = box.mean(0), np.maximum(np.ptp(box, axis=0), 1e-6)
-                    fill.append(b.translate(tuple(-c)).scale(tuple((size + 0.2) / size)).translate(tuple(c)))
-        return MeshShape(main_piece(m3d.Manifold.batch_boolean([whole] + fill, m3d.OpType.Add))[0]) if fill else self.ext
+            if not len(side) or A[side[np.abs(np.asarray(q.sdf(C[side]))) < 0.15]].sum() <= self.wall0 ** 2:
+                return []
+            out = []
+            for b in exact_manifold(q).decompose():
+                box = np.array(b.bounding_box()).reshape(2, 3)
+                c, size = box.mean(0), np.maximum(np.ptp(box, axis=0), 1e-6)
+                out.append(b.translate(tuple(-c)).scale(tuple((size + 0.2) / size)).translate(tuple(c)))
+            return out
 
-    def under(self, P):
-        """How deep points lie under the outside, mm."""
-        return -np.asarray(self.outside.sdf(P))
+        def filled(fill):
+            return MeshShape(main_piece(m3d.Manifold.batch_boolean([whole] + fill, m3d.OpType.Add))[0]) if fill else self.ext
+        fill = [b for o, q in cut for b in plugs(o, q)]
+        for o, q, floor in lined:
+            more = plugs(o, q)
+            if more:
+                port = MeshShape(trimesh_from_manifold(exact_manifold(q)))
+                self.lined.append((filled(fill + more), port, *floor))
+        return filled(fill)
+
+    def under(self, P, wall: float | None = None):
+        """How deep points lie under the outside, mm. The lining of a port drawn hollow ends at the port's own floor, where a
+        point is as deep as in a wall without the port: measured off the floor's edge, a desk hub's ran on a whole wall past it
+        and hung in the room, rolled under."""
+        D, wall = -np.asarray(self.outside.sdf(P)), self.wall0 if wall is None else wall
+        for whole, port, ax, sign, floor in self.lined:
+            lo, hi = (np.asarray(b, float) for b in port.bounds())
+            q = np.nonzero(np.linalg.norm(np.maximum(np.maximum(lo - P, P - hi), 0.0), axis=1) < D + wall)[0]
+            if len(q):
+                # the lining is a wall thick round the port and ends flat at its floor, its edge rounded as a rib's top is;
+                # the wall behind it is the wall without the port, and the two meet in the fillet ribs have
+                past = sign * (P[q, ax] - floor) + wall
+                lining = -_blend(-np.asarray(port.sdf(P[q])), -past, 0.35 * wall)
+                D[q] = _blend(-np.asarray(whole.sdf(P[q])), lining, 0.5 * wall)
+        return D
 
     def _under(self, shape, skin: float, step: float = 0.3) -> list:
         """What of `shape` lies deeper than the skin, as solids: its own faces, and the skin's inner face."""
@@ -1323,7 +1362,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     r = 0.25 * wall if fillet is None else fillet
     ext = it.ext
     _exact(ext, wall + it.reach.max() + 2.0)
-    _exact(it.outside, wall + it.reach.max() + 2.0)
+    for q in [it.outside] + [whole for whole, *_ in it.lined]:
+        _exact(q, wall + it.reach.max() + 2.0)
+    for _, port, *_ in it.lined:
+        port.exact_band(1.6 * wall, out=1.6 * wall)
     mounts = [m.shape for m in st.preserve if m.id != "skin"]
     from scipy.ndimage import map_coordinates
 
@@ -1358,7 +1400,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
-        f = it.under(P) + lattice(it.lift, P) - wall
+        f = it.under(P, wall) + lattice(it.lift, P) - wall
         rib = (tops(P, f, a, z, held) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
@@ -1415,7 +1457,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
     def field(P, whole=False):
         """> 0 in the part, < 0 in the room. What is drawn is left out where it gets no fillet, unless `whole`."""
-        D = it.under(P)
+        D = it.under(P, wall)
         f = D + lattice(it.lift, P) - wall
         if it.slope:
             # the core slides off the walls beside the pull as well: they thicken by the draft toward the floor,
@@ -1457,19 +1499,18 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 m[q] = np.minimum(m[q], sh.sdf(P[q]))
         # the drawn shapes go in themselves, below; here they stop 0.01 mm short, or their faces and the field's lie
         # a rounding apart and leave films between them that an STL cannot hold
-        # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
-        # sharp tips beside a cover's hooks)
+        # (the fillet round what is drawn fades out toward a room, or the room cuts it off in sharp tips. At the parting face it is
+        # cut off flat, as the wall is: faded there over a step of the grid, it ended in an ear beside every rib of a desk hub)
         def clear(P, room, far):
             """How far P is from a room, or a pocket (by 2 r), that ends a fillet."""
             return np.minimum.reduce([room, nearest(pockets, P, far + 2 * r) - 2 * r, nearest([k.shape for k in exact], P, max(far, r + 0.5))])
         free, m = clear(P, room, r), m + 0.01
-        fade = np.clip(2.0 * np.minimum(free, lattice(np.minimum(it.region, 9.0), P)), 1e-3, 2 * r)
+        fade = np.clip(2.0 * free, 1e-3, 2 * r)
         if not whole:
             # with no fillet the corner between the two is sharp, and marching cubes cut it off by up to a step of the grid: a
             # desk hub's four snap ledges each had a strip of torn facets down both sides (#223). The drawn shape goes in as a solid,
             # which makes that corner exactly: as the fillet fades beside a room the field lets go of the shape, and as deep into it
-            # as the grid reaches from there (a point inside is as far from the room outside as it is deep). Not at the parting face:
-            # a fillet runs out on it within a step of the grid, and let go there it ended in a notch
+            # as the grid reaches from there (a point inside is as far from the room outside as it is deep)
             t, q = np.clip(free, 0.0, r) / r, np.nonzero(m < 0)[0]
             if len(q):
                 deep = np.minimum(-m[q], 3 * pitch)

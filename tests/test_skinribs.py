@@ -492,6 +492,13 @@ def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
     it.prepare([])
     part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
     assert part.contains([[4.6, 0.0, 1.9], [-4.6, 0.0, 1.9], [0.0, 3.6, 1.9]]).all() and not part.contains([[0.0, 0.0, 1.5]]).any()
+    # and it ends there, flat, as the wall it stands on: it ran on by a wall's thickness with a rolled edge
+    rim = part.vertices[np.all((np.abs(part.vertices[:, :2]) < [6.5, 5.5]) & (np.abs(part.vertices[:, :2]) > [0, 0]), 1)]
+    assert rim[:, 2].max() == pytest.approx(2.0, abs=0.01)
+    assert not part.contains([[4.6, 0.0, 2.1], [0.0, 3.6, 2.1], [4.6, 3.6, 2.1]]).any()
+    assert it.under(np.array([[0.0, 9.0, 1.9]]))[0] == pytest.approx(1.9, abs=0.03)
+    with_part = dict(raw, keepOut=[{"id": "socket", "bore": False, "shape": {"type": "box", "min": [-3.6, -2.6, 0.5], "max": [3.6, 2.6, 8]}}])
+    assert Interior(study_from_dict(with_part, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4).lined       # a socket in its mouth is no reason
 
 
 def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():
