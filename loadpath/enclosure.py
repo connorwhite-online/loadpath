@@ -354,7 +354,7 @@ def _conforming_cradle(meshes, bounds, side: np.ndarray, thickness: float, ext_s
     import manifold3d as m3d
     import trimesh
 
-    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    from .shapes import closed_in_file, manifold_from_trimesh, trimesh_from_manifold
     from .spec import _frame
     try:
         if not meshes:
@@ -396,15 +396,23 @@ def _conforming_cradle(meshes, bounds, side: np.ndarray, thickness: float, ext_s
         shadow = man.transform(T).project()
         hz0, hz1 = float(H.min()) - thickness - 1.0, float(H.max()) + 1.0
         prism = m3d.Manifold.extrude(shadow, hz1 - hz0).translate((0.0, 0.0, hz0))
+        levels = _levels(man.transform(T), H, miss, step, float(thickness))
+        if levels is not None:
+            prism = levels
         prism = prism.transform(np.hstack([R.T, np.zeros((3, 1))]))
         if prism.volume() <= 1e-6:
             return None
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        trimesh_from_manifold(prism).export(path)
+        drawn = closed_in_file(trimesh_from_manifold(prism))
+        if drawn is None:
+            return None
+        drawn.export(path)
         if not trimesh.load(path, force="mesh").is_watertight:
             return None
     except Exception:  # noqa: BLE001 - the bounding slab stands in
         return None
+    if levels is not None:
+        return {"type": "intersect", "shapes": [{"type": "mesh", "path": os.path.abspath(path)}, ext_spec]}
     hf = {"type": "heightfield", "normal": _r(n, 6), "axes": [_r(e1, 6), _r(e2, 6)],
           "origin": _r(lo, 4), "step": step}
     low = _offset_below(H, step, float(thickness))
@@ -413,6 +421,49 @@ def _conforming_cradle(meshes, bounds, side: np.ndarray, thickness: float, ext_s
         {**hf, "heights": np.round(H, 4).tolist(), "side": "below", "depth": round(float(thickness) + 1.0, 4)},
         {**hf, "heights": np.round(low, 4).tolist(), "side": "above", "depth": round(float(thickness) + 1.0, 4)},
         ext_spec]}
+
+
+def _levels(man, H, miss, step: float, t: float):
+    """The layer under a part whose underside is flats at several heights, drawn exactly: under each flat a plate `t` deep with that
+    flat's own outline, in the part's (u, v, n). None where the underside is one surface, or curved: the height field follows that.
+    Across a step the field's 0.5 mm squares left a stair of chips, 14 pieces of them under a coin cell whose upper tab stands out
+    3.85 mm over the face it lies on, and the delivered seat was torn there.
+
+    No plate is drawn narrower than it is thick, nor under metal too thin to rest on: a cell's solder tab is 0.25 mm. (Assumed: no
+    thicker than 0.5 mm is a tab or a lead, where the part rests on something thicker beside it.)"""
+    import manifold3d as m3d
+    from scipy import ndimage
+    steep = np.hypot(*np.gradient(H, step)) > np.sqrt(3.0)
+    tag, count = ndimage.label(~steep)
+    if count < 2:
+        return None
+
+    def grown(f, by):
+        return f.offset(by, m3d.JoinType.Round, circular_segments=48)
+    flats = []
+    for k in range(1, count + 1):
+        on = (tag == k) & ~miss
+        if not on.any():
+            continue
+        z = float(np.median(H[on]))
+        if float(np.ptp(H[on])) > 0.05:
+            if on.sum() * step ** 2 < t * t:
+                continue                    # (a place or two on the edge of a step)
+            return None
+        if any(abs(z - q[0]) < 0.05 for q in flats):
+            continue
+        # what the part is just over that height less what hangs lower: this flat to its own edge. Notches and slits in it are filled
+        face = grown(grown(man.slice(z + 0.05), 2.0 * t), -2.0 * t) - man.trim_by_plane((0.0, 0.0, -1.0), 0.05 - z).project()
+        face = (grown(grown(face, -0.5 * t), 0.5 * t) ^ face).simplify(0.01)
+        above = man.trim_by_plane((0.0, 0.0, 1.0), z - 0.01) ^ m3d.Manifold.extrude(face, 1e3).translate((0.0, 0.0, z - 0.05))
+        if face.area() < t * t or above.is_empty():
+            continue
+        flats.append((z, face, above.volume() / face.area()))
+    thickest = max((q[2] for q in flats), default=0.0)
+    flats = [q for q in flats if q[2] > 0.5 or thickest <= 0.5]
+    if not flats:
+        return None
+    return m3d.Manifold.batch_boolean([m3d.Manifold.extrude(f, t).translate((0.0, 0.0, z - t)) for z, f, _deep in flats], m3d.OpType.Add)
 
 
 def _offset_below(H, step: float, t: float):

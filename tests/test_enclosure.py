@@ -711,6 +711,32 @@ def test_a_cradle_follows_a_round_cell():
     assert not m.contains([[0, 9.6, -8.0], [0, 0, -8.5], [40.0, 0, -9.6]]).any()
 
 
+def test_a_cradle_under_a_stepped_part_is_whole_plates_not_chips():
+    """A coin cell in its holder, a 0.25 mm tab standing out over its top: followed by heights every 0.5 mm, its seat was 1 plate with
+    a stair for an edge and 13 chips, and was delivered torn. A driver hangs by its flange: both of its faces get their plate."""
+    import trimesh
+
+    from loadpath.enclosure import _conforming_cradle
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    ext = {"type": "box", "min": [-50, -50, -30], "max": [50, 50, 30]}
+
+    def drawn(*rings):
+        part = trimesh.boolean.union([trimesh.creation.cylinder(radius=r, segment=[[0.0, 0.0, a], [0.0, 0.0, b]], sections=128) if np.isscalar(r)
+                                      else trimesh.creation.box(bounds=[[r[0], r[1], a], [r[2], r[3], b]]) for r, a, b in rings], engine="manifold")
+        spec = _conforming_cradle([part], part.bounds, np.array([0.0, 0.0, -1.0]), 1.0, ext, os.path.join(_DIR, "cradle-steps.stl"))
+        return trimesh_from_manifold(shape_from_spec(spec).to_manifold()).split()
+    # the tab alone over the step: one round plate, its edge the cell's own
+    only, = drawn((10.0, 0.0, 3.2), ((-13.0, -6.3, 11.0, 7.1), 3.1, 3.35))
+    assert np.allclose(only.bounds, [[-10, -10, -1], [10, 10, 0]], atol=0.02) and abs(only.volume - 100 * np.pi) < 2.0
+    # a flange 3 mm thick is stood on, right up to the magnet under it
+    low, high = sorted(drawn((10.0, 0.0, 8.05), (16.0, 8.0, 11.0)), key=lambda m: m.bounds[0][2])
+    assert abs(low.volume - 100 * np.pi) < 2.0 and np.allclose(high.bounds[:, 2], [7.0, 8.0]) and abs(high.volume - 156 * np.pi) < 3.0
+    # one flat face, and a curve, are followed as they were
+    box = trimesh.creation.box(extents=[20.0, 10.0, 2.0])
+    spec = _conforming_cradle([box], box.bounds, np.array([0.0, 0.0, -1.0]), 1.0, ext, os.path.join(_DIR, "cradle-flat.stl"))
+    assert [q["type"] for q in spec["shapes"]] == ["mesh", "heightfield", "heightfield", "box"]
+
+
 def test_design_steps_run_in_a_fresh_process_and_pass_back_results():
     # design_and_check runs a designed study and its delivered check each in
     # a process of its own (the speaker's check was killed beside its
