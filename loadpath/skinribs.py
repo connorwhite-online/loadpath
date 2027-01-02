@@ -284,6 +284,8 @@ class Interior:
         # bore), and the study's own skin to a bore alone, as in `run` (spec.Region.cuts)
         keep, taken, bore = (np.full(shape, 1e3) for _ in range(3))
         for k in study.keep_out:
+            if k.opening:                      # `cut` has the openings, through whatever wall this is
+                continue
             d = on(_exact(k.shape, 2.0), pad=6.0)
             keep = np.minimum(keep, d)
             if k.cuts:
@@ -342,7 +344,7 @@ class Interior:
         from .sharp import exact_manifold
         from .spec import _leg_direction
         lo, hi = (np.asarray(b, float) for b in q.bounds())
-        near = [k.shape for k in self.study.keep_out if not k.bore and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)
+        near = [k.shape for k in self.study.keep_out if not k.bore and not k.opening and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)
                 and (np.asarray(k.shape.bounds()[0]) < hi).all() and (np.asarray(k.shape.bounds()[1]) > lo).all()]
         if not near:
             return False, False
@@ -1384,11 +1386,12 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def behind(k):
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
             (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
-    exact = [k for k in st.keep_out if behind(k)]
-    rooms = [k.shape for k in st.keep_out if k not in exact]
+    kept_out = [k for k in st.keep_out if not k.opening]             # (`opened` has the openings)
+    exact = [k for k in kept_out if behind(k)]
+    rooms = [k.shape for k in kept_out if k not in exact]
     # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through
     # by the pocket and left a torn fin at each of a puck's
-    pockets = [k.shape for k in st.keep_out if not k.bore and not isinstance(k.shape, (MeshShape, Sweep))]
+    pockets = [k.shape for k in kept_out if not k.bore and not isinstance(k.shape, (MeshShape, Sweep))]
 
     # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
     # sides and left spurs there

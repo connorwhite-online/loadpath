@@ -632,7 +632,7 @@ def _filled_clearances(study: Study, pts) -> list:
     keep-out holding most of `pts` with the preserved shapes there."""
     out = []
     for k in study.keep_out:
-        if getattr(k, "cuts", True):
+        if getattr(k, "cuts", True) or k.opening:
             continue
         ink = k.shape.sdf(pts) < 0
         if ink.mean() <= 0.5:
