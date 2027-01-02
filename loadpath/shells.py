@@ -2185,7 +2185,11 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
 
     def box(a, b):
         return through((a[0], b[0]), (a[1], b[0]), (a[1], b[1]), (a[0], b[1]))
-    tooth = box((-0.5 * B["tooth"], 0.5 * B["tooth"]), (B["from"], B["from"] + B["toothHeight"]))
+    half, foot_, crest = 0.5 * B["tooth"], B["from"], B["from"] + B["toothHeight"]
+    # below the window's round corners the tooth is as much wider, so its sides stand one clearance off the window's: a board
+    # box whose lip is broken at one end slid 0.8 mm along it, and the lid showed a step there
+    k = B.get("corner") or 0.0
+    tooth = through((-half - k, foot_), (half + k, foot_), (half + k, crest - k), (half, crest), (-half, crest), (-half - k, crest - k))
     ledge = _field_mesh(tooth_f.copy(), cut, U, V, Sx, shape=lambda m: m ^ tooth)
     got = {"hook": _field_mesh(tab_f, cut, U, V, Sx, shape=lambda m: (m ^ box(tab, (-root, top))) - through(*window)), "ledge": ledge,
            "room": _field_mesh(np.maximum(room_f, -tooth_f) if ledge is None else room_f, cut, U, V, Sx,
