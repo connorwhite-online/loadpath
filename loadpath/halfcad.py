@@ -897,7 +897,7 @@ def write(study, mesh, report: dict, path: str, name=None) -> dict:
         shape, left, _ = half(study, report)
     except Exception as exc:  # noqa: BLE001 - whatever OpenCascade or the recognition stops at, there is no CAD half
         return {**out, "why": f"{type(exc).__name__}: {exc}"}
-    d = np.abs(mesh_distance(shape_to_trimesh(shape, deflection=0.002), mesh.vertices, cap=2.0))
+    d = np.abs(mesh_distance(shape_to_trimesh(shape, deflection=0.005, angle=0.15), mesh.vertices, cap=2.0))
     out.update(volume=round(volume(shape), 3), faces=len(_all(shape, "face")), plain=len(left), cornersOff=round(float(d.max()), 4),
                cornersOver=round(float((d > 2 * TOL).mean()), 4))
     if not (shape_valid(shape) and len(_all(shape, "solid")) == 1):
