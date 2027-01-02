@@ -428,3 +428,29 @@ def test_a_rib_that_hangs_between_its_posts_fails(top, count):
     plate = trimesh.creation.box(bounds=[[-15, -25, 0], [15, 25, 1.2]])
     got = std._sags(trimesh.boolean.union([plate, rib]), trimesh.creation.box(bounds=[[-15, -25, 0], [15, 25, 30]]))
     assert bool(got) == bool(count)
+
+
+def test_the_other_halfs_ledge_is_no_stub_of_the_lip():
+    """A watch front's three ledges, 1 mm wide, run 1.2 mm past the seam behind the back's wall, where the back's lip was cut for them."""
+    import manifold3d as m3d
+    from types import SimpleNamespace as NS
+
+    from loadpath.shapes import trimesh_from_manifold
+
+    def box(x, y, z):
+        return m3d.Manifold.cube((x[1] - x[0], y[1] - y[0], z[1] - z[0])).translate((x[0], y[0], z[0]))
+
+    def ring(w, d, t, z):
+        return box((-w, w), (-d, d), z) - box((t - w, w - t), (t - d, d - t), (z[0] - 1, z[1] + 1))
+    gap = box((14, 30), (-3, 3), (0, 3))
+    base = ring(20, 15, 1.5, (-8, 0)) + box((-20, 20), (-15, 15), (-8, -6.5)) + (ring(18.9, 13.9, 1.0, (-1, 1.5)) - gap)
+    cover = ring(20, 15, 1.5, (0, 8)) + box((-20, 20), (-15, 15), (6.5, 8)) + box((17.2, 18.6), (-0.5, 0.5), (0, 4))
+    ledge = box((17.2, 18.3), (-0.5, 0.5), (-1.2, 1)) + cover
+    lip = {"height": 1.5, "width": 1.0}
+
+    def verdict(a, b):
+        got = std._along_the_seam(NS(p={"lip": lip}), NS(id="cover", mesh=trimesh_from_manifold(a)), NS(id="base", mesh=trimesh_from_manifold(b)))
+        return got[0]["verdict"], got[0]["value"]
+    assert verdict(ledge, base - box((17, 19), (-3, 3), (-2, 0.1))) == ("pass", 2)
+    bit = box((17.9, 18.9), (-0.5, 0.5), (-2, 1.5))
+    assert verdict(cover - bit, base + bit)[0] == "fail"                       # the lip's own, as short

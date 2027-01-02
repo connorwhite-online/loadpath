@@ -238,9 +238,12 @@ def _along_the_seam(r, b, base) -> list:
     if got is None:
         return []
     lip, p = r.p.get("lip") or {}, got["pieces"]
-    # (what stands taller than the lip is a hook or a rib, and what runs deeper in from the wall than the lip is thick is a rib that
+    # (the lip is on one part: what of the other stands behind it is a ledge or a rib, as a watch front's three under its board;
+    # a piece one sample long is not read. What stands taller than the lip is a hook or a rib, and what runs deeper in from the wall than the lip is thick is a rib that
     # ends at it: a desk hub's four ribs that hold its board, 1.2 mm wide and 4 deep, read as stubs)
-    stubs = [q for q in p if lip.get("height") and q["tall"] <= 1.1 * lip["height"] and q["thick"] <= 1.1 * lip["width"] + 0.1
+    owns = [sum(q["length"] for q in p if q["of"] == k) for k in (0, 1)]
+    stubs = [q for q in p if lip.get("height") and q["of"] == int(owns[1] > owns[0]) and q["length"] > 0.25
+             and q["tall"] <= 1.1 * lip["height"] and q["thick"] <= 1.1 * lip["width"] + 0.1
              and q["length"] < lipruns.shortest(q["tall"], lip["width"]) - 0.3]
     why = f"one part stands behind the other's wall round {100 * got['cover']:.0f}% of the seam, in {len(p)} piece(s)"
     if stubs:

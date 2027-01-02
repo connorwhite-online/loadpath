@@ -291,7 +291,7 @@ LEAST = 0.4            # mm they have to overlap along the lift: a choice, two l
 
 def around(A, B, axis: int, step: float = 0.2, deep: float = 6.0) -> dict | None:
     """Two finished parts (manifolds) that come apart along `axis`: {around: mm of outline, cover: the share of it where one
-    stands behind the other's wall, pieces: [{length, tall, thick, at}]}. None where they share no level."""
+    stands behind the other's wall, pieces: [{length, tall, thick, at, of: 0 or 1, which of them stands behind}]}. None where they share no level."""
     import shapely
     from shapely.geometry import Polygon
     a, b = (np.array(m.bounding_box()).reshape(2, 3)[:, axis] for m in (A, B))
@@ -314,7 +314,7 @@ def around(A, B, axis: int, step: float = 0.2, deep: float = 6.0) -> dict | None
     P, N = line.P[::2], line.N[::2]
     t = np.arange(0.05, deep, 0.05)
     q = (P[:, None, :] - t[None, :, None] * N[:, None, :]).reshape(-1, 2)
-    tall, thick, along = np.zeros(len(P)), np.zeros(len(P)), np.ones(len(P), bool)
+    tall, thick, along, whose = np.zeros(len(P)), np.zeros(len(P)), np.ones(len(P), bool), np.zeros(len(P))
     for one, two in levels:
         x = np.stack([shapely.contains_xy(p, q).reshape(len(P), -1) for p in (one, two)])
         first = np.where(x.any(2), x.argmax(2), len(t))
@@ -328,6 +328,7 @@ def around(A, B, axis: int, step: float = 0.2, deep: float = 6.0) -> dict | None
         ok &= gap <= REACH
         along &= outer.all(axis=1)
         tall += step * ok
+        whose += np.where(ok, 1 - 2 * out, 0)                        # more of the second behind the first, or the other way
         run = np.cumsum(~inner & (np.arange(len(t))[None] >= start[:, None]), axis=1) == 0
         thick = np.where(ok, np.maximum(thick, (inner & run).sum(1) * 0.05), thick)
     on, ds, n = tall >= LEAST - 1e-9, line.length / len(P), len(P)
@@ -338,5 +339,5 @@ def around(A, B, axis: int, step: float = 0.2, deep: float = 6.0) -> dict | None
             on[k] = True
     rows = [{"length": round(c * ds, 1), "tall": round(float(np.median(tall[np.arange(i, i + c) % n])), 1),
              "thick": round(float(np.median(thick[np.arange(i, i + c) % n])), 1),
-             "at": np.round(P[(i + c // 2) % n], 1).tolist()} for i, c in line.runs(on)] if on.any() else []
+             "at": np.round(P[(i + c // 2) % n], 1).tolist(), "of": int(whose[np.arange(i, i + c) % n].sum() > 0)} for i, c in line.runs(on)] if on.any() else []
     return {"around": round(line.length, 1), "cover": round(float(on.mean()), 3), "pieces": rows}
