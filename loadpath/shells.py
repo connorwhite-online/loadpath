@@ -2559,6 +2559,8 @@ def _cut_away(h, pads, cases, min_member, base_dir) -> dict:
         left = shape.sdf(g) < 0
         by = {}
         for k in st.keep_out:
+            if k.opening:                              # room the search keeps clear: it cuts nothing that is drawn
+                continue
             cut_ = k.shape.sdf(g) < 0
             by[k.id] = int((cut_ & left).sum())
             left = left & ~cut_

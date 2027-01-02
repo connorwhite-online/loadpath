@@ -827,6 +827,9 @@ def test_a_stop_in_a_part_s_way_in_gives_its_force_to_the_board_mount():
          "goal": {"safetyFactor": 1.5, "clearances": [{"region": "mount-board", "maxTravel": 0.1, "cases": ["usb-plug"]}]}}
     gone = _cut_away(h, pads, cases, 0.8, ".")
     assert list(gone) == ["capture-usb-in"] and "board" in gone["capture-usb-in"]
+    # an opening's room is the search's to keep clear, and cuts no stop that is drawn in it (#283)
+    hole = {"shape": box([11, -5, -1], [14, 5, 1]), "inward": "+z", "depth": 6.0}
+    assert list(_cut_away({**h, "skin": {"thickness": 1.2, "openings": [hole]}}, pads, cases, 0.8, ".")) == ["capture-usb-in"]
     lcs = [{"name": "usb-plug", "loads": [{"region": "mount-board", "force": [0, 0, -20.0]},
                                           {"region": "skin", "shape": box([-5, -5, 0], [5, 5, 2]), "force": [0, 0, 20.0]}]}]
     comps = [{"id": "board"}, {"id": "usb", "installedOn": "board"}]
