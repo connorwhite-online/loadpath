@@ -9777,16 +9777,28 @@ timings include building the 480 KiB index and exclude creating the
 snapshot. All pixels matched. Alternating the density on every call
 showed no clear speed change.
 
-Scan sweeps share the RGB renderer's compiled loop for shifting indices,
-looking up shades and finding uncertain samples. These samples still use
+Scan sweeps share the RGB renderer's compiled loop for looking up
+shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space
 serves all offsets and frames. Without Numba, the lookup uses NumPy.
 
-For a NumPy sweep or cached still with at least 65,536 indexed
-samples, the renderer shifts the gray table once per frame. It moves
-the bins that need exact shading by the same offset. Each strip can
-then read its original indices directly. Shorter scans still share
-the fixed table and shift the indices when needed.
+Both paths align the gray table and the bins that need exact shading
+once per frame. Each strip can then read its original indices directly.
+Scans with fewer than 65,536 indexed samples and RGB sweeps with
+angles that need 64-bit indices before wrapping use a wider guard
+around transitions. The renderer caches two adjacent turns of this
+fixed table and takes a one-turn slice at the frame's phase. The
+extra turn costs 64 KiB per process when first needed.
+
+Against `9515d9b6`, a 240-frame sweep on the reopened Carrera
+windshield at 1920 × 1080 took 2.878 → 2.775 s in regular mode and
+3.004 → 2.775 s in compact mode. These are wall-time medians over
+six alternating warm pairs per mode on one logical CPU, including
+setup and playback with four rotated samples per pixel, a 35° light
+and 145 stripes. A cached 48-frame RGB sweep at 640 × 320 with
+72.5 stripes took 18.70 → 17.71 ms (12 pairs, playback only).
+Across six reopened windows, all 6,006 grayscale frames per mode
+and 468 RGB frames matched direct shading with NumPy and Numba.
 
 Against `33e594e2`, replaying a 24-frame sweep on a cached Carrera
 windshield scan took 417 → 334 ms at 1280 × 720 (10 pairs) and

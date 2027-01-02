@@ -54,8 +54,9 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
-  Compared phase-aligned tables with shifted indices over a full turn
-  and on compact and regular sweeps of the six reopened windows.
+  Compared phase-aligned tables with shifted indices over a full turn,
+  including wide guards, compiled and NumPy lookups, and compact and
+  regular sweeps of the six reopened windows.
   Checked packed sweep phases against direct shading around every
   byte boundary and on the six reopened Carrera windows. Checked
   indexing by groups of eight against direct offsets on those panels,
@@ -1766,22 +1767,18 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
     # On the Carrera scans a fresh table paid off by 64k indexed
     # samples, counting all strips and subpixel offsets together.
     if samples >= _STRIPE_BINS:
-        # NumPy would allocate a shifted index for every sample. Move
-        # the table instead. The compiled loop already adds the shift
-        # during lookup without allocating another array.
-        shift, table = _stripe_frame_table(float(phase), align=scratch is None)
+        _, table = _stripe_frame_table(float(phase), align=True)
     else:
-        shift = _stripe_shift(float(phase))
-        table = _stripe_table() if samples else None
+        table = _stripe_window(float(phase)) if samples else None
     for cols, source, bins in patterns:
         if bins is None:
             gray = _scan_shades(source, stripes, phase)
         elif scratch is None:
-            gray = _scan_lookup(source, bins + shift if shift else bins, phase, stripes, table=table)
+            gray = _scan_lookup(source, bins, phase, stripes, table=table)
         else:
             lookup, values, indices, unpack = scratch
             gray = values[:bins.size]
-            count = lookup(bins, shift, table, gray, indices)
+            count = lookup(bins, table, gray, indices)
             gray = _scan_transitions(source, gray, indices[:count], phase, stripes, unpack)
         yield cols, gray
         del gray
@@ -3265,13 +3262,25 @@ def _stripe_intervals():
 def _stripe_table(*, centered=False):
     if centered:
         return _stripe_frame_table(0.)[1]
+    return _stripe_window(0.)
+
+
+@lru_cache(maxsize=1)
+def _stripe_guard_turns():
     levels, starts, _ = _stripe_intervals()
     table = levels.copy()
     # Guard both sides of each change, including the wrap. Allow half
     # a bin per rounded phase plus one for floating-point error.
     for offset in (-2, -1, 0, 1):
         table[(starts + offset) % _STRIPE_BINS] = 0
-    return table
+    return np.tile(table, 2)
+
+
+def _stripe_window(phase):
+    # The fixed wide guard works at any shift. Two adjacent turns let
+    # even a short scan wrap with a slice instead of shifting each bin.
+    start = int(_stripe_shift(phase))
+    return _stripe_guard_turns()[start:start + _STRIPE_BINS]
 
 
 def _stripe_guard_bins(crossings, residual, max_residual=None):
@@ -3313,12 +3322,12 @@ def _sweep_kernels():
     from .raster import njit
 
     @njit(cache=True)
-    def lookup(bins, shift, table, gray, uncertain):
-        # Gather and find transitions in one pass. The phase index
-        # wraps at one turn, just like uint16 array addition in NumPy.
+    def lookup(bins, table, gray, uncertain):
+        # Both tables already start at this frame's phase. The entire
+        # uint16 range indexes one turn without per-sample wrapping.
         count = 0
         for j in range(len(bins)):
-            value = table[np.uint16(bins[j] + shift)]
+            value = table[bins[j]]
             gray[j] = value
             if value == 0:
                 uncertain[count] = j
@@ -3410,17 +3419,17 @@ def _stripe_lookup(source, *, stripes=None):
         bins[part] = scaled.astype(kind)
         del scaled
     # Larger unwrapped phases still need the full two-bin guard.
-    wide = _stripe_table() if kind == np.int64 else None
+    wide = kind == np.int64
     lookup, _ = _sweep_kernels()
     # A view already owns the angles. Avoid keeping another float per ray
     # or sharing mutable index scratch between concurrent requests.
     scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and stripes is None else None
 
     def shade(phase):
-        if wide is None:
-            shift, table = _stripe_frame_table(phase)
+        if wide:
+            table = _stripe_window(phase)
         else:
-            shift, table = _stripe_shift(phase), wide
+            _, table = _stripe_frame_table(phase, align=True)
         gray = np.empty(len(bins), np.uint8)
         indices = scratch
         if lookup is not None and indices is None:
@@ -3429,10 +3438,10 @@ def _stripe_lookup(source, *, stripes=None):
             part = slice(start, start + step)
             values = gray[part]
             if lookup is None:
-                values[:] = table[bins[part] + shift]
+                values[:] = table[bins[part]]
                 uncertain = np.flatnonzero(values == 0)
             else:
-                count = lookup(bins[part], shift, table, values, indices)
+                count = lookup(bins[part], table, values, indices)
                 uncertain = indices[:count]
             if uncertain.size:
                 exact = source[part][uncertain]
