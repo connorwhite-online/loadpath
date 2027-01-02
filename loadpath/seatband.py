@@ -22,6 +22,11 @@ row of dimples round the bosses (a robot arm's elbow, 2026-12-31, drawn by hand 
   edge and its corners eased. The grid had left that arm's ring a corner and two flat stretches;
 - into a bore the plate runs on past the round of its back, so the exact cut leaves a whole wall.
 
+A face that is no plate, held at a few feet, is left as the search made it but for one thing: where two feet are joined by a strand of
+contact narrower than the minimum member, or than two of the grid's cells where those are larger, the strand is made that wide and that
+deep (`_strands`): the grid cannot hold less, and the strand pulled the feet's edges in to meet it (a light's mount on a handlebar,
+2027-01-02: 2.2 mm wide and 1.7 mm deep on cells of 2.4 mm).
+
 `wrap` does the same for a mounting plate that was drawn. A flat piece thinner than the minimum member is no member by itself: the body
 carries it. Where the body covers over half of its back, it stopped a hair short of the rim on one side and ran past it on the other, and
 the bare disc stuck out of the skin with a sharp edge (that arm's shoulder hub, 4 mm thick, 5 mm members). There the body goes round the
@@ -53,7 +58,7 @@ def _signed(mask, step):
     return ndimage.gaussian_filter(d, 1.0)
 
 
-def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k, design=()):
+def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k, design=(), strand=None):
     """What `complete` draws behind one mated face, or None: a dict of maps over the face's own plane."""
     from .mate import _frame
 
@@ -89,7 +94,8 @@ def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k,
     deep = float(np.median(there))
     plate = np.mean(np.abs(there - deep) < 0.5 * member) >= 0.5
     if not plate:
-        return None
+        ties = _strands(touch, strand or member, step)
+        return {"ties": [[top + (u[0] + i * step) * a + (v[0] + j * step) * b for i, j in t] for t in ties]} if ties else None
     # no boss drawn behind the face stands out of the plate, by its back or by its edge: `cover` over it. Past its edge the
     # whole plate goes that much further out, so a ring stays a ring
     past_edge = 0.0
@@ -136,6 +142,53 @@ def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k,
             "side": side, "edge": edge,
             # where a member stands on the back
             "member": whole & (depth > deep + member)}
+
+
+def _strands(touch, member, step) -> list:
+    """Where contact narrower than `member` joins two wider patches: [(cell on one patch, cell on the other)], nearest to each other."""
+    r = 0.5 * member
+    core = edt(touch) * step >= r
+    if not core.any():
+        return []
+    feet, n = ndimage.label(touch & (edt(~core) * step <= r))
+    thin, m = ndimage.label(touch & (feet == 0), structure=np.ones((3, 3)))
+    out = []
+    for t in range(1, m + 1) if n > 1 else ():
+        ring = ndimage.binary_dilation(thin == t, np.ones((3, 3)), iterations=2)
+        meets = [q for q in np.unique(feet[ring]) if q]
+        for q in meets[1:]:
+            one, other = (np.argwhere(ring & (feet == w)) for w in (meets[0], q))
+            d = np.linalg.norm(one[:, None] - other[None], axis=-1)
+            i, j = np.unravel_index(np.argmin(d), d.shape)
+            out.append((one[i], other[j]))
+    return out
+
+
+def _tie(out, pts, step, level, s, way, member, k):
+    """The field with each strand of `s["ties"]` a member wide and deep, in a fillet to the feet it joins."""
+    from .reconstruct import _field_distance, _g2_union
+
+    r = 0.5 * member
+    for a, b in s["ties"]:
+        along = (b - a) / max(np.linalg.norm(b - a), 1e-9)
+        a, b = a - r * along, b + r * along                      # from well inside one foot to well inside the other
+        rel = pts - a
+        h = -(rel @ way)                                         # below the face
+        near = np.flatnonzero((h > -2.0 * step) & (h < member + 3.0 * k) & (np.linalg.norm(pts - 0.5 * (a + b), axis=1)
+                                                                          < 0.5 * np.linalg.norm(b - a) + 2.0 * member + 3.0 * k))
+        rel, h = rel[near], h[near]
+        t = np.clip(rel @ along, 0.0, np.linalg.norm(b - a))
+        flat = rel - t[:, None] * along + h[:, None] * way
+        # straight down from the face for half its depth, round at the back
+        bar = np.hypot(np.linalg.norm(flat, axis=1), np.maximum(h - r, 0.0)) - r
+        dist = _field_distance(out, step, level).ravel()[near]
+        got = np.maximum(_g2_union(dist, bar, k), -h)
+        got = np.minimum(got, dist)
+        flat_out = out.ravel().copy()
+        moved = got < dist - 1e-6
+        flat_out[near[moved]] = np.clip(level - got[moved] / (4.0 * step), 0.0, 1.0)
+        out = flat_out.reshape(out.shape)
+    return out
 
 
 def _bridged(whole, slab, edge, line, past, member, step):
@@ -371,9 +424,13 @@ def complete(fine, pts, origin, step, level, mates, keep_out=(), preserve=(), me
     member = float(member or 2.0 * (pitch or 2.0 * step))
     cover = _cover_mm(wall, pitch)
     k, rows, out = blend / 1.2 * G2_SCALE, [], fine
+    strand = max(member, 2.0 * (pitch or 2.0 * step))
     for face in mates:
-        s = _seat(out, origin, step, level, face, keep_out, preserve, member, cover, k, design)
+        s = _seat(out, origin, step, level, face, keep_out, preserve, member, cover, k, design, strand)
         if s is None:
+            continue
+        if "ties" in s:
+            out = _tie(out, pts, step, level, s, face[2], strand, k)
             continue
         rel = pts - s["top"]
         h = -(rel @ s["way"])                                    # below the face

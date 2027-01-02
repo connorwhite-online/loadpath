@@ -7,7 +7,7 @@ from loadpath.mate import mated_faces
 from loadpath.reconstruct import _meshed
 from loadpath.seatband import _bridged, _even, complete, wrap
 from loadpath.seatread import rims, seats
-from loadpath.shapes import Cylinder, manifold_from_trimesh, trimesh_from_manifold
+from loadpath.shapes import Box, Cylinder, manifold_from_trimesh, trimesh_from_manifold
 from loadpath.spec import study_from_dict
 from loadpath.verify import _union, filled_clearances, filled_warnings
 
@@ -167,3 +167,25 @@ def _ray(m, w, a):
 
     s = np.arange(12.0, 30.0, 0.1)
     return map_coordinates(m, [(s * np.cos(a) - w[0]) / 0.5, (s * np.sin(a) - w[0]) / 0.5], order=1)
+
+
+def test_a_strand_between_two_feet_becomes_a_member():
+    # a handlebar mount's feet on the light it carries: 2.2 mm wide and 1.7 mm deep between them, members of 3 (4.7 by its grid)
+    ax = [np.arange(a, b, STEP) for a, b in ((-25, 25), (-14, 14), (-20, 3))]
+    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    x, y, z = P.T
+    legs = np.hypot(np.abs(x) - 12.0, y + z) - 7.0                # they lean: no plate behind the face
+    strand = np.max([np.abs(x) - 12.0, np.abs(y) - 1.1, -1.7 - z], axis=0)
+
+    def field(d):
+        return np.clip(0.5 - np.maximum(d, z) / (4 * STEP), 0, 1).reshape([len(a) for a in ax])
+
+    face = [(Box([-22, -12, -0.05], [22, 12, 0.05]), np.zeros(3), np.array([0.0, 0.0, 1.0]))]
+    origin = np.array([a[0] for a in ax])
+    tied, _ = complete(field(np.minimum(legs, strand)), P, origin, STEP, 0.5, face, member=MEMBER, pitch=2 * STEP)
+    across = (tied >= 0.5)[len(ax[0]) // 2]
+    i, j = np.argwhere(across).T
+    assert (len(np.unique(i)) + 1) * STEP >= MEMBER - STEP and ax[2][j.min()] <= -MEMBER + STEP and ax[2][j.max()] <= STEP
+    # two feet with nothing between them are left as the search made them
+    apart = field(legs)
+    assert np.array_equal(complete(apart, P, origin, STEP, 0.5, face, member=MEMBER, pitch=2 * STEP)[0], apart)
