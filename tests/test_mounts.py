@@ -1366,6 +1366,22 @@ def test_a_dev_board_is_stopped_by_its_shoulders_beside_its_socket():
     assert not r["warnings"] and not r["parts"]["board"]["unbalanced"] and all(c["pass"] for f in r["features"] for c in f["checks"])
 
 
+def test_two_corners_share_a_push_that_one_rib_cannot_carry(monkeypatch):
+    """A motor left a puck's board 4 mm of its far edge, and one rib there, 11 mm tall, took the plug's 20 N at a third of its
+    margin. Its two round corners were free (#250)."""
+    ext, parts, shells, *rest = _in_its_port(([-3, 10.7, 0], [9.5, 18, 10.8]), ([-7, 13, 0], [-3, 18, 10.8]))
+    drop = {f: mounts._KNOCK_G for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
+    for p in parts:
+        p.levels, p.pads, p.g = {}, {}, drop
+    job = mounts._Job(ext, parts, shells, *rest)
+    tried, rounds = [], mounts._rounds
+    monkeypatch.setattr(mounts, "_rounds", lambda *a, **k: tried.append(rounds(*a, **k)) or tried[-1])
+    ribs, _why = mounts._home_ribs(job, job.views["base"], parts[0], drop)
+    assert tried[0][0] == 0 and tried[0][1] < 0.6                        # (without its corners)
+    assert min(mounts._met(c) for f in ribs for c in f["checks"]) >= 1.0
+    assert any(f["n"] @ [0, 1] > 0.6 and abs(f["n"][0]) > 0.6 for f in ribs)
+
+
 def test_round_corners_take_a_stop_and_sharp_ones_do_not():
     a = np.radians(np.arange(0, 91, 15))
     arc = 4 * np.column_stack([np.cos(a), np.sin(a)])

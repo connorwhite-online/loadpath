@@ -1320,7 +1320,9 @@ def _home_ribs(job, view, part, drop_g):
     uncarried and is no weaker than asked, the one whose stops push less on the weakest wall behind them (`_on_walls`): stops a
     way off take the push as a couple, and that came out on the 2 mm lands between a room sensor's air slots (#290).
     Where some still lean on such strips, a third time with its corners, which have whole wall both ways: that board's ribs passed
-    here and broke the strips at 0.89 of the 1.5 asked, and it has a cut-out at each corner for its maker's posts."""
+    here and broke the strips at 0.89 of the 1.5 asked, and it has a cut-out at each corner for its maker's posts.
+    So too where one is weaker than asked: a puck's board had room for one rib behind it, an 11 mm finger beside the motor that
+    took its plug's 20 N at 0.33 of its margin, and two corners share that push (#250)."""
     got = _rounds(job, view, part, drop_g)
     if part.loads and got[2]:
         near = _rounds(job, view, part, drop_g, beside=True)
@@ -1328,9 +1330,11 @@ def _home_ribs(job, view, part, drop_g):
         if near[2] and near[0] <= got[0] and near[1] >= min(1.0, got[1]) and walls[1] < 0.9 * walls[0]:
             got = near
     bars = sum(not _firm(view, f) for f in got[2]) if view.shell.ports and part.kind != "motor" else 0
-    if bars:
+    weak = bool(got[2]) and got[1] < 1.0 and part.kind != "motor"
+    if bars or weak:
         new = _rounds(job, view, part, drop_g, corners=True)
-        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and sum(not _firm(view, f) for f in new[2]) < bars:
+        on = sum(not _firm(view, f) for f in new[2]) if bars else 0
+        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and new[1] > got[1] + 0.02):
             got = new
     return got[2], got[3]
 
