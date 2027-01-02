@@ -1068,3 +1068,68 @@ def test_a_curved_arms_section_is_a_ring_sectors():
     A, c, I, inner, outer = mounts._sector(9.0, 1.0, np.pi / 2)
     assert A == pytest.approx(9.5 * np.pi) and c == pytest.approx(4 * 271 / (3 * np.pi * 19))
     assert I == pytest.approx(np.pi / 8 * (10 ** 4 - 9 ** 4) - A * c ** 2) and inner == pytest.approx(c) and outer == pytest.approx(10 - c)
+
+
+def test_round_corners_take_a_stop_and_sharp_ones_do_not():
+    a = np.radians(np.arange(0, 91, 15))
+    arc = 4 * np.column_stack([np.cos(a), np.sin(a)])
+    turn = [np.array([[c, -s], [s, c]]) for c, s in ((1, 0), (0, 1), (-1, 0), (0, -1))]
+    ring = np.vstack([arc @ m.T + np.array(o) for m, o in zip(turn, ([16, 11], [-16, 11], [-16, -11], [16, -11]))])
+    got = mounts._corners(ring, mounts._edges(ring), 1.0)
+    assert len(got) == 4
+    for c in got:
+        p, n = mounts._on(c, 0.5 * c["L"])
+        assert abs(n[0]) == pytest.approx(abs(n[1])) and np.abs(p) == pytest.approx(np.array([16, 11]) + 4 / math.sqrt(2), abs=0.05)
+    sharp = np.array([[20.0, -15], [20, 15], [-20, 15], [-20, -15]])
+    assert not mounts._corners(sharp, mounts._edges(sharp), 1.0)
+
+
+def test_a_board_over_a_window_its_display_closes_is_stopped_from_the_other_half():
+    """A watch's board, 1 mm thick with its display 0.28 mm behind it in a window wider than the board: the display goes in
+    past its edge, so its own half can have no stop there, and the other half's ran into the window's phantom floor."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-24, -19, -8], [24, 19, 6]))
+    window = MeshShape(_box([-20, -16.5, 2.9], [20, 16.5, 9]))
+
+    def half(sg):
+        def sdf(p):
+            p = np.asarray(p, float).reshape(-1, 3)
+            d = ext.sdf(p)
+            return np.maximum.reduce([d, -1.2 - d, sg * p[:, 2], -window.sdf(p)])
+        return sdf
+
+    def kept(sg):
+        def sdf(p):
+            p = np.asarray(p, float).reshape(-1, 3)
+            d = ext.sdf(p)
+            return np.maximum(d, np.minimum.reduce([sg * p[:, 2], d + 1.4, window.sdf(p)]))
+        return sdf
+    # (the base holds the display, its opening way down; the cover is under it)
+    sh = [mounts.Shell(k, np.array([0, 0, -s]), half(-s), home=h, keep=kept(-s), shut=[window])
+          for k, s, h in (("base", 1.0, {"board", "display"}), ("cover", -1.0, set()))]
+    down = [(np.array([0.0, 0.0, -1.0]), None)]
+    parts = [mounts.Part("display", _box([-19.7, -16.2, 4.2], [19.7, 16.2, 6]), mass=0.007, legs=down, holds=False),
+             mounts.Part("board", _box([-18, -15, 2.92], [18, 15, 3.92]), mass=0.007, legs=down, order=1, kind="board")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+    r = mounts.hold(ext, parts, sh, 1.2, "petg", "fdm", None, 0.8, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    b = r["parts"]["board"]
+    side = [f for f in r["features"] if f["kind"] == "rib" and f["shell"] == "cover"]
+    assert side and not {"-x", "+x"} & set(b["open"])
+    for f in side:
+        top = f["poly"][: len(f["poly"]) // 2, 1]
+        assert top[0] == max(top) and top[-1] < top[0] - 0.5 and all(c["pass"] for c in f["checks"])
+
+
+def test_a_window_its_part_closes_is_neither_a_hole_nor_a_wall():
+    """A display flush in its window closes it, a socket 5 mm behind its port does not, and an empty slot is a port."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-24, -19, -8], [24, 19, 8]))
+
+    def hole(lo, hi):
+        return {"shape": {"type": "box", "min": lo, "max": hi}, "inward": "-z", "depth": 1.4}
+    skin = {"thickness": 1.2, "openings": [hole([x - 5, -5, 6.8], [x + 5, 5, 9]) for x in (-14, 0, 14)]}
+    solids = [_box([-18.8, -4.8, 6], [-9.2, 4.8, 8]), _box([-4.8, -4.8, 0], [4.8, 4.8, 6])]
+    got = shells._open_ports({"skin": skin}, solids, ext, 1.2, None)
+    at = [[round(float(np.mean([b[0] for b in c.bounds()]))) for c in row] for row in got]
+    assert at == [[14], [0], [-14]]

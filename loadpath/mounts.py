@@ -162,6 +162,7 @@ class Shell:
     front: bool = False         # the same half seen the other way up, for a part that goes in from its closed side: ledges
     ports: list = field(default_factory=list)   # the product's openings: nothing stands in one, though it may stand right beside it
     cuts: list = field(default_factory=list)    # what an opening that a part fills takes out of this half
+    shut: list = field(default_factory=list)    # openings a part closes (a display's window): no wall behind them, no hole either
     ways: dict = field(default_factory=dict)    # the way out of parts that leave along neither `up` nor their own legs
 
     def loses(self, p) -> np.ndarray:
@@ -255,6 +256,51 @@ def _rest_of_side(P, edges, off=0.05, least=3.0):
                                           and min(b, f0 + f["L"]) - max(a, f0) > 0.0
                                           for f in [*edges, *out] for f0 in [float((f["p"] - e["p"]) @ e["t"])]):
                 out.append({"kind": "edge", "p": P[r[0]], "t": e["t"], "n": e["n"], "L": float(b - a)})
+    return out
+
+
+def _short_pieces(P, edges, least=3.0):
+    """The straights from 3 mm that face as an edge does but stand off its line: what a socket set 0.2 mm proud of a watch
+    board's side leaves of it at the corners, where a plug takes the middle."""
+    out = []
+    for p, q in zip(P, np.roll(P, -1, axis=0)):
+        L = float(np.linalg.norm(q - p))
+        if L < least:
+            continue
+        t = (q - p) / L
+        n = np.array([t[1], -t[0]])
+        same = [e for e in edges if e["kind"] == "edge" and e["n"] @ n > 0.99]
+        if same and all(abs((p - e["p"]) @ e["n"]) > 0.05 or (p - e["p"]) @ e["t"] > e["L"] - 0.1 or (q - e["p"]) @ e["t"] < 0.1 for e in same):
+            out.append({"kind": "edge", "p": p, "t": t, "n": n, "L": L})
+    return out
+
+
+def _corners(P, edges, t):
+    """Round corners between two square sides, each as a short edge on its 45 degree tangent, with the `sides` it stops: on a
+    watch's board, whose lower side is all port and buttons, that is where there is depth for a stop. Only where the round
+    is as wide as a stop `t` thick, 30 degrees each side of the tangent's: a sharp corner would dig in."""
+    out, ns = [], []
+    for e in edges:
+        if e["kind"] == "edge" and not any(e["n"] @ n > 0.99 for n in ns):
+            ns.append(e["n"])
+    N = np.roll(P, -1, axis=0) - P
+    N = np.column_stack([N[:, 1], -N[:, 0]]) / np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
+    for i, a in enumerate(ns):
+        for b in ns[i + 1:]:
+            if abs(a @ b) > 0.1:
+                continue
+            u = (a + b) / np.linalg.norm(a + b)
+            on = np.nonzero(N @ u > math.cos(math.radians(30.0)))[0]
+            tan = np.array([-u[1], u[0]])
+            if not len(on):
+                continue
+            ends = np.vstack([P[on], np.roll(P, -1, axis=0)[on]])
+            if np.ptp(ends @ tan) < t:
+                continue
+            k = int(np.argmax(P @ u))
+            flat = P[P @ u > P[k] @ u - 0.02]
+            L = t + 1.0
+            out.append({"kind": "edge", "p": flat.mean(axis=0) - 0.5 * L * tan, "t": tan, "n": u, "L": L, "sides": [a, b]})
     return out
 
 
@@ -441,6 +487,11 @@ class _View:
         # what is cut out of the half where a part stands in an opening. A board that goes in through its front has its
         # ledges in that opening, off the wall left beside it: only what they stand on has to be outside the cut
         self.cut = None
+        self.shut = None
+        for a in shell.shut:
+            w = job.space.volume(a.sdf)
+            self.shut = w if self.shut is None else np.minimum(self.shut, w)
+        self.cut = self.shut
         for a in shell.cuts:
             w = job.space.volume(a.sdf)
             self.cut = w if self.cut is None else np.minimum(self.cut, w)
@@ -784,6 +835,8 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
             # hangs 0.9 mm under its lid's edge: with no seat below it the board lay on its plug's end alone, 44 mm long)
             got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="seat")
             got = got if got and got["seat"] else None
+    if not low and got is None and part.kind != "motor" and why in ("another part or its way in", _SEAM, "no wall under it"):
+        got, _w = _rib_at(job, view, part, p, n, w, seat, t, low="under")
     return (got, None) if got is not None else (None, why)
 
 
@@ -811,6 +864,25 @@ def _wall_across(job, view, part, d, reach, step=0.05) -> float:
     return job.facing[key]
 
 
+def _stepped_back(view, xy, hi, side, oth, out) -> np.ndarray:
+    """The tops `hi` of a stop's columns, each (`out`: those past the part) no higher than the seam, the other parts and the
+    product's outside leave it, none higher than the one before it; nan where nothing of it can stand."""
+    hi = np.array(hi, float)
+    for i in np.nonzero(out)[0]:
+        s = np.arange(hi[i], view.s0, -0.1)
+        q = np.vstack([np.column_stack([np.tile(xy[i] + k * side, (len(s), 1)), s]) for k in (-0.5, 0.0, 0.5)])
+        bad = (view.read(oth, q) < CLEAR) | (view.read(view.job.space.ext, q) > -0.4 * view.job.skin)
+        bad, lost, wall = (v.reshape(3, -1) for v in (bad, view.shell.loses(view.world(q)), view.read(view.solid, q) < 0.0))
+        end = int(np.argmax(wall.all(axis=0))) if wall.all(axis=0).any() else len(s)
+        lost = np.nonzero(lost.any(axis=0)[:end])[0]                 # (the seam takes none of it, down to its own wall)
+        ok = np.nonzero(~bad.any(axis=0)[:end])[0]
+        ok = ok[ok > lost[-1]] if len(lost) else ok
+        hi[i] = s[ok[0]] if len(ok) else np.nan
+    k = np.nonzero(out)[0]
+    hi[k] = np.minimum.accumulate(hi[k])
+    return hi
+
+
 def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
     """A rib at an outline point, `w` mm deep past the gap, or (None, why)."""
     t, mesh = t or job.t, part.mesh
@@ -836,8 +908,19 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
     # up to the part's centre of mass at least, so a side load does not tip
     # it over the stop, and never past the part's own edge
     stop = sa if low == "seat" else min(sb, sa + 1.0 if low else max(com + 0.5, sa + 1.0))
-    c = min(0.2 if low else 0.6, 0.5 * w)
-    top_s = stop + (0.0 if low == "seat" else c)
+    c = 0.0 if low in ("seat", "under") else min(0.2 if low else 0.6, 0.5 * w)
+    if low == "under":
+        # as high as what lies over it leaves room for, if that still catches the part's edge: of its own half once the part
+        # has lifted by all its play, of the other half with both halves and the part off by their tolerances. A watch's 1 mm
+        # board has its display 0.28 mm behind it, which a stop past its far face ran into
+        r, s = np.arange(gd, gd + w + 0.1, 0.2), np.arange(sa, stop + 1e-6, 0.05)
+        q = np.column_stack([np.repeat(np.vstack([p + r[:, None] * n + k_ * t * tan for k_ in (-0.5, 0.0, 0.5)]), len(s), axis=0),
+                             np.tile(s, 3 * len(r))])
+        shut = (view.read(oth, q) < CLEAR).reshape(-1, len(s)).any(axis=0)
+        stop = float(s[max(int(np.argmax(shut)) - 1, 0)]) if shut.any() else stop
+        if stop - sa < job.gap(part, view.up, float(sb - sa), halves=2, sides=1)["drawn" if part.id in view.shell.home else "built"] + 0.2:
+            return None, "another part or its way in"
+    top_s = stop + c
     beside = None
     if view.shell.front:
         # the side wall it stands on, at the height of the ledge: not the floor over it (under a watch's display), which
@@ -859,7 +942,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
 
     def shape(use_seat):
         ra = np.arange(-e, -0.05, 0.3) if use_seat else np.zeros(0)
-        rb = np.arange(gd, gd + w + 1e-9, max(0.3, w / 8))
+        rb = np.arange(gd, gd + w + 1e-9, 0.25 if low == "under" else max(0.3, w / 8))
         rg = np.array([0.0, gd - 1e-3]) if use_seat else np.zeros(0)
         Ha = _heights(mesh, view, p + ra[:, None] * n)[0] if use_seat else np.zeros(0)
         if use_seat and not np.isfinite(Ha).all():
@@ -876,6 +959,15 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
             continue
         rs, hi = got
         xy = p + rs[:, None] * n
+        if low == "under" and not view.shell.front:
+            # its back steps down under the other half's wall, to stand on its own side wall as deep as there is room: a
+            # watch's stop past the seam, straight up from its floor, stood 9 mm free and 2 mm deep
+            hi = _stepped_back(view, xy, hi, t * tan, oth, rs > gd - 1e-6)
+            end = int(np.argmin(np.append(np.isfinite(hi), False)))
+            rs, hi, xy = rs[:end], hi[:end], xy[:end]
+            if end < 2 or hi[rs > gd - 1e-6].max(initial=-1e9) < stop - 1e-6:
+                why = _SEAM
+                continue
         # a part that swings or slides in along a slope: the stop's face
         # leans back just enough to let it past
         out_ = np.nonzero(rs > gd - 1e-6)[0]
@@ -933,7 +1025,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
                     lo[i] = hi[i]                   # its top is already at the cut: no height for a rib here
                     continue
                 q = np.column_stack([np.tile(xy[i], (len(s), 1)), s])
-                bad = (view.read(oth, q) < CLEAR) | (view.read(job.space.ext, q) > -job.skin)
+                bad = (view.read(oth, q) < CLEAR) | ((view.read(job.space.ext, q) > -job.skin) & (view.read(view.shut, q) > 0.0))
                 k = int(np.argmax(bad)) if bad.any() else len(s) - 1
                 lo[i] = s[max(k - 1, 0)]
             room = hi - lo
@@ -990,7 +1082,12 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False):
     if ledge:
         H = 0.0                                 # its stop runs out into the side wall
     poly = np.vstack([np.column_stack([rs, hi]), np.column_stack([rs, lo])[::-1]])
-    return {"kind": "rib", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "e": e if use_seat else 0.0,
+    neck = None
+    if low == "under" and not view.shell.front and H > 0.2:
+        # (arm, depth) at every height the stop stands free at: as deep as what of it goes on up past there
+        neck = [(0.5 * (stop + sa) - h, max(float(np.max(rs[(rs > gd - 1e-6) & (hi > h - 1e-6)], initial=gd)) - gd, 0.1))
+                for h in np.arange(sa, tied - 1e-6, -0.25)]
+    return {"neck": neck, "kind": "rib", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "e": e if use_seat else 0.0,
             "seat": bool(use_seat), "gap": g, "t": t, "stop": stop, "sa": sa, "H": max(H, 0.0), "D": D, "poly": poly,
             "width": t, "tied": tied, "pts": view.world(pts), "tall": float(np.max(hi) - np.nanmin(lo)),
             "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean, "ledge": ledge, "low": low}, None
@@ -1076,7 +1173,8 @@ def _rib_checks(job, view, f, seat_N, stop_N) -> list:
                          basis="part on the stop", target=sf))
     if stop_N > 0 and f["H"] > 0.2:
         # the stop above the step, bent about its foot in the rib's plane
-        rows.append(_row("stop-bending", 6 * stop_N * min(f["engage"], f["H"]) / (t * f["w"] ** 2), a_up,
+        rows.append(_row("stop-bending", float(6 * stop_N * max([a / d ** 2 for a, d in f["neck"]]) / t) if f.get("neck") else
+                         6 * stop_N * min(f["engage"], f["H"]) / (t * f["w"] ** 2), a_up,
                          basis="cantilever, depth the rib past the part", target=sf))
         rows.append(_row("foot-bending", 6 * stop_N * f["H"] / (t * max(f["D"], 1e-3) ** 2), a_up,
                          basis="cantilever from the wall, full depth", target=sf))
@@ -2802,37 +2900,58 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
     return {"features": feats, "meshes": meshes, "parts": report, "warnings": warnings, "job": job}
 
 
-def _across(job, ov, part, feats, add):
+def _across(job, ov, part, feats, add, corners=False):
     """Stops from the other half for a sideways way the part's own half
-    leaves open (the part goes in along it)."""
-    for ei, ed in enumerate(_edges(_outline(part.mesh, ov.R, part.kind == "motor"))):
+    leaves open (the part goes in along it). corners: at the part's round
+    corners, for a side that no stop on a straight of it could hold."""
+    ring = _outline(part.mesh, ov.R, part.kind == "motor")
+    edges = _edges(ring)
+    whole = len(edges)
+    edges, whole = (_corners(ring, edges, job.t), -1) if corners else (edges + _short_pieces(ring, edges), whole)
+    stopped = [c["d"] for f in feats if f["part"] == part.id for c in f["contacts"]]
+    for ei, ed in enumerate(edges):
         if ed["kind"] != "edge":
             continue
         d = ov.world(np.array([ed["n"][0], ed["n"][1], 0.0]))
-        if any(c["d"] @ d > 0.7 for f in feats if f["part"] == part.id for c in f["contacts"]):
+        if ei <= whole:
+            # (all the short pieces of a side that is still open once its edges are done: one stop at a corner lets it turn)
+            stopped = [c["d"] for f in feats if f["part"] == part.id for c in f["contacts"]]
+        sides = [ov.world(np.append(n, 0.0)) for n in ed.get("sides") or [ed["n"]]]
+        if all(any(c @ q > (0.6 if corners else 0.7) for c in stopped) for q in sides):
             continue
-        N = part.mass * 9.81 * part.g.get(_axis_name(d), _KNOCK_G)
+        # (a corner's stop takes a drop onto either side at 45 degrees, on its own)
+        N = max(part.mass * 9.81 * part.g.get(_axis_name(q), _KNOCK_G) / float(q @ d) for q in sides)
         got = []
+
+        def tried(s, w, firm, t, slide):
+            """(the least margin, the stop) at the nearest place that takes one, or None."""
+            f, _why = _try_near(job, ov, part, ed, s, w, slide=slide, taken=[g["at_s"] for g in got],  # noqa: B023
+                                make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False, t=t), firm=firm)
+            if f is None or any(k != ov.shell.id and not _clear_of(f["pts"], q, 0.6) for k, q in job.fixed_pts.items()):
+                return None
+            f["edge"], f["firm"] = ei, firm  # noqa: B023
+            f["checks"] = _rib_checks(job, ov, f, 0.0, N)  # noqa: B023
+            return min([_met(r) for r in f["checks"]] or [9.0]), f
         for s in stations(ed["L"], 1 if ed["L"] < 8 * job.t else 2, job.t):
             best = None
             # (beside the openings before between them)
             for firm, w in [(q, w) for q in ((True, False) if ov.shell.ports else (False,)) for w in (12.0, 8.0, 5.0, 3.0, job.t)]:
                 if best is not None and best[1]["firm"] and not firm and best[0] >= 0.5:
                     break
-                f, _why = _try_near(job, ov, part, ed, s, w, slide=0.3 * ed["L"], taken=[g["at_s"] for g in got],
-                                    make=lambda j, v, q, p_, n_, w_: _rib(j, v, q, p_, n_, w_, seat=False), firm=firm)
-                if f is not None and any(k != ov.shell.id and not _clear_of(f["pts"], q, 0.6)
-                                         for k, q in job.fixed_pts.items()):
-                    f = None
-                if f is None:
-                    continue
-                f["edge"], f["firm"] = ei, firm
-                f["checks"] = _rib_checks(job, ov, f, 0.0, N)
-                m = min([_met(r) for r in f["checks"]] or [9.0])
-                if best is None or m > best[0]:
-                    best = (m, f)
-                if m >= 1.0:
+                now = tried(s, w, firm, None, 0.3 * ed["L"])
+                if now is not None and (best is None or now[0] > best[0]):
+                    best = now
+                if now is not None and now[0] >= 1.0:
                     break
+            if best is not None and best[0] < 1.0 and (corners or best[1]["low"] == "under"):
+                # one that steps back under the other half's wall, or bears on a corner, is helped by no depth: thicker, wherever along the edge
+                # there is room for that
+                for t, w in [(k * job.t, w) for k in (1.5, 2.0, 2.5, 3.0) for w in (8.0, 5.0)]:
+                    now = tried(s, w, best[1]["firm"], t, ed["L"])
+                    if now is not None and now[0] > best[0]:
+                        best = now
+                    if best[0] >= 1.0:
+                        break
             # one that would snap off in the first drop holds nothing
             if best is not None and best[0] >= 0.5:
                 got.append(best[1])
@@ -2958,6 +3077,8 @@ def _place(job, parts, shells, drop):
                 got, grown, low, left = rest, g2, low2, left2
             add(ov, grown, _press_contact)
             _across(job, ov, p, feats, add)
+            for v in (view, ov):
+                _across(job, v, p, feats, add, corners=True)
         if p.held or p.taped or len(shells) == 1:
             continue
         def kept():
