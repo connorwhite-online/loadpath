@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import traceback
 from pathlib import Path
 
@@ -555,7 +556,7 @@ def test_a_wall_its_snaps_bend_open_is_kept_as_thin_as_they_were_sized_on(monkey
     monkeypatch.setattr(skinribs, "making", lambda study: made)
     monkeypatch.setattr(skinribs, "Interior", interior)
     with pytest.raises(Seen):
-        skinribs.structure(None, even=True)
+        skinribs.structure(types.SimpleNamespace(preserve=[]), even=True)
     assert made["wallMax"] == 1.0
 
 
