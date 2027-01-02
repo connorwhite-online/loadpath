@@ -8,9 +8,12 @@ Two readings of each such face on a finished part (`seats`):
 - dimples: the plate's back, read through the plate. Where most of it lies at one depth, a smooth quadric is taken out (a plate may be drawn
   crowned or tapered) and what is left is hollows and lumps.
 
+And one of each drawn mounting plate the body carries (`rims`, seatband.carried): how much of its rim stands bare. A plate the body stops
+short of all round is a flange, drawn so; one it runs past here and stops short of there is a disc sticking out of the skin.
+
 The limits are `transitions`': DETAIL, what three layers hide, and RAGGED, twice the worst designer's part. Read 2027-01-02 on one robot arm's
 elbow seat (629 mm of edge): made before seatband.py 13% of the edge ragged and 65% of the back dimpled, drawn by hand 1.5% and 0%,
-made with seatband.py 2.4% and 0%. Assumed: a back that wanders by over DETAIL on more
+made with seatband.py 0% and 3%. Its shoulder hub: 45% of the rim bare before seatband.wrap, 0% after. Assumed: a back that wanders by over DETAIL on more
 than RAGGED of its area shows; no designer's part was read for that number.
 """
 from __future__ import annotations
@@ -85,3 +88,45 @@ def seats(study, mesh) -> list[dict]:
         row["ok"], row["why"] = not why, why
         out.append(row)
     return out
+
+
+def rims(study, mesh) -> list[dict]:
+    """[{"region", "rim", "bare", "bareShare", "at", "ok", "why"}], one for each drawn mounting plate the body carries."""
+    from .reconstruct import _flat_faces
+    from .seatband import carried
+
+    rays, out = _Rays(mesh), []
+
+    def solid(p):
+        return rays(p, np.tile([0.0, 0.0, 1.0], (len(p), 1)))[1]
+
+    member = float(study.min_member or 2.0)
+    for i, sh, at, n, thick in carried([r.shape for r in study.preserve], study.design_space, [k.shape for k in study.keep_out], member,
+                                       0.5, solid):
+        lateral = next(f for a, m, f in _flat_faces(sh) if np.asarray(m) @ n > 0.999)
+        lo, hi = (np.asarray(v, float) for v in sh.bounds())
+        ax = [np.arange(a - 1.0, b + 1.0, GRID) for a, b in zip(lo - at, hi - at)]
+        p = np.stack(np.meshgrid(*[x if abs(n[j]) < 0.9 else np.zeros(1) for j, x in enumerate(ax)], indexing="ij"), -1).reshape(-1, 3) + at
+        p = p - ((p - at) @ n + 0.5 * thick)[:, None] * n
+        lat = lateral(p)
+        p = p[(lat > DETAIL) & (lat <= DETAIL + GRID)]
+        # a bore's own edge is no rim: what lies nearer the middle than the plate does
+        p = p[np.asarray(sh.sdf(p + 2.0 * (DETAIL + GRID) * _toward(at, p, n))) < 0]
+        ok = np.min([q.sdf(p) for q in study.design_space], axis=0) < 0
+        for k in study.keep_out:
+            ok &= np.asarray(k.shape.sdf(p)) > 0
+        p = p[ok]
+        bare = ~solid(p)
+        share = float(bare.mean()) if len(p) else 0.0
+        bad = RAGGED < share < 1.0 - RAGGED
+        out.append({"region": study.preserve[i].id, "bareShare": round(share, 3), "ok": not bad,
+                    "at": p[bare][bare.sum() // 2].round(1).tolist() if bare.any() else None,
+                    "why": [f"bare rim: the body runs past {1 - share:.0%} of this {thick:g} mm plate's rim and leaves {share:.0%} sticking out"]
+                    if bad else []})
+    return out
+
+
+def _toward(at, p, n):
+    d = at - p
+    d -= (d @ n)[:, None] * n
+    return d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
