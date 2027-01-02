@@ -443,3 +443,33 @@ def feet(shape, wall_at):
         if sum(at(p + d * (i * n + j * m)) for i in (-1, 1) for j in (-1, 1)) >= 3:
             out.append((e, p))
     return out
+
+
+def _rounded(shape, edges, r, smooth=True):
+    """`shape` with `edges` filleted by `r`: curvature-continuous (`smooth`) or round."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.ChFi3d import ChFi3d_Polynomial, ChFi3d_Rational
+    from OCP.GeomAbs import GeomAbs_C1, GeomAbs_C2
+    mk = BRepFilletAPI_MakeFillet(shape, ChFi3d_Polynomial if smooth else ChFi3d_Rational)
+    mk.SetContinuity(GeomAbs_C2 if smooth else GeomAbs_C1, 1e-3)
+    for e in edges:
+        if mk.Contour(e) == 0:
+            mk.Add(float(r), e)
+    mk.Build()
+    if not mk.IsDone():
+        raise RuntimeError(f"fillet: {mk.NbFaultyContours()} of {mk.NbContours()} runs, {mk.NbFaultyVertices()} corners")
+    return mk.Shape()
+
+
+def _on(solid, tol=1e-4):
+    """A function: whether a point is on `solid`'s surface."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    shell = TopExp_Explorer(solid, TopAbs_SHELL).Current()
+
+    def at(p):
+        d = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(_p(p)).Vertex(), shell)
+        return d.IsDone() and d.Value() < tol
+    return at
