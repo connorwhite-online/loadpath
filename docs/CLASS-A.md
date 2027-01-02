@@ -9675,6 +9675,23 @@ over 16 alternating warm pairs. The perspective mesh peak fell from
 180.60 to 161.38 MB with little change in time. The orthographic mesh
 still peaked at 160.57 MB in a later stage.
 
+Large orthographic mesh views reflect one block of interpolated normals
+at a time. A reusable view replaces each block with its reflected rays.
+For a mesh still with either lens, the angles occupy the start of that
+same private array. Each angle uses one slot per three consumed, so a
+write cannot reach any normal still needed. Across four Carrera cameras,
+16,753,118 angles matched the original view projections bit for bit.
+
+On the full Carrera mesh at 1920 × 1080 with four rotated samples per
+pixel, the orthographic still took 416.43 → 385.25 ms and preparing a
+reusable view took 434.18 → 400.82 ms. Peak allocations fell from 160.57
+to 117.80 MB in both cases. With nine samples per pixel the still took
+853.31 → 742.71 ms and peaked at 361.25 → 242.24 MB. These are medians
+of 12 alternating warm pairs with separate `tracemalloc` measurements.
+At 960 × 540 with four samples the peak stayed at 43.14 MB. Perspective
+stills at 1920 × 1080 with four samples fell from 161.37 to 147.42 MB
+with little change in elapsed time.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all

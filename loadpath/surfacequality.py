@@ -131,6 +131,8 @@ catch a phantom ridge or a lump before anyone looks:
   and on duplicate, collapsed and non-manifold triangles.
   Checked blocked mesh reflection angles against full-frame reflection
   on the Carrera, sparse masks and oblique perspective views.
+  Checked reuse of the private normal buffer for orthographic rays and
+  packed still angles against separate full-frame arrays on the Carrera.
   Compared ZebraView.from_mesh stills and crossing light sweeps with
   separate zebra_image calls on the Carrera and its six source windows.
   Checked grid and rotated mesh samples against selected rays from dense
@@ -2520,7 +2522,7 @@ class ZebraView:
         or background. For one still use zebra_image.
         """
         normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
-        rays = _mesh_reflections(normals, mask, sensor, offsets=offsets)
+        rays = _mesh_reflections(normals, mask, sensor, offsets=offsets, overwrite=True)
         del normals
         render = _stripe_renderer(mask, np.array(background, copy=True), supersample, sweep=True)
         view = cls.__new__(cls)
@@ -3098,8 +3100,9 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     k² distinct rows and columns.
     For repeated stills or sweeps at this camera use ZebraView.from_mesh."""
     normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
-    return _zebra_pixels(normals, mask, sensor, stripes, axis, background, phase,
-                         supersample=supersample, offsets=offsets)
+    angles = _mesh_reflections(normals, mask, sensor, _stripe_axes(sensor, axis),
+                               offsets=offsets, overwrite=True)
+    return _stripe_frame(angles, mask, background, phase, stripes=stripes, supersample=supersample)
 
 
 def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0., *, supersample=1, offsets=None):
@@ -3111,23 +3114,27 @@ def _reflection_angles(n, m, camera, axis, *, offsets=None):
     return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis), offsets=offsets)
 
 
-def _mesh_reflections(n, m, camera, axes=None, *, offsets=None):
-    """Project a still to angles or consume the private normal buffer for a view."""
+def _mesh_reflections(n, m, camera, axes=None, *, offsets=None, overwrite=False):
+    """Project still angles or reflect view rays. Only overwrite private XYZ samples."""
     from .surfacing import _probe_blocks
 
     step = _stripe_block_size(np.dtype(float).itemsize)
-    # Orthographic views already share a single incident direction.
-    if not camera.perspective or len(n) <= step:
+    # Borrowed orthographic normals share a single incident direction.
+    # Private mesh draws can instead reuse storage one block at a time.
+    if len(n) <= step or (not camera.perspective and not overwrite):
         rays = _reflected_rays(n, m, camera, normalize=True, offsets=offsets)
         return rays if axes is None else _stripe_angles(rays, axes)
 
     # Recover sensor coordinates in mask order, even across row gaps.
-    # The interpolated normals are private to this draw. A view replaces
-    # each finished block with its rays, while a still keeps only angles.
-    pixels = np.flatnonzero(m)
-    out = n if axes is None else np.empty(len(n))
+    pixels = np.flatnonzero(m) if camera.perspective else None
+    if axes is None:
+        out = n if overwrite else np.empty_like(n, dtype=float)
+    else:
+        # Reflect a whole block before writing. Its angles take just one
+        # slot per XYZ triple, so they cannot reach unread normals.
+        out = n.reshape(-1)[:len(n)] if overwrite else np.empty(len(n))
     for block in _probe_blocks(len(n), step):
-        sensor = np.divmod(pixels[block], m.shape[1])
+        sensor = None if pixels is None else np.divmod(pixels[block], m.shape[1])
         rays = _reflected_rays(n[block], None, camera, normalize=True, offsets=offsets, sensor=sensor)
         if axes is None:
             out[block] = rays

@@ -2274,6 +2274,45 @@ def test_mesh_zebra_reflects_packed_blocks_at_the_original_sensor_pixels():
         assert actual.tobytes() == expected.tobytes()
 
 
+def test_mesh_zebra_reuses_private_normals_only_after_reflecting_each_block():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A strided mask with gaps and a lone final sample after four blocks.
+    mask = np.zeros((22, 18), bool).T
+    mask[::2, 1::3] = True
+    mask[-1, :2] = True
+    assert mask.sum() == 65
+    normals = np.random.default_rng(381).normal(size=(65, 3))
+    normals[15:18] = [[0., -0., 0.], [0., 0., 1e-13], [1., 0., -0.]]
+    normals[-1] = [0., 0., 1.]
+    for lens in (dict(ortho=4.), dict(fov=47.)):
+        cam = Camera(position=(0., 0., 3.), direction="top", width=11, height=9, **lens)
+        sensor = Q._zebra_sensor(cam, 2)
+        offsets = Q._zebra_offsets(cam, 2, "rotated")
+        rays = Q._reflected_rays(normals, mask, sensor, normalize=True, offsets=offsets)
+        axis = cam.right + .25*cam.up
+        up, side = Q._stripe_axes(sensor, axis)
+        expected = np.arctan2(rays @ up, rays @ side)
+        samples = normals.copy()
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 16*4*rays.itemsize), \
+                patch.object(Q, "_mesh_zebra_normals", return_value=(samples, mask, sensor, offsets)), \
+                patch.object(Q, "_stripe_frame") as frame:
+            Q.zebra_image(None, cam, axis=axis, supersample=2, sample_pattern="rotated")
+            actual = frame.call_args.args[0]
+            assert np.shares_memory(actual, samples)
+            assert actual.tobytes() == expected.tobytes()
+            samples[:] = normals
+            view = Q.ZebraView.from_mesh(None, cam, supersample=2, sample_pattern="rotated")
+            assert np.shares_memory(view._rays, samples)
+            assert view._rays.tobytes() == rays.tobytes()
+            # A caller supplying normals to the angle helper keeps its input.
+            samples[:] = normals
+            borrowed = Q._reflection_angles(samples, mask, sensor, axis, offsets=offsets)
+            assert samples.tobytes() == normals.tobytes()
+            assert borrowed.tobytes() == expected.tobytes()
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.
