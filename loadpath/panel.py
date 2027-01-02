@@ -620,15 +620,17 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     subcellRefit tries the same knots with quarter stations on each
     axis. On this refit, projectedFraction marks a further step that
     reduced jerk and lowered RMS, p99 and peak on both grids.
-    subcellMax covers the expanded grid. The usual fit statistics
-    still describe the original grid.
+    subcellMax covers the expanded grid. If a passing initial fit
+    survives the band search, degreeElevated marks a successful
+    constrained polish in a quintic basis with the same seams.
+    The usual fit statistics still describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
     from OCP.TopoDS import TopoDS
     from . import classa, step, turned
-    from .panelfit import fit_panel, _refair, _POLISH_GRID
+    from .panelfit import fit_panel, _refair, _polish_elevated, _POLISH_GRID
 
     start = time.perf_counter()
     if not np.isfinite([scale, tolerance, *window]).all() or min(scale, tolerance) <= 0:
@@ -689,6 +691,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is not None:
                 return trial, projected, grade
 
+        initial = fit
         candidates = _refair(x, y, z, tolerance, cuts, polish=polish, sample=None if accepted else sample)
         for candidate, stats, improve in candidates:
             if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
@@ -707,6 +710,10 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if result is not None:
                 world, fit, whole = result
             break
+        if accepted and fit is initial:
+            result = _polish_elevated(face, x, y, z, tolerance, fit, select=graded_projection)
+            if result is not None:
+                world, fit, whole = result
     if joined:
         world = _split(world, lines)
     fitted = time.perf_counter()

@@ -3981,6 +3981,51 @@ def test_panel_polish_reduces_corner_peaks_on_a_crown():
     assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
 
 
+def test_panel_polish_elevates_a_passing_crown_with_an_isolated_miss():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import classa, panel
+
+    # A single raised station prevents a uniform band. It still counts
+    # toward the peak, even though the mixed-degree fit passes p99.
+    def heights(mesh, u, v):
+        x, y = u[:, None] / 50, v[None, :] / 50
+        z = 3*(x*x + y*y) + 5*x**6 + ((x == 0) & (y == 0))
+        if shift:
+            z[1::2, ::2] += 1.
+        return z
+
+    def run(polish):
+        return panel.panel_step(sheet, Path(folder) / "crown.step", view="+z", grid=25,
+                                window=(-50, 50, -50, 50), seams=[("x", 0), ("y", 0)],
+                                tolerance=.1, polish=polish)
+
+    check = classa.check
+
+    def reject_dense(shape, **kwargs):
+        return {"pass": False} if kwargs.get("grid") == 72 else check(shape, **kwargs)
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
+        sheet = trimesh.creation.box([120, 120, 20])
+        shift = False
+        base, polished = run(False), run(True)
+        with patch.object(classa, "check", reject_dense):
+            fallback = run(True)
+        shift = True
+        missed = run(True)
+
+    assert base["ok"] and polished["ok"] and fallback["ok"]
+    assert base["fit"]["degree"] == [5, 4] and polished["fit"]["degree"] == [5, 5]
+    assert polished["fit"]["degreeElevated"] and polished["fit"]["max"] > .1
+    assert all(polished["fit"][k] < base["fit"][k] for k in ("rms", "p99", "max"))
+    assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
+    assert fallback["fit"] == base["fit"] and fallback["validation"] == base["validation"]
+    assert not missed["ok"] and missed["fit"] == polished["fit"]
+    assert not missed["validation"]["groups"]["uMidpoints"]["pass"]
+
+
 def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool

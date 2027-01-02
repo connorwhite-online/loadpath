@@ -342,6 +342,38 @@ still fails the distance check.
 | Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
 | Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
 
+### Polishing a passing fit with isolated misses
+
+A gap between sheets can make the uniform band unreachable. If the initial
+fit passes but exceeds tolerance at its peak, and no band trial replaces
+it, `--polish` can try one more projection. Raise any lower degree to
+five, increasing the knot multiplicities to preserve the graph and its
+continuity at the requested seams. This gives the solver extra freedom
+without adding spans. Reject unsupported or ill-conditioned bases.
+
+Use the same training rays. Each error above the old p99 must stay at
+or below its old value, and the rest must stay within that p99. Require
+lower jerk, RMS, p99 and peak and the same whole-face A+ checks as for
+the blend. On success `fit.degreeElevated` is true. Otherwise keep the
+initial fit. Validation still runs on the reopened STEP.
+
+Compared with `e2b7b21d` under `--joined --polish`, only the Carrera
+hood changed. It uses 8 × 7 poles instead of 6 × 7. On the 50,000 random
+rays, p99 fell from 0.3571 to 0.3361 mm and misses above 0.5 mm fell
+from five to three. On the 7,008 withheld rays, the peak fell from
+0.5103 to 0.4894 mm but the worst group p99 rose from 0.3607 to 0.3620 mm.
+
+On a separate 768 × 768 grid of cell centres, 94 misses fell to 31.
+Clearcoat misses fell from 78 to 15. All 16 hits on exposed paint still
+missed, including the 3.03 mm peak. The four joins retained A+ at 389
+stations. Across 48 light directions, RMS stripe variation fell 1.9%
+while its sampled peak rose 1.5%.
+
+Over 24 alternating warm pairs on one logical CPU, the median hood fit
+stage rose from 21.6 to 30.6 ms. The full five-window batch with one GLB
+decode took 1.109 → 1.080 s. Its paired 95% bootstrap interval spanned
+−14% to +10%, so the batch timing was inconclusive.
+
 ### Refitting a rejected band at quarter cells
 
 If the initial fit failed and every accurate band failed the whole-face

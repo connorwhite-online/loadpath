@@ -40,6 +40,8 @@ bounds and local subdivision during turn correction on analytic scans
 and the joined Carrera windshield. Checked subcell peaks after an
 unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
+Checked quintic degree elevation and its constrained polish on a
+crown with isolated misses and on the reopened Carrera hood.
 Checked the quarter-cell band refit on a crown and the joined windshield,
 and its interpolation reserve on quadratic saddles, edge ripples,
 mixed biquadratics and corrugated scans. Checked the split Bernstein
@@ -1187,6 +1189,40 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             refined = check(q, finer)
             return picked if refined is None else refined
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
+
+
+def _polish_elevated(face, x, y, z, tol, fit, *, select):
+    """Try one richer basis when a passing fit cannot reach a uniform band.
+
+    On its original basis the fair fit already trades squared residual
+    against jerk. Elevate the same graph to the polish degree, increasing
+    knot multiplicities with degree so the requested joins stay intact.
+    Keep the original rays and protect each error above the original p99.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.gp import gp_Vec
+
+    if min(fit["degree"]) >= 5:
+        return None
+    # Interpolate small height differences without the panel's datum.
+    offset = z.mean()
+    geom = BRep_Tool.Surface_s(face).Copy()
+    geom.Translate(gp_Vec(0., 0., -offset))
+    geom.IncreaseDegree(5, 5)
+    nu, nv = geom.NbUPoles(), geom.NbVPoles()
+    if nu > len(x) or nv > len(y) or (nu * nv)**2 * z.itemsize > sf._BASIS_CACHE_MAX_ENTRY:
+        return None
+    layout = sf.Surface.from_geom(geom)
+    try:
+        u, v = _axis(x, 5, layout.uknots), _axis(y, 5, layout.vknots)
+    except np.linalg.LinAlgError:
+        return None
+    if u.rcond * v.rcond <= np.sqrt(np.finfo(float).eps):
+        return None
+    blend = layout.poles[..., 2] / tol
+    E = layout.energy("jerk", np.ptp(x), np.ptp(y))
+    return _polish_blend(x, y, (z - offset) / tol, tol, layout, u, v, blend, offset, E,
+                         dict(fit, degreeElevated=True), select=select)
 
 
 def _quarter_gap(targets):
