@@ -81,6 +81,7 @@ FORMAT = "loadpath.interior/1"
 AXES = ("-x", "+x", "-y", "+y", "-z", "+z")
 BED_SKIN = 0.5           # mm: SOURCES "bed"
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
+_HELD_BY = "joint", "plug", "pad", "maxPull", "maxSide"        # what a wire's end says of its joint (leadset.py reads them)
 
 SOURCES = {
     "making": {"what": "support volume (zero if supportFree requested), support, powder and resin that cannot leave, panels that "
@@ -561,14 +562,14 @@ def _wire_end(e, comps, placed):
     from .wires import _port_world
     if isinstance(e, dict):
         name = e.get("component") or e.get("part") or e.get("body")
-        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction", "joint", "plug") if k in e}}
+        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction", *_HELD_BY) if k in e}}
     name, _, port = str(e).partition(".")
     port = next((q for q in (comps.get(name) or {}).get("ports") or [] if q.get("id") == port), {})
     try:
         q = _port_world(e, comps, placed)
     except ValueError:
         q = None
-    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {}), **{k: port[k] for k in ("joint", "plug") if k in port}}
+    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {}), **{k: port[k] for k in _HELD_BY if k in port}}
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:
