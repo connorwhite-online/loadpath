@@ -241,3 +241,9 @@ a 132 mm plate that warps; and the Pi was read as shut in behind the two clips t
 opened again: now they slope. The base's wall was
 0.15 mm thinner in a band round its window, which read as lumpy (23% of its face, the maker's ring 1%): a cut that ends 0.02 mm behind the
 wall was read 0.2 mm off, and the wall stepped back from it. Fixed too.
+
+**That 69 of 74 does not count** (found 2027-01-02, on the run after it). The boards sat 6.9 mm forward of the maker's place: the USB sockets
+half behind the wall beside their holes, and the front board outside the case, so the base could not have gone on. The score has no row for a
+part that names its openings with `through` (#165), and the look by eye above compared the holes with the maker's and not what stands behind
+them. The layout had traded the sockets for a screen 5 mm nearer its window; 75b33c77 puts the boards 0.8 mm from the maker's place. To judge
+again from a new run. What a look by eye has to include from now on: the parts drawn in the closed case, seen through each hole.
