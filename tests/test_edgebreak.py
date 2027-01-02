@@ -94,3 +94,23 @@ def test_an_edge_that_turns_a_corner_is_two_edges():
     assert sum(len(c) - 1 for c in cut) == 80
     a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
     assert len(_corners([*range(60), 0], np.stack([np.cos(a), np.sin(a), 0 * a], 1), 0.5)) == 1     # an M2 screw's hole is one
+
+
+def test_by_default_only_edges_with_a_grown_side_are_broken():
+    from types import SimpleNamespace
+
+    from loadpath.edgebreak import asked
+
+    block = trimesh.creation.box([20.0, 12.0, 8.0])
+    # the top came out of the optimizer, one end carries a load
+    def side(P):
+        return np.where(P[:, 0] > 9.999, -1, np.where(P[:, 2] > 3.999, 1, 0))
+    o, i = break_edges(block, SIZE, side)
+    assert i["edges"] == 3 and i["length"] == pytest.approx(20 + 20 + 12, abs=0.5)
+    assert o.is_watertight and o.bounds == pytest.approx(block.bounds)
+    fdm = SimpleNamespace(min_feature=1.0)
+    assert asked(SimpleNamespace(raw={}, process=fdm)) == (0.5, True)
+    assert asked(SimpleNamespace(raw={"mesh": {"edgeBreak": 0}}, process=fdm)) == (0.0, False)
+    assert asked(SimpleNamespace(raw={"mesh": {"edgeBreak": 0.3}}, process=None)) == (0.3, False)
+    assert asked(SimpleNamespace(raw={}, process=None))[0] == 0
+    assert asked(SimpleNamespace(raw={}, process=fdm, access="casting"))[0] == 0      # a round at the parting line is an undercut

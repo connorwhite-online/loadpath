@@ -2434,7 +2434,9 @@ STUDY_SCHEMA = {
                                    "description": "Break every sharp outside edge (hole rims, bore mouths, where a seat's "
                                                   "plane ends) with a smooth round this wide (mm) on each face, as deburring "
                                                   "or tumbling does; 0.3 to 0.5 is usual. Last of all, on the mesh: the STEP "
-                                                  "keeps its edges sharp. Default 0, none."}}},
+                                                  "keeps its edges sharp. 0 breaks none. Left out, a printed part has only the edges "
+                                                  "broken where a grown face runs out into a cut or drawn one, by half the process's "
+                                                  "thinnest feature; drawn edges and any face borne on stay sharp."}}},
         "resolution": {"type": "object",
                        "properties": {"maxElements": {"type": "integer", "minimum": 1, "maximum": 4000000},
                                       "pitch": _POS,

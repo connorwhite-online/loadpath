@@ -1462,8 +1462,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # radius. Struts meeting at a sharp angle otherwise keep a crease the
         # preserve fillet never sees (the robot arm's upper arm, 51 mm of it once its
         # thrust disk was no longer pinned solid).
-        grown = _field_distance(fine, step, o.level) - o.close < 0
-        d2 = (edt(~grown) - edt(grown)) * step
+        # (with room round the grid for what is grown: cut off at its edge, it shrank back short of where it stood)
+        room = int(np.ceil(o.close / step)) + 1
+        grown = _field_distance(np.pad(fine, room), step, o.level) - o.close < 0
+        d2 = ((edt(~grown) - edt(grown)) * step)[(slice(room, -room),) * 3]
+        grown = grown[(slice(room, -room),) * 3]
         d2 += np.where(grown, 0.5 * step, -0.5 * step)
         # the re-distance is exact only to the grid's cells: smooth it over a
         # cell, or its staircase lands just outside the body as ridges
@@ -1835,13 +1838,18 @@ FOOT_SINK = 0.35     # field steps: how far inside a drawn cylinder a fillet sta
 FOOT_RISE = 5.0      # field steps of height the run-out takes to rejoin the fillet
 
 
-def _run_out_on_cylinders(mesh, preserve, step: float):
+def _run_out_on_cylinders(mesh, preserve, step: float, most: float = np.inf):
     """Bring the foot of each fillet down onto a drawn boss's side with no slope.
 
     The body stands a fraction of a step inside a drawn shape so that no film of it covers the exact face; the fillet
     therefore comes through that face partway up, at 8 degrees and more, a line that can be seen all round (hook eye,
     arm link). Heights over the cylinder are mapped so the fillet leaves the face itself with no slope (`_run_out`),
-    within six steps of where a member stands on it and easing off towards the boss's ends."""
+    within six steps of where a member stands on it and easing off towards the boss's ends.
+
+    The foot turns from the face to the member within a few triangles that were sized for the fillet before it, which
+    left them as flakes down both sides of the arm link's small boss. So the edges it turns along are cut, as
+    `g2field.settle` cuts its own, up to `most` triangles in all: their middles are points of the fillet (the cubic
+    through an edge's ends square to their normals) put through the same map."""
     from scipy.spatial import cKDTree
 
     d0 = FOOT_SINK * step
@@ -1849,27 +1857,75 @@ def _run_out_on_cylinders(mesh, preserve, step: float):
     for sh in preserve:
         if not isinstance(sh, Cylinder):
             continue
-        v = np.asarray(mesh.vertices, float)
-        w = v - sh.p0
-        t = w @ sh.axis
-        q = w - t[:, None] * sh.axis
-        rho = np.linalg.norm(q, axis=1)
-        h = rho - sh.r
-        end = np.minimum(t, np.linalg.norm(sh.p1 - sh.p0) - t)
+
+        def over(v):
+            w = v - sh.p0
+            t = w @ sh.axis
+            q = w - t[:, None] * sh.axis
+            rho = np.linalg.norm(q, axis=1)
+            return q, rho, rho - sh.r, np.minimum(t, np.linalg.norm(sh.p1 - sh.p0) - t)
+        V = np.asarray(mesh.vertices, float)
+        _, _, h, end = over(V)
         stands = (end > 0) & (h > 0.3 * step) & (h < 4.0 * step)
-        i = np.nonzero((end > 0) & (h > -3.0 * step) & (h < width - d0))[0]
-        if not stands.any() or not len(i):
+        if not stands.any():
             continue
-        near = cKDTree(v[stands]).query(v[i], distance_upper_bound=7.0 * step)[0]
-        hi = h[i]
-        # (a hundredth of a step under the face where flat on it, so the exact union has no coincident skins to part)
-        to = np.where(hi < -d0, hi + d0, _run_out(hi, -d0, width))
-        to -= 0.01 * step * (1.0 - np.clip((hi + d0) / width, 0.0, 1.0)) ** 3
-        s = _ease01(end[i] / (3.0 * step)) * _ease01((6.0 - near / step) / 3.0)
-        v = v.copy()
-        v[i] += (s * (to - hi) / np.maximum(rho[i], 1e-9))[:, None] * q[i]
-        mesh.vertices = v
+        foot = cKDTree(V[stands])
+
+        def down(v):
+            q, rho, h, end = over(v)
+            i = np.nonzero((end > 0) & (h > -3.0 * step) & (h < width - d0))[0]
+            near = foot.query(v[i], distance_upper_bound=7.0 * step)[0]
+            hi = h[i]
+            # (a hundredth of a step under the face where flat on it, so the exact union has no coincident skins to part)
+            to = np.where(hi < -d0, hi + d0, _run_out(hi, -d0, width))
+            to -= 0.01 * step * (1.0 - np.clip((hi + d0) / width, 0.0, 1.0)) ** 3
+            s = _ease01(end[i] / (3.0 * step)) * _ease01((6.0 - near / step) / 3.0)
+            out = v.copy()
+            out[i] += (s * (to - hi) / np.maximum(rho[i], 1e-9))[:, None] * q[i]
+            return out
+        _finer_where_bent(mesh, V, down, most)
     return mesh
+
+
+def _finer_where_bent(mesh, V, put, most, rounds: int = 2):
+    """`mesh` with its vertices at put(V), and the edges the surface turns along there cut; whole again if that made faces cross."""
+    import trimesh
+
+    from .fairform import lay_edges
+    from .g2field import TURN, split
+    from .selfx import crossing_faces
+
+    F = np.asarray(mesh.faces)
+    N = np.asarray(trimesh.Trimesh(V, F, process=False).vertex_normals, float)
+    P = put(V)
+    mesh.vertices = P
+    plain = (P, F)
+    moved = np.linalg.norm(P - V, axis=1) > 1e-9
+    for _ in range(rounds):
+        n = np.asarray(trimesh.Trimesh(P, F, process=False).vertex_normals, float)
+        E = np.unique(np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0)
+        bent = E[(np.einsum("ij,ij->i", n[E[:, 0]], n[E[:, 1]]) < np.cos(np.radians(TURN))) & moved[E].any(axis=1)]
+        if not len(bent) or len(F) + 2 * len(bent) > most:
+            break
+        a, b = bent.T
+        e = V[b] - V[a]
+        mid = 0.5 * (V[a] + V[b]) + (np.einsum("ij,ij->i", e, N[b])[:, None] * N[b]
+                                     - np.einsum("ij,ij->i", e, N[a])[:, None] * N[a]) / 8.0
+        nm = N[a] + N[b]
+        k = len(V)
+        V, F = split(V, F, bent)
+        V[k:] = mid
+        N = np.r_[N, nm / np.maximum(np.linalg.norm(nm, axis=1), 1e-9)[:, None]]
+        P = put(V)
+        moved = np.r_[moved, np.ones(len(V) - k, bool)]
+    if len(F) == len(plain[1]):
+        return
+    F = lay_edges(P, F)
+    touched = np.flatnonzero(moved[F].any(axis=1))
+    was = np.flatnonzero(moved[: len(plain[0])][plain[1]].any(axis=1))
+    if len(crossing_faces(P, F, touched)) <= len(crossing_faces(*plain, was)):
+        new = trimesh.Trimesh(P, F, process=False)
+        mesh.vertices, mesh.faces = new.vertices, new.faces
 
 
 def _solid_pieces(man):
@@ -3276,7 +3332,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
                                     list(study.design_space) + [r.shape for r in study.preserve])
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)
-        _run_out_on_cylinders(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample)
+        _run_out_on_cylinders(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.max_triangles)
     if iso is None:
         organic = m3d.Manifold()
     elif len(iso.faces) > o.max_triangles:
@@ -3519,10 +3575,13 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         if again is not None and _stl_watertight(again):
             mesh = again
     unbroken = None
-    if mesh_block.get("edgeBreak"):
-        from .edgebreak import break_edges, turned_caps
+    from .edgebreak import asked, break_edges, grown_side, turned_caps
 
-        cut, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
+    size, ours = asked(study)
+    cut = None
+    if size > 0:
+        cut, info["edgeBreak"] = break_edges(mesh, size, grown_side(study) if ours else None)
+    if cut is not None and info["edgeBreak"]["edges"]:
         # where a cutter runs out of a face it leaves slivers that an STL's weld tears open
         cut = _drop_slivers(cut)
         try:
@@ -3532,12 +3591,16 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             cut = weld if _stl_watertight(weld) else cut
         except ValueError:                       # not one solid once welded
             pass
-        if _stl_watertight(cut):
+        from .buildcheck import sound_check
+
+        cut = _unfold_float32(cut, info)
+        if _stl_watertight(cut) and sound_check(cut)["ok"]:
             mesh, unbroken = cut, mesh
         else:
-            info["edgeBreak"] = {"size": float(mesh_block["edgeBreak"]), "edges": 0, "length": 0.0, "removed": 0.0,
-                                 "warning": "the edges stay sharp: broken, the part was no closed solid as an STL"}
-    mesh = _unfold_float32(mesh, info)
+            info["edgeBreak"] = {"size": size, "edges": 0, "length": 0.0, "removed": 0.0,
+                                 "warning": "the edges stay sharp: broken, the part was no sound solid as an STL"}
+    if unbroken is None:
+        mesh = _unfold_float32(mesh, info)
     if parting is not None:
         mesh.metadata["parting"] = parting
         info["parting"] = parting

@@ -54,7 +54,8 @@ def _link():
 def _export(mesh, study, tmp_path):
     rep = step.export_step(mesh, str(tmp_path / "part.step"), study=study)
     assert rep["valid"] and rep["solids"] == 1 and "droppedFragments" not in rep, rep
-    assert rep["volume"] == pytest.approx(mesh.volume, rel=1e-3)
+    sharp = mesh.metadata.get("unbroken", mesh)          # a file keeps the edges the mesh has broken
+    assert rep["volume"] == pytest.approx(sharp.volume, rel=1e-3)
     return rep
 
 

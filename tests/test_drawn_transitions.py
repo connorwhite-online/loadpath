@@ -242,6 +242,27 @@ def test_a_fillet_leaves_the_boss_with_no_slope():
     assert (h1[r * th[:, 0] < 7.0] < 0).all()                  # and no film over the bare side
 
 
+def test_a_fillets_foot_gets_the_triangles_it_turns_over():
+    """Bent onto its boss with the triangles it had, a fillet's foot was a row of flakes (the arm link's small boss): the facets
+    meet closer to flat with the edges it turns along cut, and no more are added than are allowed."""
+    from loadpath.reconstruct import _run_out_on_cylinders
+
+    step, r = 0.5, 10.0
+    boss = Cylinder([0, 0, 0], [0, 0, 20.0], r)
+    th, z = np.meshgrid(np.linspace(0, np.pi, 60), np.linspace(4, 16, 24), indexing="ij")
+    rho = r - 0.75 * step + 0.03 * np.maximum(r * th - 8.0 - 0.1 * z, 0.0) ** 3
+    n = z.shape[1]
+    a = (np.arange(z.shape[0] - 1)[:, None] * n + np.arange(n - 1)).ravel()
+    at, faces = np.c_[(rho * np.cos(th)).ravel(), (rho * np.sin(th)).ravel(), z.ravel()], np.r_[np.c_[a, a + n, a + 1], np.c_[a + 1, a + n, a + n + 1]]
+
+    def turn(most):
+        m = _run_out_on_cylinders(trimesh.Trimesh(at, faces, process=False), [boss], step, most)
+        h = np.linalg.norm(m.triangles_center[:, :2], axis=1)[m.face_adjacency].max(axis=1) - r
+        return len(m.faces), float(np.degrees(m.face_adjacency_angles[(h > 0) & (h < 4 * step)]).max())
+    (k0, before), (k1, after) = turn(len(faces)), turn(np.inf)
+    assert k0 == len(faces) < k1 and after < 0.7 * before, (k0, before, k1, after)
+
+
 def test_density_shed_by_a_boss_is_not_meshed_as_grown_material():
     """A boss that touches the design box, a leg grown off its other side: the filter leaves the cells beside the boss part full, over
     half at the box, and its side was carried on through the box: both came out as a raised pad cut flat (arm link's shoulder boss, 1 mm

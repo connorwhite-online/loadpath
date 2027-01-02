@@ -1158,8 +1158,10 @@ def _inside(mesh, pts, rng):
 
 
 def edge_break(study) -> float:
-    """mm the study has its sharp edges broken by (`mesh.edgeBreak`, edgebreak.py), 0 where it says nothing."""
-    return float(((getattr(study, "raw", None) or {}).get("mesh") or {}).get("edgeBreak") or 0.0)
+    """mm the study's part has sharp edges broken by (edgebreak.asked)."""
+    from .edgebreak import asked
+
+    return asked(study)[0]
 
 
 def _preserve_missing(pres_eff, part, mesh, samples: int = 400, broken: float = 0.0) -> float:
