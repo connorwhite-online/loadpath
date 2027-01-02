@@ -1582,7 +1582,7 @@ def test_two_corners_share_a_push_that_one_rib_cannot_carry(monkeypatch):
     tried, rounds = [], mounts._rounds
     monkeypatch.setattr(mounts, "_rounds", lambda *a, **k: tried.append(rounds(*a, **k)) or tried[-1])
     ribs, _why = mounts._home_ribs(job, job.views["base"], parts[0], drop)
-    assert tried[0][0] == 0 and tried[0][1] < 0.6                        # (without its corners)
+    assert tried[0][0] == 0 and tried[0][1] < 1.0                        # (without its corners; 0.33 with a rib a wall thick, 0.98 at its broadest)
     assert min(mounts._met(c) for f in ribs for c in f["checks"]) >= 1.0
     assert any(f["n"] @ [0, 1] > 0.6 and abs(f["n"][0]) > 0.6 for f in ribs)
 

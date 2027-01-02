@@ -1403,7 +1403,7 @@ def _home_ribs(job, view, part, drop_g):
     for beside in (False, True) if weak and part.loads else (False,) if bars or weak else ():
         new = _rounds(job, view, part, drop_g, beside=beside, corners=True)
         on = sum(not _firm(view, f) for f in new[2]) if view.shell.ports else 0
-        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and new[1] > got[1] + 0.02) \
+        if new[0] <= got[0] and new[1] >= min(1.0, got[1]) and (on < bars or weak and on <= bars and (new[1] >= 1.0 > got[1] or new[1] > got[1] + 0.02)) \
                 and (weak or _at_one_place(job, view, part, new[2], loads) <= 1.1 * _at_one_place(job, view, part, got[2], loads)):
             got, bars = new, on
         if got[1] >= 1.0:
