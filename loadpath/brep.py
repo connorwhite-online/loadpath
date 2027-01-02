@@ -54,6 +54,7 @@ LEAN = 0.5           # least cosine between a patch's plane and the surface norm
 BULGE = 0.5 * np.tan(0.5 * np.arccos(LEAN))   # how far an arc whose ends lean that much rises over its chord
 REFINE = 0.07        # mm: a patch or edge missing the mesh by more is split
 REFINE_ROUNDS = 8
+KINK = 1.0            # degrees: a patch turned further off its neighbours' normals is split (what classa.py calls a visible kink)
 SIDE = 100            # times a side counts against a spoke in how the surface turns at its midpoint: it is already laid
 FLAT = 160.0         # degrees: widest corner of a patch
 MIN_SPLIT = 0.3      # mm: shortest edge that splits
@@ -917,6 +918,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                 P = evenly(P, n)
         return P
 
+    kinks = [0]                                      # patches over KINK at the last refining round
     turned = [np.zeros(0)]                          # degrees each patch keeps off the shared normals
 
     def casteljau(C):
@@ -1435,8 +1437,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     def deviant(Cs, owner, edges, poly, leave=None, cfn=None):
         """Coarse edges to split: those whose curve misses the mesh by more
-        than REFINE, and the longest edge of each triangle under a patch that
-        does. Edges shorter than MIN_SPLIT stay."""
+        than REFINE, the longest edge of each triangle under a patch that
+        does, and all three under one that turns off its normals by KINK. Edges shorter than MIN_SPLIT stay."""
         from OCP.BRep import BRep_Tool
 
         S = np.einsum("ua,nabk,vb->nuvk", B9, np.stack(Cs), B9).reshape(len(Cs), -1, 3)
@@ -1460,7 +1462,9 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             dl = mesh_distance(mesh, np.concatenate([poly[e] for e in pe]), cap=2.0)
             cut = np.cumsum([len(poly[e]) for e in pe])[:-1]
             out |= {e for e, d in zip(pe, np.split(dl, cut)) if d.max() > REFINE}
-        over = dp > REFINE
+        kink = turned[0] > KINK if len(turned[0]) == len(dp) else np.zeros(len(dp), bool)
+        kinks[0] = int(kink.sum())
+        over = (dp > REFINE) | kink
         if leave:
             # a crease running straight on through a triangle's corner leaves
             # the patch there no direction of its own: cut through the corner
@@ -1471,12 +1475,14 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
                     x, y = gpatch.unit(leave[a, b]), gpatch.unit(leave[a, c])
                     if x @ y < np.cos(np.radians(FLAT)) or np.cross(x, y) @ cfn[t] < 0:
                         out.add((min(b, c), max(b, c)))
-        for C_owner, d in zip(owner, over):
+        for C_owner, d, turns in zip(owner, over, kink):
             if d:
                 for t in C_owner:
                     f = [int(x) for x in F[t]]
                     es = [(min(f[k], f[(k + 1) % 3]), max(f[k], f[(k + 1) % 3])) for k in range(3)]
-                    out.add(max(es, key=bend))
+                    # halving one side again and again leaves needles, and a
+                    # patch on a needle keeps to no normal
+                    out |= set(es) if turns else {max(es, key=bend)}
         return {e for e in out if np.linalg.norm(CV[e[0]] - CV[e[1]]) > MIN_SPLIT and e in poly and poly[e] is not None}
 
     from scipy.spatial import cKDTree as _KDT
@@ -1617,7 +1623,7 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
 
     # refine while it helps: a split can also fold the layout somewhere
     # (a big triangle wrapped round a thin wall's edge), so the best layout
-    # so far, by its worst patch, is kept and refining stops once two
+    # so far, by its worst patch, is kept and refining stops once three
     # rounds in a row are no better
     refined, best, worse = 0, None, 0
     for r in range(REFINE_ROUNDS + 1):
@@ -1633,11 +1639,12 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
             best = None                          # nothing left to split: this one
             break
         split, poly_ = got
-        if best is None or worst[0] < best[0]:
-            best, worse = (worst[0], CV, vid, F, flab, refined), 0
+        score = (max(worst[0], REFINE), kinks[0], worst[0])
+        if best is None or score < best[0]:
+            best, worse = (score, CV, vid, F, flab, refined), 0
         else:
             worse += 1
-        if r == REFINE_ROUNDS or worse >= 2:
+        if r == REFINE_ROUNDS or worse >= 3:
             break
         split_edges(split, poly_)
         refined += len(split)

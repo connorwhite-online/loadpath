@@ -228,3 +228,23 @@ def test_a_needle_of_the_patch_layout_is_not_cut_at_its_own_corner():
     assert lab.tolist() == [5, 5, 6, 6] and (G == F).all() and gone == {(0, 1)}
     # a fair triangle is cut as before
     assert brep.needles(CV, F, np.zeros(4, int), {(2, 4): (np.array([5, 3, 0.]), 6.0, 2, 3)}, 0)[2] == set()
+
+
+def test_a_patch_over_a_tight_round_is_cut_until_it_keeps_its_neighbours_normals():
+    """A rib on a pad, every edge a 0.8 mm round: patches laid across the rounds lay within 0.07 mm of the surface and
+    still turned 30 degrees and more off their neighbours at a side, which reads as a scratch."""
+    from loadpath import brep
+
+    def box(p, b, r=0.8):
+        q = [abs(x) - y + r for x, y in zip(p, b)]
+        return sum(max(x, 0) ** 2 for x in q) ** 0.5 + min(max(q), 0) - r
+
+    def body(x, y, z):
+        a, c = box((x, y, z), (9, 6, 1.5)), box((x, y, z), (1.5, 6, 3))
+        h = min(max(0.5 + 0.5 * (a - c), 0), 1)
+        return -(a * (1 - h) + c * h - h * (1 - h))
+
+    mesh = trimesh_from_manifold(m3d.Manifold.level_set(body, [-10, -7, -4, 10, 7, 4], 0.4))
+    solid, rep = brep.smooth_brep(mesh, None, patches=60)
+    assert step._volume(solid) == pytest.approx(mesh.volume, rel=2e-3)
+    assert rep["offNormal"][2] < 2 * brep.KINK, rep
