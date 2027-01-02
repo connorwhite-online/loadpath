@@ -1,0 +1,173 @@
+"""A seat comes out whole: the plate behind a face that a body sits on.
+
+Where a load comes through a stiff body (`loads[].mate`), the search decides which of the face's room is contact. On a ring round
+a motor it takes nearly all of it, but the grid leaves the plate's edges where its cells happened to end: the plate reaches the bore
+here and stops a millimetre short there, the exact cut then chips it, a screw boss stands out of the skin, and the plate's back is a
+row of dimples round the bosses (a robot arm's elbow, 2026-12-31, drawn by hand for its picture; this is that, for any seat).
+
+`complete` works on the field the surface is meshed from, before the surface is smoothed:
+
+- room the contact leaves free is a gap only if a member fits in it. What is narrower than the minimum member (`study.min_member`), between
+  two patches of contact or between the contact and the edge of the face, is the grid's doing, and is filled. A face held at a
+  few spots stays held at them: nothing is drawn over the room between;
+- what the body runs on past the face's edge is left where it grows into a member and taken back to the edge where it is a sliver;
+- the filled face is carried down to the plate's own depth, the median of what the search put there (never short of a drawn boss
+  behind it plus the wall the process needs), and its back is cut there, on a plane parallel to the face. Half the back was deeper and half less,
+  so the plate weighs what it did;
+- only if it is a plate: at least half of it ends within half a member of that depth. A rib or a strut standing on the back is left
+  standing, and the plane eases off towards it and past the edge of the face;
+- into a bore the plate runs on past the round of its back, so the exact cut leaves a whole wall.
+
+Checked 2027-01-02 on that arm (eyelet on a 31 mm bore, six bosses): edge torn on 13% of its length before, 2% after; 65% of the back
+over 0.3 mm off one surface before, none after (`seatread`). Assumed: the plate the search made is as thick as it should be in the
+middle of its range; the run's own checks judge the part that comes out.
+"""
+from __future__ import annotations
+
+import numpy as np
+from scipy import ndimage
+
+from .edtops import edt
+
+
+def _ease(t):
+    """0 to 1 over 0..1 with no slope and no curvature at either end."""
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+
+
+def _signed(mask, step):
+    """Signed distance (mm, negative inside) to a mask's edge, its staircase smoothed over a cell."""
+    d = (edt(~mask) - edt(mask)) * step + np.where(mask, 0.5 * step, -0.5 * step)
+    return ndimage.gaussian_filter(d, 1.0)
+
+
+def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k):
+    """What `complete` draws behind one mated face, or None: a dict of maps over the face's own plane."""
+    from .mate import _frame
+
+    sh, top, way = face
+    lo, hi = (np.asarray(v, float) for v in sh.bounds())
+    a, b = _frame(way)
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) - top
+    edge = 3.0 * member
+    u, v = (np.arange((corners @ e).min() - edge, (corners @ e).max() + edge + step, step) for e in (a, b))
+    flat = top + u[:, None, None] * a + v[None, :, None] * b
+    shape = flat.shape[:2]
+    room = np.asarray(sh.sdf((flat - 1e-3 * way).reshape(-1, 3))).reshape(shape)
+    down = np.arange(0.5 * step, 0.5 * np.linalg.norm(hi - lo) + 4.0 * member, 0.5 * step)
+    solid = np.stack([ndimage.map_coordinates(fine, ((flat - h * way - origin) / step).reshape(-1, 3).T, order=1, mode="constant")
+                      .reshape(shape) >= level for h in down], -1)
+    inside = room < 0
+    touch = solid[..., 1] & inside
+    if touch.sum() * step * step < member * member:
+        return None
+    depth = np.where(solid.all(-1), down[-1], down[np.argmin(solid, -1)])
+    # room a keep-out takes is no gap: the plate runs on through it, and the exact cut leaves a whole wall there
+    out = np.zeros(shape, bool)
+    for q in keep_out:
+        out |= np.asarray(q.sdf((flat - 0.5 * step * way).reshape(-1, 3))).reshape(shape) < step
+    free = inside & ~touch & ~out
+    # a gap a member fits in: what is left of the free room after taking a disc of that size along its inside
+    core = edt(free) * step > 0.5 * member
+    gap = free & (edt(~core) * step <= 0.5 * member) if core.any() else np.zeros(shape, bool)
+    whole = inside & ~gap
+    lab, n = ndimage.label(whole)
+    whole &= np.isin(lab, np.unique(lab[touch]))
+    there = depth[touch]
+    deep = float(np.median(there))
+    plate = np.mean(np.abs(there - deep) < 0.5 * member) >= 0.5
+    if not plate:
+        return None
+    # no boss drawn behind the face stands out of the plate, by its back or by its edge: `cover` over it. Past its edge the
+    # whole plate goes that much further out, so a ring stays a ring
+    past_edge = 0.0
+    for p in preserve:
+        h = (top - np.array(p.bounds(), float)) @ way
+        at = np.asarray(p.sdf((flat - 1e-3 * way).reshape(-1, 3))).reshape(shape)
+        if (whole & (at < 0)).any() and h.max() < deep + 0.5 * member:
+            deep = max(deep, float(h.max()) + cover)
+            over = float(room[at < 0].max()) + cover
+            past_edge = max(past_edge, over) if over < member else past_edge
+    # exact where the plate ends at the face's own edge; on into a bore it ends at, past the round of its back
+    side = (room if not gap.any() else np.maximum(room, _signed(whole, step))) - past_edge
+    face_area, filled = float(whole.sum()), float((whole & ~touch).sum())
+    if past_edge > 0:
+        whole = side < 0
+    edge, on = side, whole
+    if len(keep_out):
+        ko = np.min([np.asarray(q.sdf((flat - 0.5 * deep * way).reshape(-1, 3))) for q in keep_out], axis=0).reshape(shape)
+        on = whole | ((ko < step) & (side < 1.5 * k))
+        edge = side + (_signed(on, step) - side) * _ease((2.0 * k - ko) / k)
+    # how far the body runs on past the plate's edge, read halfway down. Where that grows into a member it stays as it is, from
+    # where it leaves the edge. What nowhere gets a member wide is where the grid's cells ended, a row of chords round a ring,
+    # and goes: what is left of a run-on of T is T c(T)
+    slab = ndimage.map_coordinates(fine, ((flat - 0.5 * deep * way - origin) / step).reshape(-1, 3).T, order=1, mode="constant")
+    slab = slab.reshape(shape) >= level
+    past = edge - _signed(slab, step)
+    run = np.maximum(past, 0.0)
+    line = edge - run * _ease(run / member)
+    lab, n = ndimage.label(slab & (edge > 0))
+    if n:
+        wide = np.concatenate([[False], ndimage.maximum(np.where(slab, edge, 0.0), lab, np.arange(1, n + 1)) >= member])
+        line = np.where(wide[lab[tuple(ndimage.distance_transform_edt(lab == 0, return_distances=False, return_indices=True))]],
+                        edge - run, line)
+    below = solid[..., min(np.searchsorted(down, deep + member), len(down) - 1)]
+    below &= ~whole
+    return {"past": past, "line": line, "outer": edt(~below) * step if below.any() else np.full(shape, 1e3), "u": u, "v": v,
+            "a": a, "b": b, "top": top, "way": way, "deep": deep, "whole": whole,
+            "area": face_area * step * step, "filled": filled * step * step,
+            "side": side, "edge": edge,
+            # where a member stands on the back
+            "member": whole & (depth > deep + member)}
+
+
+def complete(fine, pts, origin, step, level, mates, keep_out=(), preserve=(), member=None, wall=0.8, blend=3.0, pitch=None):
+    """(the field with each mated face's plate made whole, [what was drawn])."""
+    from .reconstruct import G2_SCALE, _field_distance, _g2_union
+
+    member = float(member or 2.0 * (pitch or 2.0 * step))
+    from .fairform import BAND
+
+    cover = wall + BAND * pitch                                  # the process's wall, and what smoothing may still take off it
+    k, rows, out = blend / 1.2 * G2_SCALE, [], fine
+    for face in mates:
+        s = _seat(out, origin, step, level, face, keep_out, preserve, member, cover, k)
+        if s is None:
+            continue
+        rel = pts - s["top"]
+        h = -(rel @ s["way"])                                    # below the face
+        pu, pv = rel @ s["a"], rel @ s["b"]
+        near = np.flatnonzero((h > -2.0 * pitch) & (h < s["deep"] + 4.0 * member) & (pu > s["u"][0]) & (pu < s["u"][-1])
+                              & (pv > s["v"][0]) & (pv < s["v"][-1]))
+        h = h[near]
+        uv = np.stack([(pu[near] - s["u"][0]) / step, (pv[near] - s["v"][0]) / step])
+
+        def read(m, order=1):
+            return ndimage.map_coordinates(m, uv, order=order, mode="nearest")
+        side = read(s["side"])
+        edge = read(s["edge"])
+        under = h - s["deep"]
+        whole = _field_distance(out, step, level)
+        dist = whole.ravel()[near]
+        up = np.maximum(h - 0.5 * s["deep"], 0.0)                # the outline halfway down, carried on to the back
+        mid = ndimage.map_coordinates(whole, ((pts[near] + up[:, None] * s["way"] - origin) / step).T, order=1, mode="nearest")
+        past = read(s["past"])
+        # (inside the outline its distance is the outline's, not the plate's own half thickness, which would hollow the back)
+        mid += _ease((past - edge) / (4.0 * step)) * (np.minimum(mid, edge - past) - mid)
+        runs, line = _ease(past / member), read(s["line"])
+        side_ = np.maximum(line, -h - np.clip(-side, 0.0, pitch))
+        plate = runs * mid + (1.0 - runs) * side_
+        plate = -_g2_union(-plate, -under, k)
+        # that plate over the face, and what the search made past its edge or round a member that stands on its back
+        keep = _ease(side / member) * np.maximum.reduce([runs, _ease(side / member - 2.0), _ease(1.5 - read(s["outer"]) / member)])
+        if s["member"].any():
+            keep = np.maximum(keep, _ease(1.5 - read(edt(~s["member"]) * step) / member))
+        got = (1.0 - keep) * plate + keep * np.minimum(dist, np.where(side < 0, side_, dist))
+        moved = np.abs(got - dist) > 1e-6
+        flat = out.ravel().copy()
+        flat[near[moved]] = np.clip(level - got[moved] / (4.0 * step), 0.0, 1.0)
+        out = flat.reshape(fine.shape)
+        rows.append({"at": np.round(s["top"], 2).tolist(), "depth": round(s["deep"], 2), "area": round(s["area"], 1),
+                     "filled": round(s["filled"], 1)})
+    return out, rows

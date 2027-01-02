@@ -693,6 +693,35 @@ def drawn_kept(study, regions=None):
     return m3d.Manifold.batch_boolean(out, m3d.OpType.Add) if len(out) > 1 else out[0]
 
 
+FILLED = 0.5    # share of a clearance: under half drawn over, it is a clearance something drawn reaches into
+
+
+def filled_clearances(study):
+    """[{keepOut, by, volume, share}]: clearance volumes (keep-outs that do not cut what is drawn) that drawn material
+    mostly fills. That is what a clearance means (rails stand in a board's clear zone), but a screw or insert hole written as
+    `"bore": false` inside a drawn boss stays solid, and nothing else in a report says the hole is not there (a robot arm's six
+    M3 inserts, 2026-12-31: 75 mm^3 each, found in a picture)."""
+    rows, kept = [], None
+    for k in study.keep_out:
+        if getattr(k, "cuts", True):
+            continue
+        if kept is None:
+            kept = [(r.id, drawn_kept(study, [r])) for r in study.preserve]
+        m = _union([k.shape])
+        over = {i: float((m ^ p).volume()) for i, p in kept if p is not None}
+        vol, got = float(m.volume()), sum(over.values())
+        if vol > 0 and got > FILLED * vol:
+            rows.append({"keepOut": k.id, "by": max(over, key=over.get), "volume": round(min(got, vol), 2),
+                         "share": round(min(got / vol, 1.0), 3)})
+    return rows
+
+
+def filled_warnings(rows) -> list[str]:
+    return [f"keepOut {r['keepOut']!r} stays solid: it is a clearance, which never cuts drawn material, and preserve "
+            f"{r['by']!r} fills {r['share']:.0%} of it ({r['volume']:g} mm^3). If it is a hole, give it "
+            "\"cutsPreserve\": true" for r in rows]
+
+
 def _union(shapes):
     import manifold3d as m3d
 
@@ -2491,6 +2520,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         pres_eff = drawn_kept(study)
         designed = part - pres_eff if pres_eff is not None else part
         report["keepOutIntrusion"] = float((designed ^ keep).volume()) if keep is not None else 0.0
+        filled = filled_clearances(study)
+        if filled:
+            report["filledClearances"] = filled
+            report.setdefault("warnings", []).extend(filled_warnings(filled))
         report["bodyIntrusion"] = body_intrusion(study, part)
         if pres_eff is not None:
             report["preserveMissing"] = _preserve_missing(pres_eff, part, mesh)

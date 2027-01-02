@@ -1265,7 +1265,8 @@ def _drawn_level(grid, domain: Domain, preserve):
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
-                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
+                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None,
+                wall=None):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0:
         grid = _drawn_level(grid, domain, preserve)
@@ -1574,6 +1575,13 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 fine = fine * room.reshape(fine.shape)
     if fine.max() < o.level:
         raise ValueError("the optimized density never reaches solid; nothing to mesh")
+    seats = []
+    if mates and o.fillet and o.blend > 0 and draft is None:
+        # the plate behind a face a body sits on comes out whole, with one flat back (seatband.py)
+        from .seatband import complete
+
+        fine, seats = complete(fine, sdfs.pts, origin, step, o.level, mates, keep_out, preserve, min_member, wall or 0.0,
+                               o.blend, domain.pitch)
     # One more layer of void all round: marching cubes leaves the surface open
     # wherever the field is solid on the array's edge, and smoothing, the
     # fillet and the closing above can carry it there through the single
@@ -1584,6 +1592,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     fine = np.pad(fine, 1)
     origin = origin - step
     mesh = _meshed(fine, origin, step, o.level, min_member if parting is None else None)
+    if seats:
+        mesh.metadata["seats"] = seats
     if parting is not None:
         mesh.metadata["parting"] = parting
     return mesh
@@ -3115,7 +3125,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = _isosurface(domain, xphys, o, [r.shape for r in study.keep_out], study.min_member,
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
-                          bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle)
+                          bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle,
+                          wall=_process_min_wall(study))
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch
@@ -3125,6 +3136,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = None
     parting = iso.metadata.get("parting") if iso is not None else None
     info = {"isoTriangles": int(len(iso.faces)) if iso is not None else 0}
+    if iso is not None and iso.metadata.get("seats"):
+        info["seats"] = iso.metadata["seats"]
     if bridged:
         info["bridged"] = bridged
     if iso is None:
