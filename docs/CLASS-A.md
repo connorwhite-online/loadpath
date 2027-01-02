@@ -9472,6 +9472,20 @@ returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
+Use `ZebraView.image` to change stripe density or light direction while
+keeping the camera fixed. The first RGB still at a new density can reuse
+the shading loop compiled by a previous scan. With a cold loop it uses
+NumPy. Both paths align the lookup table to the phase and recompute
+samples near gray-level transitions with the original RGB arithmetic.
+
+On a reopened Carrera windshield at 960 × 540 with four samples per
+pixel, 12 density changes took 21.54 ms with a warm loop (previously
+34.56 ms) and 31.79 ms with NumPy (previously 34.40 ms). Twelve light
+changes with a warm loop took 88.63 ms, down from 102.36 ms. These are
+medians of 18 alternating pairs on a prepared view, excluding compilation.
+Across six reopened panels and two additional windshield resolutions,
+both paths matched direct RGB shading byte for byte on all 768 images.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all
