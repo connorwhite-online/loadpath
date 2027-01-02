@@ -1,0 +1,3 @@
+{"stage": "confirmed", "volumeFraction": 0.0498994455926729, "margin": 0.911313524329407, "method": "tet", "case": "robot-upper-arm", "t": 1818}
+{"stage": "confirmed", "volumeFraction": 0.059144370570265926, "margin": 1.1020995864061953, "method": "tet", "case": "robot-upper-arm", "t": 2293}
+{"stage": "confirmed", "volumeFraction": 0.05527513342602908, "margin": 1.030026156212013, "method": "tet", "case": "robot-upper-arm", "t": 3059}

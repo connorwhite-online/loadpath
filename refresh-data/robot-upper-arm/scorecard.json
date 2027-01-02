@@ -1,0 +1,4685 @@
+[
+  {
+    "case": "robot-upper-arm",
+    "seconds": 3069.163421869278,
+    "checks": [
+      {
+        "check": "mass",
+        "value": 179.00008307819127,
+        "op": "<=",
+        "limit": 214,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 7.240571251495192,
+        "op": ">=",
+        "limit": 2.0,
+        "pass": true
+      },
+      {
+        "check": "deflection",
+        "value": 0.5242585314395166,
+        "op": "<=",
+        "limit": 0.54,
+        "pass": true
+      },
+      {
+        "check": "keepOutIntrusion",
+        "value": 7.642589902948083e-13,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "preserveMissing",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      },
+      {
+        "check": "boundaryCut",
+        "value": 731.009972862769,
+        "op": "<=",
+        "limit": 1300,
+        "pass": true
+      },
+      {
+        "check": "buckling",
+        "value": 34.557870242392106,
+        "op": ">=",
+        "limit": 2.0,
+        "pass": true
+      }
+    ],
+    "outcomes": 5,
+    "tier": "full",
+    "pareto": {
+      "points": 5,
+      "front": [
+        [
+          171.34010545263507,
+          6.612113021616916
+        ],
+        [
+          179.00008307819127,
+          7.240571251495192
+        ],
+        [
+          215.529807484538,
+          10.56836137820219
+        ],
+        [
+          337.84388230246657,
+          21.49189253567847
+        ]
+      ],
+      "solidMass": 1690.240934460705,
+      "target": 2.0,
+      "massAtTarget": 171.34010545263507,
+      "bracketed": false,
+      "hypervolume": 1.7972595480805775
+    },
+    "best": {
+      "volumeFraction": 0.05527513342602908,
+      "mass": 179.00008307819127,
+      "massReduction": 0.894097888988055,
+      "safetyFactor": 7.240571251495192,
+      "p5Member": 4.8713167993540925,
+      "minMember": 2.0877071997231824,
+      "creaseLength": 22.7764267511893,
+      "p5Thickness": 4.991243167629975,
+      "p1Thickness": 3.847721400365441,
+      "deflection": 0.5242585314395166,
+      "iterations": 16,
+      "optimizerSeconds": 92.37182211875916,
+      "bucklingFactor": 34.557870242392106
+    },
+    "pass": true,
+    "methodChoice": {
+      "method": "search",
+      "stressUtilization": 0.27115576713226885,
+      "idleCompliance": 0.059,
+      "reason": "deflection-bound: the search's compliance design is the right one"
+    },
+    "surface": {
+      "ok": false,
+      "checks": {
+        "joints": "not read: embreex is not installed (pip install \"loadpath[raytrace]\")",
+        "facets": "clean",
+        "flats": "clean",
+        "ragged": "4 found"
+      },
+      "findings": [
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            -47.0,
+            -57.6,
+            357.3
+          ],
+          "why": "it turns 27 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            47.0,
+            -57.7,
+            357.1
+          ],
+          "why": "it turns 26 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            46.8,
+            -73.0,
+            356.4
+          ],
+          "why": "it turns 20 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            -46.4,
+            -73.1,
+            351.8
+          ],
+          "why": "it turns 19 degrees off the surface round it"
+        }
+      ],
+      "notRead": [
+        "lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge"
+      ],
+      "seconds": 3.94
+    },
+    "process": {
+      "type": "sls",
+      "inferred": true,
+      "overhangControl": false,
+      "buildDirection": null,
+      "supports": [
+        {
+          "region": "hub-bolt-0"
+        },
+        {
+          "region": "hub-bolt-1"
+        },
+        {
+          "region": "hub-bolt-2"
+        },
+        {
+          "region": "hub-bolt-3"
+        },
+        {
+          "shape": {
+            "type": "cylinder",
+            "p0": [
+              0,
+              -31,
+              200
+            ],
+            "p1": [
+              0,
+              -30,
+              200
+            ],
+            "r": 24
+          },
+          "fix": "y"
+        }
+      ]
+    },
+    "trace": [
+      {
+        "material": "pa12-gf",
+        "volumeFraction": 0.15,
+        "mass": 337.84388230246657,
+        "massReduction": 0.8001208730575086,
+        "safetyFactor": 21.49189253567847,
+        "bucklingFactor": 191.85690379674602,
+        "calibration": {
+          "tetOverVoxel": 0.8804498188637196,
+          "safetyFactor": 18.92253289007664
+        },
+        "notConfirmed": true,
+        "minMember": 2.4974276658192576,
+        "analysis": {
+          "pitch": 1.6649517772128384,
+          "contactBand": 4.175414399446365
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.008385542183297214,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-hub",
+              "volume": 5188.303,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-socket",
+              "volume": 32174.234,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-ledge",
+              "volume": 25822.529,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "hub-bolt-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-driver-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 79,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 79,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 71,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 71,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "j3-drive",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 115,
+              "reach": 3.0,
+              "halfWidth": 43.44
+            },
+            {
+              "id": "j3-motor",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 47,
+              "reach": 3.0,
+              "halfWidth": 21.75
+            },
+            {
+              "id": "j3-driver",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "forearm-sweep",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-1",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 37,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            },
+            {
+              "id": "cable-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 90,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 2952.492984495976,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "hub-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-0: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-1: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-2: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-3: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 6,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-0: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 6,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-1: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 5,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-2: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 5,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-3: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "j3-drive",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 86.7,
+            "drawn": 86.7,
+            "window": [
+              null,
+              null
+            ],
+            "target": 86.7,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.3484,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 86.875,
+            "measured": 86.871,
+            "walled": true,
+            "walledSlices": 13,
+            "asBuilt": [
+              86.348,
+              87.044
+            ],
+            "clearanceAsBuilt": [
+              -0.352,
+              0.344
+            ],
+            "verdict": "holds",
+            "instruction": "j3-drive: prints to fit as drawn (86.88 mm in the file)"
+          },
+          {
+            "id": "forearm-sweep",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 110.0,
+            "drawn": 110.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 110.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.395,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 110.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "forearm-sweep: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "cable-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-2: prints to fit as drawn (10.18 mm in the file)"
+          },
+          {
+            "id": "cable-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-3: prints to fit as drawn (10.18 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.017286173359191394,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 6731450323116513.0,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j3-max-torque",
+              "utilization": 0.046529173656527006,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 553168100198.331,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "axial-push",
+              "utilization": 0.020283069539242825,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1473933528212880.2,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "as pa12 (no curve for the filled grade pa12-gf): SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "assumed",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "reach",
+            "j3-max-torque",
+            "axial-push"
+          ],
+          "heldHours": null,
+          "cycles": 553168100198.331,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j3-max-torque, axial-push: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 5.5e+11 times; up to about 160 C (each alone, at a safety factor of 1; assumed data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9215686274509803,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 1.589144644545985,
+                "safetyFactor": 25.717964288309105
+              },
+              "y": {
+                "interlayerStress": 1.5891446445459818,
+                "safetyFactor": 25.717964288309155
+              },
+              "z": {
+                "interlayerStress": 1.4634405680156584,
+                "safetyFactor": 27.927041323453334
+              }
+            }
+          }
+        },
+        "warnings": [
+          "preserve 'shoulder-hub' is about 3.95 mm thick, 2.38 analysis cells of 1.66 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "preserve 'elbow-socket' is about 4.61 mm thick, 2.77 analysis cells of 1.66 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "not confirmed on the tetrahedral mesh (a lighter outcome was delivered first); its safety factor is the calibrated estimate, not a failure"
+        ],
+        "margin": 2.6375830643243035,
+        "passes": false,
+        "start": "cold",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 58,
+          "converged": true,
+          "seconds": 77.49950814247131,
+          "compliance": 86364.8007649342,
+          "caseCompliance": [
+            12918.7798902465,
+            61363.126587266284,
+            12082.89428742141
+          ],
+          "achievedVolumeFraction": 0.15296844616181213,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 220956,
+          "g2": {
+            "width": 0.823,
+            "moved": 0.0572,
+            "curvature": {
+              "jump": 0.0003099504309987088,
+              "change": 0.19852716910924934,
+              "points": 18308
+            }
+          },
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 169764,
+          "volume": 276921.2150020217,
+          "watertight": true,
+          "surface": {
+            "unevenness": 2.06,
+            "rough": 0.0004,
+            "area": 29413.9,
+            "spots": []
+          }
+        }
+      },
+      {
+        "material": "pa12-gf",
+        "volumeFraction": 0.075,
+        "mass": 215.529807484538,
+        "massReduction": 0.8724857485756574,
+        "safetyFactor": 10.56836137820219,
+        "bucklingFactor": 61.35969254924369,
+        "calibration": {
+          "tetOverVoxel": 0.8804498188637196,
+          "safetyFactor": 9.304911861124449
+        },
+        "notConfirmed": true,
+        "minMember": 2.1499251775115145,
+        "analysis": {
+          "pitch": 1.433283451674343,
+          "contactBand": 4.175414399446365
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.00831996190120494,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-hub",
+              "volume": 5188.303,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-socket",
+              "volume": 32174.234,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-ledge",
+              "volume": 25822.529,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "hub-bolt-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 49,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 49,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 53,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-driver-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 50,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 50,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 54,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 54,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "j3-drive",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 115,
+              "reach": 3.0,
+              "halfWidth": 43.44
+            },
+            {
+              "id": "j3-motor",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 39,
+              "reach": 3.0,
+              "halfWidth": 21.75
+            },
+            {
+              "id": "j3-driver",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "forearm-sweep",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-1",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 37,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            },
+            {
+              "id": "cable-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 90,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 718.8579407438313,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "hub-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-0: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-1: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-2: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-3: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-0: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-1: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-2: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-3: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "j3-drive",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 86.7,
+            "drawn": 86.7,
+            "window": [
+              null,
+              null
+            ],
+            "target": 86.7,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.3484,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 86.875,
+            "measured": 86.871,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              86.348,
+              87.044
+            ],
+            "clearanceAsBuilt": [
+              -0.352,
+              0.344
+            ],
+            "verdict": "holds",
+            "instruction": "j3-drive: prints to fit as drawn (86.88 mm in the file)"
+          },
+          {
+            "id": "forearm-sweep",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 110.0,
+            "drawn": 110.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 110.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.395,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 110.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "forearm-sweep: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "cable-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-2: prints to fit as drawn (10.18 mm in the file)"
+          },
+          {
+            "id": "cable-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-3: prints to fit as drawn (10.18 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.09462204822618514,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 652109578.6347016,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j3-max-torque",
+              "utilization": 0.06518157757061804,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 22493737074.713795,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "axial-push",
+              "utilization": 0.02656542725512117,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 113563352740763.06,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "as pa12 (no curve for the filled grade pa12-gf): SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "assumed",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "reach",
+            "j3-max-torque",
+            "axial-push"
+          ],
+          "heldHours": null,
+          "cycles": 652109578.6347016,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j3-max-torque, axial-push: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6.5e+08 times; up to about 160 C (each alone, at a safety factor of 1; assumed data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9215686274509803,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 3.7763933826396796,
+                "safetyFactor": 10.822380265062241
+              },
+              "y": {
+                "interlayerStress": 2.1018294217237656,
+                "safetyFactor": 19.444758359064696
+              },
+              "z": {
+                "interlayerStress": 4.392432463072206,
+                "safetyFactor": 9.304540379615954
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 10.57 is the solid material's. pa12-gf is printed in layers (sls: bonds about 92% of the in-plane strength): built along z the bonds would hold 9.30x the loads, along y 19.44x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "preserve 'shoulder-hub' is about 4.12 mm thick, 2.88 analysis cells of 1.43 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 11% of the optimized solid cells (14% of the surface cells, 15% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold.",
+          "not confirmed on the tetrahedral mesh (a lighter outcome was delivered first); its safety factor is the calibrated estimate, not a failure"
+        ],
+        "margin": 1.3282359917098976,
+        "passes": false,
+        "start": "warm from 0.150",
+        "alternative": {
+          "start": "cold",
+          "mass": 207.28554324741057,
+          "safetyFactor": 11.35328822210923,
+          "margin": 1.1107041302047909,
+          "passes": true
+        },
+        "optimizer": {
+          "iterations": 64,
+          "converged": true,
+          "seconds": 61.00664210319519,
+          "compliance": 243672.51714547543,
+          "caseCompliance": [
+            106663.56882427985,
+            116155.07626055868,
+            20853.87206063691
+          ],
+          "achievedVolumeFraction": 0.0777578338741696,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 181688,
+          "g2": {
+            "width": 0.797,
+            "moved": 0.0517,
+            "curvature": {
+              "jump": 0.00043667185289609676,
+              "change": 0.17577255477044662,
+              "points": 20553
+            }
+          },
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 126570,
+          "volume": 176663.7766266705,
+          "watertight": true,
+          "surface": {
+            "unevenness": 2.42,
+            "rough": 0.0024,
+            "area": 22194.6,
+            "spots": []
+          }
+        }
+      },
+      {
+        "material": "pa12-gf",
+        "volumeFraction": 0.059144370570265926,
+        "mass": 187.7134982019392,
+        "massReduction": 0.8889427569911317,
+        "safetyFactor": 6.7397168293946095,
+        "voxelSafetyFactor": 9.675033806946539,
+        "bucklingFactor": 47.097920293014226,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 6.7397168293946095,
+          "margin": 1.1020995864061953,
+          "voxelSafetyFactor": 9.675033806946539,
+          "tetOverVoxel": 0.6966091244617241,
+          "elementSize": 1.5,
+          "contactBand": 4.175414399446365,
+          "nodes": 128933,
+          "elements": 595592,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 474.9824080467224,
+          "cases": [
+            {
+              "name": "reach",
+              "peakStress": 4.256737471161661,
+              "peakAt": [
+                37.23870716962796,
+                -74.73870716962796,
+                343.23870716962796
+              ],
+              "deflection": 0.37013707442054755,
+              "maxDisplacement": 0.6021628342921066
+            },
+            {
+              "name": "j3-max-torque",
+              "peakStress": 6.58007260683978,
+              "peakAt": [
+                -14.22336483001709,
+                -33.5,
+                188.24811808268228
+              ],
+              "deflection": 0.4899738704746913,
+              "maxDisplacement": 0.8161886347522875
+            },
+            {
+              "name": "axial-push",
+              "peakStress": 1.9293823005110635,
+              "peakAt": [
+                14.25,
+                -30.5,
+                215.25
+              ],
+              "deflection": 0.42589227134103674,
+              "maxDisplacement": 0.6033610498935256
+            }
+          ]
+        },
+        "minMember": 2.0877071997231824,
+        "analysis": {
+          "pitch": 1.391804799815455,
+          "contactBand": 4.175414399446365
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.008310428134474461,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-hub",
+              "volume": 5188.303,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-socket",
+              "volume": 32174.234,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-ledge",
+              "volume": 25822.529,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "hub-bolt-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 47,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 47,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 50,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 50,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-driver-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 48,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 48,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 45,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 45,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "j3-drive",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 115,
+              "reach": 3.0,
+              "halfWidth": 43.44
+            },
+            {
+              "id": "j3-motor",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 40,
+              "reach": 3.0,
+              "halfWidth": 21.75
+            },
+            {
+              "id": "j3-driver",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "forearm-sweep",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-1",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 37,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            },
+            {
+              "id": "cable-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 90,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 711.2254722417127,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "hub-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-0: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-1: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-2: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-3: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-0: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-1: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-2: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-3: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "j3-drive",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 86.7,
+            "drawn": 86.7,
+            "window": [
+              null,
+              null
+            ],
+            "target": 86.7,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.3484,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 86.875,
+            "measured": 86.871,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              86.348,
+              87.044
+            ],
+            "clearanceAsBuilt": [
+              -0.352,
+              0.344
+            ],
+            "verdict": "holds",
+            "instruction": "j3-drive: prints to fit as drawn (86.88 mm in the file)"
+          },
+          {
+            "id": "forearm-sweep",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 110.0,
+            "drawn": 110.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 110.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.395,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 110.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "forearm-sweep: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "cable-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-2: prints to fit as drawn (10.18 mm in the file)"
+          },
+          {
+            "id": "cable-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-3: prints to fit as drawn (10.18 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.10335881196425525,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 281803589.7031397,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j3-max-torque",
+              "utilization": 0.08309704935891499,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 2239673060.306491,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "axial-push",
+              "utilization": 0.0311900848688557,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 24722396520630.67,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "as pa12 (no curve for the filled grade pa12-gf): SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "assumed",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "reach",
+            "j3-max-torque",
+            "axial-push"
+          ],
+          "heldHours": null,
+          "cycles": 281803589.7031397,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j3-max-torque, axial-push: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 2.8e+08 times; up to about 160 C (each alone, at a safety factor of 1; assumed data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9215686274509803,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 4.1191272297986385,
+                "safetyFactor": 9.9218992124672
+              },
+              "y": {
+                "interlayerStress": 3.148887579186747,
+                "safetyFactor": 12.97904869247398
+              },
+              "z": {
+                "interlayerStress": 4.858543947114147,
+                "safetyFactor": 8.411895757712927
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 9.68 is the solid material's. pa12-gf is printed in layers (sls: bonds about 92% of the in-plane strength): built along z the bonds would hold 8.41x the loads, along y 12.98x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "preserve 'shoulder-hub' is about 4 mm thick, 2.88 analysis cells of 1.39 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 13% of the optimized solid cells (17% of the surface cells, 14% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold."
+        ],
+        "margin": 1.1020995864061953,
+        "passes": true,
+        "start": "warm from 0.075",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 56,
+          "converged": true,
+          "seconds": 61.61051893234253,
+          "compliance": 294471.1363995232,
+          "caseCompliance": [
+            107176.52181309416,
+            159816.43324066955,
+            27478.181345759484
+          ],
+          "achievedVolumeFraction": 0.06180587300164269,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 178204,
+          "g2": {
+            "width": 0.626,
+            "moved": 0.0541,
+            "curvature": {
+              "jump": 0.0004082325776682871,
+              "change": 0.3667960774678771,
+              "points": 20259
+            }
+          },
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 123292,
+          "volume": 153863.52311634363,
+          "watertight": true,
+          "surface": {
+            "unevenness": 2.81,
+            "rough": 0.0107,
+            "area": 21657.2,
+            "spots": [
+              {
+                "at": [
+                  -40.39,
+                  -67.72,
+                  352.78
+                ],
+                "degrees": 24.3
+              },
+              {
+                "at": [
+                  38.28,
+                  -66.69,
+                  352.61
+                ],
+                "degrees": 17.3
+              },
+              {
+                "at": [
+                  38.47,
+                  -56.96,
+                  231.49
+                ],
+                "degrees": 15.7
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12-gf",
+        "volumeFraction": 0.0498994455926729,
+        "mass": 171.34010545263507,
+        "massReduction": 0.8986297740402888,
+        "safetyFactor": 6.612113021616916,
+        "voxelSafetyFactor": 8.223643896567534,
+        "bucklingFactor": 32.202215277209646,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 6.612113021616916,
+          "margin": 0.911313524329407,
+          "voxelSafetyFactor": 8.223643896567534,
+          "tetOverVoxel": 0.8040368849600534,
+          "elementSize": 1.5,
+          "contactBand": 4.175414399446365,
+          "nodes": 119365,
+          "elements": 545016,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 543.4344139099121,
+          "cases": [
+            {
+              "name": "reach",
+              "peakStress": 5.111599793165582,
+              "peakAt": [
+                36.868641517142386,
+                -74.3686415171424,
+                344.3686415171424
+              ],
+              "deflection": 0.49958730214293695,
+              "maxDisplacement": 0.7685648429443445
+            },
+            {
+              "name": "j3-max-torque",
+              "peakStress": 6.707058082941204,
+              "peakAt": [
+                -14.22336483001709,
+                -33.5,
+                188.24811808268228
+              ],
+              "deflection": 0.5925512851324803,
+              "maxDisplacement": 0.9586537981927734
+            },
+            {
+              "name": "axial-push",
+              "peakStress": 1.9624149436193612,
+              "peakAt": [
+                14.25,
+                -30.5,
+                215.25
+              ],
+              "deflection": 0.5263559036885593,
+              "maxDisplacement": 0.7580893462985263
+            }
+          ]
+        },
+        "minMember": 2.0877071997231824,
+        "analysis": {
+          "pitch": 1.391804799815455,
+          "contactBand": 4.175414399446365
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.00781297862791157,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-hub",
+              "volume": 5188.303,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-socket",
+              "volume": 32174.234,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-ledge",
+              "volume": 25822.529,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "hub-bolt-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 46,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 46,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 48,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 47,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-driver-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 45,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 45,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 42,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 43,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "j3-drive",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 115,
+              "reach": 3.0,
+              "halfWidth": 43.44
+            },
+            {
+              "id": "j3-motor",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 42,
+              "reach": 3.0,
+              "halfWidth": 21.75
+            },
+            {
+              "id": "j3-driver",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "forearm-sweep",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-1",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 37,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            },
+            {
+              "id": "cable-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 90,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 597.392784853834,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "hub-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-0: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-1: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-2: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-3: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-0: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-1: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-2: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-3: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "j3-drive",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 86.7,
+            "drawn": 86.7,
+            "window": [
+              null,
+              null
+            ],
+            "target": 86.7,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.3484,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 86.875,
+            "measured": 86.871,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              86.348,
+              87.044
+            ],
+            "clearanceAsBuilt": [
+              -0.352,
+              0.344
+            ],
+            "verdict": "holds",
+            "instruction": "j3-drive: prints to fit as drawn (86.88 mm in the file)"
+          },
+          {
+            "id": "forearm-sweep",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 110.0,
+            "drawn": 110.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 110.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.395,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 110.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "forearm-sweep: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "cable-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-2: prints to fit as drawn (10.18 mm in the file)"
+          },
+          {
+            "id": "cable-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-3: prints to fit as drawn (10.18 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.12160059610769258,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 60167042.868299946,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j3-max-torque",
+              "utilization": 0.09130109104551894,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 915642967.7306591,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "axial-push",
+              "utilization": 0.03771519754333051,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 4067636913233.5835,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "as pa12 (no curve for the filled grade pa12-gf): SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "assumed",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "reach",
+            "j3-max-torque",
+            "axial-push"
+          ],
+          "heldHours": null,
+          "cycles": 60167042.868299946,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j3-max-torque, axial-push: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6e+07 times; up to about 160 C (each alone, at a safety factor of 1; assumed data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9215686274509803,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 4.823037914197374,
+                "safetyFactor": 8.473822089825436
+              },
+              "y": {
+                "interlayerStress": 3.4750264842257423,
+                "safetyFactor": 11.760936327510407
+              },
+              "z": {
+                "interlayerStress": 5.62756433984938,
+                "safetyFactor": 7.262389685709958
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 8.22 is the solid material's. pa12-gf is printed in layers (sls: bonds about 92% of the in-plane strength): built along z the bonds would hold 7.26x the loads, along y 11.76x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "preserve 'shoulder-hub' is about 4 mm thick, 2.88 analysis cells of 1.39 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 14% of the optimized solid cells (20% of the surface cells, 13% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold."
+        ],
+        "margin": 0.911313524329407,
+        "passes": false,
+        "start": "warm from 0.059",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 68,
+          "converged": true,
+          "seconds": 87.12860178947449,
+          "compliance": 348300.59636789345,
+          "caseCompliance": [
+            130066.11375464615,
+            184724.39843585552,
+            33510.084177391764
+          ],
+          "achievedVolumeFraction": 0.052261823944093976,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 174572,
+          "g2": {
+            "width": 0.543,
+            "moved": 0.0463,
+            "curvature": {
+              "jump": 0.0005028380734786562,
+              "change": 0.3992523180023586,
+              "points": 19982
+            }
+          },
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 119882,
+          "volume": 140442.7093874058,
+          "watertight": true,
+          "surface": {
+            "unevenness": 3.29,
+            "rough": 0.0183,
+            "area": 20824.2,
+            "spots": [
+              {
+                "at": [
+                  36.9,
+                  -56.5,
+                  236.29
+                ],
+                "degrees": 28.9
+              },
+              {
+                "at": [
+                  -36.9,
+                  -56.67,
+                  236.24
+                ],
+                "degrees": 28.7
+              },
+              {
+                "at": [
+                  42.02,
+                  -72.57,
+                  357.37
+                ],
+                "degrees": 20.6
+              },
+              {
+                "at": [
+                  -42.38,
+                  -72.62,
+                  357.18
+                ],
+                "degrees": 19.9
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12-gf",
+        "volumeFraction": 0.05527513342602908,
+        "mass": 179.00008307819127,
+        "massReduction": 0.894097888988055,
+        "safetyFactor": 7.240571251495192,
+        "voxelSafetyFactor": 8.223718258968628,
+        "bucklingFactor": 34.557870242392106,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 7.240571251495192,
+          "margin": 1.030026156212013,
+          "voxelSafetyFactor": 8.223718258968628,
+          "tetOverVoxel": 0.8804498188637196,
+          "elementSize": 1.5,
+          "contactBand": 4.175414399446365,
+          "nodes": 124600,
+          "elements": 570443,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 374.53152799606323,
+          "cases": [
+            {
+              "name": "reach",
+              "peakStress": 5.202025748744306,
+              "peakAt": [
+                36.306009228067644,
+                -73.80600922806765,
+                345.30600922806764
+              ],
+              "deflection": 0.449182352372085,
+              "maxDisplacement": 0.6840286796676335
+            },
+            {
+              "name": "j3-max-torque",
+              "peakStress": 6.1249070752254,
+              "peakAt": [
+                -15.0,
+                -33.0,
+                187.5
+              ],
+              "deflection": 0.5242585314395166,
+              "maxDisplacement": 0.8679711278691785
+            },
+            {
+              "name": "axial-push",
+              "peakStress": 1.90679923681434,
+              "peakAt": [
+                14.25,
+                -30.5,
+                215.25
+              ],
+              "deflection": 0.4723651318934586,
+              "maxDisplacement": 0.68976508932274
+            }
+          ]
+        },
+        "minMember": 2.0877071997231824,
+        "analysis": {
+          "pitch": 1.391804799815455,
+          "contactBand": 4.175414399446365
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 7.642589902948083e-13,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-hub",
+              "volume": 5188.303,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-socket",
+              "volume": 32174.234,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "elbow-ledge",
+              "volume": 25822.529,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "hub-bolt-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 46,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 46,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 49,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-bolt-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 49,
+              "reach": 1.78,
+              "halfWidth": 1.78
+            },
+            {
+              "id": "hub-driver-0",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 48,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-1",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 48,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 44,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "hub-driver-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 45,
+              "reach": 3.0,
+              "halfWidth": 3.09
+            },
+            {
+              "id": "j3-drive",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 115,
+              "reach": 3.0,
+              "halfWidth": 43.44
+            },
+            {
+              "id": "j3-motor",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 42,
+              "reach": 3.0,
+              "halfWidth": 21.75
+            },
+            {
+              "id": "j3-driver",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "forearm-sweep",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-1",
+              "ok": null,
+              "why": "no wall stands round the feature"
+            },
+            {
+              "id": "cable-2",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 37,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            },
+            {
+              "id": "cable-3",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.06,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 90,
+              "reach": 3.0,
+              "halfWidth": 5.08
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 731.009972862769,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "hub-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-0: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-1: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-2: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 3.4,
+            "drawn": 3.4,
+            "window": [
+              null,
+              null
+            ],
+            "target": 3.4,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.1818,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 3.575,
+            "measured": 3.5711,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              3.214,
+              3.578
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "hub-bolt-3: prints to fit as drawn (3.58 mm in the file)"
+          },
+          {
+            "id": "hub-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-0: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-1: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-2: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "hub-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.0,
+            "drawn": 6.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.187,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.175,
+            "measured": 6.1711,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.809,
+              6.183
+            ],
+            "clearanceAsBuilt": [
+              -0.191,
+              0.183
+            ],
+            "verdict": "holds",
+            "instruction": "hub-driver-3: prints to fit as drawn (6.17 mm in the file)"
+          },
+          {
+            "id": "j3-drive",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 86.7,
+            "drawn": 86.7,
+            "window": [
+              null,
+              null
+            ],
+            "target": 86.7,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.3484,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 86.875,
+            "measured": 86.871,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              86.348,
+              87.044
+            ],
+            "clearanceAsBuilt": [
+              -0.352,
+              0.344
+            ],
+            "verdict": "holds",
+            "instruction": "j3-drive: prints to fit as drawn (86.88 mm in the file)"
+          },
+          {
+            "id": "forearm-sweep",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 110.0,
+            "drawn": 110.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 110.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.395,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 110.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "forearm-sweep: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "cable-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "cable-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-2: prints to fit as drawn (10.18 mm in the file)"
+          },
+          {
+            "id": "cable-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "sls",
+            "bias": -0.175,
+            "tolerance": 0.195,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.175,
+            "measured": 10.1711,
+            "walled": true,
+            "walledSlices": 12,
+            "asBuilt": [
+              9.801,
+              10.191
+            ],
+            "clearanceAsBuilt": [
+              -0.199,
+              0.191
+            ],
+            "verdict": "holds",
+            "instruction": "cable-3: prints to fit as drawn (10.18 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.12159949654274932,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 60172211.648576416,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j3-max-torque",
+              "utilization": 0.10375021835360748,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 271864292.65841544,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "axial-push",
+              "utilization": 0.040992181861271244,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1843266047851.3105,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "as pa12 (no curve for the filled grade pa12-gf): SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "assumed",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "reach",
+            "j3-max-torque",
+            "axial-push"
+          ],
+          "heldHours": null,
+          "cycles": 60172211.648576416,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j3-max-torque, axial-push: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6e+07 times; up to about 160 C (each alone, at a safety factor of 1; assumed data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9215686274509803,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 5.050314917054091,
+                "safetyFactor": 8.092478565917038
+              },
+              "y": {
+                "interlayerStress": 2.965766815028924,
+                "safetyFactor": 13.780437831553767
+              },
+              "z": {
+                "interlayerStress": 5.689410438837603,
+                "safetyFactor": 7.183444691984873
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 8.22 is the solid material's. pa12-gf is printed in layers (sls: bonds about 92% of the in-plane strength): built along z the bonds would hold 7.18x the loads, along y 13.78x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "process": {
+          "process": "sls",
+          "rules": {
+            "minWall": 0.8,
+            "escapeHole": 4.0,
+            "escapeHoles": 2,
+            "minClearance": 0.5,
+            "warpThickness": 2.0,
+            "warpSpan": 100.0,
+            "note": "SLS nylon: no supports; leave >= 2 escape holes of >= 4 mm in hollow parts; long flat panels under 2 mm warp",
+            "process": "sls",
+            "materialize": {
+              "minWall": 0.8,
+              "minDetail": 0.3,
+              "accessed": "2026-11-08"
+            }
+          },
+          "pitch": 0.4832,
+          "volumeMm3": 147708.0,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "material": "pa12-gf",
+          "materialize": {
+            "reference": "Materialize",
+            "process": "sls",
+            "materialize": "SLS",
+            "minWall": 0.8,
+            "minDetail": 0.3,
+            "material": {
+              "id": "5debf083-322b-42bb-a29e-38428ac89003",
+              "name": "SLS Glass-Filled Nylon PA12",
+              "buildVolume": [
+                520,
+                520,
+                830
+              ],
+              "accuracy": 0.3
+            },
+            "accessed": "2026-11-08",
+            "extents": [
+              100.0,
+              50.0,
+              259.3
+            ],
+            "fitsBuildVolume": true,
+            "wallFloor": 0.8,
+            "warnings": []
+          },
+          "walls": {
+            "minWallMm": null,
+            "ok": null,
+            "inconclusive": "pitch 0.483 mm (cell budget) is coarser than half the 0.8 mm wall"
+          },
+          "escape": {
+            "escapeHoleMm": 4.0,
+            "enclosedVoids": [],
+            "enclosedCount": 0,
+            "enclosedVolumeMm3": 0.0,
+            "narrowExitChambers": [],
+            "narrowExitCount": 0,
+            "narrowExitVolumeMm3": 0.0
+          },
+          "trappedVolumeMm3": 0.0,
+          "warp": {
+            "warpThicknessMm": 2.0,
+            "panels": [],
+            "maxSpan": 0.0,
+            "ok": true
+          },
+          "warnings": [],
+          "probesRan": false,
+          "ok": false
+        },
+        "printTolerance": {
+          "checked": false,
+          "reason": "the 0.15 mm inward move did not mesh on a grid of 40,000,000 cells or fewer",
+          "accuracyMm": 0.3,
+          "totalWidthMm": 0.3,
+          "perSideMm": 0.15,
+          "source": "Materialize typical accuracy for SLS Glass-Filled Nylon PA12 (dfm_reference.MATERIALS)",
+          "goal": 2.0
+        },
+        "warnings": [
+          "preserve 'shoulder-hub' is about 4 mm thick, 2.88 analysis cells of 1.39 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 13% of the optimized solid cells (18% of the surface cells, 13% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold.",
+          "printTolerance was not checked: the 0.15 mm inward move did not mesh on a grid of 40,000,000 cells or fewer"
+        ],
+        "margin": 1.030026156212013,
+        "passes": true,
+        "start": "warm from 0.059",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 16,
+          "converged": true,
+          "seconds": 92.37182211875916,
+          "compliance": 321290.60326617834,
+          "caseCompliance": [
+            121142.73305378952,
+            169607.7170194393,
+            30540.153192949536
+          ],
+          "achievedVolumeFraction": 0.05694938364409715,
+          "escape": {
+            "holes": [
+              {
+                "site": [
+                  -43.14594879427911,
+                  -69.9926335987082,
+                  350.6721919926182
+                ],
+                "exit": [
+                  -43.14594879427911,
+                  -73.92925204685817,
+                  354.6088104407682
+                ],
+                "axis": [
+                  0.0,
+                  -0.707106781186545,
+                  0.7071067811865501
+                ],
+                "diameter": 6.0,
+                "wallMm": 0.0
+              },
+              {
+                "site": [
+                  43.14594879427911,
+                  -69.9926335987082,
+                  350.6721919926182
+                ],
+                "exit": [
+                  43.14594879427911,
+                  -73.92925204685817,
+                  354.6088104407682
+                ],
+                "axis": [
+                  0.0,
+                  -0.707106781186545,
+                  0.7071067811865501
+                ],
+                "diameter": 6.0,
+                "wallMm": 0.0
+              },
+              {
+                "site": [
+                  -43.14594879427911,
+                  -61.64180479981546,
+                  356.23941119188
+                ],
+                "exit": [
+                  -43.14594879427911,
+                  -57.70518635166549,
+                  352.30279274373004
+                ],
+                "axis": [
+                  0.0,
+                  0.707106781186545,
+                  -0.7071067811865501
+                ],
+                "diameter": 6.0,
+                "wallMm": 0.0
+              },
+              {
+                "site": [
+                  43.14594879427911,
+                  -61.64180479981546,
+                  356.23941119188
+                ],
+                "exit": [
+                  43.14594879427911,
+                  -57.70518635166549,
+                  352.30279274373004
+                ],
+                "axis": [
+                  0.0,
+                  0.707106781186545,
+                  -0.7071067811865501
+                ],
+                "diameter": 6.0,
+                "wallMm": 0.0
+              }
+            ],
+            "filled": 0.0,
+            "rounds": 1,
+            "left": 0,
+            "sealed": 2,
+            "unopened": 0,
+            "maxPath": 10.388572454259016
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 177624,
+          "g2": {
+            "width": 0.468,
+            "moved": 0.0332,
+            "curvature": {
+              "jump": 0.0006423222423539707,
+              "change": 0.428910777420511,
+              "points": 20081
+            }
+          },
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 127126,
+          "volume": 146721.37957228796,
+          "watertight": true,
+          "surface": {
+            "unevenness": 2.92,
+            "rough": 0.0095,
+            "area": 21257.4,
+            "spots": [
+              {
+                "at": [
+                  -46.95,
+                  -57.63,
+                  357.31
+                ],
+                "degrees": 26.7
+              },
+              {
+                "at": [
+                  46.96,
+                  -57.71,
+                  357.12
+                ],
+                "degrees": 25.9
+              },
+              {
+                "at": [
+                  46.81,
+                  -72.99,
+                  356.35
+                ],
+                "degrees": 19.5
+              },
+              {
+                "at": [
+                  -46.4,
+                  -73.09,
+                  351.75
+                ],
+                "degrees": 19.3
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "memory": {
+      "peakGB": 4.71
+    },
+    "vsBaseline": {
+      "massAtTarget": -0.0916190230318007
+    }
+  }
+]
