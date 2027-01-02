@@ -238,5 +238,6 @@ crosses under the board, every port hole like the maker's, and a row of six post
 Of what it failed for, three were loadpath's to fix and are fixed on main, not yet run again: 11 mm of the seam's lip was drawn 0.4 mm thick,
 because a panel the cover carries went past it as the halves closed and only the base's parts were asked about; the base, a ring, was read as
 a 132 mm plate that warps; and the Pi was read as shut in behind the two clips that hold it. The brief had square-backed hooks, so it never
-opened again: now they slope. Left: the base's wall is 0.15 mm thinner in a band beside the side board, which reads as lumpy (23% of its face,
-the maker's ring 1%).
+opened again: now they slope. The base's wall was
+0.15 mm thinner in a band round its window, which read as lumpy (23% of its face, the maker's ring 1%): a cut that ends 0.02 mm behind the
+wall was read 0.2 mm off, and the wall stepped back from it. Fixed too.

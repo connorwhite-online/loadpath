@@ -235,6 +235,10 @@ class Interior:
                   for o in ops or []]
         beside = []
         for o, sh, drawn in zip(ops or [], skin_openings(deeper, ext, study.base_dir) if ops else [], self.openings):
+            if o.get("depth") is None:
+                # (it lies along the wall's inner face, 0.02 mm behind it: off a grid its face stood 0.2 mm in the wall, which then
+                # stepped back 0.15 all round a Raspberry Pi computer's window)
+                _exact(sh, 2.0 * self.w)
             d = on(sh)
             beside.append(o.get("depth") is not None and self._takes_skin(sh, drawn, skin_))
             if beside[-1]:
