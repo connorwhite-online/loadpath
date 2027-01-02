@@ -1037,8 +1037,10 @@ class Study:
 
     @property
     def self_equilibrated(self) -> bool:
-        """No supports: every load is a pressure, held by pressure.stabilize."""
-        return not self.supports and not (self.raw or {}).get("feel") and not (self.raw or {}).get("cooling")
+        """No supports: every load is a pressure, or the cases balance, held by pressure.stabilize. (A cooling block alone needs
+        no hold; the load cases of a warm part that nothing holds do)"""
+        raw = self.raw or {}
+        return not self.supports and not raw.get("feel") and (not raw.get("cooling") or self.inertia_relief)
 
     def elastic(self, material: Material | None = None, design: bool = False):
         """What the solver takes for `nu`: the material's Poisson's ratio, or
@@ -2339,8 +2341,12 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         if d.get("gravity") is not None:
             raise ValueError("inertiaRelief with gravity: a free part only falls under its own weight, which "
                              "stresses nothing; give the accelerations as loads (a carried mass, a thrust)")
-        if feel_only:
-            raise ValueError("inertiaRelief does not go with feel or cooling blocks yet")
+        # (heat asks nothing of what holds a part, and the stress limit beside it solves each case as the domain holds it:
+        # in balance nothing goes through the three points. A feel target is a travel against the support)
+        balanced = isinstance(d["inertiaRelief"], dict) and d["inertiaRelief"].get("balanced")
+        if d.get("feel") or (d.get("cooling") and not balanced):
+            raise ValueError("inertiaRelief does not go with a feel block yet, and with a cooling block only where the load "
+                             "cases balance (inertiaRelief: {balanced: true})")
         if any(ld.direction is not None for c in cases for ld in c.loads):
             raise ValueError("inertiaRelief takes forces of a known direction: give each direction as a load case")
         if (d.get("goal") or {}).get("method") == "constrained":

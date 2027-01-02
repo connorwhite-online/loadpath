@@ -87,3 +87,40 @@ def test_an_enclosure_s_own_support_goes_and_what_really_holds_it_stays():
     last = raw["loadCases"][0]["loads"][-1]
     assert over == {"bent": (10.0, pytest.approx(290.0, rel=0.05))} and last["region"] == "skin" and last["force"][2] == pytest.approx(10.0)
     assert "supports" not in raw
+
+
+WARM = {"ambient": 25.0, "skin": {"maxTemp": 48.0, "contact": "hand"}}
+AMP = [{"id": "amp", "shape": {"type": "box", "min": [24, 8, 2], "max": [36, 16, 4]}, "body": True, "watts": 0.5, "maxTemp": 85.0}]
+
+
+def test_a_warm_part_nothing_holds_is_held_to_its_stress_all_the_same():
+    """A carried speaker: its heat and its drops. The cases balance, so the stress limit beside the heat reads the same bent
+    plate whichever points stop the drift, and nothing goes through them."""
+    from loadpath.domain import build_domain
+    from loadpath.enclosure import _held_by_hand
+    from loadpath.stresslimit import StressLimit
+    raw = {**plate().raw, "keepOut": AMP, "cooling": WARM}
+    st = study_from_dict(raw)
+    assert st.balanced and not st.supports
+    dom = build_domain(st, 1.0)
+    x = np.ones(dom.mesh.n_elem)
+    limit = StressLimit(st, dom, st.elastic(design=True), float(st.material.E))
+    u = limit.solves
+    u.factor(x)
+    us = u.solve([dom.loads[0]], "t")[0]
+    f = np.asarray(dom.loads[0], float)
+    held = np.flatnonzero(dom.fixed)
+    assert len(held) == 6 and np.abs(f[held]).max() < 1e-9                # six ways, and the case asks nothing of them
+    free = float(limit.evaluate(x)[0][0])
+    disc = {k: v for k, v in raw.items() if k != "inertiaRelief"}
+    sd = study_from_dict({**disc, "supports": DISC})
+    dd = build_domain(sd, 1.0)
+    clamped = float(StressLimit(sd, dd, sd.elastic(design=True), float(sd.material.E)).evaluate(np.ones(dd.mesh.n_elem))[0][0])
+    assert np.isfinite(free) and np.isfinite(np.asarray(us)).all() and free <= clamped + 1e-6
+    # the enclosure's own spot goes for a warm shell too, and the study it writes is one that can be read
+    warm = {**disc, "supports": [{"shape": DISC[0]["shape"]}]}
+    _held_by_hand(warm, None)
+    assert "supports" not in warm and study_from_dict(warm).balanced
+    for more in ({"inertiaRelief": True}, {"feel": {"targets": []}}):
+        with pytest.raises(ValueError, match="does not go with a feel block"):
+            study_from_dict({**raw, **more})

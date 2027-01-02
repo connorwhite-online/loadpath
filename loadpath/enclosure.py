@@ -2473,7 +2473,8 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     disc that cannot bend, in the middle of a floor that has to. A dev board case's base read 0.89 of 1.5 at the disc's
     edge and 4.14 without it, the same 4.1 g (#234). So nothing holds it (`inertiaRelief.balanced`, balance.py). A half that
     sits on the other one's rim stays on it: that is a part that is there, and near-DAP's cover, 2.04 in a hand on it, read 1.06 on
-    nothing. So does a study that is more than plain loads on a shell (a feel target, heat, a pressure) keep its support."""
+    nothing. So does a study that is more than plain loads on a shell (a feel target, a pressure) keep its support;
+    heat asks nothing of what holds the part, and a warm shell goes free as a cold one does."""
     from .spec import study_from_dict
     st = study_from_dict(study, base_dir=out_dir)
     lo, hi = (np.asarray(v, float) for v in st.bounds())
