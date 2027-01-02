@@ -944,3 +944,21 @@ def test_a_rib_across_the_lip_at_a_slant_leaves_no_wedge(tmp_path):
         assert tips[0].area() < 0.2 and tips[1].area() > 0.5, [q.area() for q in tips]
         assert (raw - c).area() < 3.0
     assert got.bounding_box()[0] == pytest.approx(-20, abs=0.01) and (got ^ rib).volume() < 1e-3
+
+
+def test_no_room_is_kept_for_a_lip_that_is_gone(tmp_path):
+    """Between a pendant's two motor ribs the lip went, and 0.4 mm of the room for it stayed and notched both."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    (tmp_path / "cad").mkdir()
+    lip = m3d.Manifold.cube([40, 1, 4]).translate([-20, 0, -2])
+    for f, q in (("lip", lip), ("lip-room", m3d.Manifold.cube([41, 1.6, 4.3]).translate([-20.5, -0.3, -2.3]))):
+        trimesh_from_manifold(q).export(tmp_path / "cad" / f"{f}.stl")
+    ribs = [m3d.Manifold.cube([1.2, 6, 9], True).translate([x, 0, 0]) for x in (-0.8, 0.8)]
+    shells._break_lip(str(tmp_path), lambda m, more: ribs, "ribs", (np.array([0, 0, 1.0]), 1.0, (0.0, 2.0)))
+    for f in ("lip", "lip-room"):
+        got = manifold_from_trimesh(trimesh.load(tmp_path / "cad" / f"{f}.stl"))
+        assert len(got.decompose()) == 2 and got.slice(1.0).area() > 30, f

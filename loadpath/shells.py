@@ -3911,7 +3911,7 @@ def _break_lip(out_dir, cuts_of, what: str, free=None) -> int:
     one, `more` mm wider than asked. How many there were. free: (n, w, over) for `_no_slivers`: a rib that crosses the lip
     at a slant leaves no wedge of it standing (a pendant's motor rib left two)."""
     from .shapes import closed_in_file, shape_from_spec, trimesh_from_manifold
-    gaps = 0
+    gaps, kept = 0, None
     for name in ("lip", "lip-room"):
         path = os.path.join(out_dir, "cad", f"{name}.stl")
         m = shape_from_spec({"type": "mesh", "path": path}).to_manifold()
@@ -3925,9 +3925,14 @@ def _break_lip(out_dir, cuts_of, what: str, free=None) -> int:
             if free and cuts and name == "lip":
                 clean = [q for q in _no_slivers(left, m, *free).decompose() if q.volume() > free[1] ** 3]
                 left = sum(clean[1:], clean[0]) if clean else left
+            if cuts and name == "lip-room" and kept is not None:
+                # (and no room where the breaks left no lip: a hair of it notched the ribs a pendant's motor stands on)
+                with_lip = [q for q in left.decompose() if (q ^ kept).volume() > 1e-3]
+                left = sum(with_lip[1:], with_lip[0]) if with_lip else left
             whole = closed_in_file(trimesh_from_manifold(left)) if cuts else None
             if whole is not None or not cuts:
                 break
+        kept = left if name == "lip" else None
         gaps = max(gaps, len(cuts))
         if cuts:
             _write_closed(whole if whole is not None else trimesh_from_manifold(left), path,
