@@ -1460,16 +1460,17 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
         # sharp tips beside a cover's hooks)
         def clear(P, room, far):
-            """How far P is from what ends a fillet: a room, a pocket (by 2 r), the parting face."""
-            return np.minimum.reduce([room, nearest(pockets, P, far + 2 * r) - 2 * r, lattice(np.minimum(it.region, 9.0), P),
-                                      nearest([k.shape for k in exact], P, max(far, r + 0.5))])
-        fade, m = np.clip(2.0 * clear(P, room, r), 1e-3, 2 * r), m + 0.01
+            """How far P is from a room, or a pocket (by 2 r), that ends a fillet."""
+            return np.minimum.reduce([room, nearest(pockets, P, far + 2 * r) - 2 * r, nearest([k.shape for k in exact], P, max(far, r + 0.5))])
+        free, m = clear(P, room, r), m + 0.01
+        fade = np.clip(2.0 * np.minimum(free, lattice(np.minimum(it.region, 9.0), P)), 1e-3, 2 * r)
         if not whole:
             # with no fillet the corner between the two is sharp, and marching cubes cut it off by up to a step of the grid: a
             # desk hub's four snap ledges each had a strip of torn facets down both sides (#223). The drawn shape goes in as a solid,
-            # which makes that corner exactly: as the fillet fades the field lets go of the shape, and as deep into it as the grid
-            # reaches from there (a point inside is as far from the room outside as it is deep)
-            t, q = fade / (2 * r), np.nonzero(m < 0)[0]
+            # which makes that corner exactly: as the fillet fades beside a room the field lets go of the shape, and as deep into it
+            # as the grid reaches from there (a point inside is as far from the room outside as it is deep). Not at the parting face:
+            # a fillet runs out on it within a step of the grid, and let go there it ended in a notch
+            t, q = np.clip(free, 0.0, r) / r, np.nonzero(m < 0)[0]
             if len(q):
                 deep = np.minimum(-m[q], 3 * pitch)
                 t[q] = np.clip(clear(P[q], nearest(rooms, P[q], 3 * pitch + r), 3 * pitch + r) - deep, 0.0, r) / r
