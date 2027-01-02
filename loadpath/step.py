@@ -1815,30 +1815,55 @@ def _planes(shape, out):
     return out
 
 
-def _bezier_faces(shape):
-    """A compound of the shape's Bezier and B-spline faces."""
-    from OCP.BRep import BRep_Builder
+def _on_patches(shape, n, seed=0):
+    """About n points on the shape's Bezier faces, as many to each as its area asks: read from the poles, since a patch
+    fills its surface from side to side. (Triangulating them for it took as long as making them: 21 of the bell crank's
+    83 seconds, for the same numbers.)"""
+    from math import comb
+
     from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.GeomAbs import GeomAbs_BezierSurface, GeomAbs_BSplineSurface
+    from OCP.GeomAbs import GeomAbs_BezierSurface
     from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS, TopoDS_Compound
+    from OCP.TopoDS import TopoDS
 
-    bb = BRep_Builder()
-    out = TopoDS_Compound()
-    bb.MakeCompound(out)
+    poles = {}                                    # by degree
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     while ex.More():
-        if BRepAdaptor_Surface(TopoDS.Face(ex.Current())).GetType() in (GeomAbs_BezierSurface, GeomAbs_BSplineSurface):
-            bb.Add(out, ex.Current())
+        q = BRepAdaptor_Surface(TopoDS.Face(ex.Current()))
+        if q.GetType() == GeomAbs_BezierSurface:
+            b = q.Bezier()
+            nu, nv = b.NbUPoles(), b.NbVPoles()
+            at = [b.Pole(i, j) for i in range(1, nu + 1) for j in range(1, nv + 1)]
+            poles.setdefault((nu, nv), []).append([(p.X(), p.Y(), p.Z()) for p in at])
         ex.Next()
-    return out
+    if not poles:
+        return np.zeros((0, 3))
+
+    def bern(t, k):
+        return np.stack([comb(k - 1, j) * t ** j * (1 - t) ** (k - 1 - j) for j in range(k)], axis=-1)
+
+    rng, grid = np.random.default_rng(seed), np.linspace(0, 1, 5)
+    sets = [(k, np.array(c, float).reshape(-1, *k, 3)) for k, c in poles.items()]
+    areas = []
+    for (nu, nv), C in sets:
+        X = np.einsum("ua,nabk,vb->nuvk", bern(grid, nu), C, bern(grid, nv))
+        d1, d2 = X[:, 1:, 1:] - X[:, :-1, :-1], X[:, 1:, :-1] - X[:, :-1, 1:]
+        areas.append(0.5 * np.linalg.norm(np.cross(d1, d2), axis=-1).sum(axis=(1, 2)))
+    total = sum(a.sum() for a in areas)
+    out = []
+    for ((nu, nv), C), a in zip(sets, areas):
+        which = np.repeat(np.arange(len(C)), np.maximum(1, np.ceil(n * a / total)).astype(int))
+        u, v = rng.random((2, len(which)))
+        out.append(np.einsum("na,nabk,nb->nk", bern(u, nu), C[which], bern(v, nv)))
+    return np.concatenate(out)
 
 
-def _smooth_shape(part, plan, patches, notes, degree=None, drawn=()):
+def _smooth_shape(part, plan, patches, notes, degree=None, drawn=(), most=None):
     """surface="smooth": the finished mesh as a B-rep of smooth patches with
     its exact faces exact (brep.py), or None (and a note) when that does not
-    come out a valid solid within 0.2% of the mesh's volume."""
+    come out a valid solid within 0.2% of the mesh's volume, or asks for more
+    patches than the facet budget (a lattice: bigger and slower than facets)."""
     if not hasattr(part, "faces"):
         notes.append({"warning": "smooth surfaces need the part's mesh, not only its plan; faceted instead"})
         return None
@@ -1848,7 +1873,7 @@ def _smooth_shape(part, plan, patches, notes, degree=None, drawn=()):
     from .sharp import mesh_distance
 
     try:
-        solid, rep = smooth_brep(part, plan, patches, drawn=drawn, **({"order": int(degree)} if degree else {}))
+        solid, rep = smooth_brep(part, plan, patches, drawn=drawn, most=most, **({"order": int(degree)} if degree else {}))
         vol = _volume(solid)
         if not BRepCheck_Analyzer(solid).IsValid() or abs(vol - abs(part.volume)) > 2e-3 * abs(part.volume):
             raise RuntimeError(f"invalid or {abs(vol / abs(part.volume) - 1):.2%} off in volume")
@@ -1857,9 +1882,9 @@ def _smooth_shape(part, plan, patches, notes, degree=None, drawn=()):
         return None
     # the patches against the mesh; the exact faces are the truth there (a
     # mesh's facets sag off a big bore by more than the patches miss)
-    back = shape_to_trimesh(_bezier_faces(solid), deflection=0.005, angle=0.05)
-    if len(back.faces):                       # a part of exact faces only has no patches to measure
-        d = mesh_distance(part, back.sample(20000), cap=1.0)
+    back = _on_patches(solid, 20000)
+    if len(back):                             # a part of exact faces only has no patches to measure
+        d = mesh_distance(part, back, cap=1.0)
         rep["deviation"] = {"mean": round(float(d.mean()), 4), "p99": round(float(np.percentile(d, 99)), 4),
                             "max": round(float(d.max()), 4)}
     notes.append({"leaf": "smooth", **rep})
@@ -2136,7 +2161,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
         unify, surface = False, "fair"
     elif surface == "smooth":
         flats = drawn_planes(study) if study is not None and mesh_volume is not None else []
-        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree, [*drawn, *flats])
+        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree, [*drawn, *flats], faces)
     elif surface == "subd":
         shape = _subd_shape(plan, notes, tolerance)
     if shape is None:

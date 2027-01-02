@@ -778,11 +778,12 @@ def _fit(P, tol):
     return GeomAPI_PointsToBSpline(arr, 2, 5, GeomAbs_C2, tol).Curve()
 
 
-def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=()):
+def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=(), most=None):
     """The part as an OpenCascade solid: exact faces on the plan's planes,
     cylinders and spheres, on the `drawn` shapes' cylinders and on any Surf among them, smooth
     B-spline patches elsewhere. Returns
-    (solid, report). Raises if the construction fails."""
+    (solid, report). Raises if the construction fails, or if the layout still
+    holds more than `most` organic triangles once coarsened."""
     import time
 
     import trimesh
@@ -823,6 +824,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
     O = (max(geo) if geo else 0) + 1
     lab = islands(mesh, peninsulas(mesh, creases(mesh, lab, O), O))
     CV, vid, F, flab = coarsen(mesh, lab, patches, curved, geo, O)
+    if most is not None and int((flab >= O).sum()) > most:
+        raise RuntimeError(f"{int((flab >= O).sum())} patches to lay, more than the {most} facets that would do")
     # a coarse patch can end up an island inside another face (a sliver of the
     # body on a flat face): it joins that face
     flab = islands(trimesh.Trimesh(CV, F, process=False), flab, ISLAND, geo)

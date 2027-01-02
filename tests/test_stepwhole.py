@@ -248,3 +248,8 @@ def test_a_patch_over_a_tight_round_is_cut_until_it_keeps_its_neighbours_normals
     solid, rep = brep.smooth_brep(mesh, None, patches=60)
     assert step._volume(solid) == pytest.approx(mesh.volume, rel=2e-3)
     assert rep["offNormal"][2] < 2 * brep.KINK, rep
+    # what it says of its distance is read off the patches themselves, all of them
+    assert len(step._on_patches(solid, 2000)) >= 2000 and np.abs(mesh.nearest.on_surface(step._on_patches(solid, 300))[1]).max() < 0.1
+    # a part that asks for more patches than facets would do (a lattice) is written as facets
+    notes = []
+    assert step._smooth_shape(mesh, None, 60, notes, most=20) is None and "more than the 20 facets" in notes[0]["warning"]

@@ -518,7 +518,7 @@ def _making_summary(m: dict) -> dict:
 
 # flags that only choose what a run writes, honoured when given with --resume
 _RESUME_OUTPUTS = ("step", "step_surface", "no_render", "no_bundle")
-_OUTPUT_DEFAULTS = {"step_surface": "facets"}
+_OUTPUT_DEFAULTS = {"step_surface": "smooth"}
 
 
 def _remesh(args):
@@ -890,12 +890,13 @@ def main(argv=None):
     r.add_argument("--no-bundle", action="store_true",
                    help="skip the results bundle (out/bundle: part.glb, analysis.vtu, surface.vtp, tradeoff.csv "
                         "and manifest.json: the simulation's fields and meaning, for other viewers)")
-    r.add_argument("--step-surface", choices=["facets", "smooth", "subd"], default="facets",
-                   help="with --step: the organic body as facets, smooth Bezier patches, or a fitted "
-                        "subdivision surface in few B-spline faces (subd; the surface extra)")
+    r.add_argument("--step-surface", choices=["facets", "smooth", "subd"], default="smooth",
+                   help="with --step: the organic body as smooth Bezier patches (default; facets where they do not "
+                        "come out a valid solid), facets, or a fitted subdivision surface in few B-spline faces "
+                        "(subd; the surface extra)")
     r.add_argument("--step", action="store_true",
                    help="also write the best outcome as STEP: keep-outs, preserved shapes and the design space "
-                        "exact (planes, cylinders), the organic body faceted (needs loadpath[step])")
+                        "exact (planes, cylinders), the organic body as --step-surface says (needs loadpath[step])")
     r.add_argument("--3mf-coordinates", dest="mm_coordinates", choices=["bed", "study"], default="bed",
                    help="multiMaterial studies: the 3MF placed for printing (bed: build direction +z, on the bed "
                         "at 128,128; default) or in the study's coordinates (study), as the STLs are")
@@ -2204,7 +2205,7 @@ def main(argv=None):
         bi = result.best if result.best is not None else len(result.outcomes) - 1
         try:
             st = export_step(result.outcomes[bi].mesh, os.path.join(args.out, stems[bi] + ".step"), name=stems[bi],
-                             surface=getattr(args, "step_surface", "facets"), study=study)
+                             surface=getattr(args, "step_surface", "smooth"), study=study)
             st.pop("shape", None)
             summary["outcomes"][bi]["step"] = st
         except Exception as exc:  # noqa: BLE001 - the STL is the deliverable; say why STEP is missing
