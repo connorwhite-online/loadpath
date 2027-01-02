@@ -119,6 +119,8 @@ products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
 Edge maxima use the first tied site in probe order. Checked against
 per-edge NumPy reductions on uneven runs and reopened Carrera joins.
+Grid normal writes use XYZ summation order, checked against NumPy
+on the reopened Carrera windows and at singular tangents.
 Reusing span boundaries and side probes assumes unchanged oriented joins.
 Checked against fresh sampling on a multi-span quintic and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
@@ -1167,6 +1169,22 @@ def _dot3(a, b):
 @njit(cache=True, inline="always")
 def _cross3(a, b):
     return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+
+@njit(cache=True)
+def _grid_unit_normals(du, dv, out):
+    """Write a rectangular patch directly into a possibly strided XYZ grid."""
+    k = 0
+    for i in range(out.shape[0]):
+        for j in range(out.shape[1]):
+            area = _cross3(du[k], dv[k])
+            length = np.sqrt(_dot3(area, area))
+            if not 0. < length < np.inf:
+                return False  # Let NumPy diagnose the whole patch.
+            for axis in range(3):
+                out[i, j, axis] = area[axis] / length
+            k += 1
+    return True
 
 
 @njit(cache=True, error_model="numpy")

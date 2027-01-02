@@ -77,6 +77,21 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_grid_unit_normals_write_only_the_selected_rectangle():
+    rng = np.random.default_rng(87)
+    du, dv = rng.standard_normal((2, 15, 3))
+    expected = np.cross(du, dv)
+    expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+    grid = np.zeros((6, 9, 3))
+    block = grid[1:4, 2:7]
+    assert C._grid_unit_normals(du, dv, block)
+    np.testing.assert_array_equal(block.reshape(-1, 3), expected)
+    block.fill(0.)
+    assert not grid.any()
+    dv[-1] = du[-1]
+    assert not C._grid_unit_normals(du, dv, block)
+
+
 def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
     rng = np.random.default_rng(175)
     n = 37
@@ -7031,6 +7046,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_grid_unit_normals_write_only_the_selected_rectangle,
          test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
          test_edge_peak_sites_keep_first_ties_and_diagnostic_order,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,

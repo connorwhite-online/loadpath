@@ -1922,6 +1922,39 @@ All STEP data sections and nine images matched byte for byte. Positions
 and normals matched exactly on a shifted 768² grid and 200,000 fresh
 rays per window (PCG64 seed 24801 in benchmark order).
 
+### Evaluating STEP grids for validation and zebra views
+
+Group each axis once per grid. A face whose rows and columns are
+consecutive can write directly to its rectangle, even on a reversed
+axis. Compute each normal there in XYZ order. Interleaved hits still
+need indexed placement. A zero or nonfinite length sends the entire
+rectangle through NumPy to preserve its diagnostics.
+
+Compare the joined polish command with `434fefd5`. On the four reopened
+zebra views, all 2,483,150 positions and normals matched byte for byte
+in the 128 strips used by `bench/porsche_panels.py`. So did the five
+STEP data sections, nine images and 35,040 withheld errors. The clean
+windows kept A+ across all 16 joins and the wiper control failed distance.
+The dense comparison used 768² cell centres per window. Another 200,000
+fresh rays per window used PCG64 seed 24901 in benchmark order.
+
+On one logical CPU and one BLAS thread, warm median times for the STEP
+grids alone exclude source rays, stripe shading and file output. The
+intervals resample adjacent pairs of opposite order together.
+
+| Work | Pairs | Before → after | Median paired change (95% interval) | Peak traced allocation |
+|---|---:|---:|---:|---:|
+| Four zebra views | 32 | 476 → 172 ms | −64.5% (−66.9% to −58.2%) | 3.24 → 2.30 MB |
+| Windshield, 768² points and normals | 48 | 90.3 → 35.9 ms | −58.0% (−61.3% to −55.6%) | 62.55 → 39.35 MB |
+| Staggered deviation, five windows | 120 | 11.42 → 9.07 ms | −16.5% (−21.6% to −11.1%) | 1.19 → 1.19 MB |
+
+Compilation costs time on first use. In a separate empty-cache run
+the first windshield grid took 286 ms and the second 34 ms, against
+82 ms for the warmed original. In 24 warm pairs the five fits with
+one GLB decode, export and checks took 1.125 → 1.088 s, excluding
+rendering. The batch change was inconclusive (−4.0%, interval −11.4%
+to +2.3%).
+
 ## From a concept silhouette
 
 ```sh
