@@ -257,3 +257,17 @@ def test_no_face_has_two_loops_that_touch_at_a_corner(tmp_path):
     assert holed and write_step(shape, str(tmp_path / "touch.step"), verify=True)["readBackValid"]
     area = [a for k, a in halfstep.kinds(shape, []) if k == "free"]
     assert sum(area) > 0.95 * (mesh.area - np.pi * 400)
+
+
+def test_a_skins_own_grid_is_not_searched_for_cylinders(monkeypatch):
+    """A watch's half had four openings cut in its skin, each a grid of 206,000 triangles searched for bores: over ten minutes
+    of looking for what the outside and the wall already say."""
+    from loadpath import mechfit
+    from loadpath.halfstep import _of
+    from loadpath.shapes import Boolean, Box, Offset, Shell
+    asked = []
+    monkeypatch.setattr(mechfit, "cylinders", lambda m, **_: asked.append(len(m.faces)) or [])
+    outside = Box([-10, -8, 0], [10, 8, 6])
+    cut = Box([-2, -2, -1], [2, 2, 1])
+    got = _of(Boolean("intersect", [Shell(outside, Offset(outside, -1.2)), cut]))
+    assert not asked and len(got) == 6

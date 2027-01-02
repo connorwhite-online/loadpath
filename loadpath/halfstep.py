@@ -91,7 +91,7 @@ def _flats(mesh, bow=BOW):
 
 
 def _leaves(shape):
-    from .shapes import Boolean, Union
+    from .shapes import Boolean, Shell, Union
 
     todo, out = [shape], []
     while todo:
@@ -100,7 +100,7 @@ def _leaves(shape):
             todo += q.parts
         elif isinstance(q, Union):
             todo += q.shapes
-        else:
+        elif not isinstance(q, Shell):      # (a skin is the outside, set in by the wall: `surfaces` has both, and its own mesh is a grid's)
             out.append(q)
     return out
 
