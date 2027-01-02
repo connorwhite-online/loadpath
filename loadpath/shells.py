@@ -4259,6 +4259,29 @@ def _break_lip(out_dir, cuts_of, what: str, free=None) -> int:
     return gaps
 
 
+def _past_ends(room, ends, w: float, c: float):
+    """The lip's room run on by its clearance past every end of the lip: it is cut where the lip is, and a room sensor's front wall, thicker
+    than its skin, stood against the ends and jammed four pairs in five."""
+    import manifold3d as m3d
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    more = []
+    for e in ends:
+        at, x, y, z = (np.asarray(e[k], float) for k in ("at", "along", "inward", "into"))
+        V = np.asarray(room.vertices, float) - at
+        V = V[np.linalg.norm(V - np.outer(V @ z, z), axis=1) < w + 2 * c]
+        if len(V):
+            lo, hi = (V @ z).min(), min((V @ z).max(), 0.0)
+            y = y if np.cross(z, x) @ y > 0 else -y                          # a right-handed frame; the box is as wide either way
+            a = 0.0 if y @ np.asarray(e["inward"], float) > 0 else -(w + 2 * c)
+            if hi - lo > 1e-3:
+                more.append(m3d.Manifold.cube([c + 0.2, w + 2 * c, hi - lo]).translate([-c, a, lo])
+                            .transform(np.column_stack([x, np.cross(z, x), z, at])))
+    if not more:
+        return room
+    return trimesh_from_manifold(m3d.Manifold.batch_boolean([manifold_from_trimesh(room), *more], m3d.OpType.Add))
+
+
 def _lip_ends(out_dir, lip, screws, **by) -> tuple:
     """The lip with all its breaks made, in its files and its room's: its ends square and no stub left, and `lip` with what it
     came to (`_lip_read`). Returns (lip or None, warnings)."""
@@ -4271,7 +4294,7 @@ def _lip_ends(out_dir, lip, screws, **by) -> tuple:
         return None, [f"the lip: the joints, ribs and parts beside it leave no stretch of {lipruns.shortest(h, w):.1f} mm, the shortest "
                       "that carries a push at one place; left off"]
     _write_closed(got, files[0], "the lip")
-    _write_closed(room, files[1], "the room the cover keeps round the lip")
+    _write_closed(_past_ends(room, read.get("ends") or [], w, by["c"]), files[1], "the room the cover keeps round the lip")
     out, warn = {**lip, **read, "volume": round(float(got.volume), 1)}, []
     if by["seam"] and read.get("safetyFactor") is not None:
         out.update(load=by["seam"]["force"], ok=bool(read["safetyFactor"] >= 0.999 * by["goal"]))
