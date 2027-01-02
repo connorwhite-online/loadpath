@@ -1264,6 +1264,23 @@ def test_places_near_each_other_on_a_wall_are_one():
     assert took([at(9.0, what="stop"), at(10.0, what="wall"), at(11.0, what="wall")]) > 1.05 * one
 
 
+def test_what_stands_nearer_takes_the_push():
+    """A room sensor's board, 0.2 mm off both side walls, pushed sideways at one end and turned a little: it cannot lean on the middle
+    of one wall and the far end of the other at once. A stop twice as far off gives nothing until the nearer has gone that much."""
+    x = np.eye(3)[0]
+    c = lambda q, side=1, gap=0.2: {"p": np.array([25.0 * side, q, 0]), "d": side * x, "gap": gap}
+    f = mounts.reactions([c(10.0), c(41.6), c(51.7, -1)], 19.0 * x, [0, 10.0, 0], [0, 0, 36.0])["f"]
+    assert f[1] == pytest.approx(0.0, abs=1e-3) and f[2] == pytest.approx(36.0 / 41.7, rel=0.02) and f[0] == pytest.approx(19.0 + f[2], rel=0.01)
+    half = lambda gap, F: float(mounts.reactions([c(10.0), c(10.0, gap=gap)], F * x, [0, 10.0, 0])["f"][1])
+    assert half(0.2, 10.0) == pytest.approx(5.0, rel=0.01) and half(0.4, 10.0) == pytest.approx(0.0, abs=1e-3)
+    assert half(0.4, 50.0) == pytest.approx(0.5 * (50.0 - 0.2 * mounts._STIFF), rel=0.01)
+    # posts under it and ribs on it are not squeezed against each other for their friction: the wall is there to take it
+    z = np.eye(3)[2]
+    seats = [{"p": np.array([20.0 * i, q, 0]), "d": j * z} for i in (-1, 1) for q in (0.0, 60.0) for j in (1, -1)]
+    f = mounts.reactions([c(10.0), c(51.7, -1)] + seats, 19.0 * x, [0, 10.0, 0], mu=0.2)["f"]
+    assert f[0] > 2 * f[2:].max()
+
+
 def test_two_holders_closer_than_a_wall_become_one():
     """Round a pendant's board, posts and magnets' cups each drawn alone stood 0 to 0.4 mm apart."""
     from types import SimpleNamespace

@@ -353,6 +353,11 @@ def _on(edge, s):
 # what a rigid part puts on features that only push
 
 
+# N/mm a stop or a wall gives by: a room sensor's corner stop in a 1 mm wall went 0.11 mm under 20 N in the wall model. Only the sharing
+# between contacts with different gaps reads it, and 0.05 mm is then 9 N
+_STIFF = 180.0
+
+
 def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None) -> dict:
     """Non-negative pushes of the contacts on a rigid part that balance
     `force` acting at `at` (and a `moment`, N mm). contacts: [{p, d}], d the way each one stops the
@@ -369,7 +374,12 @@ def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None)
 
     Places on a wall (`near`, mm) that lie as near each other, or a stop that stands there, give together: n of them are one
     place, not n as stiff. A room sensor's side wall took 31 N from its plug pushed sideways with three places there counted
-    as three, and 29 as one (#290)."""
+    as three, and 29 as one (#290).
+
+    A contact with a `gap` (mm) gives only once the part has crossed it, so what stands nearest takes the push, and two that
+    face each other never push at once. The balance with the least energy in the contacts, each as stiff as `_STIFF`, and in
+    the gaps they close: the least complementary energy, which is what a rigid part resting on springs with play settles at.
+    Without it the same board leaned 2.6 N on the middle of a bar between two vents and 2.8 N on the wall across from it."""
     from scipy.optimize import nnls
 
     F = np.asarray(force, float)
@@ -398,7 +408,13 @@ def reactions(contacts: list, force, at, moment=None, mu: float = 0.0, shy=None)
         P, E = np.array([c["p"] for c in contacts], float), np.array([c["d"] for c in contacts], float)
         apart = np.linalg.norm(P[:, None] - P[None], axis=2)
         each = each * np.sqrt(((apart <= np.maximum(near[:, None], near[None])) & (E @ E.T > 0.9)).sum(axis=1))
-    f, _ = nnls(np.vstack([A, eps * np.diag(np.tile(each, len(D) // n))]), np.concatenate([b, np.zeros(len(D))]))
+    # (each^2 f^2 / 2 + stiffness x gap x f, its square completed)
+    # a contact with no gap rubs over the least of them before the part is stopped; free, a board's posts and the ribs on top of it
+    # were squeezed against each other, 11 N and more, for the friction that gave
+    gap = np.array([float(c.get("gap") or 0.0) for c in contacts])
+    gap = np.where(gap > 0, gap, mu * gap[gap > 0].min() if (gap > 0).any() else 0.0)
+    play = _STIFF * gap / (each * f0)
+    f, _ = nnls(np.vstack([A, eps * np.diag(np.tile(each, len(D) // n))]), np.concatenate([b, -eps * np.tile(play, len(D) // n)]))
     return {"f": f.reshape(-1, n).sum(axis=0) * f0, "left": float(np.linalg.norm(A @ f - b)),
             "push": -(f[:, None] * D).reshape(-1, n, 3).sum(axis=0) * f0}
 

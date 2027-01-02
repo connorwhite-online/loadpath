@@ -1120,6 +1120,11 @@ def test_a_wall_swells_round_the_mount_that_asks_for_it_and_nowhere_else():
     assert swells[[i for i in range(4) if i not in near]].max() == 0
     mesh, _ = solid(it, got["ribs"], pitch=0.36)
     assert mesh.volume == pytest.approx(got["volume"], rel=0.05)
+    # what comes off an opening's bead just behind the wall beside that stop takes nothing of it
+    d["skin"]["openings"] = (d["skin"].get("openings") or []) + [{"shape": {"type": "box", "min": [-28.78, 3.2, 3], "max": [-24, 9, 10]}, "rim": True}]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    assert solid(it, got["ribs"], pitch=0.36)[0].volume == pytest.approx(mesh.volume, rel=2e-3)
 
 
 def test_a_slot_between_two_drawn_shapes_is_filled_flush_where_a_ribs_width_does_not_fit():

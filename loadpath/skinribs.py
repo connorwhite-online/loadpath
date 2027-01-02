@@ -1092,7 +1092,8 @@ class Interior:
 
     def fill(self, wall, z, basis, soft: float = 1.0, swells=None):
         """Material share on every sub-cell, the offset of its centroid, and the
-        derivatives: (phi, offset, dphi/dwall, [(idx, dphi/dheight share)])."""
+        derivatives: (phi, offset, dphi/dwall, dphi/dswell, [(idx, dphi/dheight share)]). A rib's top stands off
+        the wall as it is without its swells: riding over them, low ribs in a puck's round corners had a wavy edge."""
         D, C, K, M = self.at(self.depth), self.at(self.cut), self.at(self.taken), self.at(self.mount)
         w = self.w
         opened = np.clip(0.5 + np.minimum(C, self.at(self.spare)) / w, 0, 1)
@@ -1113,7 +1114,7 @@ class Interior:
             else:
                 H, dH = _standing(float(zi[0]) * b["reach"], self.width)
             H, dH = np.maximum(H, b["web"]), dH * (H > b["web"])
-            x = (thick.ravel()[b["idx"]] + H - b["depth"]) / soft
+            x = (wall + H - b["depth"]) / soft
             s = np.clip(0.5 + x, 0, 1)
             ds = ((x > -0.5) & (x < 0.5)) / soft
             v = b["share"] * s
@@ -1126,12 +1127,13 @@ class Interior:
         off = np.where((mount > 0)[..., None], 0.0, off)
         d_wall = ((inner > 0) & (inner < 1) & (outer >= 1)) / w * opened * (1 - mount)
         d_wall = d_wall.ravel() * rest
+        d_swell = d_wall.reshape(D.shape).copy()
         for b, (v, dv, dH) in zip(basis, parts):
             others = rest[b["idx"]] / np.maximum(1 - v, 1e-9)
             g = e[b["idx"]] * others * dv
             dr.append((b["idx"], g * dH * b["reach"]))
             d_wall[b["idx"]] += g
-        return phi.reshape(D.shape), off, d_wall.reshape(D.shape), dr
+        return phi.reshape(D.shape), off, d_wall.reshape(D.shape), d_swell, dr
 
     @property
     def swell(self):
@@ -1263,7 +1265,7 @@ class Interior:
         from .failure import compression_ratio, equivalent_stress
 
         m = self.model
-        phi, off, dw, dr = self.fill(wall, z, basis, swells=swells)
+        phi, off, dw, ds, dr = self.fill(wall, z, basis, swells=swells)
         here = self.at(self.swollen(swells)) + wall
         share = [self.at(q).ravel() for q in self.swell] if grads and swells is not None else []
         u, again = m.solve(phi, self.F, self.springs, off)
@@ -1278,8 +1280,8 @@ class Interior:
         def chain(g, full=1.0):
             """d/dphi (m, s) to d/d(wall, swells, heights); the wall's own over the cells `full` only."""
             gf = g.ravel()
-            by = (g * full * dw).ravel()
-            out = [float(by.sum())] + [float(by @ q) for q in share]
+            by = (g * full * ds).ravel()
+            out = [float((g * full * dw).sum())] + [float(by @ q) for q in share]
             for b, (idx, d) in zip(basis, dr):
                 out.append(float((gf[idx] * d).sum()))
             return np.concatenate([np.atleast_1d(o) for o in out])
@@ -1447,7 +1449,7 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     mma = MMA(len(x), 2 * len(it.names) + len(it.travels) + (ns > 0), move=0.25, c=50.0)
     hist = []
     v0 = scale = None
-    best = None
+    best = near = None
     for k in range(iterations):
         wall_k = lo + x[0] * (hi - lo)
         full = x[tie]
@@ -1488,6 +1490,8 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
                          "case": it.names[int(np.argmax(r["stress"]))], "at": r["at"][int(np.argmax(r["stress"]))]})
         if worst < 0.02 and (best is None or r["volume"] < best[0]):
             best = (r["volume"], x.copy(), r)
+        if near is None or worst < near[0]:
+            near = (worst, (r["volume"], x.copy(), r))
         if k > 12 and best is not None:
             before = [v for v, w in hist[:-4] if w < 0.02]
             if before and best[0] > 0.99 * min(before):       # four steps without a hundredth less
@@ -1496,9 +1500,8 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
         dv[1:] += 0.02 * v0 / len(x)
         mma.move = max(0.05, move * 0.93 ** k)               # early steps cross the design, late ones settle it
         x = mma.update(x, r["volume"] / v0 * 10, dv / v0 * 10, cons, jac)
-    if best is None:
-        best = (r["volume"], x.copy(), r)
-    v, x, r = best
+    # where nothing holds, the one that came nearest: the last of a room sensor's front had a wall 3.9 mm thick where 2 was the most
+    v, x, r = best or near[1]
     x = x[tie]
     wall_k, high = lo + x[0] * (hi - lo), it.high(x[1 + ns:], basis)
     swells = x[1:1 + ns] * (hi - lo)
@@ -1610,7 +1613,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     active = [(a, c, float(z), it.lines((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
 
     def tops(P, f, a, z, held):
-        """How far points P stand over the top of the rib in one plane (> 0: over it)."""
+        """How far points P, `f` off the wall without its swells, stand over the top of the rib in one plane (> 0: over it)."""
         H = np.full(len(P), z)
         web = np.zeros(len(P))
         if held:
@@ -1642,7 +1645,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
         f = it.under(P, wall) + lattice(it.lift, P) - wall - swells(P)
-        rib = (tops(P, f, a, z, held) < 0) & (f > 0) & \
+        rib = (tops(P, f + swells(P), a, z, held) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
         past = lattice(np.minimum(it.region, 9.0), P) < 0
@@ -1720,8 +1723,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off. Off its faces: it
         # lies along the wall's own inner face, and its grid's error fluted a Raspberry Pi computer's round corner (1.3 mm of 1.6)
         if it.skin_only:
-            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0, faces=True))
-        f = np.maximum(f, opened(P))
+            # what a load has the wall thicker by is no bead and stays, as the wall model has it: cut, a room sensor's wall was 1 mm
+            # again right where its board pushed it, beside the air slots, and held 1.40 of 1.5 at any thickness asked of it
+            kept = np.maximum(np.maximum(skin, it.drawn - D), pitch - swells(P))
+            skin = np.minimum(np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0, faces=True)), kept)
+        f = np.maximum(f + swells(P), opened(P))            # (the ribs' tops stand off the wall without its swells)
         g = np.full(len(P), 1e3)
         for a, c, z, held in active:
             near = np.nonzero((np.abs(P[:, a] - c) < 0.5 * b + 2 * r + 0.5) & (f < reach + 2 * r + 0.5))[0]
