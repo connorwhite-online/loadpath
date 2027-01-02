@@ -29,7 +29,7 @@ MISSING_SHARE = 0.02     # a preserved region may lack this share of itself (mes
 def drawn_check(study, mesh) -> dict:
     """{"regions": [{id, volume, missing, missingShare, ok}], "features": [featureshape's reading of each opening and bore], "ok"}."""
     from .shapes import manifold_from_trimesh
-    from .verify import _preserve_missing, drawn_kept
+    from .verify import _preserve_missing, drawn_kept, edge_break
 
     part = manifold_from_trimesh(mesh)
     rows, kept = [], {}
@@ -45,7 +45,7 @@ def drawn_check(study, mesh) -> dict:
         if v <= 1e-6:
             continue
         kept[r.id] = p
-        miss = float(_preserve_missing(p, part, mesh))
+        miss = float(_preserve_missing(p, part, mesh, broken=edge_break(study)))
         share = miss / v
         rows.append({"id": r.id, "volume": round(v, 3), "missing": round(miss, 3),
                      "missingShare": round(share, 4), "ok": bool(share <= MISSING_SHARE)})

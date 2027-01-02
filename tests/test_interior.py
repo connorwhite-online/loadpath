@@ -504,3 +504,33 @@ def test_a_part_heavier_than_the_board_it_is_joined_to_hangs_on_the_joint(mass, 
     rows = _hung(_Reading(p, None))
     assert [q["subject"] for q in rows] == (["cell"] if said else [])
     assert not said or rows[0]["verdict"] == "warn" and "only the joint" in rows[0]["why"]
+
+
+@pytest.mark.parametrize("from_z, proud, verdict", [(12.1, 1.0, "fail"), (12.1, 0.2, "warn"), (12.6, 3.0, "pass"), (30.0, 0.0, "pass")])
+def test_what_stands_proud_beside_a_port_stops_the_overmould(from_z, proud, verdict):
+    """A ledge `proud` mm out from the wall, over a port 0.15 mm inside it: the largest overmould reaches up to z = 9.1 + 3.25, past the hole's
+    edge at 11.6, and was read against that edge alone."""
+    from loadpath.interior import _openings, _Reading
+    p = tray()
+    port, wall = p["components"][1], p["parts"][0]["shape"]
+    port |= {"connector": "usb-c", "shape": tm(box((2, 9, 3), (0.15, 15.5, 7.6)))}
+    if proud:
+        wall = m3d.Manifold(m3d.Mesh(np.asarray(wall.vertices, np.float32), np.asarray(wall.faces, np.uint32)))
+        p["parts"][0]["shape"] = tm(wall + box((proud + 0.01, 40, 4), (-proud, 0, from_z)))
+    r = row({"measures": [_openings(_Reading(p, None, 0.2))]}, "openings", "plug reach")
+    assert r["verdict"] == verdict and r["value"] == pytest.approx(0.15 + (proud if from_z < 12.35 else 0), abs=0.01)
+    assert ("under the overmould" in r["why"]) is (verdict in ("fail", "warn"))
+
+
+def test_a_boards_second_port_is_read_at_the_opening_it_stands_behind():
+    """A parts list lines a board up by one port; the others come as parts on it with the load of their plug and no `alignTo`."""
+    from loadpath.interior import _stand_in
+    at = lambda x, y: {"type": "box", "min": [x, y, 0], "max": [x + 9, y + 7, 3]}
+    hole = lambda y: {"type": "box", "min": [-6, y, -1.5], "max": [6, y + 4, 4.5]}
+    comps = [{"id": "board", "shape": at(0, 0)}, {"id": "board-usb", "shape": at(-4.5, -18)}, {"id": "inside", "shape": at(-4.5, -18)}]
+    ops = [{"id": "front", "shape": hole(-21), "inward": "+y"}, {"id": "back", "shape": hole(17), "inward": "-y"}, {"id": "bead", "shape": hole(-21)}]
+    _stand_in(comps, ops, {"board-usb": "usb-c"}, None)
+    assert [c.get("alignTo") for c in comps] == [None, {"opening": "front"}, None]
+    far = [{"id": "board-usb", "shape": at(20, -18)}]
+    _stand_in(far, ops, {"board-usb": "usb-c"}, None)
+    assert "alignTo" not in far[0]

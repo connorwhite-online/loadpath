@@ -134,6 +134,15 @@ def test_what_goes_in_later_is_not_in_the_drivers_way():
     assert driver_room(r, "lid", {"lid": 0, "knob": 1}, lambda b, there: b == "knob")["verdict"] == "pass"
 
 
+def test_glue_is_read_on_the_part_itself_not_on_what_it_travels_with():
+    """A pendant's magnets, said to be on its contact, passed on the 166 mm^2 of the contact's own face, each of them."""
+    coin = box((10, 10, 1), (22, 10, 18.9))                                  # 0.1 under the lid
+    got = lambda at: read(lid(on={"id": "coin", "shape": mesh(coin)}, comps=[
+        {"id": "magnet", "installedOn": "coin", "held": "glue", "shape": mesh(rod(3, 3, at))}]), "magnet")
+    assert got((27, 15, 8))["verdict"] == "fail"
+    assert 4 < got((27, 15, 15.8))["area"] < 7.1             # 0.1 under the coin it is on: its own 7.07 mm^2 end, less its rim's cells
+
+
 @pytest.mark.parametrize("gap, verdict", [(0.1, "pass"), (1.0, "warn"), (1.4, "fail")])
 def test_tape_needs_a_face_to_stick_to(gap, verdict):
     p = lid(comps=[{"id": "cell", "held": "tape", "shape": mesh(box((10, 10, 4), (22, 10, 20 - gap - 4)))}])

@@ -1564,6 +1564,12 @@ _FEEL_TARGET = {"type": "object", "properties": {
     "maxG": {**_POS, "description": "drop: peak deceleration of the part, in g"},
     "maxTravel": {**_POS, "description": "drop: mm the part may move before it hits something; isolate: mm "
                                          "under a `shockG` knock"},
+    "cushion": {"type": "object", "description": "drop: a foam pad between the part and the wall that lands (feel.py); the wall then only stands "
+                                                 "behind it. Its peak is factor x height / thickness",
+                "properties": {"thickness": {**_POS, "description": "mm of foam"}, "area": {**_POS, "description": "mm2 of it under the part"},
+                               "factor": {**_POS, "description": "the foam's J = G T / h at this fall's energy per volume: 1 perfect, most 3 to 6"},
+                               "what": {"type": "string"}, "from": {"type": "string"}},
+                "required": ["thickness", "area", "factor"], "additionalProperties": False},
     "band": {**_POS, "description": "isolate, soft mount: Hz, the lowest frequency to isolate"},
     "upTo": {**_POS, "description": "isolate, stiff mount: Hz the handling band reaches; the part's resonance "
                                     "is kept over it"},
@@ -2409,7 +2415,12 @@ STUDY_SCHEMA = {
                                 "description": "Gaussian smoothing of the refined field, in fine cells (default 0.9)."},
                      "taubin": {"type": "integer", "minimum": 0,
                                 "description": "Volume-keeping Taubin smoothing passes on the organic surface "
-                                               "before the exact booleans (default 25)."}}},
+                                               "before the exact booleans (default 25)."},
+                     "edgeBreak": {"type": "number", "minimum": 0, "maximum": 2,
+                                   "description": "Break every sharp outside edge (hole rims, bore mouths, where a seat's "
+                                                  "plane ends) with a smooth round this wide (mm) on each face, as deburring "
+                                                  "or tumbling does; 0.3 to 0.5 is usual. Last of all, on the mesh: the STEP "
+                                                  "keeps its edges sharp. Default 0, none."}}},
         "resolution": {"type": "object",
                        "properties": {"maxElements": {"type": "integer", "minimum": 1, "maximum": 4000000},
                                       "pitch": _POS,

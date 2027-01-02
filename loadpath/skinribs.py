@@ -235,6 +235,10 @@ class Interior:
                   for o in ops or []]
         beside = []
         for o, sh, drawn in zip(ops or [], skin_openings(deeper, ext, study.base_dir) if ops else [], self.openings):
+            if o.get("depth") is None:
+                # (it lies along the wall's inner face, 0.02 mm behind it: off a grid its face stood 0.2 mm in the wall, which then
+                # stepped back 0.15 all round a Raspberry Pi computer's window)
+                _exact(sh, 2.0 * self.w)
             d = on(sh)
             beside.append(o.get("depth") is not None and self._takes_skin(sh, drawn, skin_))
             if beside[-1]:
@@ -1996,6 +2000,24 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
 FILES = {"baseline": "conventional", "sized": "structure"}
 
 
+GRAIN = 0.1 ** 3           # mm^3: a cube as high as the thinnest layer any process here prints
+
+
+def _undusted(mesh):
+    """The mesh without closed flakes too small to be printed, which cuts through nearly the same surface leave beside it: seven of
+    0.0003 mm^3 and less beside a 39780 mm^3 half had it refused as several bodies. Any larger piece stays, and fails the part."""
+    from trimesh.graph import connected_component_labels
+    lab = connected_component_labels(mesh.face_adjacency, node_count=len(mesh.faces))
+    t = mesh.triangles - mesh.triangles[0, 0]
+    v = np.abs(np.bincount(lab, np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6))
+    if (v > GRAIN).all():
+        return mesh
+    mesh = mesh.copy()
+    mesh.update_faces((v > GRAIN)[lab])
+    mesh.remove_unreferenced_vertices()
+    return mesh
+
+
 def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=None, **kw) -> dict:
     """`structure` for a study file. Writes <out>/conventional.stl and .json for the baseline
     (structure.stl and .json for the sized design) and returns what the .json holds:
@@ -2022,6 +2044,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
             json.dump({"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": False,
                        "goal": study.goal.safety_factor, "error": str(exc)}, fh, indent=1)
         raise
+    r["mesh"] = _undusted(r["mesh"])
     r["mesh"].export(stem + ".stl")
     out = {"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": bool(r["ok"]),
            "mass": r["mass"], "volume": float(r["mesh"].volume), "wall": float(r["ribs"].wall),

@@ -1614,7 +1614,7 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         from .seatband import complete
 
         fine, seats = complete(fine, sdfs.pts, origin, step, o.level, mates, keep_out, preserve, min_member, wall or 0.0,
-                               o.blend, domain.pitch)
+                               o.blend, domain.pitch, design)
     wraps = []
     if preserve and o.fillet and o.blend > 0 and draft is None:
         # a drawn mounting plate thinner than a member, carried by the body, has the body round its whole rim
@@ -3241,6 +3241,13 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
 
             info["faired"] = True
             iso.faces = lay_edges(np.asarray(iso.vertices), iso.faces)
+            if o.g2:
+                from .g2field import settle as onto_field
+
+                a, sgn, sides, angle, _ = draft
+                info["g2"] = onto_field(iso, domain.pitch / o.upsample, o.max_triangles,
+                                        list(study.design_space) + [r.shape for r in study.preserve],
+                                        lean=(a, sgn, sides, parting, angle))
     elif o.taubin_iterations:
         smooth(iso)
         info["faired"] = o.fair
@@ -3493,6 +3500,16 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             again = None
         if again is not None and _stl_watertight(again):
             mesh = again
+    if mesh_block.get("edgeBreak"):
+        from .edgebreak import break_edges, turned_caps
+
+        mesh, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
+        # where a cutter runs out of a face it leaves slivers that an STL's weld tears open
+        mesh = _drop_slivers(mesh)
+        weld = trimesh_from_manifold(manifold_from_trimesh(type(mesh)(*stl_weld(mesh.vertices, mesh.faces), process=False)).simplify(1e-5))
+        weld = _drop_slivers(weld)
+        weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
+        mesh = weld if _stl_watertight(weld) else mesh
     mesh = _unfold_float32(mesh, info)
     if parting is not None:
         mesh.metadata["parting"] = parting

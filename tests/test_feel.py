@@ -50,6 +50,23 @@ def body(**over):
     return doc
 
 
+def test_a_drop_onto_a_pad_asks_the_shell_only_to_stand_behind_it():
+    d = body()
+    drop = d["feel"]["targets"][1]
+    drop["cushion"] = {"thickness": 2.0, "area": 36.0, "factor": 3.0}
+    st = study_from_dict(d)
+    t = feel.feel_from_study(st, build_domain(st, 2.0))[1]
+    force = 1500 * 0.004 * feel.G0                 # 3 x 1000 mm / 2 mm
+    assert t.kmax is None and abs(t.kmin - force / 3.0) < 1e-9
+    drop["cushion"]["thickness"] = 1.0
+    try:
+        feel.feel_from_study(study_from_dict(d), build_domain(st, 2.0))
+    except ValueError as e:
+        assert "2 mm of that foam" in str(e), e
+    else:
+        raise AssertionError("a pad too thin for the fall went through")
+
+
 def test_lints_clean_without_supports_or_loads():
     assert not lint(body(), "study"), lint(body(), "study")
     bad = body(targets=[{"kind": "squish"}])

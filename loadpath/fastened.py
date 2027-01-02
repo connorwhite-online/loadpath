@@ -956,16 +956,20 @@ def _screwed(read, x, said) -> dict:
 # ------------------------------------------------------------------ the rest
 def _stuck(r, read, x, by) -> dict:
     """Area of `x` within a layer's thickness of what it could be stuck to."""
-    from .interior import _gaps, _overlap
+    from .interior import Columns, _gaps, _overlap
     said = read.body[x].d.get("held")
     layer = float(said.get("layer", LAYER)) if isinstance(said, dict) else LAYER
     acc, best = r.accuracy()[0], (0.0, 0.0, None, math.inf)
     mine = _group(r, x)
-    for o in r.solids(but=(mine,)):
+    # a component alone, not what travels with it: four magnets that touched nothing passed on the face of the contact they were said to be on
+    crew = [i for i in r.groups.get(mine, []) if i != x]
+    alone = lambda i, k: Columns.of(r.comps[i].mesh, k, r.frame) if i in r.comps else r.cols(i, k)
+    body = {k: alone(x, k).inner() for k in range(3)}
+    for o in [*r.solids(but=(mine,)), *crew]:
         near = sure = 0.0
         gap = math.inf
         for k in range(3):
-            c, q = r.cols(mine, k).inner(), r.cols(o, k)
+            c, q = body[k], alone(o, k) if o in crew else r.cols(o, k)
             deep = _overlap(c, q)[0]
             for side in (-1, 1):
                 g = _gaps(c, q, side)

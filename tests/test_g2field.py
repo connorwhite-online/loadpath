@@ -92,3 +92,22 @@ def test_a_part_that_is_the_drawn_shapes_throughout_has_no_curvature_to_read():
 
     # nothing of the rod lies inside the design space: every face is a drawn one, cut exact later
     assert g2field.settle(_rod(), 1.0, within=[Box([50, 50, 50], [60, 60, 60])])["curvature"] is None
+
+
+def test_a_wall_that_leaned_enough_for_its_mould_still_does():
+    # a wall leaning 2 degrees, one place near its top pushed out: the faces over and under it stay leaned, the rest moves
+    m = trimesh.creation.box([12, 12, 12]).subdivide_to_size(1.0)
+    Q, F = np.array(m.vertices), np.asarray(m.faces)
+    Q[:, :2] *= 1.0 - np.tan(np.radians(2.0)) * (Q[:, 2:] + 6.0) / 6.0
+
+    def wrong(X):
+        n = np.cross(X[F[:, 1]] - X[F[:, 0]], X[F[:, 2]] - X[F[:, 0]])
+        return (n[:, 2] < np.sin(np.radians(1.5)) * np.linalg.norm(n, axis=1)) & (Q[F][:, :, 2].max(axis=1) > -5.9)
+
+    moved = Q + [0.05, 0, 0]
+    i = np.linalg.norm(Q - [5.7, 0, 3.0], axis=1).argmin()
+    moved[i, 0] += 0.1
+    assert not wrong(Q).any() and wrong(moved).any()
+    X, back = g2field._unfold(moved, Q, F, wrong=wrong)
+    far = np.linalg.norm(Q - Q[i], axis=1) > 9
+    assert not wrong(X).any() and 0 < back < 0.5 * len(Q) and np.allclose(X[far], moved[far])

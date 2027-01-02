@@ -62,6 +62,26 @@ def test_a_half_that_holds_nothing_is_read_too():
     assert 0 < r["stress"][0] < 9 and r["gap"] == [0.0]
 
 
+def test_a_cut_that_ends_behind_the_wall_thins_nothing(tmp_path):
+    """What comes off beside a Raspberry Pi computer's window ends 0.02 mm behind the wall. Its distance was off by 0.2 mm, and the
+    wall stepped back by 0.15 all along it."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    ring = m3d.Manifold.cube((98.36, 126.9, 8), True) - m3d.Manifold.cube((91.8, 121, 9), True)
+    trimesh_from_manifold(ring.translate((0, 0, 10))).export(tmp_path / "ring.stl")
+    d = _tray(preserve=[], keepOut=[], loadCases=[{"name": "push", "loads": [{"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]},
+                                                                              "force": [0, 0, -20]}]}],
+              supports=[{"shape": {"type": "box", "min": [-51, -66, 4], "max": [51, -63.7, 8]}}],
+              designSpace={"type": "box", "min": [-50.4, -65, 0], "max": [50.4, 65, 24]})
+    d["skin"]["openings"] = [{"shape": {"type": "box", "min": [-48.8, -63.8, 22.8], "max": [48.8, 63.8, 24.5]}, "inward": "-z", "depth": 0.1}]
+    lifts = []
+    for more in ([], [{"shape": {"type": "mesh", "path": str(tmp_path / "ring.stl")}, "rim": True}]):
+        q = {**d, "skin": {**d["skin"], "openings": d["skin"]["openings"] + more}}
+        lifts.append(Interior(study_from_dict(q), 1.2, 1.2, cell=2.4).lift)
+    assert np.abs(lifts[1] - lifts[0]).max() < 0.01
+
+
 def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
     """A ring of room 0.02 mm behind a cup's wall, as the plan takes off beside a port: read off the ring's own grid the wall was
     fluted all round."""
@@ -903,6 +923,7 @@ def test_a_sloping_edge_read_off_a_grid_is_drawn_as_a_line():
     assert after.is_watertight and after.volume == pytest.approx(before.volume, rel=2e-3)
 
 
+
 def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
     """A slanted face 60 mm long stays drawn: turned without a limit, a room sensor's side lost a wedge 1.5 mm deep and 40 long."""
     from loadpath.narrowband import straightened
@@ -911,3 +932,12 @@ def test_turning_a_finished_solids_edges_leaves_its_faces_where_they_are():
     volume = lambda F: float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6)
     assert volume(straightened(V, F)) > volume(F) + 100
     assert volume(straightened(V, F, move=0.05)) == pytest.approx(volume(F), abs=1e-6)
+
+
+def test_a_flake_too_small_to_print_is_left_out_and_a_loose_piece_is_not():
+    """A Raspberry Pi case's half was refused as several bodies for flakes of 0.0003 mm^3 its cuts had left."""
+    import trimesh
+    from loadpath.skinribs import _undusted
+    block = lambda size, x: trimesh.creation.box((size,) * 3).apply_translation((x, 0, 0))
+    got = _undusted(trimesh.util.concatenate([block(20, 0), block(0.05, 11), block(0.5, 13)]))
+    assert len(got.split()) == 2 and got.volume == pytest.approx(8000.125, abs=1e-6)
