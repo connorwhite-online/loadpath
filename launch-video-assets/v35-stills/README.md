@@ -16,3 +16,8 @@ Update 2 (2027-01-02):
 
 Update 3 (2027-01-02):
 - grid-v3.jpg: closing grid with ten loadpath parts, all run on main today and untouched: arm-link, crank-arm, brake-pedal, robot-upper-arm, upright, conrod, motor-mount, rocker (72 g, SF 2.33), robot-wrist-link-mjf (38.7 g, SF 5.28), plus the title-shot bracket10 (trial boss-edge mesh). Old exchanger tile still in place (exchanger is last). Two left-over slots wait on mbb-beam and wall-bracket runs.
+
+Update 4 (2027-01-02, main 434fefd5 with 18b55d4c):
+- arm remeshed from its saved field (`loadpath remesh`, 119950 triangles, no new search). Measured: verts on the back of the shoulder boss r 16.00 to 16.01 mm (was 16.00 to 17.07). shoulder-before-after.png: top row before, bottom row after (three views each, normals split); the flat and step are gone.
+- stress-shot-v3.jpg: original camera path restored (target x 4, azimuth 290), grain off. Faint ridge still visible where the body meets the boss on the inner side (the vertical ripples the other thread warned about); not a close-up subject.
+- Arm data, AO and morph targets rebuilt from the remesh; grid arm tile is the remesh as well.
