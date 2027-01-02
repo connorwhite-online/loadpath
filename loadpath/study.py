@@ -505,12 +505,13 @@ def strength_check(r: dict) -> dict:
     size (mm: the finest tetrahedra or the voxels it was read on)}, `settled` and `read` (its reading before anything
     was taken off) where the tets were read on several meshes, and `tets`, the tetrahedral reading the voxel one was
     taken over, if it was. Kept with every result and saved baseline: the turret baselines passed on voxels over a tet
-    1.58 for 2, and their rows could not show it."""
+    1.58 for 2, and their rows could not show it. (A record without a safety factor of its own says None: raising here
+    lost the part's line in out/partial without a word, and `loadpath status` kept offering the unchecked one.)"""
     def tets(c):
         conv = c.get("convergence") or {}
         size = min([q["elementSize"] for q in conv.get("readings") or []], default=c.get("elementSize"))
-        return {"safetyFactor": c["safetyFactor"], "size": size,
-                **({"settled": conv["settled"], "read": conv.get("read", c["safetyFactor"])} if "settled" in conv else {})}
+        return {"safetyFactor": c.get("safetyFactor"), "size": size,
+                **({"settled": conv["settled"], "read": conv.get("read", c.get("safetyFactor"))} if "settled" in conv else {})}
 
     c = r.get("confirm") or {}
     if c.get("method") == "tet":
