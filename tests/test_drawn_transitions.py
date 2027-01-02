@@ -16,6 +16,7 @@ pads and keep-outs):
 import numpy as np
 import trimesh
 
+import loadpath.reconstruct as rc
 from loadpath.domain import boundary_conditions, build_domain
 from loadpath.reconstruct import reconstruct
 from loadpath.shapes import Cylinder
@@ -239,3 +240,26 @@ def test_a_fillet_leaves_the_boss_with_no_slope():
     assert before > 8.0 and after < 2.5, (before, after)
     assert np.allclose(h1[h0 > 4.6 * step], h0[h0 > 4.6 * step])
     assert (h1[r * th[:, 0] < 7.0] < 0).all()                  # and no film over the bare side
+
+
+def test_density_shed_by_a_boss_is_not_meshed_as_grown_material():
+    """A boss that touches the design box, a leg grown off its other side: the filter leaves the cells beside the boss part full, over
+    half at the box, and its side was carried on through the box: both came out as a raised pad cut flat (arm link's shoulder boss, 1 mm
+    proud)."""
+    boss = {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 24, "r": 16}
+    st = study_from_dict({
+        "name": "shed", "material": "pa12", "minMember": 3.0, "designSpace": [{"type": "box", "min": [-16, -18, -12], "max": [60, 18, 12]}],
+        "preserve": [{"id": "boss", "shape": boss}], "supports": [{"shape": {**boss, "r": 8}}],
+        "loadCases": [{"name": "p", "loads": [{"shape": {"type": "box", "min": [56, -18, -12], "max": [60, 18, 12]}, "force": [0, 0, -50]}]}],
+        "resolution": {"pitch": 1.95}})
+    d = build_domain(st)
+    c = d.mesh.elem_centers()
+    leg = (c[:, 0] > 0) & (np.abs(c[:, 1]) < 8)
+    shed = rc._filter_shed(d, 3.0)[tuple(d.mesh.elem_ijk.T)]
+    assert shed[~d.preserve].max() > 0.5
+    mesh, _ = rc.reconstruct(st, d, np.where(d.preserve | leg, 1.0, shed))
+    t = np.radians(np.arange(120.0, 241.0, 2.0))
+    out = np.column_stack([np.cos(t), np.sin(t), np.zeros(len(t))])
+    for z in (-10.0, 0.0, 10.0):
+        hit, _, _ = mesh.ray.intersects_location(30 * out + [0, 0, z], -out, multiple_hits=False)
+        assert len(hit) == len(t) and np.abs(np.hypot(hit[:, 0], hit[:, 1]) - 16.0).max() < 0.05

@@ -24,7 +24,7 @@ from scipy import ndimage
 from .domain import Domain
 from .edtops import edt
 from .mate import HeldFace, carry_to_face, mated_faces, rolled_rim
-from .shapes import _SLIVER, manifold_from_trimesh, stl_weld, trimesh_from_manifold
+from .shapes import _SLIVER, Cylinder, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
 __all__ = ["reconstruct", "ReconstructOptions"]
@@ -1239,6 +1239,32 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
 HELD = 0.5           # density beside a drawn shape from which its edge cells stay as full as analysed: the surface's level
 
 
+def _filter_shed(domain: Domain, min_member):
+    """The density the optimizer's filter leaves round the drawn cells when nothing grows beside them, on the level
+    `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge."""
+    from .simp import GridFilter, filter_radius
+
+    r = filter_radius(domain, min_member)
+    h = GridFilter(domain, r)
+    f = (h @ domain.preserve.astype(float)) / h.sum()
+    return domain.full_grid(np.clip(0.5 + r / domain.pitch * (f - 0.5), 0.0, 1.0))
+
+
+def _without_shed(grid, domain: Domain, preserve, min_member):
+    """The field without what the density filter alone sheds round the drawn shapes: 0.14 in a cell beside a boss, 0.57
+    where the design space ends at it. That is not material that grew. Meshed, it stood 1 mm proud of an arm link's
+    shoulder boss and was cut flat by the design box. A cell keeps its density within a cell of more than the shapes
+    account for; elsewhere it takes the shape's own level where that is less."""
+    shed = _filter_shed(domain, min_member)
+    idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
+    sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
+    out = (sd >= 0.25 * domain.pitch) & (shed > 0)
+    grew = np.where(sd < 0.25 * domain.pitch, 0.0, (grid - shed) / np.maximum(1.0 - shed, 1e-9))
+    keep = _ease01(ndimage.maximum_filter(grew, 3, mode="nearest") / HELD)
+    level = np.minimum(grid, np.clip(0.5 - DRAWN_SINK - sd / domain.pitch, 0.0, 1.0))
+    return np.where(out, level + (grid - level) * keep, grid)
+
+
 def _drawn_level(grid, domain: Domain, preserve):
     """The field with each drawn shape at its own surface: cells in it, or whose centre is within a
     quarter cell outside, take the density that puts the 0.5 level DRAWN_SINK under the drawn face.
@@ -1269,7 +1295,7 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 wall=None):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0:
-        grid = _drawn_level(grid, domain, preserve)
+        grid = _drawn_level(_without_shed(grid, domain, preserve, min_member), domain, preserve)
     pad = 3
     # Pad with void, so material that reaches the design space's boundary
     # rounds off just inside it: the exact intersection with the design
@@ -1285,8 +1311,15 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         edge = np.pad(np.pad(grid, pad - 1, mode="edge"), 1)
         idx = np.stack(np.meshgrid(*[np.arange(n) for n in padded.shape], indexing="ij"), -1).reshape(-1, 3)
         centers = domain.origin + (idx - pad + 0.5) * domain.pitch
-        near = (_grid_min_sdf(flush, padded.shape, domain.pitch, centers) < 1.5 * domain.pitch).reshape(padded.shape)
-        padded = np.where(near, edge, padded)
+        # A part seats on a cylinder's end, never on its round side: past a design space face that only touches the side
+        # the edge is void like any other, or the side is carried straight out and cut flat there.
+        past = (idx < pad) | (idx >= np.asarray(padded.shape) - pad)
+        near = np.zeros(len(idx), bool)
+        for s in flush:
+            d = _grid_min_sdf([s], padded.shape, domain.pitch, centers)
+            side = np.abs(s.axis) < 1e-6 if isinstance(s, Cylinder) else np.zeros(3, bool)
+            near |= (d < 1.5 * domain.pitch) & ~(past & side).any(axis=1)
+        padded = np.where(near.reshape(padded.shape), edge, padded)
     if mates:
         # a face a body sits on: the contact runs on to it, and the exact cut ends it there (mate.py)
         active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
@@ -1667,7 +1700,7 @@ def _flat_faces(shape):
     lateral) with lateral(p) the distance from p's projection to the face
     (0 on it). Box faces, square or turned, and cylinder end caps;
     anything else has none."""
-    from .shapes import Box, Cylinder, OrientedBox
+    from .shapes import Box, OrientedBox
 
     out = []
     if isinstance(shape, OrientedBox):
@@ -1797,8 +1830,6 @@ def _run_out_on_cylinders(mesh, preserve, step: float):
     arm link). Heights over the cylinder are mapped so the fillet leaves the face itself with no slope (`_run_out`),
     within six steps of where a member stands on it and easing off towards the boss's ends."""
     from scipy.spatial import cKDTree
-
-    from .shapes import Cylinder
 
     d0 = FOOT_SINK * step
     width = FOOT_RISE * step
