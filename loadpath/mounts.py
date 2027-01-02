@@ -3562,13 +3562,31 @@ def _box_on(contact, view):
     return {"type": "box", "center": _r(c), "size": _r([2 * x for x in h]), "axes": [_r(n, 6), _r(w, 6)]}
 
 
-def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict | None = None) -> dict:
+SPRINGS = ("clip", "latch")     # the features a part bends aside as it goes in
+_ROUNDED = 0.01                 # mm: a spring's room in the way in, past what an STL rounds its faces by
+
+
+def _pushed_aside(result: dict, left: dict) -> dict:
+    """{part: manifold} of what the part pushes aside on its way in and is then held by. Its way in leaves these uncut."""
+    import manifold3d as m3d
+    out = {}
+    for f in result["features"]:
+        man = left.get((f["part"], _half(f["shell"])))
+        if f["kind"] in SPRINGS and man is not None:
+            s = f["solid"].minkowski_sum(m3d.Manifold.cube((2 * _ROUNDED,) * 3, True))
+            out[f["part"]] = out[f["part"]] + s if f["part"] in out else s
+    return out
+
+
+def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict | None = None,
+               members: dict | None = None) -> dict:
     """Put a `hold` result into a study: each part's features in one
     preserve per half (`mount-<part>` in the half it goes into,
     `mount-<part>-press` in the other), and each load row on
     `mount-<part>` on the features that carry it. home: {part: shell id};
-    trim: {shell id: manifold} the features must stay inside. Returns
-    {region: shell id}."""
+    trim: {shell id: manifold} the features must stay inside. members:
+    {part: [ids that go in with it]}, whose ways in leave its clips be.
+    Returns {region: shell id}."""
     import os
 
     from .shapes import trimesh_from_manifold
@@ -3593,6 +3611,12 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
     held = {p for p in home if f"mount-{p}" in drawn}
     study["preserve"] = [p for p in study.get("preserve") or [] if p.get("id") not in drawn] + list(drawn.values())
     drawn_ids = {p.get("id") for p in study["preserve"]}
+    for pid, man in _pushed_aside(result, left).items():
+        path = os.path.abspath(os.path.join(cad, f"springs-{pid}.stl"))
+        _save(trimesh_from_manifold(man), path)
+        for k in study.get("keepOut") or []:
+            if k.get("id") in (members or {}).get(pid, [pid]):
+                k["springs"] = {"type": "mesh", "path": path}
     # each part's rows, then what its pads pass on to its neighbours
     for lc in study.get("loadCases") or []:
         rows_, todo, given = [], {}, {}
@@ -3743,6 +3767,6 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
              mat[0] if isinstance(mat, list) else mat, process, build, float(study.get("minMember") or 0.8),
              float(goal.get("safetyFactor") or 2.0), g)
     home = {p.id: _half(next((s.id for s in shells if p.id in s.home), shells[0].id)) for p in parts if p.holds and not p.external}
-    half = into_study(study, r, out_dir, home, trim)
+    half = into_study(study, r, out_dir, home, trim, {it["id"]: list(it["members"]) for it in items})
     return {"half": half, "result": r, "report": {"parts": r["parts"], "features": rows(r)}, "warnings": r["warnings"],
             "empty": [p for p in home if f"mount-{p}" not in half and not (r["parts"].get(p) or {}).get("caught")]}

@@ -232,6 +232,11 @@ from how the part goes in:
 - *Behind a part that slid into its port*, a finger it holds bent aside on its
   way in, and that springs in behind it once it is home
   ([picture](images/interiors/slid-board-fingers.png)).
+  What a part bends aside like this stands in its own way in on purpose, so
+  the sweep above leaves it uncut (`springs` on its keep-out). Cut by it, the
+  finished speaker lost the teeth that were drawn to hold its amplifier.
+  `pathsIntoMounts` in `enclosure.json` says what any bore or way in still
+  takes off a drawn holder (mm^3); it warns from 0.5.
 - *A cell under a board*, nothing that presses on it: tape on the floor under
   it, raised where the cell stands clear of it, listed for you to buy.
 

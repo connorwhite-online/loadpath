@@ -331,6 +331,11 @@ _KEEP_OUT = {
                                                  "reaching a screw). A path's legs are slides {toward, length} "
                                                  "and turns {turn, about, at}: a part that only goes in at a "
                                                  "tilt (motion.py)."},
+                   "springs": {"$ref": "#/$defs/shape",
+                               "description": "What is drawn to bend aside as the part goes in and come back over it (a "
+                                              "clip's tooth, a latch's catch, a lip): it stands in the way in on purpose, "
+                                              "so the way in (insertFrom) does not cut it. `loadpath enclosure` writes it "
+                                              "for the clips it draws."},
                    "finish": {"enum": ["auto", "as-built", "ream"],
                               "description": "auto (default): ream when the process cannot hold the fit as "
                                              "printed (the hole is drawn undersize for the reamer); as-built: "

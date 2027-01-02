@@ -39,7 +39,7 @@ import numpy as np
 
 from .am import parse_build_direction
 from .materials import Material, material_from_spec
-from .shapes import MeshShape, Shape, shape_from_spec, unfolded
+from .shapes import Boolean, MeshShape, Shape, shape_from_spec, unfolded
 
 __all__ = ["Region", "Load", "LoadCase", "Support", "Goal", "Study", "study_from_dict"]
 
@@ -1110,6 +1110,10 @@ def _regions(items, label, base_dir, bounds=None):
             if bounds is None:
                 raise ValueError(f"{label}[{i}].insertFrom needs the design space")
             shape = _assembly_path(shape, item["insertFrom"], bounds, f"{label}[{i}].insertFrom")
+            if item.get("springs") is not None:
+                # a clip's tooth bends aside as the part goes in and comes back over it: it stands in the way in on
+                # purpose, and cut by it the finished part was held by nothing (a speaker's amplifier, #196)
+                shape = Boolean("subtract", [shape, shape_from_spec(item["springs"], base_dir)])
         bore = bool(item.get("bore", True)) and item.get("insertFrom") is None
         cuts = bool(item.get("bore", True)) or item.get("insertFrom") is not None
         out.append(Region(rid, shape, bore, float(wall) if wall is not None else None,
@@ -1127,7 +1131,7 @@ def _retention(rt, i, min_member, design_space, clip, taken, keep_out):
     the space the object sweeps through along each opening: pinned solid, so
     the optimizer designs what carries the load and cannot open the lip.
     Not a load: the lip is function. The object is a keep-out too."""
-    from .shapes import Boolean, Shell, Union, grow, sweep
+    from .shapes import Shell, Union, grow, sweep
 
     if not isinstance(rt, dict) or rt.get("object") is None:
         raise ValueError(f"retain[{i}] is {{'object': shape, 'open': [directions]}}")
@@ -1166,7 +1170,6 @@ def _cut_by_bodies(preserve, keep_out):
     what is drawn seats on a part, never inside it. Bounds first, then the
     exact overlap, so a preserve that only comes near a part is left as it
     is (its shape object unchanged)."""
-    from .shapes import Boolean
     bodies = [(k.body, *k.body.bounds()) for k in keep_out if k.body is not None]
     if not bodies:
         return
@@ -1289,7 +1292,7 @@ def _skin_and_rooms(v, design, base_dir=None):
     port and two of five vents just behind the wall (#283). One with no `depth` is no way through, only what comes off the skin
     (the bead round a port), so its room ends where the skin does: behind it a wall may stand, as in skinribs. What the study
     draws in an opening (a flap's rail, a lip, a mount) stays: a designer put it there."""
-    from .shapes import Boolean, Shell, Union, shrink
+    from .shapes import Shell, Union, shrink
 
     if isinstance(v, (int, float)):
         v = {"thickness": v}
@@ -2509,7 +2512,6 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     # a load or support given a region and a shape acts on the region's
     # material inside the shape (a drop's shell slice: the skin in the
     # slice, not every node of its box)
-    from .shapes import Boolean
 
     for i, it in enumerate(list(st.supports) + [ld for c in st.load_cases for ld in c.loads]):
         if getattr(it, "region", None) is not None and getattr(it, "shape", None) is not None:

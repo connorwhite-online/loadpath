@@ -2537,6 +2537,12 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     if bad:
         r["report"]["warnings"].append(
             f"ways in cut into the skin (mm^3, the keep-out wins): {bad}")
+    made = [json.load(open(p)) for p in r["split"].values()] if r.get("split") else [study]
+    r["report"]["pathsIntoMounts"] = {k: v for s in made for k, v in paths_into_skin(s, out_dir, mounts=True).items()}
+    bad = {k: v for k, v in r["report"]["pathsIntoMounts"].items() if v >= 0.5}            # (mounts.into_study draws nothing smaller)
+    if bad:
+        r["report"]["warnings"].append(
+            f"what is drawn to hold these loses this much to the bores and ways in cut from it (mm^3): {bad}")
     r["report"]["holds"] = _holds(r["report"])
     json.dump(r["report"], open(os.path.join(out_dir, "enclosure.json"), "w"), indent=1, default=float)
     r["study"] = study
@@ -2608,16 +2614,21 @@ def _holds(report: dict) -> dict:
     return {"ok": not why, "why": why}
 
 
-def paths_into_skin(study: dict, base_dir: str) -> dict:
+def paths_into_skin(study: dict, base_dir: str, mounts: bool = False) -> dict:
     """Volume (mm^3) each keep-out with a way in shares with the skin. A
     keep-out is cut from everything, so any overlap is a notch in the
-    exterior's skin; the way in is chosen to leave none."""
+    exterior's skin; the way in is chosen to leave none. With `mounts`, what
+    each drawn mount loses to them instead: a holder the finished part is without."""
     from .sharp import exact_manifold
     from .spec import study_from_dict
 
     study = json.loads(json.dumps(study))
     _localize(study, base_dir)
     st = study_from_dict(study, base_dir=base_dir)
+    if mounts:
+        from .verify import drawn_kept
+        own = [r for r in st.preserve if r.id.startswith("mount-")]
+        return {r.id: round(float(exact_manifold(r.shape).volume() - drawn_kept(st, [r]).volume()), 3) for r in own}
     skin = [exact_manifold(r.shape) for r in st.preserve if r.id == "skin"]
     if not skin:
         return {}

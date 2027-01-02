@@ -1058,6 +1058,32 @@ def test_a_board_slid_into_its_port_cannot_slide_back():
         assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
 
 
+def test_a_finger_in_the_boards_way_in_is_in_the_finished_part(tmp_path):
+    """The finger's tooth stands in the board's own way in, to be pushed aside by it. That way in was cut from the part, tooth
+    and all: a speaker's finished amplifier slid 9 mm back out of its port (#196)."""
+    import manifold3d as m3d
+    from loadpath.enclosure import paths_into_skin
+    from loadpath.reconstruct import _take_out
+    from loadpath.sharp import exact_manifold
+    from loadpath.spec import study_from_dict
+    board, r = _slid()
+    study = {"name": "slid", "material": "petg", "designSpace": {"type": "box", "min": [-26, -24, -14], "max": [26, 24, 42]},
+             "supports": [{"shape": {"type": "box", "min": [-26, -24, -14], "max": [26, 24, -13]}}],
+             "keepOut": [{"id": "board", "body": True, "shape": {"type": "box", "min": [-16, -21, -2], "max": [16, 3, -0.4]},
+                          "insertFrom": [{"toward": "+y", "length": 11.0}, "+z"]}],
+             "loadCases": [{"name": "drop", "loads": [{"region": "mount-board", "force": [0, 10, 0]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"board": "whole", "cell": "whole"})
+    assert paths_into_skin(study, str(tmp_path), mounts=True)["mount-board"] < 0.05
+    st = study_from_dict(study, base_dir=str(tmp_path))
+    part = _take_out(m3d.Manifold.batch_boolean([exact_manifold(p.shape) for p in st.preserve], m3d.OpType.Add), st, st.keep_out)
+    teeth = [f for f in r["features"] if f["kind"] == "latch"]
+    assert len(teeth) == 2 and all((f["solid"] - part).volume() < 0.05 for f in teeth)
+    # what the board does not push aside is still cut: the way in itself is as open as it was
+    way = study["keepOut"][0].pop("springs")
+    assert way["path"].endswith("springs-board.stl")
+    assert paths_into_skin(study, str(tmp_path), mounts=True)["mount-board"] > 2.0
+
+
 def test_an_upright_cell_is_kept_by_curved_arms_that_carry_its_drops():
     """A speaker's 18650 stood in a board's way in, stopped only 1 mm up its front, and two flat hooks of 5 x 2.4 mm over its
     top took 77 N: 0.50 of the 1.5 asked (#196). Curved arms stand on the front of its back ribs, each as wide and thick as
