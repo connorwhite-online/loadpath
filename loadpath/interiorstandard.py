@@ -630,7 +630,19 @@ def wiring(r) -> dict:
 
 
 def service(r) -> dict:
-    """What stands between the user and a cell, taking off what is not glued."""
+    """What stands between the user and a cell, taking off what is not glued, by the first printed part to stay put, the
+    largest first, that lets it out (`waysin.assembly`)."""
+    got = None
+    for b in sorted(r.parts, key=lambda b: -abs(float(b.mesh.volume))):
+        m = _service(r, b.id)
+        got = m if got is None or m["verdict"] != "fail" else got
+        if got["verdict"] != "fail":
+            break
+    return got
+
+
+def _service(r, base: str) -> dict:
+    """`service` with the printed part `base` staying put."""
     from .interior import _declared, _held, _measure, _row
     from .waysin import _carried, _slid_way, _snap_way, _way_out
     title = "The battery can be changed"
@@ -638,7 +650,6 @@ def service(r) -> dict:
     if not cells:
         return _measure("service", title, [_row("battery", None, "info", "none found; say `kind` if there is one")], ())
     printed = {b.id: b for b in r.parts}
-    base = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
     bodies, full, _, said = _carried(r, base)
     bare = {v: k for k, v in full.items()}
 

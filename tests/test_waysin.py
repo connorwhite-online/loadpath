@@ -99,3 +99,17 @@ def test_shut_in_is_said_only_where_it_is_shown():
             box((30 + over, 20 + over, 20), (-over / 2, -over / 2, 0))
         w = r(frame)
         assert (_shut_in(w, "board", ["case"]) is not None) == held
+
+
+def test_a_front_comes_off_with_the_board_between_its_ledge_and_its_display():
+    """A watch's board lies on its front's ledges, under the display: only the heavier back was tried as what stays, and the
+    front could not leave without the board it held."""
+    back = box((40, 30, 12), (-5, -5, -14))
+    front = box((40, 30, 6), (-5, -5, -2)) - box((31.4, 21.4, 20), (-0.7, -0.7, 0)) - box((26, 16, 20), (2, 2, -5))
+    board, display = box((30, 20, 1.6), (0, 0, 0.3)), box((30, 20, 1.6), (0, 0, 2.3))
+    r = _Reading({"parts": [{"id": i, "shape": tm(q), "process": "sls", "material": "pa12"} for i, q in (("back", back), ("front", front))],
+                  "components": [{"id": "board", "tolerance": TOL, "shape": tm(board)},
+                                 {"id": "display", "external": True, "held": "glue", "tolerance": TOL, "shape": tm(display)}]}, None)
+    m = assembly(r, None)
+    rows = {q["subject"]: q["verdict"] for q in m["rows"]}
+    assert m["order"][-1] in ("back", "display") and not any(q["verdict"] == "fail" and "no way out" in q["why"] for q in m["rows"]), rows

@@ -458,8 +458,22 @@ def _carried(r: _Reading, keep):
 
 def assembly(r: _Reading, travel) -> dict:
     """Taken apart one body at a time until only the largest printed part is
-    left. What is taped or glued to a part comes away with it, then off it."""
-    keep = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
+    left. What is taped or glued to a part comes away with it, then off it.
+    Where something stays, the next largest is kept instead, and the reading with the least left stands: a watch's board
+    lies between its front's ledges and the display, so the front comes off the heavier back with the board in it."""
+    best = None
+    for b in sorted(r.parts, key=lambda b: -abs(float(b.mesh.volume))):
+        m, left = _apart(r, b.id)
+        stuck = sum(q["verdict"] == "fail" for q in m["rows"]), left
+        if best is None or stuck < best[0]:
+            best = stuck, m
+        if not left:
+            break
+    return best[1]
+
+
+def _apart(r: _Reading, keep: str) -> tuple[dict, int]:
+    """`assembly` down to the printed part `keep`, and how many bodies nothing took off it."""
     left, full, load, said = _carried(r, keep)
     bare = {v: k for k, v in full.items()}
     steps, closed, proven = [], {}, {}
@@ -554,7 +568,7 @@ def assembly(r: _Reading, travel) -> dict:
     rows += fastened.rows(r, steps, keep, closed, _row, _way_out)
     m = _measure("assembly", "It goes together, comes apart, and stays shut", rows, ("geometry", "fit"))
     m["order"] = [s["take"] for s in reversed(steps)]
-    return m
+    return m, len(left)
 
 
 def _sure(room) -> bool:
