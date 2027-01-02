@@ -1293,6 +1293,28 @@ def _drawn_level(grid, domain: Domain, preserve):
     return np.where(own, level, grid)
 
 
+def _as_drawn(fine, domain: Domain, xphys, pad, o: ReconstructOptions, sdfs, step, preserve, skin, design):
+    """The field with a drawn shape beside which nothing grew left as it is drawn, with the one even fillet to the skin it stands on.
+
+    Members are held to their least thickness, corners closed and faces wrapped on the whole field, and a drawn shape's own cells are in it:
+    a pod's mounts, 1 mm bars and posts on a bare wall, came out in a coat that none of its loads asked for (118 of 1792 mm3 of the field
+    stood over 0.25 mm off anything drawn with every free cell empty), and its edge wandered over each of them. Where the free cells within a
+    cell are empty the coat goes; from HELD on everything stays."""
+    free = ndimage.maximum_filter(np.pad(domain.full_grid(np.where(domain.preserve, 0.0, xphys)), pad), 3, mode="nearest")
+    grew = ndimage.zoom(_ease01(np.clip(free / HELD, 0.0, 1.0)), o.upsample, order=1, mode="nearest", grid_mode=True)
+    if grew.min() >= 1.0:
+        return fine
+    sd, sk = sdfs.min(preserve).reshape(fine.shape), sdfs.min(skin).reshape(fine.shape)
+    own, width = sd + DRAWN_INSET * step, 2.0 * step
+    if o.skin_fillet and o.skin_fillet > 0:
+        foot = _g2_union(own, sk + min(0.35, 0.3 * float(o.skin_fillet)), o.skin_fillet * G2_SCALE)
+        own = np.where(sk > -0.5 * min(0.35, 0.3 * float(o.skin_fillet)), foot, own)
+    own = np.clip(o.level - own / (2.0 * width), 0.0, 1.0)
+    if design:
+        own = np.minimum(own, np.clip(0.5 - sdfs.min(design).reshape(fine.shape) / (2.0 * domain.pitch), 0.0, 1.0))
+    return grew * fine + (1.0 - grew) * np.minimum(fine, own)
+
+
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None,
                 wall=None, min_hole=None):
@@ -1633,6 +1655,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
 
         fine, wraps = wrap(fine, sdfs.pts, origin, step, o.level, preserve, design, keep_out, min_member, wall or 0.0,
                            o.blend, domain.pitch)
+    if skin and preserve and o.fillet and o.blend > 0 and draft is None:
+        fine = _as_drawn(fine, domain, xphys, pad, o, sdfs, step, preserve, skin, design)
     # One more layer of void all round: marching cubes leaves the surface open
     # wherever the field is solid on the array's edge, and smoothing, the
     # fillet and the closing above can carry it there through the single

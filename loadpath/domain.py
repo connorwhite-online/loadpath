@@ -2078,7 +2078,12 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         touch[near[np.nan_to_num(lv, nan=0.0) >= 0.5]] = True
         return touch
 
-    drawn_held = np.zeros(mesh.n_nodes, bool)
+    # (a thin wall in this grid with its own stiffness, thinwall.py, is drawn material too: read as none, the floor under a
+    # product's whole wall pinned a cell or two behind all of it)
+    walled = np.zeros(mesh.n_nodes, bool)
+    if wall_el is not None:
+        walled[mesh.enode[wall_el].ravel()] = True
+    drawn_held = walled.copy()
     drawn_held[mesh.enode[pres_el].ravel()] = True
     for ri, nodes in enumerate(bc.regions):
         touch = nodes[mesh.enode].any(axis=1)
@@ -2118,7 +2123,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
             # other half is the optimizer's.
             # (a node already on pinned material, a drawn solid's own, has
             # what it needs: nothing is added round a preserved region)
-            held = np.zeros(mesh.n_nodes, bool)
+            held = walled.copy()
             held[mesh.enode[pres_el].ravel()] = True
             touch = (nodes & forced & ~held)[mesh.enode].any(axis=1)
             if not touch.any():
