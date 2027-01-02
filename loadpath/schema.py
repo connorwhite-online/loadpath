@@ -1815,6 +1815,8 @@ _SPLIT_PROPS = {
                                 "(default): the first of them, in that order, that holds the seam in a drop"},
         "on": {"enum": ["auto", "cover", "base"], "description": "the half the hooks hang from"},
         "width": _POS, "thickness": _POS, "length": _POS, "undercut": _POS,
+        "rootRadius": {**_POS, "description": "mm round the corner at a hook's root, on the side that stretches (default 0.6 of its thickness, "
+                                              "no more than the undercut); its notch counts in the strain"},
         "leadAngle": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 90},
         "returnAngle": {"type": "number", "exclusiveMinimum": 0, "maximum": 90,
                         "description": "90 (default): holds until it breaks; lower: comes apart at `pull` N"},

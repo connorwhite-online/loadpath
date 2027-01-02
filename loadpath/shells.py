@@ -76,6 +76,8 @@ import time
 
 import numpy as np
 
+from .snaproot import ROOT, rise
+
 __all__ = [
     "apply_split",
     "check_closed",
@@ -1431,6 +1433,12 @@ def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: floa
     _ = tw
     barb = {"type": "intersect", "shapes": [f.box(*g["barb"]), cut]}
     hook = {"type": "union", "shapes": [f.box(*g["root"]), f.box(*g["beam"]), barb]}
+    if S.get("round"):
+        # a fillet where its stretched face meets the rim
+        r, (u, _), (w0, w1) = S["round"], g["beam"][0], g["beam"][1]
+        hook["shapes"].append({"type": "subtract", "shapes": [
+            f.box((u - r, u + 0.05), (w0, w1), (-0.05, r)),
+            {"type": "cylinder", "p0": _r(f.p(u - r, w0 - 1.0, r)), "p1": _r(f.p(u - r, w1 + 1.0, r)), "r": round(r, 4)}]})
     if ext is not None:
         hook["shapes"] += _foot(f, g["root"], ext, t, clear)
     rooms = {"type": "union", "shapes": [f.box(*g[k]) for k in ("roomAbove", "roomBeside", "roomBelow")]}
@@ -3058,9 +3066,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             tb = float(sv.get("thickness", max(min_member, 1.2)))
             b = float(sv.get("width", 6.0))
             lead = float(sv.get("leadAngle", 30.0))
-            L_req = math.sqrt(1.5 * tb * defl / allow["strain"]) * 1.1
+            # the corner at its root, on the side that stretches, is round: what is left of its notch counts in the strain
+            # (snaproot.py). No rounder than the hook stands off the other half's wall, which comes up beside it
+            round_ = lambda t_: min(float(sv.get("rootRadius", ROOT * t_)), y)
+            L_req = math.sqrt(1.5 * tb * defl * rise(round_(tb) / tb) / allow["strain"]) * 1.1
             L = float(sv.get("length", max(L_req, 4.0)))
-            S = {"target": c_target, "least": max(catch["rss"], 0.0), "thickness": tb, "width": b, "undercut": y, "clearance": c_fit, "length": L, "leadAngle": lead,
+            S = {"target": c_target, "least": max(catch["rss"], 0.0), "thickness": tb, "width": b, "undercut": y, "clearance": c_fit, "length": L, "leadAngle": lead, "round": round_(tb),
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
                  "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
             g0 = _snap_geometry(S)
@@ -3189,9 +3200,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                             continue
                         was = (b, tb, L, S, g0, feas, snap_walls, pick)
                         if tb1 != tb:
-                            L = max(math.sqrt(1.5 * tb1 * defl / allow["strain"]) * 1.1, 4.0)
+                            L = max(math.sqrt(1.5 * tb1 * defl * rise(round_(tb1) / tb1) / allow["strain"]) * 1.1, 4.0)
                         b, tb = b1, tb1                # feasible() reads the hook it is checking
-                        S = {**S, "width": b, "thickness": tb, "length": L}
+                        S = {**S, "width": b, "thickness": tb, "length": L, "round": round_(tb)}
                         g0 = _snap_geometry(S)
                         feas, snap_walls = feasible(snap_frames, far)
                         pick = most(feas, k, b)
@@ -3205,7 +3216,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                 "components in the way)")
                 pick = []
             calc = snap_cantilever(L, tb, b, defl, E, lead, float(sv.get("returnAngle", 90.0)))
-            worst_strain = 1.5 * tb * defl_worst / L ** 2
+            notch = rise(S["round"] / tb)
+            calc = {**calc, "strain": calc["strain"] * notch}
+            worst_strain = 1.5 * tb * defl_worst / L ** 2 * notch
             if allow.get("pushFactor"):
                 # the card's snap ladder pushed this much of the formula's force
                 calc = {**calc, **{k: None if calc[k] is None else calc[k] * allow["pushFactor"]
@@ -3224,7 +3237,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 taken.append(i)
             snap_summary = {"count": len(pick), "hookOn": best_side, "length": round(L, 2), "thickness": tb, "width": b, "undercut": y,
                             "deflection": round(defl, 3), "deflectionWorst": round(defl_worst, 3),
-                            "strainWorst": round(worst_strain, 5), "catch": catch, "leadAngle": lead, "returnAngle": float(sv.get("returnAngle", 90.0)),
+                            "strainWorst": round(worst_strain, 5), "rootRadius": round(S["round"], 3), "rootRise": round(notch, 3),
+                            "catch": catch, "leadAngle": lead, "returnAngle": float(sv.get("returnAngle", 90.0)),
                             "barbHeight": round(g0["hb"], 2), "strain": round(calc["strain"], 5),
                             "allowable": round(allow["strain"], 5), "allowableBasis": allow["basis"],
                             "acrossLayers": across, "ok": calc["strain"] <= allow["strain"] * 1.0001,

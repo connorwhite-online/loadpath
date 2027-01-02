@@ -125,7 +125,7 @@ def test_split_given_cut_with_snaps():
         hook = shape_from_spec(g["hook"])
         lo, hi = hook.bounds()
         # a foot the hook's own width slopes into the wall over its root
-        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["hull"], g["id"]
+        assert [q["type"] for q in g["hook"]["shapes"]][3:] == ["subtract", "hull"], g["id"]   # the round corner at its root, the foot
         assert lo[0] > -30 + 1.5 - 1.0 - 1e-6 and hi[0] < 30 - 1.5 + 1.0 + 1e-6
     # a study still carrying its split block is refused by run
     try:
