@@ -105,8 +105,8 @@ def _leaves(shape):
     return out
 
 
-def _of(shape):
-    """The planes and cylinders a shape is bounded by (brep.Surf), its meshes read."""
+def _of(shape, bores: bool = True):
+    """The planes and cylinders a shape is bounded by (brep.Surf), its meshes read; `bores` False: a mesh's planes alone."""
     import trimesh
 
     from .brep import Surf, _shape_surfaces
@@ -128,7 +128,7 @@ def _of(shape):
         mesh.merge_vertices()
         for p, n, box in _flats(mesh):
             out.append(Surf("plane", p=p, n=n, box=box, disk=None))
-        for c in cylinders(mesh, tol=2e-3, cover=40.0):
+        for c in cylinders(mesh, tol=2e-3, cover=40.0) if bores else []:
             lo, hi = min(s[0] for s in c.spans), max(s[1] for s in c.spans)
             ax = np.asarray(c.axis, float)
             k = int(np.argmax(np.abs(ax)))
@@ -174,9 +174,12 @@ def surfaces(study, report: dict) -> list:
             p = np.zeros(3)
             p[a] = c + s * b
             out.append((Surf("plane", p=p, n=np.eye(3)[a], box=None, disk=None), "rib"))
+    # (the cuts along an opening's bead are drawn on a grid and hold no bore: one of a Raspberry Pi computer's, 872,000 triangles)
+    sk = (getattr(study, "raw", None) or {}).get("skin")
+    beads = {f"skin-opening-{i}" for i, o in enumerate((sk.get("openings") or []) if isinstance(sk, dict) else []) if o.get("rim")}
     for r in (*study.preserve, *study.keep_out):
         if r.id != "skin" and not getattr(r, "body", False):   # (a part's own shape bounds its room, not the half)
-            out += [(q, r.id) for q in _of(r.shape)]
+            out += [(q, r.id) for q in _of(r.shape, bores=r.id not in beads)]
     return out
 
 

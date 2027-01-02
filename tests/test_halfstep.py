@@ -271,3 +271,20 @@ def test_a_skins_own_grid_is_not_searched_for_cylinders(monkeypatch):
     cut = Box([-2, -2, -1], [2, 2, 1])
     got = _of(Boolean("intersect", [Shell(outside, Offset(outside, -1.2)), cut]))
     assert not asked and len(got) == 6
+
+
+def test_an_openings_bead_is_not_searched_for_bores(monkeypatch):
+    """One bead's cut on a Raspberry Pi computer's half, 872,000 triangles drawn on a grid, was searched for bores for minutes."""
+    from types import SimpleNamespace as NS
+
+    import trimesh
+
+    from loadpath import halfstep, mechfit
+    from loadpath.shapes import MeshShape
+    asked = []
+    monkeypatch.setattr(mechfit, "cylinders", lambda m, **_: asked.append(len(m.faces)) or [])
+    bead, other = MeshShape(trimesh.creation.box([4, 4, 2])), MeshShape(trimesh.creation.icosahedron())
+    study = NS(design_space=[], preserve=[], keep_out=[NS(id="skin-opening-0", shape=other), NS(id="skin-opening-1", shape=bead)],
+               raw={"skin": {"openings": [{}, {"rim": True}]}})
+    got = [q for q, i in halfstep.surfaces(study, {}) if i == "skin-opening-1"]
+    assert asked == [20] and len(got) == 6             # its flat sides are still named
