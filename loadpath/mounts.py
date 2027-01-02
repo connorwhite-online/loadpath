@@ -1466,11 +1466,12 @@ def _rounds(job, view, part, drop_g, beside=False, corners=False, lined=False):
     """(loads left uncarried, least margin, ribs, why none): two on an edge, more
     on an edge whose ribs cannot be made strong enough where they stand. Of
     the rounds, the one that leaves the fewest loads uncarried, and among
-    those the strongest."""
-    more, best = {}, None
+    those the strongest. On a round outline a side none of its stops faces (`_unfaced`) gets one of them next time: the loads
+    there are carried by two stops askew to it, which leave the part 1 mm to slide where one facing it leaves 0.3."""
+    more, aims, best = {}, [], None
     loads = _loads_of(job, part, drop_g)
     for _ in range(5):
-        feats, whys = _ribs_round(job, view, part, drop_g, more, beside, corners, lined)
+        feats, whys = _ribs_round(job, view, part, drop_g, more, beside, corners, lined, aims)
         low = {}
         for f in feats:
             for r in f["checks"]:
@@ -1482,17 +1483,36 @@ def _rounds(job, view, part, drop_g, beside=False, corners=False, lined=False):
         # a long side with one stop lets the part turn against it: a second where the strength is as good
         on = [f["edge"] for f in feats]
         lone = [f["edge"] for f in feats if f["ed"]["kind"] == "edge" and f["ed"]["L"] >= 8 * job.t and on.count(f["edge"]) == 1]
+        bare = _unfaced(job, view, part, feats, cs)
+        slack = len(lone) + len(bare)
         if best is None or loose < best[0] or (loose == best[0] and (min(worst, 1.0) > min(best[1], 1.0) + 0.02 or (
-                worst > best[1] + 0.02 and len(lone) <= best[4]) or (len(lone) < best[4] and min(worst, 1.0) >= min(best[1], 1.0)))):
-            best = (loose, worst, feats, whys, len(lone))
+                worst > best[1] + 0.02 and slack <= best[4]) or (slack < best[4] and min(worst, 1.0) >= min(best[1], 1.0)))):
+            best = (loose, worst, feats, whys, slack)
         weak = [e for e, v in low.items() if v < 1.0]
         if not weak:
             weak = [e for e in lone if e not in more]
-        if not weak:
+        new = [s for s in bare if s not in aims]
+        aims = [*aims, *new]
+        if not weak and not new:
             break
         for e in weak:
             more[e] = more.get(e, 0) + 1
     return best
+
+
+def _unfaced(job, view, part, feats, cs) -> list:
+    """Where on a part's round outline a stop belongs on each side that nothing faces within 53 degrees, as `_report` reads it:
+    its outermost place that way. [] for a part with straight edges: each of those has its own."""
+    if not feats or any(f["ed"]["kind"] != "round" for f in feats):
+        return []
+    ed, out = feats[0]["ed"], []
+    at = np.arange(0.0, ed["L"], 0.25)
+    P = np.array([_on(ed, x)[0] for x in at])
+    for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
+        d = _vec(name)
+        if abs(d @ view.up) < 0.5 and not any(float(c["d"] @ d) > 0.6 for c in cs) and not any(g <= 0.5 for _o, g in _touching(job, part, d)):
+            out.append(float(at[int(np.argmax(P @ (view.R @ d)[:2]))]))
+    return out
 
 
 def _pressed(job, view, part) -> list:
@@ -1512,7 +1532,7 @@ def _beside_pushes(view, part, ed) -> list:
     return out
 
 
-def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False, lined=False):
+def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False, lined=False, aims=()):
     ring = _outline(part.mesh, view.R, part.kind == "motor")
     edges = _edges(ring)
     edges += _corners(ring, edges, job.t) if corners else []
@@ -1537,6 +1557,16 @@ def _ribs_round(job, view, part, drop_g, more, beside=False, corners=False, line
                 if all(abs(x - y) > job.t for y in S):
                     S[int(np.argmin([abs(x - y) for y in S]))] = x
         taken, mates = [], list(feats)
+        for x in aims if ed["kind"] == "round" else ():
+            # in the place of the nearest, and first: it goes where it has to face, the others make room
+            S = [s for i, s in enumerate(S) if i != int(np.argmin([_apart(ed, x, y) for y in S]))]
+            near = ed["L"] / 12                          # (30 degrees of a circle)
+            one = _try_near(job, view, part, ed, x, job.t, slide=near, taken=taken, beside=mates, seated=True)[0] \
+                or _try_near(job, view, part, ed, x, job.t, slide=near, taken=taken, beside=mates)[0]
+            if one:
+                one["edge"], one["ed"] = ei, ed
+                taken.append(one["at_s"])
+                feats.append(one)
         for s in S:
             # sized for an even share first; the reactions settle it below
             # A step the part rests on, along this rib's own stretch of the edge, comes before a nearer stop at its side

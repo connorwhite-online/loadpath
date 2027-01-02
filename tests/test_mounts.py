@@ -1587,6 +1587,28 @@ def test_two_corners_share_a_push_that_one_rib_cannot_carry(monkeypatch):
     assert any(f["n"] @ [0, 1] > 0.6 and abs(f["n"][0]) > 0.6 for f in ribs)
 
 
+def test_a_round_board_with_notches_gets_a_stop_facing_each_side():
+    """A pendant's board: with notches in its rim the four places an even way round fell so that two stops askew were all it had
+    toward -y, 1 mm of sliding between them."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh.creation.cylinder(12.6, 10.0, sections=128))
+    disc = m3d.Manifold.cylinder(1.0, 10.8, 10.8, 96).rotate((0, 0, 33.0))
+    for deg in (200.0, 222.0):
+        disc -= m3d.Manifold.cylinder(3.0, 1.6, 1.6, 32).translate((9.6, 0, -1.0)).rotate((0, 0, deg))
+    up = np.array([0.0, 0.0, 1.0])
+    board = mounts.Part("board", trimesh_from_manifold(disc), mass=0.004, legs=[(up, None)], kind="board")
+    board.com = board.mesh.bounds.mean(axis=0)
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(d := ext.sdf(p), -0.8 - d), home={"board"})
+    board.levels, board.pads, board.g = {}, {}, {w: 150.0 for w in ("-x", "+x", "-y", "+y", "-z", "+z")}
+    job = mounts._Job(ext, [board], [shell], 0.8, "pa12", "mjf", None, 0.8, 1.5)
+    ribs = mounts._rounds(job, job.views["whole"], board, board.g)[2]
+    for d in np.vstack([np.eye(2), -np.eye(2)]):
+        assert max(float(f["n"] @ d) for f in ribs) > 0.6, [f["n"] for f in ribs]
+
+
 def test_round_corners_take_a_stop_and_sharp_ones_do_not():
     a = np.radians(np.arange(0, 91, 15))
     arc = 4 * np.column_stack([np.cos(a), np.sin(a)])
