@@ -127,7 +127,10 @@ def test_a_joint_is_one_word_and_is_looked_for_in_the_shapes():
 def test_nothing_to_wire_passes_with_one_row():
     m = read([BOARD])
     assert m["verdict"] == "pass" and len(m["rows"]) == 1
+    assert m["rows"][0]["noLead"] == "no lead is needed: board takes current, and nothing else does"
+    assert not any(q.get("noLead") for q in read([BOARD, CELL])["rows"])
     m = read([BOARD, {**CELL, "id": "thing"}])
+    assert not any(q.get("noLead") for q in m["rows"])
     assert m["verdict"] == "unmeasured" and "kind" in said(m, "thing: connected")["why"]
     assert read([BOARD, {**CELL, "id": "thing", "joint": "none"}])["verdict"] == "pass"
 

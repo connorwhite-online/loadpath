@@ -32,6 +32,9 @@ contacts do not take, a plug of another family than its socket.
 
 A pass here says that the wiring is all there. Whether it can be laid is plugroom.py's and wires.py's question.
 
+**No lead needed** (`no_lead`) is said of a product only when every part on it was read, none is asked about or off the list,
+and all that take current are one set by solder and their own contacts: its row carries `noLead` and says it in words.
+
 Checked against lists written by hand from the makers' documents before this was run, on 12 products (tests/test_wiringneeds.py
 holds them): 19 connections. The counts of the first run and of today are in docs/WIRES.md.
 
@@ -48,7 +51,7 @@ import re
 
 import numpy as np
 
-__all__ = ["kind_of", "needs", "described", "plain", "sockets", "unplaced", "rows"]
+__all__ = ["kind_of", "needs", "described", "plain", "sockets", "no_lead", "unplaced", "rows"]
 
 SOURCES = {
     "jst-gh": {"what": "contact SSHL-002T-P0.2: AWG 30 to 26, insulation 0.76 to 1.0 mm; housing GHR-06V-S 7.5 wide",
@@ -291,6 +294,23 @@ def needs(components: list, wires=(), gap=None, size=None) -> dict:
     return {"parts": kinds, "ask": ask, "on": on, "joined": joined, "missing": missing, "wrong": wrong, "unsure": unsure}
 
 
+def no_lead(components: list, n: dict) -> str | None:
+    """In words, that the product needs no lead: every component read, and those that take current (`needs`'s answer `n`) one set already.
+    None wherever a part cannot be told, a join is lacking or unsure, or a cell feeds nothing."""
+    unread = [c["id"] for c in components if kind_of(c) in (None, *EITHER) and _joint(c) is None and c["id"] not in n["on"]
+              and c["id"] not in n["parts"] and c.get("role") != "seat"]              # also what is put on from outside, which `ask` leaves alone
+    if not components or unread or n["ask"] or n["missing"] or n["wrong"] or n["unsure"] or any("wire" in q for q in n["joined"]):
+        return None
+    if n["parts"] and all(k in CELLS for k in n["parts"].values()):
+        return None
+    own = [i for i in n["parts"] if i not in n["on"]]
+    if not own:
+        return f"none of the {len(components)} parts takes current, so no lead is needed"
+    said = {q["part"]: f"{q['part']} joined to {q['to']} by its own {q['by']}" for q in n["joined"]}
+    how = [f"{i} soldered to {p}" for i, p in n["on"].items()] + list(said.values())
+    return f"no lead is needed: {' and '.join(i for i in own if i not in said)} takes current" + (f", with {', '.join(how)}" if how else ", and nothing else does")
+
+
 def sockets(base) -> list[dict]:
     """The sockets of the KiCad boards an enclosure folder holds: [{id, ref, name, side}] (`cad/kicad/<board>.json`, kicad.py)."""
     out = []
@@ -374,12 +394,15 @@ def rows(r) -> list[dict]:
     alone = [*n["ask"], *(i for i in n["parts"] if i not in n["on"])]
     if len(alone) > 1:                                      # one part alone has nothing to be joined to
         out += [row(i, "unmeasured", "whether it takes current is not known: say its `kind`, or `joint` (\"none\" if it takes none)") for i in n["ask"]]
+    none = no_lead(comps, n)
     if not out:
-        out = [row("wires", "pass", f"only {alone[0]} takes current, and what is soldered to it" if alone else "nothing here takes current")]
+        out = [row("wires", "pass", none or (f"only {alone[0]} takes current, and what is soldered to it" if alone else "nothing here takes current"))]
     if r.p.get("partsList"):
         from .bom import read_bom
         f = r.p["partsList"]
         f = os.path.join(r.base, f) if isinstance(f, str) and r.base and not os.path.isabs(f) else f
         out += [_row(f"{q['name'][:60]}: connected", None, "unmeasured", "on the parts list, and neither it nor its leads are in the product", unit=None)
                 for q in unplaced(read_bom(f), comps)]
+    if none and all(q["verdict"] == "pass" for q in out):
+        out[0].update(noLead=none)
     return out
