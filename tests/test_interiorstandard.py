@@ -420,6 +420,17 @@ def test_the_blended_foot_of_a_wide_gap_is_no_slot(gap, verdict):
     assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
 
 
+@pytest.mark.parametrize("slope, verdict", [(0.89, "pass"), (0.0, "fail")])
+def test_the_wedge_under_a_brace_is_no_slot(slope, verdict):
+    # a hub's 1.2 mm rib, braced to the side wall at 42 degrees off level: powder falls out below. Level over a gap of 0.7 it stays
+    import manifold3d as m3
+    out = 4.0 if slope else 0.7
+    rib = m3.CrossSection([[(0, 10), (0, 0), (out, -slope * out), (out, -7), (out + 3, -7), (out + 3, 10)]], m3.FillRule.NonZero).extrude(1.2 if slope else 10)
+    p = product(shell(1.2) + (rib.rotate((90, 0, 0)).translate((1.2, 20, 11)) ^ box((60, 40, 20), (0, 0, 0))), [BLOCK])
+    p["parts"][0]["process"] = "sls"
+    assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
+
+
 def test_an_edge_round_the_corners_of_a_stepped_stop_is_no_saw():
     # the 1 mm wide stop of a pendant's board, as its edges run: down, along, up, across and out
     p = np.array([[7.12, -5.52, -1.68], [7.12, -5.52, -0.3], [8.48, -6.69, -0.3], [8.53, -6.74, 0.27], [8.16, -7.2, 0.28],

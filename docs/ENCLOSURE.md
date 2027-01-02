@@ -603,7 +603,7 @@ faces, debris) that the intake wraps first.
 | band pod | TPU 88A, one piece | board on the sensor window, a cell that can move 1.6 mm in a 1.2 m drop, a soft pinch |
 | speaker | PETG FDM, generated mesh | driver up into the grille, USB-C in its port, a 1 W amp and an 18650 kept cool, the shell cool to hold |
 | tool grip | PA12 MJF, generated mesh, clamshell | motor aimed out the nose, cell in the handle, a trigger where the finger falls, a 250 N grip |
-| smart button | TPU over a rigid back | a tactile switch that fires between 150 and 400 gf from 5 points on the dome |
+| smart button | TPU over a rigid back | a tactile switch that fires between 150 and 400 gf from 5 points on the dome; the back carries the board, with the coin cell under it |
 | desk hub | PA12 SLS, one piece | a board 5 mm longer than the service door, its connector out through a port: in only at a tilt; a 200 g drop, an 80 N squeeze |
 
 What goes in them, in every product that `MAKERS` in `products.py` lists, is
@@ -625,7 +625,12 @@ compare with a run now:
 | tool grip | no | 7/9 | 38.6 g base | base SF 0.74 in the coarse run's 10 minutes (was 0.21); the cover's own run check ran past the box's 15 GB, so it has no part this run (its earlier part read 5.56) |
 | desk hub | yes | 9/9 | 19.5 g | the board goes in at 10.5 degrees in three moves; worst SF 1.54 on the delivered part (2026-11-10) |
 
-Every product kept its exterior untouched (0.0 mm proud) and every
+With real parts, and with no failed reading of the interior allowed
+(2027-01-02): band pod 3.8 g, 43 of 43 readings, the cell's drop at 1.16 of its
+margin; smart button 5.6 g, 23 of 23; hub door (the desk hub with its service
+door) 8.4 g, 40 of 40, worst SF 2.10.
+
+In the 2026-11-08 run every product kept its exterior untouched (0.0 mm proud) and every
 component placed with a clear way in. What fails is strength and heat on
 the delivered part at coarse settings, which the full tier (finer cells,
 longer runs) is for.

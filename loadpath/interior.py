@@ -1622,8 +1622,11 @@ def _space(r: _Reading) -> dict:
                         [_row("product", None, "info", "no `exterior` given, so the inside has no edge to fill from")], ())
     e = Columns.of(_mesh_of(ext, r.base), 2, r.frame)
     solid = union([r.cols(b.id, 2) for b in r.parts])
-    inside = [g for g in r.groups if not r.comps[g].d.get("external")]
-    comp = union([r.cols(g, 2) for g in inside])
+    # (what rides on a back put on from outside is inside all the same: a button's whole core does)
+    inside = [x for g, ids in r.groups.items() for x in ([i for i in ids if i != g] if r.comps[g].d.get("external") else [g])]
+    if not inside:
+        return _measure("space", "How the volume inside is spent", [_row("product", None, "info", "nothing is drawn inside it")], ())
+    comp = union([r.cols(x, 2) for x in inside])
     ve, vs, vc = e.volume(), solid.volume(), comp.volume()
     ctr = np.array([0.0, 0.0])
     if len(comp.cell):

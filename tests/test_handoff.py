@@ -118,6 +118,29 @@ def test_a_switch_on_a_board_bears_on_the_part_under_the_board():
     assert any("0.80 mm of air between it and flap" in w for w in handoff(b)["report"]["warnings"])
 
 
+def test_a_board_on_posts_takes_the_push_to_the_posts():
+    """A board on two posts with 1 mm of air under its middle: the seat is the posts' tops. On one post it hangs, and the air is said."""
+    import manifold3d as m3d
+    import trimesh
+    flap = next(c for c in product()["components"] if c["id"] == "flap")
+    lo, hi = trimesh.load(flap["shape"]).bounds
+    for xs, air in (((-5, 4), False), ((4,), True)):
+        plate = m3d.Manifold.cube(tuple(hi - lo)).translate(tuple(lo))
+        for x in xs:
+            plate += m3d.Manifold.cube((1, 10, 1.1)).translate((x, -5, float(hi[2]) - 0.1))
+        z = float(hi[2]) + 1.0
+        sw = m3d.Manifold.cube((4, 4, 2)).translate((-2, -2, z + 1.2)) + m3d.Manifold.cylinder(1.0, 1.0, 1.0, 32).translate((0, 0, z + 3.2))
+        b = product()
+        b["components"] = [dict(flap, shape=_stl("posts.stl", plate)),
+                           {"id": "pcb", "shape": _stl("pcb-up.stl", m3d.Manifold.cube((10, 10, 1.2)).translate((-5, -5, z))), "installedOn": "flap"},
+                           {"id": "switch", "shape": _stl("switch-posts.stl", sw), "role": "switch", "installedOn": "flap"}]
+        b["assembly"] = ["flap"]
+        r = handoff(b)
+        assert any("of air between" in w for w in r["report"]["warnings"]) == air, r["report"]["warnings"]
+        seat = r["study"]["switch"]["output"]["bearsOn"]["part"]["seat"]
+        assert (seat["min"][2] < z < seat["max"][2] and seat["max"][0] - seat["min"][0] > 9) != air, seat
+
+
 def test_handoff_study_runs():
     """The study it writes is self-contained (meshes copied beside it) and
     builds: plunger, seat compliance and the clearance per component."""

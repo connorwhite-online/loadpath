@@ -534,3 +534,15 @@ def test_a_boards_second_port_is_read_at_the_opening_it_stands_behind():
     far = [{"id": "board-usb", "shape": at(20, -18)}]
     _stand_in(far, ops, {"board-usb": "usb-c"}, None)
     assert "alignTo" not in far[0]
+
+
+def test_a_product_whose_parts_all_ride_on_its_back_is_still_read():
+    """A button's core: everything inside comes with the back, and what fills the inside is that, without the back itself."""
+    from loadpath import interior as I
+    cap = box((40, 40, 20), (0, 0, 0)) - box((37, 37, 18.5), (1.5, 1.5, 0))
+    back = {"id": "back", "shape": tm(box((37, 37, 1.5), (1.5, 1.5, 0))), "external": True}
+    board = {"id": "board", "shape": tm(box((20, 20, 2), (10, 10, 1.5))), "installedOn": "back", "mass": 0.003}
+    p = {"name": "button", "exterior": tm(box((40, 40, 20), (0, 0, 0))), "parts": [{"id": "shell", "shape": tm(cap)}], "components": [back, board]}
+    row, = [r for r in I._space(I._Reading(p, None))["rows"] if r["subject"] == "cavity filled by components"]
+    assert row["value"] == pytest.approx(0.8 / (32.0 - I._Reading(p, None).cols("shell", 2).volume() / 1000), rel=0.05)
+    assert "nothing is drawn" in I._space(I._Reading({**p, "components": [back]}, None))["rows"][0]["why"]

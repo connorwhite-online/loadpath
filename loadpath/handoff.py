@@ -394,6 +394,41 @@ def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None
     return {"type": "mesh", "path": os.path.abspath(out)}
 
 
+def _span(comps, board, bears, lo, hi, axis: int, down: float):
+    """(lo, hi) of the thin box where `board` rests on `bears` round the push, or None where it does not stand on both sides of it.
+
+    A board on posts takes the push to the posts, past the air or the coin cell under its middle. Its own bending is left out:
+    1.2 mm of FR-4 over the 20 mm between a smart button's posts gives about 0.01 mm at its click."""
+    from scipy.spatial import Delaunay, QhullError
+    by = {c["id"]: c["shape"] for c in comps}
+    b0, b1 = (np.asarray(b, float) for b in by[board].bounds())
+    foot, near = (hi[axis], b0[axis]) if down > 0 else (lo[axis], b1[axis])
+    if (near - foot) * down > 0.25:                                        # the switch hangs over the board itself
+        return None
+    u, v = [a for a in range(3) if a != axis]
+    n, step = 61, 0.05
+    U, V = np.meshgrid(*[np.linspace(b0[a] + 0.1, b1[a] - 0.1, n) for a in (u, v)], indexing="ij")
+    P = np.zeros((n * n, 3))
+    P[:, u], P[:, v] = U.ravel(), V.ravel()
+    z0 = float(b1[axis] if down > 0 else b0[axis])                         # the board's far face, read flat
+    P[:, axis] = z0 - 2 * step * down
+    on = np.asarray(by[board].sdf(P)) <= 0
+    under = np.zeros(len(P), bool)
+    for k in range(1, 6):                                                  # within the 0.25 mm that glue or tape takes
+        P[:, axis] = z0 + k * step * down
+        under |= np.asarray(by[bears].sdf(P)) <= 0
+    Q = P[on & under][:, [u, v]]
+    try:
+        if len(Q) < 4 or Delaunay(Q).find_simplex(0.5 * (np.asarray(lo) + np.asarray(hi))[[u, v]]) < 0:
+            return None
+    except QhullError:                                                     # all along one line
+        return None
+    a, b = np.zeros(3), np.zeros(3)
+    a[[u, v]], b[[u, v]] = Q.min(0) - 0.1, Q.max(0) + 0.1
+    a[axis], b[axis] = z0 - 0.3, z0 + 0.3
+    return a, b
+
+
 def _stands_on(comps, sw_id, bears, lo, hi, axis: int, down: float) -> tuple:
     """(the face of `bears` under the switch, the parts between the two, mm of air on the way).
 
@@ -563,11 +598,14 @@ def handoff(brief: dict, base_dir: str | None = None) -> dict:
             raise ValueError(f"handoff.switch.bearsOn: {bears!r} is not a component")
         pa = int(np.argmax(np.abs(pdir)))
         at, under, gap_under = _stands_on(comps, sw_id, bears, sw_lo, sw_hi, pa, float(np.sign(pdir[pa])))
-        if gap_under > 0.25:
+        seat = _span(comps, under[0], bears, sw_lo, sw_hi, pa, float(np.sign(pdir[pa]))) if gap_under > 0.25 and under else None
+        if gap_under > 0.25 and seat is None:
             warnings.append(f"{sw_id}: {gap_under:.2f} mm of air between it and {bears}, which it is said to bear on; a press "
                             "closes that first. Move it down or draw what it stands on")
         seat_lo, seat_hi = np.array(sw_lo, float), np.array(sw_hi, float)
         seat_lo[pa], seat_hi[pa] = at - 0.1, at + 0.1
+        if seat is not None:
+            (seat_lo, seat_hi), under = seat, under[:1]
         output["bearsOn"] = {"part": {"shape": by[bears]["spec"],
                                       "seat": {"type": "box", "min": np.round(seat_lo, 4).tolist(),
                                                "max": np.round(seat_hi, 4).tolist()},

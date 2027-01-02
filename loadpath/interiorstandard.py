@@ -874,8 +874,9 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
 
 
 def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
-    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within a cell's width of where it was
-    one cell back (45 degrees), so a gap that ends at the ribs' tops goes no further."""
+    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within two cells' width of where it was
+    one cell back (63 degrees), so a gap that ends at the ribs' tops goes no further. (At 45 degrees a brace that met the wall at
+    48 was not followed out, and the wedge under it, open below and on both sides, read as a slot.)"""
     at, got, edge = {}, set(patch.tolist()), list(patch)
     for a, q in enumerate(cell.tolist()):
         at.setdefault(q, []).append(a)
@@ -885,7 +886,7 @@ def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
             u, v = divmod(int(cell[a]), nv)
             for q in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
                 for e in at.get(q[0] * nv + q[1], ()) if 0 <= q[1] < nv else ():
-                    if e not in got and abs(lo[e] - lo[a]) <= h and abs(hi[e] - hi[a]) <= h:
+                    if e not in got and abs(lo[e] - lo[a]) <= 2 * h and abs(hi[e] - hi[a]) <= 2 * h:
                         got.add(e)
                         new.append(e)
         edge = new

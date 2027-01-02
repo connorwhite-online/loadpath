@@ -560,41 +560,50 @@ def tool_grip(out):
 
 def smart_button(out):
     """A smart-home button, 56 mm across and 17 mm tall, SLS TPU 88A in one
-    piece over a rigid back."""
+    piece over a rigid back.
+
+    The soft cap stretches over a hard core, as the makers' do: the back carries everything. Its 0.8 mm flange stands 0.5 mm past the
+    window all round, under the 1 mm rim the skin leaves there (2.3% of stretch, of the 5% a snap of 88A is allowed; waysin._rim_way).
+    Four posts on it hold the board by its corners, and the coin cell's retainer is soldered under the board, where the cell slides
+    out between the posts. Beside the board the cell had no room on the back: it hung from the soft cap, over nothing. Assumed: the
+    board is glued to its posts."""
     import manifold3d as m3d
     R, H = 28.0, 17.0
     dome = m3d.Manifold.batch_hull([
         m3d.Manifold.cylinder(6.0, R, R, 96),
         m3d.Manifold.cylinder(H - 6.0, R - 2.0, R - 8.0, 96).translate((0, 0, 6.0))])
     win = m3d.Manifold.cylinder(3.0, 22.0, 22.0, 96).translate((0, 0, -2.0))
-    back = m3d.Manifold.cylinder(2.0, 21.8, 21.8, 96)
+    under = 2.05                                             # the retainer's roof, 0.2 mm off the back
+    back = m3d.Manifold.cylinder(1.1, 21.8, 21.8, 96) + _cyl([0, 0, 1.05], "+z", 0.8, 22.5) + m3d.Manifold.batch_boolean(
+        [_box((min(x, x - a * 1.8), min(y, y - b * 1.8), 1.0), (max(x, x - a * 1.8), max(y, y - b * 1.8), under + 4.1))
+         for a in (-1, 1) for b in (-1, 1) for x, y in [(12.0 * a, 12.0 * b)]], m3d.OpType.Add)
     f = {"exterior": _stl(dome - win, out, "exterior.stl"), "window": _stl(win, out, "back-opening.stl"),
          "back": _stl(back, out, "back.stl")}
-    # the board, drawn, on the back plate; the switch soldered on it: C&K's
-    # PTS645SM43SMTR92, 1.6 N (163 gf) and 4.3 mm over the board
-    # (partlib.py); the coin cell beside it in a retainer of its own, wired by its tabs
-    board = _box((-12.0, -12.0, 2.0), (12.0, 12.0, 3.2))
-    f["switch"] = _stl(_man(_listed("PTS645SM43SMTR92").solid).translate((0, 0, 3.2)), out, "switch.stl")
+    # the board, drawn, on the posts; the switch soldered on it: C&K's PTS645SM43SMTR92, 1.6 N (163 gf) and 4.3 mm over the
+    # board (partlib.py); under it the coin cell in its retainer, which hangs from its tabs upside down
+    on = under + 4.1 + 1.2
+    board = _box((-12.0, -12.0, on - 1.2), (12.0, 12.0, on))
+    f["switch"] = _stl(_man(_listed("PTS645SM43SMTR92").solid).translate((0, 0, on)), out, "switch.stl")
     holder, metal = _coin_holder()
-    f["cell"] = _stl(holder, out, "cr2032-retainer.stl")
+    f["cell"] = _stl(holder.rotate((180, 0, 0)).translate((0, 0, on - 1.2)), out, "cr2032-retainer.stl")
     f["board"] = _stl(board, out, "board.stl")
     return {
         "name": "smart-button",
         "description": "A smart-home button, one piece of SLS TPU 88A over a rigid back plate. Parts: a 6 x 6 mm "
-                       "tactile switch under the middle of the dome, on a 24 mm board on the back plate, a CR2032 "
-                       "cell in its retainer. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
+                       "tactile switch under the middle of the dome, on a 24 mm board on the back's four posts, a CR2032 "
+                       "cell in its retainer under the board. The back's flange pops in under the cap's soft rim. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
         "exterior": f["exterior"], "skin": 1.0,
         "openings": [{"id": "back-opening", "shape": f["window"], "inward": "+z"}],
         "components": [
             {"id": "back", "shape": f["back"], "place": "given", "role": "seat", "external": True,
-             "mount": False},
+             "mount": False, "held": "snap"},
             {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back",
              "joint": {"by": "solder", "to": "board"}},
-            {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back"},
-            {"id": "cell", "shape": f["cell"], "mass": round(0.0028 + metal * 8.8e-6, 4), "against": "-z", "rotate": "z",
-             # a short link from its tab; the cell's other pole is a pad under it on Keystone's drawing, and is not drawn here
-             "joint": {"by": "solder", "to": "board", "lead": 5.0}}],
-        "assembly": ["cell", "back"],
+            {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back", "held": "glue"},
+            {"id": "cell", "shape": f["cell"], "mass": round(0.0028 + metal * 8.8e-6, 4), "place": "given", "installedOn": "board",
+             # its cell's other pole is a pad under it on Keystone's drawing, and is not drawn here
+             "joint": {"by": "solder", "to": "board"}}],
+        "assembly": ["back"],
         "rest": "-z",
         "switch": {"unit": "gf", "trigger": 160, "travel": 0.25, "gap": 0.4,
                    "presses": [{"at": [0, 0], "min": 150, "max": 400},
@@ -617,21 +626,26 @@ def hub_door(out):
     """A desk USB hub, 70 x 34 x 18 mm, rigid PA12 (SLS) in one piece. The
     board is longer than the service door under it, and its connector has
     to end up out through the port in the end wall: no straight way in.
-    By hand it goes nose first into the port at a tilt, then is laid flat."""
+    By hand it goes nose first into the port at a tilt, then is laid flat.
+
+    The foot lies in a recess of the base, 1.2 mm deep and 1.9 mm wider all round than the door, and is stuck to the ledge that
+    leaves with 0.15 mm of double-sided tape: a plate flush in a plain hole stood on nothing and fell out. The port takes
+    the largest USB-C overmould (12.35 x 6.5 mm) with 0.25 mm a side; any larger, and the rim round it keeps the board off the wall."""
     L, W, H = 70.0, 34.0, 18.0
     ext = _rounded_box((L, W, H), 3.0)
     # round-ended, as the plug is, and wider than its socket needs: the board tilts in through it
-    port = _slot((-L / 2 + 0.5, 0, -1.5), "x", (13.0, 6.0), 3.0, "y")
-    door = _box((-18.0, -13.5, -H / 2 - 2.0), (31.0, 13.5, -H / 2 + 1.2))
-    f = {"exterior": _stl(ext - port - door, out, "exterior.stl"), "port": _stl(port, out, "port.stl"),
+    port = _slot((-L / 2 + 0.5, 0, -1.5), "x", (13.0, 7.0), 3.5, "y")
+    recess = _box((-19.9, -13.9, -H / 2 - 2.0), (31.9, 13.9, -H / 2 + 1.2))
+    door = _box((-18.0, -12.0, -H / 2 - 2.0), (30.0, 12.0, -H / 2 + 2.4))
+    f = {"exterior": _stl(ext - port - recess - door, out, "exterior.stl"), "port": _stl(port, out, "port.stl"),
          "door": _stl(door, out, "service-door.stl"),
-         "foot": _stl(_box((-17.8, -13.3, -H / 2), (30.8, 13.3, -H / 2 + 1.2)), out, "foot.stl")}
+         "foot": _stl(_box((-19.7, -13.7, -H / 2), (31.7, 13.7, -H / 2 + 1.05)), out, "foot.stl")}
     f.update(_hub_board(out))
     return {
         "name": "hub-door",
         "description": "A desk USB hub in rigid PA12 (SLS), one piece: a port in the end wall and a service "
-                       "door underneath that a foot plate closes. Parts: a 54 x 22 mm board with a USB-C "
-                       "receptacle under its end, out through the port. The board is 5 mm longer than the door, so it "
+                       "door underneath that a foot plate closes, taped into a recess. Parts: a 54 x 22 mm board with a USB-C "
+                       "receptacle under its end, out through the port. The board is 6 mm longer than the door, so it "
                        "goes in nose first at a tilt and is laid flat. A drop on its base and a squeeze.",
         "exterior": f["exterior"], "skin": 1.2,
         "openings": [{"id": "port", "shape": f["port"], "inward": "+x"},
@@ -640,7 +654,7 @@ def hub_door(out):
             {"id": "board", "shape": f["board"], "mass": 0.014, "rotate": "none", "watts": 0.4},
             {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002, "connector": "usb-c",
              "alignTo": {"opening": "port", "face": "-x", "recess": 0.4}},
-            {"id": "foot", "shape": f["foot"], "place": "given", "external": True, "mount": False}],
+            {"id": "foot", "shape": f["foot"], "place": "given", "external": True, "mount": False, "held": "tape"}],
         "assembly": ["board", "foot"],
         "tilt": 45,
         # held by its top for the analysis: the door takes the middle of its base
