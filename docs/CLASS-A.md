@@ -7825,6 +7825,31 @@ stayed the same. At minimum 129, checking all six windows took
 1,078 → 1,102 ms (12 alternating warm pairs, one logical CPU).
 The repeat shared the CPU with another job and took 2,152 → 2,184 ms.
 
+### Curvature bumps across a trimmed STEP seam
+
+A slot can leave one continuous open arc spanning both ends of a
+periodic parameter range. Start the bump scan just after a missing
+station, count the seam once and keep each interval's original
+length. Stop at every real gap. When a bump alone fails the face,
+`worst.wiggle` gives its turn in degrees, position and section type.
+The extrema count can belong to a different section.
+
+On `f97726aa` a slotted quintic tube with a dent between intact rims
+passed A+ at grid 121 after STEP readback. The rims still have four
+extrema, but the open arc now fails at 1.388° against the same 1°
+limit. Run `python -m pytest tests/test_classa.py -k 'trimmed_ring_bump or trimmed_bump'`.
+On a separate synthetic cubic tube scaled to the pinned Carrera's
+rear tire, seven seam placements at 6° intervals gave 0° → 1.125°
+at the default 241 stations. OpenCascade D2 samples taken in physical
+arc order agreed within 0.000001° using the same bump score. The
+cubic already failed the A+ curvature-rate check.
+
+The six Carrera windows kept all grades across three fits and eleven
+grid settings. In 18 failing windshield checks, the headline now
+locates the recorded bump instead of a passing count of two extrema.
+The two-axis windshield took 16.46 → 16.92 ms to inspect at default
+settings (60 alternating warm pairs, one logical CPU, excluding I/O).
+
 ### Reference ripples on a complete loop
 
 An intact closed section repeats one station at the STEP seam.

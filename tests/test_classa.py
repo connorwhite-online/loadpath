@@ -7655,6 +7655,55 @@ def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
 
 
+def test_trimmed_ring_bump_keeps_intervals_and_marker_across_the_seam():
+    # Unit arc steps, with different speeds and parameter intervals.
+    # The closing leg ends at the repeated site. Neither leg at the gap
+    # has a usable speed.
+    eps = np.radians(C.KINK_DEG)
+    h = 1 / 32
+    k = np.array([0., 0., 0., -h, 2*h, -h, 0., 0., 0., np.nan])
+    speed = np.array([1., 3., 5., 3., 1., 3., 5., 3., 1., np.nan])
+    steps = 2 / (speed + np.roll(speed, -1))
+    for seam in range(len(k)):
+        idx = (np.arange(len(k) + 1) + seam) % len(k)
+        args = k[idx][None, :], speed[idx][None, :], steps[idx[:-1]], np.array([True]), eps
+        assert C._worst_bump(*args) == (h, 0, (4 - seam) % len(k))
+        assert C._worst_bump(*args, h) == (h, 0, 0)
+    # The same split on an open section really does cut the bump in two.
+    idx = (np.arange(len(k) + 1) + 4) % len(k)
+    assert C._worst_bump(k[idx][None, :], speed[idx][None, :], steps[idx[:-1]],
+                         np.array([False]), eps) == (0., 0, 0)
+
+
+def test_trimmed_bump_reports_its_open_arc_on_a_periodic_face(tmp_path):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # Slightly oval tube. A dent fades to zero at both complete rims.
+    # The slot leaves the dent on a single open arc across the U seam.
+    t = (np.arange(120) - 2) * (2*np.pi / 120)
+    t = (t + np.pi) % (2*np.pi) - np.pi
+    radius = 100 + 3*np.sin(2*t)
+    r = radius[:, None] - np.exp(-.5*(t/.1)**2)[:, None]*[0., .5, 0.]
+    poles = np.stack([np.broadcast_to([-20., 0., 20.], r.shape),
+                      r*np.cos(t[:, None]), r*np.sin(t[:, None])], axis=2)
+    g = SU.Surface(poles, udeg=5, vdeg=2, uperiodic=True).geom
+    maker = BRepBuilderAPI_MakeFace(g, *g.Bounds(), 1e-7)
+    a = .6 / (2*np.pi)
+    slot = [(a, .003), (a, .997), (1-a, .997), (1-a, .003), (a, .003)]
+    maker.Add(SU.wire_of(SU._edge_on(g, np.linspace(p, q, 4), False) for p, q in zip(slot, slot[1:])))
+    path = str(tmp_path / "dent.step")
+    SU.write_step(maker.Face(), path)
+    report = C.check_file(path, grid=121, detail=True)
+    m, = report["faceMetrics"]
+    assert m["closed"] and m["extrema"] == m["extremaLimit"] == 4
+    assert not report["pass"] and m["wiggle"]
+    failure, = report["failures"]
+    assert failure == dict(report["worst"]["wiggle"], metric="wiggle")
+    assert not failure["closed"] and failure["unit"] == "deg"
+    assert failure["value"] == m["bump"]["deg"] > C.KINK_DEG
+    assert failure["point"] == m["bump"]["point"] == [0., 99.7, .01]
+
+
 def test_bump_veto_includes_equality_without_moving_the_report_peak():
     eps = np.radians(C.KINK_DEG)
     # Rows are searched from alternating ends. The far edge is just

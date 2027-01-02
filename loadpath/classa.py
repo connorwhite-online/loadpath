@@ -458,6 +458,8 @@ Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
 Intact rings were checked against periodic offsets and their integrated
 curvature profiles under rotations of the STEP seam.
+Bumps across a trimmed seam were checked against the same open arc
+at different seam positions and against separately sampled STEP cuts.
 Shared mirror samples were checked against separate projections on
 a notched face and reopened Carrera panels in two parameterizations.
 """
@@ -5949,6 +5951,8 @@ def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=No
     (`_comb_stations`, reported as "grid"). `bump`: {"deg", "point"} of the
     worst self-cancelling bump (`_bump`), graded where no form or reference
     is given; at KINK_DEG the face is a "wiggle" whatever its extrema.
+    A visible bump also records its own section's "closed" flag. The
+    curve with the most extrema can be a different one.
     `singular` flags a face with at least one such sample. `combSections`
     counts stretches with at least three usable points in each direction.
 
@@ -6591,7 +6595,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         ripple_at = ripple_axis = ripple_closed = None
         field = offsets = None
-        bump, bump_at = 0.0, None
+        bump, bump_at, bump_closed = 0.0, None, False
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a] if D is not None else None
             ax = 0 if tag == "u" else 1
@@ -6678,6 +6682,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump, np.inf)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
+                    bump_closed = bool(closed[r] and not np.isnan(K[r, :-1]).any())
             # A complete open row is one uninterrupted stretch. Use the
             # same first winning turn and inflection counts as for trims.
             if (combs is not None and not closed.any()
@@ -6772,7 +6777,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + allowance,
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0 or bump >= eps),
-                    "bump": {"deg": float(np.degrees(bump)), "point": None if bump_at is None else location(bump_at)},
+                    "bump": {"deg": float(np.degrees(bump)), "point": None if bump_at is None else location(bump_at),
+                             **({"closed": bump_closed} if bump >= eps else {})},
                     **({"addedExtrema": int(added)} if form is not None else {}),
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
@@ -7513,11 +7519,23 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
     # Visit every row once, alternating between the two ends.
     for scan in range(len(K)):
         r = scan // 2 if scan % 2 == 0 else len(K) - 1 - scan // 2
-        whole = closed[r] and not np.isnan(K[r]).any()
-        m = n - 1 + n // 2 if whole else n      # the last station repeats the first
+        # As in _stretches, start a cut ring just after a gap. The
+        # repeated seam station is neither a break nor an extra sample.
+        loop = closed[r]
+        shift = 0
+        m = n
+        if loop:
+            m = n - 1
+            for j in range(m):
+                if np.isnan(K[r, j]):
+                    shift = j + 1
+                    break
+            if not shift:
+                m += n // 2
+        whole = loop and not shift
         k = np.empty(m)
         for i in range(m):
-            k[i] = K[r, i % (n - 1)] if whole else K[r, i]
+            k[i] = K[r, (shift + i) % (n - 1)] if loop else K[r, i]
         start = 0
         for stop in range(m + 1):
             if stop < m and not np.isnan(k[stop]):
@@ -7526,7 +7544,9 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
                 part = np.empty(stop - start)
                 part[0] = 0.0
                 for i in range(1, len(part)):
-                    j = (start + i - 1) % (n - 1) if whole else start + i - 1
+                    # Take the original outgoing interval, including
+                    # its own speed at the far end of the closing leg.
+                    j = (shift + start + i - 1) % (n - 1) if loop else start + i - 1
                     part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
                 # An earlier row wins an exact tie. Lower the strict
                 # cutoff by one float only until that row has won, so
@@ -7534,7 +7554,7 @@ def _worst_bump(K, speed, steps, closed, eps, best=0.0, stop_at=np.inf):
                 cutoff = np.nextafter(best, -np.inf) if r < row else best
                 value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, cutoff)
                 if value > cutoff:
-                    best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
+                    best, row, at = value, r, (shift + start + i) % (n - 1) if loop else start + i
                     if stop_at != np.inf and value >= stop_at:
                         return best, row, at
             start = stop + 1
@@ -8597,6 +8617,19 @@ def _edge_failures(live, th):
     return bad
 
 
+def _face_wiggle(f):
+    """Keep excess counts first. Rank bump-only failures by their own turn."""
+    excess = f["extrema"] - f["extremaLimit"]
+    bump = f["bump"]
+    if f["wiggle"] and excess <= 0 and bump["deg"] >= KINK_DEG:
+        return (0, bump["deg"]), {
+            "face": f["face"], "point": bump["point"], "closed": bump["closed"],
+            "value": bump["deg"], "limit": KINK_DEG, "unit": "deg"}
+    return (1, excess, f["extrema"]), {
+        "face": f["face"], "point": f["turn"] or f["point"], "closed": f["closed"],
+        "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema"}
+
+
 def _reference_wiggle(f):
     """Rank visible ripples by turn, then count violations by excess.
 
@@ -8740,33 +8773,12 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
         worst[m] = reading(max(live, key=severity), m)
         for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
             failures.append(dict(reading(x, m), metric=m))
-    if fm and reference is not None:
-        ranked = sorted(map(_reference_wiggle, wig or fm), key=lambda item: item[0], reverse=True)
+    if fm:
+        grade = _reference_wiggle if reference is not None else _face_wiggle
+        ranked = sorted(map(grade, wig or fm), key=lambda item: item[0], reverse=True)
         worst["wiggle"] = ranked[0][1]
         if wig:
             failures.extend(dict(reading, metric="wiggle") for _, reading in ranked[:limit])
-    elif fm:
-        def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
-            return f["extrema"] - f["extremaLimit"], f["extrema"]
-        def bumped(f):                 # fails by its bump alone
-            return f["wiggle"] and f["extrema"] <= f["extremaLimit"] and f["bump"]["deg"] >= KINK_DEG
-
-        def bump_reading(f):
-            return {"value": f["bump"]["deg"], "limit": KINK_DEG, "unit": "deg", "closed": f["closed"],
-                    "face": f["face"], "point": f["bump"]["point"]}
-
-        w = max(fm, key=over)
-        worst["wiggle"] = {"value": w["extrema"], "limit": w["extremaLimit"], "unit": "extrema", "closed": w["closed"],
-                           "face": w["face"], "point": w["turn"] or w["point"]}
-        if wig and not w["wiggle"]:
-            w = max(wig, key=lambda f: f["bump"]["deg"])
-            worst["wiggle"] = bump_reading(w)
-        for f in sorted(wig, key=lambda f: (over(f), f["bump"]["deg"]), reverse=True)[:limit]:
-            if bumped(f):
-                failures.append(dict(bump_reading(f), metric="wiggle"))
-                continue
-            failures.append({"metric": "wiggle", "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema",
-                             "closed": f["closed"], "face": f["face"], "point": f["turn"] or f["point"]})
     worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})
     worst["G3"] = ({"value": max(r["G3"] for r in live), "unit": "1/mm^2"} if live else {})
     ok = not any(bad.values())
