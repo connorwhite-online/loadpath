@@ -389,6 +389,29 @@ def test_no_fin_is_left_between_what_is_drawn_and_a_pocket_beside_it():
     assert mesh.contains([[-5.0, 16.4, 9.0]])[0] and not mesh.contains(P).any()
 
 
+@pytest.mark.parametrize("x", [-5.0, -4.93, -4.86, -4.79])
+def test_what_is_drawn_in_a_room_meets_the_wall_in_a_clean_corner(tmp_path, x):
+    """A snap's ledge, with the hook's room all round it, takes no fillet. Read off the grid, the sharp corner came out as torn
+    facets down its sides, a different strip for each place the grid fell (a desk hub's cover, #223)."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    lo, hi = np.array([x, 15.5, 5.0]), np.array([x + 2.4, 17.1, 7.0])
+    ledge = m3d.Manifold.cube((hi - lo).tolist()).translate(lo.tolist())
+    trimesh_from_manifold(ledge).export(tmp_path / "ledge.stl")
+    trimesh_from_manifold(m3d.Manifold.cube((20, 4, 6)).translate((x - 9, 12.78, 3)) - ledge).export(tmp_path / "room.stl")
+    raw = _tray()
+    raw["preserve"].append({"id": "ledge", "shape": {"type": "mesh", "path": "ledge.stl"}})
+    raw["keepOut"].append({"id": "snap-room", "bore": False, "shape": {"type": "mesh", "path": "room.stl"}})
+    it = Interior(study_from_dict(raw, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    c, n = mesh.triangles_center, np.abs(mesh.face_normals)
+    near = (c > lo - 1).all(1) & (c < hi + [1, -0.32, 1]).all(1) & (mesh.area_faces > 1e-3)
+    assert near.any() and n[near].max(1).min() > 0.999                        # the ledge's faces and the wall's, and none across their corner
+    assert mesh.is_watertight and mesh.contains([(lo + hi) / 2, [x + 1.2, 16.9, 6]]).all()
+
+
 def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
     """The skin follows an opening's own walls too; where a part needs that room it is taken off. A ridge 0.2 mm high
     stood along its foot inside a pendant's cover: the grid the room was traced on stopped at the skin, short of the cut."""

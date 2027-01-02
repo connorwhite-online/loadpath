@@ -1413,8 +1413,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         stops a cell of each grid inside it: traced on the grid, the wall's edge round a pendant's opening came out ragged."""
         return np.maximum(-lattice(np.minimum(it.through, 9.0), P), -lattice(np.minimum(it.cut, 9.0), P) - it.w - pitch)
 
-    def field(P):
-        """> 0 in the room, < 0 in the part."""
+    def field(P, whole=False):
+        """> 0 in the part, < 0 in the room. What is drawn is left out where it gets no fillet, unless `whole`."""
         D = it.under(P)
         f = D + lattice(it.lift, P) - wall
         if it.slope:
@@ -1459,9 +1459,22 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
         # sharp tips beside a cover's hooks)
-        fade = np.clip(2.0 * np.minimum(np.minimum(np.minimum(room, nearest(pockets, P, 3 * r) - 2 * r), lattice(np.minimum(it.region, 9.0), P)),
-                                        nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
-        out = _blend(_blend(skin, g, 2 * r), m + 0.01, fade)
+        def clear(P, room, far):
+            """How far P is from what ends a fillet: a room, a pocket (by 2 r), the parting face."""
+            return np.minimum.reduce([room, nearest(pockets, P, far + 2 * r) - 2 * r, lattice(np.minimum(it.region, 9.0), P),
+                                      nearest([k.shape for k in exact], P, max(far, r + 0.5))])
+        fade, m = np.clip(2.0 * clear(P, room, r), 1e-3, 2 * r), m + 0.01
+        if not whole:
+            # with no fillet the corner between the two is sharp, and marching cubes cut it off by up to a step of the grid: a
+            # desk hub's four snap ledges each had a strip of torn facets down both sides (#223). The drawn shape goes in as a solid,
+            # which makes that corner exactly: as the fillet fades the field lets go of the shape, and as deep into it as the grid
+            # reaches from there (a point inside is as far from the room outside as it is deep)
+            t, q = fade / (2 * r), np.nonzero(m < 0)[0]
+            if len(q):
+                deep = np.minimum(-m[q], 3 * pitch)
+                t[q] = np.clip(clear(P[q], nearest(rooms, P[q], 3 * pitch + r), 3 * pitch + r) - deep, 0.0, r) / r
+            m = m + (2 * pitch - np.minimum(m, 0.0)) * (1.0 - t * t * (3.0 - 2.0 * t))
+        out = _blend(_blend(skin, g, 2 * r), m, fade)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
         out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
@@ -1471,7 +1484,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         its radius, stays solid (the opening of each layer's room by the cutter's disc, with nothing over it)."""
         ax = [P0[i] + step * np.arange(dims[i]) for i in range(3)]
         P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-        q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+        q = np.concatenate([-field(P[i:i + 200000], whole=True) for i in range(0, len(P), 200000)])
         over = it.side * (P[:, it.pull] - (it.box[1] if it.side > 0 else it.box[0])[it.pull]) > 0
         over |= (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.port, 9.0), P) < 0)
         q = np.moveaxis(np.where(over, 9.0, np.clip(q, -9.0, 9.0)).reshape(dims), it.pull, 0)[::-it.side]
@@ -1492,7 +1505,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
         def read(ix):
             P = np.stack([ax[i][ix[i]] for i in range(3)], -1)
-            q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+            q = np.concatenate([-field(P[i:i + 200000], whole=True) for i in range(0, len(P), 200000)])
             if it.skin_only:
                 # cut as a solid, below: the field stops 0.4 of a wall short of the outside, and the film it left beside a
                 # port, which the part does not have, made a slot of the room behind it
