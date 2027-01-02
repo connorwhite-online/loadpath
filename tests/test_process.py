@@ -100,6 +100,21 @@ def test_a_free_bar_drawn_at_the_minimum_forms_to_its_corner():
         assert _really_formed(bar.sdf, cells, 1.0, 0.4, sample=len(cells)) is ok, top
 
 
+def test_a_rib_at_the_minimum_forms_to_the_foot_of_its_sloped_end():
+    """A room sensor's 1.01 mm rib read 0.6 thick for the corner where its 45 degree end runs out."""
+    from loadpath.processcheck import _really_formed
+
+    def wedge(t):
+        def sdf(p):
+            x, y, z = np.asarray(p, float).T
+            # a rib t wide on the plane z = 0, 3 mm high, its end falling to the floor at 45 degrees
+            return np.max([np.abs(x) - t / 2, -z, z - 3, (y + z - 3) / np.sqrt(2), -y - 20], axis=0)
+        return sdf
+    foot = np.array([[0.3, 2.3, 0.3]])
+    assert _really_formed(wedge(1.0), foot, 1.0, 0.4)
+    assert not _really_formed(wedge(0.9), foot, 1.0, 0.4)
+
+
 def test_a_wall_running_through_the_search_box_is_not_thin():
     """The thin-wall reading works in a box round each cluster of thin
     cells. A 2 mm ring running out through that box's face read as a wall
