@@ -3235,6 +3235,8 @@ def _side_pad(job, view, part, d=None) -> dict | None:
     from scipy.ndimage import binary_opening, label
     from scipy.spatial import cKDTree
     from shapely.ops import unary_union
+
+    from .shapes import manifold_from_trimesh
     if job.process == "moulding":
         return None
     best, h = None, 0.2
@@ -3296,8 +3298,10 @@ def _side_pad(job, view, part, d=None) -> dict | None:
     area = area.simplify(0.8 * h).buffer(-h).buffer(2 * h).buffer(-h)
     if area.geom_type != "Polygon" and d is None:
         return None
-    holes = [] if d is None else [m for o in view.shell.ports if not (
-        m := o.to_manifold().transform(np.hstack([R, np.zeros((3, 1))])).trim_by_plane((0.0, 0.0, 1.0), level + g)).is_empty()]
+    # the hole its stem stands in
+    stem = None if d is None else manifold_from_trimesh(part.mesh)
+    holes = [] if d is None else [m for o in (*view.shell.ports, *view.shell.cuts, *view.shell.shut) if not ((w := o.to_manifold()) ^ stem).is_empty()
+                                  and not (m := w.transform(np.hstack([R, np.zeros((3, 1))])).trim_by_plane((0.0, 0.0, 1.0), level + g)).is_empty()]
     holes = unary_union([sg.Polygon(c).buffer(0) for m in holes for c in m.project().to_polygons()])
     if holes.intersects(face):
         # round a hole that is seen the cells are not followed: the pad ends flush with the hole's own outline, and runs on into the
