@@ -16,6 +16,10 @@ def _p(v):
     return gp_Pnt(*(float(x) for x in v))
 
 
+def _p3(q):
+    return np.array([q.X(), q.Y(), q.Z()])
+
+
 def _d(v):
     from OCP.gp import gp_Dir
     return gp_Dir(*(float(x) for x in v))
@@ -310,6 +314,45 @@ def _tm(shape):
     return m
 
 
+SNAP = 0.006       # mm: drawn faces square to an axis this near one level are on it: a lip's own ends came 0.001 to 0.003 mm apart
+
+
+def _levels(meshes, sure=()):
+    """For each axis the levels the drawn flats square to it lie on, the widest first; `sure` [(axis, level)] before all."""
+    got = [[] for _ in range(3)]
+    for m in meshes:
+        N, A, C = np.asarray(m.face_normals), np.asarray(m.area_faces), np.asarray(m.triangles_center)
+        for k in range(3):
+            f = np.flatnonzero(np.abs(N[:, k]) > 1 - 1e-5)
+            at, i = np.unique(np.round(C[f, k], 5), return_inverse=True)
+            got[k] += list(zip(np.bincount(i, A[f], minlength=len(at)), at))
+    out = []
+    for k in range(3):
+        has = [float(z) for a, z in sure if a == k]
+        for _, z in sorted(got[k], reverse=True):
+            if all(abs(z - q) > SNAP for q in has):
+                has.append(float(z))
+        out.append(np.sort(has))
+    return out
+
+
+def _snapped(m, levels):
+    V = np.asarray(m.vertices, float).copy()
+    for k, L in enumerate(levels):
+        if len(L):
+            z = L[np.abs(V[:, k, None] - L).argmin(1)]
+            V[:, k] = np.where(np.abs(V[:, k] - z) < SNAP, z, V[:, k])
+    import trimesh
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    try:                                                     # (what the move shut to nothing goes: manifold3d joins it up)
+        q = trimesh_from_manifold(manifold_from_trimesh(trimesh.Trimesh(V, m.faces, process=False)).simplify(1e-4))
+    except ValueError:
+        return m
+    q.merge_vertices()
+    return q if q.is_watertight and abs(q.volume - m.volume) < SNAP * m.area else m
+
+
 def _box(lo, hi):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     return BRepPrimAPI_MakeBox(_p(lo), _p(hi)).Solid()
@@ -381,7 +424,10 @@ def build(study, report, notes=None):
     # a recess the exterior is drawn with (a port's mouth) has the wall round it too, where skinribs measures the wall from its faces
     lined = [_grown(q, wall) for m in _recesses(study, ext, E, wall) for q in drawn(m, notes)]
     room = _bool("cut", room, lined)
-    mounts = [q for m in study.preserve if m.id != "skin" for q in drawn(_tm(m.shape), notes)]
+    meshes = [_tm(m.shape) for m in study.preserve if m.id != "skin"]
+    flats = [(int(k), float(d * n[k])) for t in (0.0, wall) for n, d in zip(hull.N, hull.D - t) for k in [np.argmax(np.abs(n))] if abs(n[k]) > 1 - 1e-9]
+    levels = _levels(meshes, flats + [(k, v) for q in far for k, v in enumerate(q)])
+    mounts = [q for m in meshes for q in drawn(_snapped(m, levels), notes)]
     mounts += [q for m in _bridges(mounts, room, wall, 0.25 * wall) for q in _all(_bool("common", m, [body]), "solid")]
     return {"body": body, "room": room, "mounts": mounts, "cuts": cut, "poly": hull, "wall": wall, "far": far}
 
@@ -391,8 +437,9 @@ def _bridges(mounts, room, wall, gap):
     shuts them. The face that looks at the wall, carried on into it."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.gp import gp_Vec
-    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
-    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
     at, out = _inside(room), []
     for m in mounts:
         for f in _all(m, "face"):
@@ -404,7 +451,20 @@ def _bridges(mounts, room, wall, gap):
                 continue
             far = next((x for x in np.arange(0.01, gap + 0.01, 0.01) if not at(p + x * n)), None)
             if far is not None and area(f) > 0.25 * wall * wall:
-                out += _all(BRepPrimAPI_MakePrism(f, gp_Vec(*(float(q) for q in (far + 0.3 * wall) * n))).Shape(), "solid")
+                by, c = far + 0.3 * wall, BRepAdaptor_Surface(f)
+                if c.GetType() == GeomAbs_Plane:
+                    out += _all(BRepPrimAPI_MakePrism(f, gp_Vec(*(float(q) for q in by * n))).Shape(), "solid")
+                elif c.GetType() == GeomAbs_Cylinder:        # (a sector of a ring: a face carried straight on is no cylinder, and slow to cut)
+                    a, r = c.Cylinder().Axis(), c.Cylinder().Radius()
+                    x = np.array([a.Direction().X(), a.Direction().Y(), a.Direction().Z()])
+                    u0, u1, v0, v1 = c.FirstUParameter(), c.LastUParameter(), c.FirstVParameter(), c.LastVParameter()
+                    P = [_p3(c.Value(u0, v)) for v in (v0, v1)]
+                    o = np.array([a.Location().X(), a.Location().Y(), a.Location().Z()])
+                    e = (P[0] - o) - ((P[0] - o) @ x) * x
+                    e *= by / r * (1 if ((p - o) - ((p - o) @ x) * x) @ n > 0 else -1)
+                    w = BRepBuilderAPI_MakePolygon(*(_p(q) for q in (P[0], P[1], P[1] + e, P[0] + e)), True).Wire()
+                    turn = _turn(P[0] - o, x, 1e-3) + o - _p3(c.Value(u0 + 1e-3, v0))
+                    out.append(_revolved(BRepBuilderAPI_MakeFace(w, True).Face(), o, x if np.linalg.norm(turn) < 1e-5 * r else -x, u1 - u0))
     return [_solidify(q) for q in out]
 
 
@@ -530,6 +590,8 @@ def _on(solid, tol=1e-4):
 def _span(shape_at, p, t, n, most, step=0.01):
     """How far from p along `t` the surface with outward normal `n` goes on, `most` at most."""
     eps = 2e-3
+    if all(shape_at(p + x * t - eps * n) and not shape_at(p + x * t + eps * n) for x in most * np.array([1.0, 0.75, 0.5, 0.25, 0.1])):
+        return most
     x = step
     while x <= most + 1e-9 and shape_at(p + x * t - eps * n) and not shape_at(p + x * t + eps * n):
         x += step
@@ -627,6 +689,13 @@ def _turn(v, x, angle):
     return trimesh.transformations.rotation_matrix(angle, x)[:3, :3] @ v
 
 
+def _side_at(f, p):
+    """The mount's outward normal at the end `p` of a foot."""
+    if not f.circle:
+        return f.m
+    return _turn(f.m, f.circle[1], 0.5 * f.circle[2] * (-1 if np.linalg.norm(p - f.a) < 1e-3 else 1))
+
+
 def blends(feet_):
     """([solids], [the feet left without]): a blend along each foot, and round each outer corner between two."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
@@ -636,11 +705,18 @@ def blends(feet_):
 
     def meet(f, g):
         return next((p for p in (f.a, f.b) for q in (g.a, g.b) if np.linalg.norm(p - q) < 1e-3), None)
-    for _ in range(3):                                       # one line, one blend: no step where a vertex cuts it in two
-        for f in good:
-            for g in good:
-                if f is not g and f.w @ g.w > 0.999 and f.m @ g.m > 0.999 and meet(f, g) is not None:
-                    f.legs = g.legs = [min(a, b) for a, b in zip(f.legs, g.legs)]
+    # one line, one blend, and where it runs on as an arc: no step where a vertex cuts it in two
+    runs = []
+    for i, f in enumerate(good):
+        for g in good[i + 1:]:
+            p = meet(f, g)
+            if p is None:
+                continue
+            if f.circle or g.circle:
+                if abs(_side_at(f, p) @ _side_at(g, p)) > 0.999 and max(abs(a - b) for a, b in zip(f.legs, g.legs)) < 0.1:
+                    runs.append((f, g, p))
+            elif f.w @ g.w > 0.999 and f.m @ g.m > 0.999:
+                runs.append((f, g, p))
     out, least = [], {}
     corners = []
     for i, f in enumerate(good):
@@ -653,7 +729,7 @@ def blends(feet_):
             corners.append((f, g, p))
     for _ in range(40):                                      # the same legs on both sides of a corner, or the turn round it ends in a step
         before = [tuple(f.legs) for f in good]
-        for f, g, p in corners:
+        for f, g, p in corners + runs:
             f.legs = g.legs = [min(a, b) for a, b in zip(f.legs, g.legs)]
         if before == [tuple(f.legs) for f in good]:
             bad = 0
