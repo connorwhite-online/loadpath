@@ -232,6 +232,26 @@ def _aaa_holder():
     return (tray + cells).rotate((180, 0, 0)), tray.volume()
 
 
+def _pouch_cell():
+    """GMB 351824 (PCM), 110 mAh, lying flat, its lead end toward +x: at most 26.0 x 18.5 x 3.7 mm with the protection board folded in at
+    that end, 3.0 g, charged at 0 to 45 C: powerstream.com/lip/GMB351824-110mAh-pcb.pdf, pages 4, 8 and 10. The sheet rounds its edges
+    and gives no radius: 1.2 mm along it and at its closed end is taken, and none at the taped lead end."""
+    import manifold3d as m3d
+    L, W, T, r = 26.0, 18.5, 3.7, 1.2
+    y, z = W / 2 - r, T / 2 - r
+    ball = m3d.Manifold.sphere(r, 24)
+    return m3d.Manifold.batch_hull([ball.translate((-L / 2 + r, a, b)) for a in (-y, y) for b in (-z, z)]
+                                   + [_cyl((L / 2 - 1.0, a, b), "+x", 1.0, r, 24) for a in (-y, y) for b in (-z, z)])
+
+
+def _coin_motor():
+    """Jinlong C0827B059F coin vibration motor on z = 0, its contacts' tab toward +x: 8.0 across and 2.7 tall (each +-0.1) with a 0.2 mm
+    sponge over it, 6.75 across, and a flexible tab 12.2 from its middle to the end, 5.4 wide over the last 3.7: specification KOTL-S15060,
+    page 7, datasheet.chipsfind.com/C0827B059F-719060.pdf. The tab is soft: drawn flat, its neck 2.5 wide (scaled) and 0.2 thick (taken)."""
+    return (_cyl((0, 0, 0), "+z", 2.7, 4.0) + _cyl((0, 0, 2.6), "+z", 0.3, 3.375)
+            + _box((0, -1.25, 0), (9.0, 1.25, 0.2)) + _box((12.2 - 3.7, -2.7, 0), (12.2, 2.7, 0.2)))
+
+
 # ---------------------------------------------------------------- products
 
 def remote(out):
@@ -296,31 +316,39 @@ def band_pod(out):
     ext = _rounded_box((L, W, H), 6.0)
     win = _box((-15.0, -10.0, -H / 2 - 2.0), (15.0, 10.0, -H / 2 + 1.0))
     back = _box((-14.8, -9.8, -H / 2), (14.8, 9.8, -H / 2 + 1.0))
+    board = _listed("XIAO nRF52840")                                   # Seeed Studio's, from its KiCad file (devboards.py)
     f = {"exterior": _stl(ext - win, out, "exterior.stl"), "window": _stl(win, out, "sensor-window.stl"),
-         "back": _stl(back, out, "sensor-back.stl")}
+         "back": _stl(back, out, "sensor-back.stl"), "board": _stl(_man(board.solid), out, "board.stl"),
+         "cell": _stl(_pouch_cell().rotate((0, 0, 180)), out, "cell.stl"), "motor": _stl(_coin_motor(), out, "motor.stl")}
     return {
         "name": "band-pod",
         "description": "The pod of a fitness band, one piece of SLS TPU 88A; a window underneath that the "
-                       "rigid sensor back closes. Parts: a 26 x 18 mm board, a 22 x 16 x 4 mm cell, a coin "
+                       "rigid sensor back closes. Parts: a XIAO nRF52840 board (21 x 17.8 mm, charged from its USB-C with the "
+                       "back off), a 110 mAh pouch cell (26 x 18.5 x 3.7 mm with its protection board), an 8 mm coin "
                        "vibration motor. Soft to pinch (10 N gives 0.2-0.8 mm), and the cell cushioned in a "
                        "1.2 m fall onto its face.",
         "exterior": f["exterior"], "skin": 1.0,
         "openings": [{"id": "sensor-window", "shape": f["window"], "inward": "+z"}],
         "components": [
-            {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
-             "ports": [_port("batt", [-11.0, 4.0, 1.5], "-x"), _port("motor", [-11.0, -4.0, 1.5], "-x")]},
+            {"id": "board", "shape": f["board"], "mass": round(board.value("mass"), 4), "against": "-z", "rotate": "z",
+             # the cell's pads are under it, at x 0.3 and 2.2, 4.4 off the middle. A lead does not fit between the board and the back
+             # (0.5 mm): its bare ends go under, 3.4 mm, and it is drawn from the board's edge, which it runs along. The motor's two
+             # holes are at the other edge (3V3 and D10), all off Seeed's KiCad file. A pin cannot give a motor's current: the
+             # transistor between them is on no list and not drawn
+             "ports": [_port("batt", [1.3, 9.7, 1.8], "-x"), _port("motor", [1.3, -7.6, 2.3], "-x")]},
             # 1.8 mm of room round the cell: the travel its cushioning
             # needs; held from the side (its top lands first, and it comes
-            # in from below)
-            {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
+            # in from below), at the end its leads do not leave
+            {"id": "cell", "shape": f["cell"], "mass": 0.003, "against": "+z", "rotate": "none",
              "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell",
-             "ports": [_port("tabs", [-11.0, 4.0, 0.0], "-x")]},
-            {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
-             "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
+             "ports": [_port("tabs", [-13.0, 0.0, 0.0], "-x")]},
+            {"id": "motor", "shape": f["motor"], "mass": 0.0006, "near": ["board"], "rotate": "z",
+             "ports": [_port("leads", [12.2, 0.0, 0.1], "+x")]},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
-        # long enough to solder the board with it 12 mm out of the window
-        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=26),
-                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=28)],
+        # the cell is sold with 75 mm of lead: cut to what its way to the pads takes
+        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(30, 0.7), 0.1, length=28,
+                        given="the cell's own AWG 30 leads, GMB 351824 page 8; 0.7 mm over each is assumed"),
+                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "leads soldered to the motor's tab, 0.6 mm over each")],
         "assembly": ["cell", "motor", "board", "back"],
         "rest": "-z",
         "feel": {
@@ -580,7 +608,8 @@ PRODUCTS = {"remote": remote, "band-pod": band_pod, "speaker": speaker, "tool-gr
 
 # whose each component is; None for one that is drawn, because nothing sold fits it. A door, back or cover belongs to the product and is not here
 MAKERS = {
-    "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"}}
+    "remote": {"board": None, "led": "Vishay TSAL6200", "batteries": "Eagle Plastic Devices 12BHC421A-GR, two Panasonic LR03"},
+    "band-pod": {"board": "Seeed Studio XIAO nRF52840", "cell": "GMB 351824 (PCM)", "motor": "Jinlong C0827B059F"}}
 
 
 def write(name: str, out: str) -> str:

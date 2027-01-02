@@ -44,3 +44,8 @@ def test_every_lead_leaves_its_part_and_runs_free_of_it(name, tmp_path):
 def test_remote_parts_measure_what_their_sheets_say():
     _measures(P._ir_led(), [8.7, 5.8, 5.8])
     _measures(P._aaa_holder()[0], [51.8, 25.0, 13.0])
+
+
+def test_band_pod_parts_measure_what_their_sheets_say():
+    _measures(P._pouch_cell(), [26.0, 18.5, 3.7])
+    _measures(P._coin_motor(), [4.0 + 12.2, 8.0, 2.9])
