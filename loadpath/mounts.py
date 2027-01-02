@@ -1286,14 +1286,43 @@ def _vec(name):
 
 
 def _home_ribs(job, view, part, drop_g):
-    """Ribs round one part in the shell it goes into: two on an edge, more
+    """Ribs round one part in the shell it goes into (`_rounds`). A part pushed sideways at its edge, as a cable pushes its
+    socket, gets them a second time with a stop beside each such push. Of the two, where the second leaves no more loads
+    uncarried and is no weaker than asked, the one whose stops push less on the weakest wall behind them (`_on_walls`): stops a
+    way off take the push as a couple, and that came out on the 2 mm lands between a room sensor's air slots (#290)."""
+    got = _rounds(job, view, part, drop_g)
+    if not part.loads or not got[2]:
+        return got[2], got[3]
+    near = _rounds(job, view, part, drop_g, beside=True)
+    walls = [_on_walls(job, view, part, g[2], drop_g) for g in (got, near)]
+    if near[2] and near[0] <= got[0] and near[1] >= min(1.0, got[1]) and walls[1] < 0.9 * walls[0]:
+        got = near
+    return got[2], got[3]
+
+
+def _on_walls(job, view, part, feats, drop_g) -> float:
+    """N: the most any load puts through one stop into the side wall, on a wall with an opening beside the stop if there is one
+    (`_firm`), else on any."""
+    cs = [(f, c) for f in feats for c in _rib_contacts(view, f) if c["what"] == "stop"]
+    rest = [c for f in feats for c in _rib_contacts(view, f) if c["what"] != "stop"] + _screwed(view, part) + _pressed(job, view, part)
+    weak = [not _firm(view, f) for f, _c in cs]
+    top = [0.0, 0.0]
+    for _n, F, at in _loads_of(job, part, drop_g):
+        r = reactions([c for _f, c in cs] + rest, F, at, mu=FRICTION)
+        for x, w in zip(r["f"], weak):
+            top[w] = max(top[w], float(x))
+    return top[1] if any(weak) else top[0]
+
+
+def _rounds(job, view, part, drop_g, beside=False):
+    """(loads left uncarried, least margin, ribs, why none): two on an edge, more
     on an edge whose ribs cannot be made strong enough where they stand. Of
     the rounds, the one that leaves the fewest loads uncarried, and among
     those the strongest."""
     more, best = {}, None
     loads = _loads_of(job, part, drop_g)
     for _ in range(5):
-        feats, whys = _ribs_round(job, view, part, drop_g, more)
+        feats, whys = _ribs_round(job, view, part, drop_g, more, beside)
         low = {}
         for f in feats:
             for r in f["checks"]:
@@ -1308,7 +1337,7 @@ def _home_ribs(job, view, part, drop_g):
             break
         for e in weak:
             more[e] = more.get(e, 0) + 1
-    return best[2], best[3]
+    return best
 
 
 def _pressed(job, view, part) -> list:
@@ -1316,7 +1345,19 @@ def _pressed(job, view, part) -> list:
     return [{"p": np.asarray(part.com, float), "d": view.up}] if len(job.views) > 1 else []
 
 
-def _ribs_round(job, view, part, drop_g, more):
+def _beside_pushes(view, part, ed) -> list:
+    """Where along a straight edge the stops of each sideways push on the part that this edge can take belong: level with it."""
+    n, at = np.append(ed["n"], 0.0), np.arange(0.0, ed["L"] + 1e-9, 0.25)
+    P = np.array([_on(ed, x)[0] for x in at])
+    out = []
+    for ld in part.loads:
+        F = view.R @ np.asarray(ld["force"], float)
+        if float(F @ n) > 0.7 * float(np.linalg.norm(F)) > 0:
+            out.append(float(at[int(np.argmin(np.linalg.norm(P - view.local(np.asarray(ld["at"], float))[:2], axis=1)))]))
+    return out
+
+
+def _ribs_round(job, view, part, drop_g, more, beside=False):
     edges = _edges(_outline(part.mesh, view.R, part.kind == "motor"))
     feats, whys = [], []
     loads = _loads_of(job, part, drop_g)
@@ -1333,6 +1374,11 @@ def _ribs_round(job, view, part, drop_g, more):
             P = np.array([_on(ed, x)[0] for x in at])
             by = [np.linalg.norm(P - view.local(q)[:2], axis=1) for q in part.pulls]
             S = [float(at[int(np.argmin(d))]) for d in by if d.min() < 8.0] + list(S)
+        if beside and ed["kind"] == "edge":
+            for x in _beside_pushes(view, part, ed):
+                S = list(S)
+                if all(abs(x - y) > job.t for y in S):
+                    S[int(np.argmin([abs(x - y) for y in S]))] = x
         taken = []
         for s in S:
             # sized for an even share first; the reactions settle it below

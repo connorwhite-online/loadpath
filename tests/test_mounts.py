@@ -1090,6 +1090,29 @@ def test_a_board_slid_into_its_port_cannot_slide_back():
         assert f["load"] == pytest.approx(N, rel=0.15) and 0.8 * sigma < push["stress"] and push["sf"] >= 1.5
 
 
+def test_a_board_is_stopped_beside_its_socket_not_through_the_wall_between_air_slots():
+    """A cable pushed a room sensor's socket sideways. The board's side stops stood 12 mm from it and more, so the push turned
+    the board against stops on the 2 mm of wall between two slots (#290). One stands level with the socket."""
+    from loadpath.shapes import Box, MeshShape
+    ext, cavity = MeshShape(_box([-33, -25, -8], [33, 25, 20])), MeshShape(_box([-31.5, -23.5, -6.5], [31.5, 23.5, 30]))
+    slots = [Box([x - 2, y, -3], [x + 2, y + 2, 14]) for x in (-32.3, 32.3) for y in np.arange(-20, 20, 4.0)]
+    taken = [Box([-31, min(16 * s, 24 * s), -8], [-2, max(16 * s, 24 * s), 15]) for s in (1, -1)]
+    up = np.array([0.0, 0.0, 1.0])
+    board = mounts.Part("board", _box([-30, -21, 0], [30, 21, 1.6]), mass=0.012, legs=[(up, None)], kind="board")
+    board.loads = [{"name": f"plug{s:+d}", "force": [0, 20.0 * s, 0], "at": [30, 0, 3.0]} for s in (1, -1)]
+    shell = mounts.Shell("whole", up, lambda p: np.maximum(np.maximum(ext.sdf(p), -cavity.sdf(p)), -np.min([b.sdf(p) for b in slots], axis=0)),
+                         home={"board"}, ports=slots, avoid=taken)
+    drop = {f: 40.0 for f in ("-x", "+x", "-y", "+y", "-z")}
+    r = mounts.hold(ext, [board], [shell], 1.5, "petg", "fdm", up, 1.2, 1.5, drop)
+    job = r["job"]
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    for side in (1, -1):
+        assert max(f["p"][0] for f in ribs if f["n"][1] * side > 0.7) > 28.0
+    apart, *_ = mounts._rounds(job, job.views["whole"], board, drop)[2:]
+    was, now = (mounts._on_walls(job, job.views["whole"], board, fs, drop) for fs in (apart, ribs))
+    assert now < 0.6 * was and now < 6.0
+
+
 def test_a_finger_in_the_boards_way_in_is_in_the_finished_part(tmp_path):
     """The finger's tooth stands in the board's own way in, to be pushed aside by it. That way in was cut from the part, tooth
     and all: a speaker's finished amplifier slid 9 mm back out of its port (#196)."""
