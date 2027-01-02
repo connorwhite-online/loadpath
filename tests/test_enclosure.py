@@ -993,3 +993,21 @@ def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
         _localize(s := study(), str(out))
         assert (out / s["skin"]["exterior"]["path"]).read_text() == text
     assert len(list((out / "cad").iterdir())) == 2
+
+
+def test_a_hand_closing_a_case_presses_over_the_hook_on_wall_that_faces_it():
+    """Spread over the whole outside, 51 N bent a computer's open frame 3.7 mm into its board: fingers press where it resists,
+    on a face they do not slide off and that is there."""
+    from loadpath.shapes import Boolean, Box, Sphere
+    from loadpath.shells import _pressed_at
+    box = Box([0, 0, 0], [60, 40, 20])
+    shell = Boolean("subtract", [box, Box([1.5, 1.5, 1.5], [58.5, 38.5, 18.5])])
+    p = _pressed_at(box, shell, [0.5, 20, 8], [0, 0, 1.0])
+    assert p[2] == pytest.approx(20, abs=0.3) and p[0] < 2.5 and abs(p[1] - 20) < 2
+    # a window over the joint: the nearest wall beside it
+    q = _pressed_at(box, Boolean("subtract", [shell, Box([-1, 10, 15], [30, 30, 25])]), [0.5, 20, 8], [0, 0, 1.0])
+    assert q[2] == pytest.approx(20, abs=0.3) and (abs(q[1] - 20) > 9.4 and q[0] < 3)
+    # a ball's side slopes away: no lower than where a fingertip holds, 21.8 degrees off the push (friction 0.4)
+    ball = Sphere([0, 0, 0], 30)
+    r = _pressed_at(ball, ball, [29.5, 0, 0], [0, 0, 1.0])
+    assert np.degrees(np.arccos(r[2] / np.linalg.norm(r))) == pytest.approx(21.8, abs=2.5) and r[0] > 9

@@ -2515,6 +2515,42 @@ def _on_wall(spec, half):
     return {"region": "skin", "shape": spec} if half.get("skin") is not None else {"shape": spec}
 
 
+def _pressed_at(ext, skin, at, out, step: float = 1.0) -> np.ndarray | None:
+    """Where a hand closing the halves presses for the joint at `at`: the nearest point of the outside, looked at along
+    `out`, that is wall and faces the push within the friction of a fingertip (useloads), so it does not slide off. Who
+    closes a case presses over each hook, where it resists: with the push spread over the whole outside, a computer's open
+    frame bent 3.7 mm into its board and was made twice as heavy for it. None where nothing faces the push."""
+    from .useloads import SKIN_FRICTION
+    at, out = np.asarray(at, float), np.asarray(out, float) / np.linalg.norm(out)
+    u = np.cross(out, np.eye(3)[int(np.argmin(np.abs(out)))])
+    u /= np.linalg.norm(u)
+    v = np.cross(out, u)
+    lo, hi = (np.asarray(q, float) for q in ext.bounds())
+    R = float(np.linalg.norm(hi - lo))
+    g = np.arange(-R, R + step, step)
+    A, B = (q.ravel() for q in np.meshgrid(g, g))
+    near = np.argsort(np.hypot(A, B), kind="stable")
+    top = float(max((np.array([x, y, z]) - at) @ out for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])))
+    T = np.arange(top + 0.5, -0.5, -0.25)                     # from outside the product in, no further than the joint
+    for i in range(0, len(near), 400):
+        k = near[i:i + 400]
+        Q = at + A[k, None] * u + B[k, None] * v
+        inside = np.all((Q + top * out > lo - R) & (Q + top * out < hi + R), 1)
+        P = Q[:, None] + T[None, :, None] * out
+        d = ext.sdf(P.reshape(-1, 3)).reshape(P.shape[:2]) <= 0
+        hit = inside & d.any(1)
+        if not hit.any():
+            continue
+        S = P[hit, np.argmax(d[hit], 1)]
+        e = 0.3
+        N = np.stack([ext.sdf(S + e * a) - ext.sdf(S - e * a) for a in np.eye(3)], 1)
+        N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
+        ok = (N @ out >= 1.0 / math.hypot(1.0, SKIN_FRICTION)) & (skin.sdf(S - 0.3 * out) <= 0.0)
+        if ok.any():
+            return S[int(np.argmax(ok))]
+    return None
+
+
 def _acts_at(ld: dict, study: dict, ext, base_dir) -> np.ndarray | None:
     """The point a load's force goes through: `at` where it is given, else the middle of what it acts on (the
     skin within its shape, a drawn region, or its shape)."""
@@ -3596,9 +3632,14 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 pres.append({"id": f"{sn['id']}-ledge", "shape": sn["shapes"]["ledge"]})
                 keep.append({"id": f"{sn['id']}-room", "shape": sn["shapes"]["room"], "bore": False})
                 joint_loads.append({"region": f"{sn['id']}-ledge", "force": _r(pull * fn, 6)})
-            # pressed shut, each hook rides over its ledge; the hands push on the whole outside (_held_by_hand)
+            # pressed shut, each hook rides over its ledge, and a fingertip (8 mm, as a squeeze's) presses over it;
+            # what the two leave over goes on the whole outside (_held_by_hand)
             if shut and not bar:
                 close_loads.append(dict(joint_loads[-1], force=_r((shut if side == sn["hookOn"] else -shut) * fn, 6)))
+                out = (1.0 if side == "cover" else -1.0) * C.n
+                p = _pressed_at(ext, _half_skin(ext, skin, C, side, base_dir)[1], sn["at"], out)
+                if p is not None:
+                    close_loads.append({"shape": {"type": "sphere", "center": _r(p, 3), "r": 8.0}, "force": _r(-shut * out, 6)})
         for sc in screws:
             if sc[side]:
                 fast.append(copy.deepcopy(sc[side]))
