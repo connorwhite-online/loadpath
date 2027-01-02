@@ -1939,7 +1939,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     solid, read it on tetrahedra and size again with each case's error taken out, until the solid itself
     carries every case at the study's safety factor. The lightest solid that passes is returned; `ok` is
     False where none did and the strongest is returned instead. `rounds`: how many to take once one carries them; until
-    then it goes on as long as each solid is stronger than the last, five at least (a quick look's two gave a room
+    then it goes on as long as each solid comes nearer than the last, in strength and in how far things move, whichever is further off, five at least (a quick look's two gave a room
     sensor's cover up at 1.49 of 1.5, and nothing was delivered). `first`: what the first round takes the
     model to miss (on the sensor puck, cells of two walls read 0.75 of the tetrahedra's peak)."""
     from .reconstruct import _release_memory
@@ -2011,14 +2011,15 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         log.append(row)
         say(row)
         ok = tets["safetyFactor"] >= study.goal.safety_factor and tets["moved"] <= 1.0
-        if best is None or (ok, -mass if ok else tets["safetyFactor"]) > (best["ok"], -best["mass"] if best["ok"] else
-                                                                          best["safetyFactor"]):
-            best = {"ok": ok, "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
+        # how near it is to holding: a wall may be strong enough and still move into the part behind it
+        row["reach"] = reach = min(tets["safetyFactor"] / study.goal.safety_factor, 1.0 / max(float(tets["moved"]), 1e-9))
+        if best is None or (ok, -mass if ok else reach) > (best["ok"], -best["mass"] if best["ok"] else best["reach"]):
+            best = {"ok": ok, "reach": reach, "moved": float(tets["moved"]), "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
                     "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, tets["use"]), "gap": r["gap"], "pitch": r.get("pitch", pitch),
                     "height": r.get("height")}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
-        if k + 1 >= rounds and (best["ok"] or (len(log) > 1 and tets["safetyFactor"] <= log[-2]["safetyFactor"])):
+        if k + 1 >= rounds and (best["ok"] or (len(log) > 1 and reach <= log[-2]["reach"])):
             break
         # what the model missed on this solid, case by case; a case far from its limit keeps the factor it had
         new = tets["use"] / np.maximum(r["stress"], 1e-6)
@@ -2088,7 +2089,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
            # each rib's plane (axis, where on it) and the tallest it stands: the STEP's faces are these (halfstep)
            "ribPlanes": [[int(a), float(c), float(np.max(z))] for (a, c), z in zip(r["ribs"].planes, r["ribs"].heights)],
            "atLeastWall": bool(r["ribs"].wall < 1.001 * r["make"]["wall"]),
-           "safetyFactor": r["safetyFactor"], "goal": study.goal.safety_factor,
+           "safetyFactor": r["safetyFactor"], "moved": r["moved"], "goal": study.goal.safety_factor,
            "includes": ["skin", "ribs", "webs"] + [p.id for p in study.preserve if p.id != "skin"],
            # the most of the room between wall and component any case takes up; past 1 they touch
            "roomUsed": float(max(r["gap"])), "cases": r["cases"], "rounds": r["rounds"],
@@ -2161,6 +2162,7 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
             from .enclosure import worst_case
             c = worst_case(r.get("cases"))
             why.append(f"{kind}: safety factor {r['safetyFactor']:.2f} of {r['goal']:g} on tetrahedra at {r['mass']:.2f} g"
+                       + (f", and what may move goes {r['moved']:.2f} times as far as it may" if r.get("moved", 0.0) > 1.0 else "")
                        + (f" ({c['name']}{' across the layers' * c['acrossLayers']}, at {c['peakAt']})" if c else ""))
     if not made:
         raise ValueError("ribs on an even wall do not hold these loads: " + "; ".join(why))
