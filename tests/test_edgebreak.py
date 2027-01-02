@@ -71,3 +71,14 @@ def test_a_sliver_is_turned_into_its_neighbour():
     assert m.is_watertight and m.area_faces.min() < 1e-5
     out = trimesh.Trimesh(v, turned_caps(v, m.faces), process=False)
     assert out.is_watertight and out.area_faces.min() > 0.05 and out.volume == pytest.approx(8.0, abs=1e-5)
+
+
+def test_a_smooth_step_is_made_of_the_part_with_its_edges_sharp(tmp_path):
+    pytest.importorskip("OCP")
+    from loadpath.step import export_step
+
+    whole = trimesh.creation.icosphere(subdivisions=3, radius=8.0).slice_plane([0, 0, 0], [0, 0, 1], cap=True)
+    cut, _ = break_edges(whole, SIZE)
+    cut.metadata["unbroken"] = whole
+    r = export_step(cut, str(tmp_path / "dome.step"), surface="smooth")
+    assert r["valid"] and r["meshVolume"] == pytest.approx(whole.volume, rel=1e-4) and cut.volume < whole.volume - 0.5

@@ -3505,20 +3505,31 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             again = None
         if again is not None and _stl_watertight(again):
             mesh = again
+    unbroken = None
     if mesh_block.get("edgeBreak"):
         from .edgebreak import break_edges, turned_caps
 
-        mesh, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
+        cut, info["edgeBreak"] = break_edges(mesh, float(mesh_block["edgeBreak"]))
         # where a cutter runs out of a face it leaves slivers that an STL's weld tears open
-        mesh = _drop_slivers(mesh)
-        weld = trimesh_from_manifold(manifold_from_trimesh(type(mesh)(*stl_weld(mesh.vertices, mesh.faces), process=False)).simplify(1e-5))
-        weld = _drop_slivers(weld)
-        weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
-        mesh = weld if _stl_watertight(weld) else mesh
+        cut = _drop_slivers(cut)
+        try:
+            weld = trimesh_from_manifold(manifold_from_trimesh(type(cut)(*stl_weld(cut.vertices, cut.faces), process=False)).simplify(1e-5))
+            weld = _drop_slivers(weld)
+            weld.faces = turned_caps(np.asarray(weld.vertices), weld.faces)
+            cut = weld if _stl_watertight(weld) else cut
+        except ValueError:                       # not one solid once welded
+            pass
+        if _stl_watertight(cut):
+            mesh, unbroken = cut, mesh
+        else:
+            info["edgeBreak"] = {"size": float(mesh_block["edgeBreak"]), "edges": 0, "length": 0.0, "removed": 0.0,
+                                 "warning": "the edges stay sharp: broken, the part was no closed solid as an STL"}
     mesh = _unfold_float32(mesh, info)
     if parting is not None:
         mesh.metadata["parting"] = parting
         info["parting"] = parting
+    if unbroken is not None:
+        mesh.metadata["unbroken"] = unbroken
     _attach_plan(mesh, study, organic_raw, repairs)
     info["triangles"] = int(len(mesh.faces))
     info["volume"] = float(mesh.volume)
