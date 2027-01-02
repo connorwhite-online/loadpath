@@ -134,3 +134,14 @@ def test_a_part_with_no_room_to_give_is_not_asked_its_strain(monkeypatch):
     monkeypatch.setattr(closing, "_whole", lambda sides, *a: {s.id: (0.001, 0.0) for s, _ in sides})
     q = read(hooked())["lid: bends"]
     assert q["verdict"] == "pass" and q["value"] == pytest.approx(0.1)
+
+
+@pytest.mark.parametrize("lid, base, fails", [(0.001, 0.01, False), (0.01, 0.001, True)])
+def test_the_corner_asked_about_is_the_one_of_the_part_that_bends(monkeypatch, lid, base, fails):
+    """A room sensor's front wall, at 4% of what it may strain, failed on a corner far up it while the back's bars did the bending."""
+    from loadpath import closing
+    monkeypatch.setattr(closing._Side, "room", lambda self, p, own, most: 9.0)
+    monkeypatch.setattr(closing._Side, "bent", lambda self, *a: None)
+    monkeypatch.setattr(closing, "_whole", lambda *a: {"lid": (lid, 0.0), "base": (base, 0.0)})
+    q = read(hooked(root=0.0)).get("lid: hook roots")
+    assert (q is not None and q["verdict"] == "fail" and q["why"].startswith("lid's")) == fails, q

@@ -709,6 +709,8 @@ def _bends(r, x, cs, solids, comps, acc, more) -> dict:
         for z in (z for e in cs for z in e["tried"] if z["strain"] is None and z["side"].id in got):
             z["strain"] = got[z["side"].id]
             z["use"] = max(e / a for e, a in zip(z["strain"], z["allow"]))
+        for e in cs:                                            # `_roots` asks of the one that does the bending
+            e["gives"] = max((z for z in e["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
     drawn = q["use"] * c["undercut"] / c["most"]
     v = "pass" if q["use"] <= 1 else "warn" if drawn <= 1 / OF_YIELD else "fail" if got is not None else "unmeasured"
     dumb = next((e for e in left if not any(z["strain"] is not None and z["room"] >= e["undercut"] - SAG for z in e["tried"])), None)
@@ -842,12 +844,14 @@ def _spring(r, c, solids) -> float | None:
 
 def _roots(x, cs, more) -> list[dict]:
     """Is the corner each hook bends about round enough for what it is strained (snaproot.py)? The strain `_bends` read is
-    smoothed over the arm's thickness, and a square corner does not show in it. Nothing where no hook has such a corner."""
+    smoothed over the arm's thickness, and a square corner does not show in it. Nothing where no hook has such a corner.
+    Where both parts give, of the one that strains more: a room sensor's wall, 4% of the way to its limit, failed on a corner
+    while the other half's bars did the bending."""
     from .interior import _row
     from .snaproot import needed, radius, rise
     seen = []
     for c in cs:
-        q = c.get("by") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
+        q = c.get("by") or c.get("gives") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
         if not q or not q["strain"]:
             continue
         S, t = q["side"], q["thick"]
@@ -975,7 +979,7 @@ def _left_bent(r, x, cs, solids, acc, more) -> dict:
     from .interior import _row
     name, worst, whole = f"{x.id}: left bent", None, None
     for c in cs:
-        q = c.get("by") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
+        q = c.get("by") or c.get("gives") or min((z for z in c["tried"] if z["strain"]), key=lambda z: z["use"], default=None)
         if q is None:
             return _row(name, None, "unmeasured", "which part bends could not be read", unit="%", case="drawn", **more)
         S = q["side"]
