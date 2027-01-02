@@ -1700,6 +1700,8 @@ def _walled(job, view, part, ribs=()) -> list:
     """The product's own walls where they stop the part no later than a rib would (`_on_wall`, within the gap a rib is drawn
     at). Without them a room sensor's cable, pulled sideways, went into the ribs on its board's other two sides, 8.5 N on a
     bar between two air slots, while the board lay 0.2 mm off the wall it was pulled against.
+    An edge that turns through its play leans on a length of wall and not on its end alone: there is a place every 3 walls, as wide
+    as the patch each one's load goes in by. With its ends alone that sensor's corner took 26 N on 4 mm.
     ribs: the part's own contacts; no wall behind one of them (`_behind`)."""
     if part.id not in job.leans:
         on = job.leans[part.id] = []
@@ -1707,7 +1709,7 @@ def _walled(job, view, part, ribs=()) -> list:
             d = _vec(name)
             if abs(d @ view.up) > 0.5 or name in part.pads or part.kind in CELLS or part.held in GLUED:
                 continue
-            at = _on_wall(job, part, d, min(_BOND, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)))["drawn"]))
+            at = _on_wall(job, part, d, min(_BOND, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)))["drawn"]), 3.0 * job.skin)
             # (a neighbour nearer than the wall is the stop there, and `_report` says what it takes)
             if at is not None and not any(g < at[1] for _o, g in _beside(job, part, d, reach=0.5)):
                 on += [{"p": q, "d": d, "what": "wall", "gap": at[1], "near": 4.0 * job.skin} for q in at[0]]
@@ -4124,9 +4126,9 @@ def _may_travel(job, part, d) -> float:
     return max(0.5, job.gap(part, d, float((part.hi - part.lo) @ np.abs(d)), halves=2)["drawn"])
 
 
-def _on_wall(job, part, d, reach=0.5):
+def _on_wall(job, part, d, reach=0.5, every=0.0):
     """(points, gap) where the product's own wall stops the part going `d`
-    within `reach` mm, or None: at least 1 mm^2 of it, and round its middle."""
+    within `reach` mm, or None: at least 1 mm^2 of it, and round its middle. every: mm between more points, all along it."""
     import trimesh
     # (the faces that look that way, and those alone: of 4,000 points over all a room sensor's board carries, few fell on its
     # 1.6 mm edge, and the wall it leans on ended 4 mm short of where the edge does)
@@ -4144,6 +4146,13 @@ def _on_wall(job, part, d, reach=0.5):
             Q = P[hit]
             c = Q.mean(axis=0)
             far = [Q[int(np.argmax((Q - c) @ e))] for a in range(3) if abs(d[a]) < 0.5 for e in (np.eye(3)[a], -np.eye(3)[a])]
+            if every:
+                a = int(np.argmax(np.ptp(Q, axis=0) * (np.abs(d) < 0.5)))
+                lo, hi = float(Q[:, a].min()), float(Q[:, a].max())
+                for x in np.linspace(lo, hi, int(round((hi - lo) / every)) + 1)[1:-1]:
+                    on = np.abs(Q[:, a] - x) < 0.25 * every
+                    if on.any():
+                        far.append(Q[on].mean(axis=0))
             return far, round(float(g), 2)
     return None
 

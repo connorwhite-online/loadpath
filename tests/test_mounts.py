@@ -1185,6 +1185,9 @@ def test_a_wall_the_board_lies_by_takes_its_share_of_a_cables_pull():
     F, at = np.array([0.0, 20.0, 0.0]), np.array([44.0, 0.0, 4.8])
     alone, both = (mounts.reactions(cs + more, F, at, mu=mounts.FRICTION) for more in ([], on))
     assert both["left"] < 0.05 and max(both["f"][: len(cs)]) < 0.6 * max(alone["f"])
+    # it turns through its play, and leans on a length of that wall: its end alone had all of it
+    lean = sorted((f for c, f in zip(on, mounts.reactions(on, F, at, mu=mounts.FRICTION)["f"]) if c["d"][1] > 0), reverse=True)
+    assert lean[0] < 0.65 * sum(lean) and lean[2] > 0.05 * sum(lean)
     r, b = held(17.0)
     assert not mounts._walled(r["job"], r["job"].views["base"], b)   # 1.8 mm off: its ribs are what it has
 
