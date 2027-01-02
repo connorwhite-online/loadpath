@@ -16,6 +16,8 @@ row of dimples round the bosses (a robot arm's elbow, 2026-12-31, drawn by hand 
   so the plate weighs what it did;
 - only if it is a plate: at least half of it ends within half a member of that depth. A rib or a strut standing on the back is left
   standing, and the plane eases off towards it and past the edge of the face;
+- where a run-on leaves the edge, a hollow in the outline less than half a member deep is filled to the straight line over it (`_bridged`;
+  that arm's ring had one each side of its tip, 1 mm deep, and it read as a pinch in the silhouette);
 - into a bore the plate runs on past the round of its back, so the exact cut leaves a whole wall.
 
 `wrap` does the same for a mounting plate that was drawn. A flat piece thinner than the minimum member is no member by itself: the body
@@ -118,14 +120,52 @@ def _seat(fine, origin, step, level, face, keep_out, preserve, member, cover, k)
         wide = np.concatenate([[False], ndimage.maximum(np.where(slab, edge, 0.0), lab, np.arange(1, n + 1)) >= member])
         line = np.where(wide[lab[tuple(ndimage.distance_transform_edt(lab == 0, return_distances=False, return_indices=True))]],
                         edge - run, line)
+    bridge, near = _bridged(whole, slab, edge, line, past, member, step)
     below = solid[..., min(np.searchsorted(down, deep + member), len(down) - 1)]
     below &= ~whole
-    return {"past": past, "line": line, "outer": edt(~below) * step if below.any() else np.full(shape, 1e3), "u": u, "v": v,
+    return {"past": past, "line": line, "bridge": bridge, "bridged": near,
+            "outer": edt(~below) * step if below.any() else np.full(shape, 1e3), "u": u, "v": v,
             "a": a, "b": b, "top": top, "way": way, "deep": deep, "whole": whole,
             "area": face_area * step * step, "filled": filled * step * step,
             "side": side, "edge": edge,
             # where a member stands on the back
             "member": whole & (depth > deep + member)}
+
+
+def _bridged(whole, slab, edge, line, past, member, step):
+    """(signed distance to the plate's outline with its shallow hollows straightened, 0 to 1 how much that is the outline).
+
+    Where a run-on leaves the edge the outline turns in and out again. A hollow between the two, less than half a member deep under
+    the straight line that touches both, is where the run-on happened to end, and is filled to that line. A deeper one is a shape."""
+    from scipy.spatial import ConvexHull
+    from skimage.measure import find_contours
+
+    runs = _ease(past / member)
+    got = np.minimum(edge, runs * _signed(slab, step) + (1.0 - runs) * line)
+    ran = (got < 0) & (past > 0.5 * step) & (edge > 0.25 * member)
+    none = edge, np.zeros(got.shape)
+    if not ran.any():
+        return none
+    # (the field's own contour, not its cells: theirs is a staircase as deep as the hollows)
+    sides = ConvexHull(np.concatenate(find_contours(np.pad(got, 1, constant_values=step), 0.0)) - 1.0).equations
+    hull = np.full(got.shape, -np.inf)
+    at = np.indices(got.shape)
+    for a, b, c in np.unique(sides.round(9), axis=0):
+        hull = np.maximum(hull, (a * at[0] + b * at[1] + c) * step)
+    lab, n = ndimage.label((got > 0) & (hull < 0), np.ones((3, 3)))
+    if not n:
+        return none
+    deep = -ndimage.minimum(hull, lab, np.arange(1, n + 1))
+    shape = np.concatenate([[False], deep >= 0.5 * member])[lab]
+    fill = np.concatenate([[False], (deep > 0.5 * step) & (deep < 0.5 * member)])[lab]
+    lab, n = ndimage.label(fill, np.ones((3, 3)))
+    for end in (edt(~ran) * step < member, np.abs(edge) < 0.5 * member):       # it lies between the two
+        fill &= np.isin(lab, np.unique(lab[end]))
+    if not fill.any():
+        return none
+    # faired over half a member, which takes 0.07 mm off a 43 mm arc and turns the line's two ends into it
+    near = ndimage.gaussian_filter(1.0 - _ease(edt(~fill) * step / (2.0 * member)), 1.0)
+    return ndimage.gaussian_filter(np.where((near > 0) & ~shape, np.minimum(got, np.maximum(hull, -2.0 * member)), got), 0.5 * member / step), near
 
 
 def _cover_mm(wall, pitch):
@@ -244,6 +284,8 @@ def complete(fine, pts, origin, step, level, mates, keep_out=(), preserve=(), me
         if s["member"].any():
             keep = np.maximum(keep, _ease(1.5 - read(edt(~s["member"]) * step) / member))
         got = (1.0 - keep) * plate + keep * np.minimum(dist, np.where(side < 0, side_, dist))
+        # the hollows a run-on left in the outline: only ever filled
+        got += read(s["bridged"]) * (np.minimum(got, -_g2_union(-np.maximum(read(s["bridge"]), -h), -under, k)) - got)
         moved = np.abs(got - dist) > 1e-6
         flat = out.ravel().copy()
         flat[near[moved]] = np.clip(level - got[moved] / (4.0 * step), 0.0, 1.0)
