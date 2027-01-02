@@ -693,6 +693,8 @@ def test_design_steps_run_in_a_fresh_process_and_pass_back_results():
         with open(sp, "w") as fh:
             json.dump({"name": "s"}, fh)
         seen = []
+        with pytest.raises(RuntimeError, match="KeyError"):        # one that raised is not called out of memory
+            _fresh("no such job", sp)
         out = _fresh("check", sp, os.path.join(tmp, "design"), quick=True, on_progress=lambda e, _x: seen.append(e))
         assert out["ok"] is False and "no delivered part" in out["error"], out
         try:

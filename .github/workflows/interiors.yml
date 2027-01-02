@@ -60,7 +60,7 @@ jobs:
         if: ${{ inputs.from_list }}
         run: |
           mkdir -p out
-          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G \
+          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G -p OOMPolicy=continue \
             --uid="$(id -u)" --gid="$(id -g)" /usr/bin/time -v timeout 13500 \
             python -m loadpath.evals.flow out/flow "$NAME" --run --minutes 210 2> out/flow.err || true
           tail -n 40 out/flow.err
@@ -71,7 +71,7 @@ jobs:
         run: |
           cd out
           # capped below the machine's 16 GB: a run that outgrew it took the runner down, and its log with it
-          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G \
+          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G -p OOMPolicy=continue \
             --uid="$(id -u)" --gid="$(id -g)" /usr/bin/time -v timeout 13500 \
             python -m loadpath enclosure "$NAME.brief.json" --out enc --run > enc.log 2> enc.err || true
           tail -c 3000 enc.log; tail -n 40 enc.err

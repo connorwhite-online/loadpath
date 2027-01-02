@@ -2894,7 +2894,7 @@ def _progress_line(ev, _x=None):
 
 
 class _Killed(RuntimeError):
-    """A design or check process that ended without a word: the machine stopped it, mostly for memory."""
+    """A design or check process that ended without a result: the machine stopped it, mostly for memory, or it raised."""
 
 
 def _fresh(what: str, *args, on_progress=None, **kw):
@@ -2910,6 +2910,7 @@ def _fresh(what: str, *args, on_progress=None, **kw):
         with open(job, "w") as fh:
             json.dump({"what": what, "args": args, "kw": kw, "progress": on_progress is not None, "result": res}, fh)
         cmd = [sys.executable, "-c", "import sys; from loadpath.enclosure import _child; _child(sys.argv[1])", job]
+        last = ""
         with subprocess.Popen(cmd, stdout=sys.stderr, stderr=subprocess.PIPE, text=True) as proc:
             for line in proc.stderr:
                 if line.startswith(_PROGRESS) and on_progress is not None:
@@ -2919,9 +2920,11 @@ def _fresh(what: str, *args, on_progress=None, **kw):
                     except Exception:  # noqa: BLE001 - a progress line is only a note
                         pass
                 sys.stderr.write(line)
+                last = line.strip() or last
             code = proc.wait()
         if not os.path.exists(res):
-            raise _Killed(f"{what} process ended with code {code} and no result (out of memory?)")
+            # a process the system stops has a negative code and says nothing; one that raised says why in its last line
+            raise _Killed(f"{what} process ended with code {code} and no result ({'out of memory?' if code < 0 else last})")
         out = json.load(open(res))
     if "valueError" in out:
         raise ValueError(out["valueError"])
