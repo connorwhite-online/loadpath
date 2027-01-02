@@ -13,3 +13,6 @@ Update (2027-01-02):
 
 Update 2 (2027-01-02):
 - stress-shot-v2.jpg: stress shot at 15.8, 16.6, 17.4, 18.0 s. Roughness grain removed (satin metal, no hash). The shoulder boss's boxed step and chord cut are real geometry in every outcome of the study (arm-link-30 and arm-link-32 both have it), so nothing to swap; instead the camera orbit now targets the wrist end (target x 62, azimuth 215, closer), so the shoulder end is out of frame from about 17 s on and is seen only small and uncoloured at 15.8-16.6 s. Wrist boss is clean.
+
+Update 3 (2027-01-02):
+- grid-v3.jpg: closing grid with ten loadpath parts, all run on main today and untouched: arm-link, crank-arm, brake-pedal, robot-upper-arm, upright, conrod, motor-mount, rocker (72 g, SF 2.33), robot-wrist-link-mjf (38.7 g, SF 5.28), plus the title-shot bracket10 (trial boss-edge mesh). Old exchanger tile still in place (exchanger is last). Two left-over slots wait on mbb-beam and wall-bracket runs.
