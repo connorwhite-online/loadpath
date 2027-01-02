@@ -5,8 +5,8 @@ import pytest
 
 from loadpath.mate import mated_faces
 from loadpath.reconstruct import _meshed
-from loadpath.seatband import complete
-from loadpath.seatread import seats
+from loadpath.seatband import complete, wrap
+from loadpath.seatread import rims, seats
 from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
 from loadpath.spec import study_from_dict
 from loadpath.verify import _union, filled_clearances, filled_warnings
@@ -89,3 +89,41 @@ def test_a_hole_that_stays_solid_is_said():
     assert row["keepOut"] == "insert" and row["by"] == "boss" and row["share"] > 0.99
     assert "cutsPreserve" in filled_warnings([row])[0]
     assert filled_clearances(_study(bore=False, cutsPreserve=True)) == [] == filled_clearances(_study())
+
+
+def _plate(covered):
+    """A 3 mm disc mounted on z = 0 and a body that hangs off it, over its back as far as x < `covered` and past its rim on that side."""
+    s = study_from_dict({
+        "name": "plate", "material": "pa12", "minMember": MEMBER,
+        "designSpace": {"type": "box", "min": [-26, -26, -24], "max": [26, 26, 0]},
+        "preserve": [{"id": "disc", "shape": {"type": "cylinder", "p0": [0, 0, -3], "p1": [0, 0, 0], "r": 14}}],
+        "supports": [{"region": "disc"}],
+        "loadCases": [{"name": "pull", "loads": [{"shape": {"type": "box", "min": [-26, -26, -24.1], "max": [26, 26, -23.9]},
+                                                  "force": [0, 0, -50]}]}],
+        "goal": {"volumeFraction": 0.2}, "resolution": {"pitch": 2 * STEP}})
+    _, P, origin = _grown()
+    x, y, z = P.T
+    d = np.max([np.hypot(x, y) - 16.0, x - covered, z, -9.0 - z], axis=0)
+    shape = [len(np.arange(a, b, STEP)) for a, b in ((-27, 27), (-27, 27), (-26, 3))]
+    return s, np.clip(0.5 - d / (4 * STEP), 0, 1).reshape(shape), P, origin
+
+
+def _disc(s, fine, origin):
+    # padded as reconstruct does: the wrap runs on past the mounting plane to the grid's end
+    m = manifold_from_trimesh(_meshed(np.pad(fine, 1), origin - STEP, STEP, 0.5, MEMBER)) ^ _union(s.design_space)
+    return trimesh_from_manifold(m + _union([r.shape for r in s.preserve]))
+
+
+def test_a_mounting_plate_the_body_carries_is_wrapped_to_its_rim():
+    pytest.importorskip("embreex")
+    s, fine, P, origin = _plate(6.0)
+    out, rows = wrap(fine, P, origin, STEP, 0.5, [r.shape for r in s.preserve], s.design_space, (), MEMBER, pitch=2 * STEP)
+    (was,), (now,) = rims(s, _disc(s, fine, origin)), rims(s, _disc(s, out, origin))
+    assert not was["ok"] and "bare rim" in was["why"][0]
+    assert len(rows) == 1 and now["ok"] and now["bareShare"] == 0
+
+
+def test_a_plate_mostly_bare_stays_as_drawn():
+    s, fine, P, origin = _plate(-6.0)
+    out, rows = wrap(fine, P, origin, STEP, 0.5, [r.shape for r in s.preserve], s.design_space, (), MEMBER, pitch=2 * STEP)
+    assert rows == [] and out is fine
