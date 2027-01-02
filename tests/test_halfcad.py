@@ -45,6 +45,44 @@ def test_crossing_ribs_are_one_valid_room():
             assert abs(np.linalg.det([b - a, c - a])) < 1e-9
 
 
+def test_a_room_of_square_flats_has_corners_with_no_jump_in_curvature():
+    """The exact offset of a plain round is a plain round: its stripes broke at 48 edges. The room's own corners break nowhere, and the wall
+    is no thinner for it."""
+    from loadpath.classa import check
+    from loadpath.surfacing import mesh
+    plain = halfcad.convex(_rounded((70, 34, 18), 3.0)).moved(1.2)
+    room = halfcad.Room.of(plain)
+    s = room.solid()
+    assert check(plain.solid(), faces=False)["counts"]["fail"]["kink"] == 48
+    got = check(s)
+    assert got["pass"] and got["counts"]["graded"] == 48
+    out = np.array([plain.out(p)[0] for p in mesh(s, 0.02, 0.2).vertices])
+    assert out.max() < 1e-4 and out.min() > -0.05                       # within the offset everywhere, and close to it
+    assert room.on(np.array([0.0, 15.8, 0.0])) and not room.on(np.array([0.0, 15.8 - 0.01, 0.0]))
+    d = room.leg * 0.25                                                 # (the curve's middle)
+    assert room.on(np.array([0.0, 15.8 - d, 7.8 - d])) and not room.on(np.array([0.0, 15.8 - d, 7.8 - 0.9 * d]))
+    # one with a slanted side, or rounds of two sizes, keeps the offset it had
+    assert halfcad.Room.of(halfcad.Poly(room.N, room.D, {k: 1.0 + (k == (0, 1)) for k in plain.rounds})) is None
+
+
+def test_a_rib_from_floor_to_side_wall_has_one_smooth_foot_round_the_rooms_corner():
+    """Its foot runs along the floor, round the corner and up the wall: three blends that meet with no break, on both its sides."""
+    from loadpath.classa import check
+    plain = halfcad.convex(_rounded((70, 34, 18), 3.0)).moved(1.2)
+    room = halfcad.Room.of(plain)
+    wall = halfcad._bool("cut", halfcad.convex(_rounded((70, 34, 18), 3.0)).solid(), [room.solid()])
+    s = halfcad._bool("fuse", halfcad._bool("common", wall, [halfcad._box((-10, 5, -9), (10, 17, 0))]), [halfcad._box((-0.6, 10, -8.4), (0.6, 16.4, -2))])
+    feet = halfcad.read_feet(s, lambda p: 2 if room.on(p) else 0, 0.6, room)
+    assert sum(f.bend is not None for f in feet) == 2
+    add, left = halfcad.blends(feet)
+    assert not left
+    whole = halfcad._added(s, add, left)
+    assert not left
+    got = check(whole, limit=100)
+    off = [f for f in got["failures"] if f["metric"] in ("G0", "G1", "kink") and min(17 - abs(f["point"][1]), 9 - abs(f["point"][2])) > 1.1]
+    assert not off
+
+
 def test_an_outline_of_facets_has_its_arcs_tangent_to_its_lines():
     t = np.linspace(0, np.pi, 25)
     ends = [np.c_[3 + 2 * np.sin(t), -2 * np.cos(t)], np.c_[-3 - 2 * np.sin(t), 2 * np.cos(t)]]
