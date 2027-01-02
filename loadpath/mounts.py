@@ -1008,6 +1008,10 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False, near=False, 
     def shape(use_seat):
         ra = np.arange(-e, -0.05, 0.3) if use_seat else np.zeros(0)
         rb = np.arange(gd, gd + w + 1e-9, 0.25 if low == "under" else max(0.3, w / 8))
+        if gd + 0.05 < (turn := gd + top_s - stop) < gd + w - 0.05:
+            # (where its slope comes out at its top is a corner of it: between two places read it came out as a second slope, a
+            # crease of 1.5 to 6.5 degrees over every stop of a desk hub)
+            rb = np.sort(np.append(rb[np.abs(rb - turn) > 0.05], turn))
         rg = np.array([0.0, gd - 1e-3]) if use_seat else np.zeros(0)
         Ha = _heights(mesh, view, p + ra[:, None] * n)[0] if use_seat else np.zeros(0)
         if use_seat and not np.isfinite(Ha).all():
