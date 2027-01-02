@@ -1,0 +1,2844 @@
+[
+  {
+    "case": "arm-link-cast",
+    "seconds": 1229.57200217247,
+    "checks": [
+      {
+        "check": "mass",
+        "value": 63.487413949404925,
+        "op": "<=",
+        "limit": 75,
+        "pass": true
+      },
+      {
+        "check": "massReduction",
+        "value": 0.4934259296637007,
+        "op": ">=",
+        "limit": 0.4,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 21.691186048216263,
+        "op": ">=",
+        "limit": 3.0,
+        "pass": true
+      },
+      {
+        "check": "deflection",
+        "value": 0.4795238546346265,
+        "op": "<=",
+        "limit": 0.5,
+        "pass": true
+      },
+      {
+        "check": "keepOutIntrusion",
+        "value": 0.001979605686301527,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "preserveMissing",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      },
+      {
+        "check": "member",
+        "value": 5.072262310006814,
+        "op": ">=",
+        "limit": 2.4,
+        "pass": true
+      },
+      {
+        "check": "undercut",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 150,
+        "pass": true
+      },
+      {
+        "check": "draft",
+        "value": 77.07877918499408,
+        "op": "<=",
+        "limit": 300,
+        "pass": true
+      },
+      {
+        "check": "buckling",
+        "value": 104.19481693581639,
+        "op": ">=",
+        "limit": 3.0,
+        "pass": true
+      }
+    ],
+    "outcomes": 6,
+    "tier": "full",
+    "pareto": {
+      "points": 6,
+      "front": [
+        [
+          53.33816394011008,
+          14.083782051094609
+        ],
+        [
+          63.487413949404925,
+          21.691186048216263
+        ],
+        [
+          65.1773360650132,
+          22.742623676964715
+        ],
+        [
+          71.70982986698313,
+          23.47183771603207
+        ],
+        [
+          78.12887204828237,
+          23.493714136766734
+        ]
+      ],
+      "solidMass": 125.32701073163405,
+      "target": 3.0,
+      "massAtTarget": 53.33816394011008,
+      "bracketed": false,
+      "hypervolume": 1.1488161469944502
+    },
+    "best": {
+      "volumeFraction": 0.40109153098861994,
+      "mass": 63.487413949404925,
+      "massReduction": 0.4934259296637007,
+      "safetyFactor": 21.691186048216263,
+      "p5Member": 3.554728056903994,
+      "minMember": 1.523454881530283,
+      "creaseLength": 6.4751166550792965,
+      "p5Thickness": 5.072262310006814,
+      "p1Thickness": 4.130365113545597,
+      "deflection": 0.4795238546346265,
+      "iterations": 46,
+      "optimizerSeconds": 44.732624769210815,
+      "bucklingFactor": 104.19481693581639
+    },
+    "pass": true,
+    "methodChoice": {
+      "method": "search",
+      "stressUtilization": 0.3195897215743785,
+      "reason": "the constrained method does not apply"
+    },
+    "surface": {
+      "ok": false,
+      "checks": {
+        "joints": "not read: embreex is not installed (pip install \"loadpath[raytrace]\")",
+        "facets": "4 found",
+        "flats": "1 found",
+        "ragged": "5 found"
+      },
+      "findings": [
+        {
+          "check": "facets",
+          "what": "raw facets",
+          "where": "the body",
+          "at": [
+            66.8,
+            -5.6,
+            2.3
+          ],
+          "why": "4 bare triangles, 0.95 mm2, meeting at up to 65 degrees"
+        },
+        {
+          "check": "facets",
+          "what": "raw facets",
+          "where": "the body",
+          "at": [
+            59.6,
+            -2.4,
+            5.5
+          ],
+          "why": "4 bare triangles, 0.83 mm2, meeting at up to 31 degrees"
+        },
+        {
+          "check": "facets",
+          "what": "raw facets",
+          "where": "the body",
+          "at": [
+            66.8,
+            5.6,
+            -2.3
+          ],
+          "why": "4 bare triangles, 0.95 mm2, meeting at up to 63 degrees"
+        },
+        {
+          "check": "facets",
+          "what": "raw facets",
+          "where": "the body",
+          "at": [
+            63.5,
+            5.6,
+            2.3
+          ],
+          "why": "4 bare triangles, 1 mm2, meeting at up to 67 degrees"
+        },
+        {
+          "check": "flats",
+          "what": "patchwork",
+          "where": "flat face of 246.8 mm2",
+          "at": [
+            81.0,
+            16.8,
+            6.2
+          ],
+          "why": "31 pieces up to 0.014 mm off each other, 0.01 allowed; 0.0571 mm out of flat"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            68.0,
+            6.5,
+            -7.2
+          ],
+          "why": "it turns 24 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            62.2,
+            -6.5,
+            -6.5
+          ],
+          "why": "it turns 22 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            123.3,
+            9.8,
+            5.4
+          ],
+          "why": "it turns 22 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            124.0,
+            9.8,
+            -5.5
+          ],
+          "why": "it turns 22 degrees off the surface round it"
+        },
+        {
+          "check": "ragged",
+          "what": "ragged or pinched surface",
+          "where": "generated surface",
+          "at": [
+            68.0,
+            -6.5,
+            7.2
+          ],
+          "why": "it turns 20 degrees off the surface round it"
+        }
+      ],
+      "notRead": [
+        "lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge"
+      ],
+      "seconds": 0.59
+    },
+    "trace": [
+      {
+        "material": "pa12",
+        "volumeFraction": 0.3,
+        "mass": 53.33816394011008,
+        "massReduction": 0.5744080734972251,
+        "safetyFactor": 14.083782051094609,
+        "voxelSafetyFactor": 13.367761159969646,
+        "bucklingFactor": 56.77554294743636,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 14.083782051094609,
+          "margin": 0.5491402076372309,
+          "voxelSafetyFactor": 13.367761159969646,
+          "tetOverVoxel": 1.053563261832439,
+          "elementSize": 1.5,
+          "contactBand": 3.0,
+          "nodes": 47050,
+          "elements": 211724,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 36.04281997680664,
+          "cases": [
+            {
+              "name": "payload",
+              "peakStress": 2.6061007215854652,
+              "peakAt": [
+                22.5,
+                17.664362335205077,
+                -7.5
+              ],
+              "deflection": 0.507590305576567,
+              "maxDisplacement": 0.5827391213973893
+            },
+            {
+              "name": "side",
+              "peakStress": 3.0871154290680063,
+              "peakAt": [
+                72.34604441033589,
+                14.653955589664102,
+                -7.846044410335898
+              ],
+              "deflection": 0.9105142785871299,
+              "maxDisplacement": 1.1262825218629497
+            }
+          ]
+        },
+        "minMember": 1.4625000000000001,
+        "analysis": {
+          "pitch": 0.9750000000000001,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.0,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 180,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 438.4234279626473,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 14,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.06391125998602297,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 27118317948.90716,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.07480684222534918,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 6078624138.352207,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 6078624138.352207,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6.1e+09 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 3.40228783252467,
+                "safetyFactor": 11.501212333811257
+              },
+              "y": {
+                "interlayerStress": 1.826620469499024,
+                "safetyFactor": 21.422312645680993
+              },
+              "z": {
+                "interlayerStress": 0.9925745148138849,
+                "safetyFactor": 39.423170954521176
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 13.37 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 11.50x the loads, along z 39.42x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1342.0923750000004,
+            "undercutInKeepOuts": 1342.0923750000004,
+            "undercutForced": 1342.0923750000004,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 35.68647215494695,
+            "undercutFacetArea": 20.014526402045817,
+            "interfaceUnderDraftedArea": 6290.919838351526,
+            "wallArea": 10464.942523498965,
+            "p1Draft": 2.210636128482185,
+            "p5Draft": 2.6505494828028775,
+            "underDraftedShare": 0.0034100972914866173
+          }
+        },
+        "warnings": [],
+        "margin": 0.5491402076372309,
+        "passes": false,
+        "start": "cold",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 80,
+          "converged": true,
+          "seconds": 89.21907901763916,
+          "compliance": 61597.36523271719,
+          "caseCompliance": [
+            36403.66096524131,
+            25193.704267475874
+          ],
+          "achievedVolumeFraction": 0.31544461867083473
+        },
+        "reconstruction": {
+          "isoTriangles": 137160,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 100006,
+          "volume": 52810.06330703967,
+          "watertight": true,
+          "surface": {
+            "unevenness": 6.7,
+            "rough": 0.2394,
+            "area": 5337.1,
+            "spots": [
+              {
+                "at": [
+                  74.55,
+                  -14.93,
+                  -8.45
+                ],
+                "degrees": 28.4
+              },
+              {
+                "at": [
+                  74.41,
+                  14.95,
+                  -8.45
+                ],
+                "degrees": 27.8
+              },
+              {
+                "at": [
+                  74.55,
+                  14.95,
+                  8.45
+                ],
+                "degrees": 26.3
+              },
+              {
+                "at": [
+                  73.9,
+                  -14.95,
+                  8.28
+                ],
+                "degrees": 24.8
+              },
+              {
+                "at": [
+                  122.0,
+                  -11.68,
+                  3.25
+                ],
+                "degrees": 21.2
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.5715958920548416,
+        "mass": 78.12887204828237,
+        "massReduction": 0.3765998918175608,
+        "safetyFactor": 23.493714136766734,
+        "bucklingFactor": 155.93089589296667,
+        "calibration": {
+          "tetOverVoxel": 1.040569823659779,
+          "safetyFactor": 24.446849976408615
+        },
+        "minMember": 1.632566582211972,
+        "analysis": {
+          "pitch": 1.088377721474648,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.001979605686301524,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 259,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 667.7394159110584,
+        "closedBores": [
+          {
+            "id": "cable-channel",
+            "end": "p1",
+            "at": [
+              110.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 23,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.041343751496019925,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1699628399913.9692,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.042564576813124644,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1289106550841.372,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 1289106550841.372,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 1.3e+12 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 1.8832648784194612,
+                "safetyFactor": 20.77797724101832
+              },
+              "y": {
+                "interlayerStress": 1.2393104984522088,
+                "safetyFactor": 31.574359154932697
+              },
+              "z": {
+                "interlayerStress": 0.6011837549937359,
+                "safetyFactor": 65.08897563776723
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 23.49 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 20.78x the loads, along z 65.09x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1994.6013750000006,
+            "undercutInKeepOuts": 1994.6013750000006,
+            "undercutForced": 1994.6013750000006,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 43.31844283545438,
+            "undercutFacetArea": 8.47719635494803,
+            "interfaceUnderDraftedArea": 6326.127027777718,
+            "wallArea": 10575.883297591336,
+            "p1Draft": 2.1246387009736245,
+            "p5Draft": 2.6587003022059013,
+            "underDraftedShare": 0.0040959645276456656
+          }
+        },
+        "warnings": [
+          "the part closes over 1 bore end(s) (cable-channel p1): no fastener goes through, so it does not pass. Extend the keep-out over the head and the driver's reach if this repeats."
+        ],
+        "margin": 1.2889393822846105,
+        "passes": false,
+        "start": "warm from 0.300",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 61,
+          "converged": true,
+          "seconds": 119.96887612342834,
+          "compliance": 31971.45395923835,
+          "caseCompliance": [
+            22400.30675417394,
+            9571.147205064412
+          ],
+          "achievedVolumeFraction": 0.5648105820798529
+        },
+        "reconstruction": {
+          "isoTriangles": 143848,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 85674,
+          "volume": 77355.3188596855,
+          "watertight": true,
+          "surface": {
+            "unevenness": 5.02,
+            "rough": 0.0798,
+            "area": 3414.6,
+            "spots": [
+              {
+                "at": [
+                  67.4,
+                  9.1,
+                  -0.97
+                ],
+                "degrees": 26.2
+              },
+              {
+                "at": [
+                  62.85,
+                  -9.77,
+                  3.25
+                ],
+                "degrees": 22.7
+              },
+              {
+                "at": [
+                  63.0,
+                  -10.4,
+                  -8.45
+                ],
+                "degrees": 19.8
+              },
+              {
+                "at": [
+                  64.8,
+                  11.05,
+                  8.37
+                ],
+                "degrees": 19.6
+              },
+              {
+                "at": [
+                  62.2,
+                  8.45,
+                  -8.92
+                ],
+                "degrees": 16.1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.489251569911821,
+        "mass": 71.70982986698313,
+        "massReduction": 0.4278182376779318,
+        "safetyFactor": 23.47183771603207,
+        "bucklingFactor": 134.53709898418123,
+        "calibration": {
+          "tetOverVoxel": 1.040569823659779,
+          "safetyFactor": 24.424086033142437
+        },
+        "notConfirmed": true,
+        "minMember": 1.5865725948785263,
+        "analysis": {
+          "pitch": 1.0577150632523509,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.001979605686301527,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 214,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 766.3123999288974,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.042497331602880876,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1308615525722.4377,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.04260424821005668,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1277748104841.167,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 1277748104841.167,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 1.3e+12 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 1.9179993752488897,
+                "safetyFactor": 20.401693184874436
+              },
+              "y": {
+                "interlayerStress": 1.266051025170399,
+                "safetyFactor": 30.90747055581121
+              },
+              "z": {
+                "interlayerStress": 0.6666560866954699,
+                "safetyFactor": 58.69658368616017
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 23.47 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 20.40x the loads, along z 58.70x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1438.4857500000005,
+            "undercutInKeepOuts": 1438.4857500000005,
+            "undercutForced": 1438.4857500000005,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 52.705384802908924,
+            "undercutFacetArea": 30.24527397619807,
+            "interfaceUnderDraftedArea": 6185.513742278794,
+            "wallArea": 10982.95218162063,
+            "p1Draft": 2.1247681575259856,
+            "p5Draft": 2.6410361447427766,
+            "underDraftedShare": 0.004798835862283777
+          }
+        },
+        "warnings": [
+          "not confirmed on the tetrahedral mesh (a lighter outcome was delivered first); its safety factor is the calibrated estimate, not a failure"
+        ],
+        "margin": 1.2133182364311792,
+        "passes": false,
+        "start": "warm from 0.572",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 56,
+          "converged": true,
+          "seconds": 58.35759210586548,
+          "compliance": 35009.41156375077,
+          "caseCompliance": [
+            24784.0210557616,
+            10225.390507989168
+          ],
+          "achievedVolumeFraction": 0.49519714722353736
+        },
+        "reconstruction": {
+          "isoTriangles": 141812,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 84704,
+          "volume": 70999.83155146844,
+          "watertight": true,
+          "surface": {
+            "unevenness": 4.97,
+            "rough": 0.0953,
+            "area": 4286.7,
+            "spots": [
+              {
+                "at": [
+                  62.2,
+                  -6.49,
+                  -5.85
+                ],
+                "degrees": 21.8
+              },
+              {
+                "at": [
+                  68.05,
+                  -6.49,
+                  5.85
+                ],
+                "degrees": 21.7
+              },
+              {
+                "at": [
+                  68.05,
+                  6.47,
+                  -6.5
+                ],
+                "degrees": 21.3
+              },
+              {
+                "at": [
+                  68.05,
+                  6.5,
+                  5.69
+                ],
+                "degrees": 17.9
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.4473246789678248,
+        "mass": 67.84772966516962,
+        "massReduction": 0.4586344215098713,
+        "safetyFactor": 22.442120490654684,
+        "bucklingFactor": 120.13529836354749,
+        "calibration": {
+          "tetOverVoxel": 1.040569823659779,
+          "safetyFactor": 23.352593361512056
+        },
+        "notConfirmed": true,
+        "minMember": 1.5575625301265497,
+        "analysis": {
+          "pitch": 1.0383750200843664,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.001979605686301527,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 199,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 546.6396121003672,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 21,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.04455906920277068,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 834362558041.0682,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.04263694543975767,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1268469585634.132,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 834362558041.0682,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 8.3e+11 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 1.976114327890148,
+                "safetyFactor": 19.80170591869923
+              },
+              "y": {
+                "interlayerStress": 1.3960958101965837,
+                "safetyFactor": 28.028473760048573
+              },
+              "z": {
+                "interlayerStress": 0.7338859948704964,
+                "safetyFactor": 53.31950065284155
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 22.44 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 19.80x the loads, along z 53.32x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1208.6246250000004,
+            "undercutInKeepOuts": 1208.6246250000004,
+            "undercutForced": 1208.6246250000004,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 72.76974311992802,
+            "undercutFacetArea": 46.49972800495226,
+            "interfaceUnderDraftedArea": 6137.216447920357,
+            "wallArea": 11125.417285887826,
+            "p1Draft": 2.035638535047781,
+            "p5Draft": 2.6348237451044785,
+            "underDraftedShare": 0.006540855165247034
+          }
+        },
+        "warnings": [
+          "not confirmed on the tetrahedral mesh (a lighter outcome was delivered first); its safety factor is the calibrated estimate, not a failure"
+        ],
+        "margin": 1.170880741383095,
+        "passes": false,
+        "start": "warm from 0.489",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 60,
+          "converged": true,
+          "seconds": 60.4356689453125,
+          "compliance": 37678.43731547997,
+          "caseCompliance": [
+            26802.099292207415,
+            10876.338023272558
+          ],
+          "achievedVolumeFraction": 0.4585689363089311
+        },
+        "reconstruction": {
+          "isoTriangles": 140496,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 85140,
+          "volume": 67175.9699655145,
+          "watertight": true,
+          "surface": {
+            "unevenness": 5.1,
+            "rough": 0.1087,
+            "area": 4659.7,
+            "spots": [
+              {
+                "at": [
+                  68.05,
+                  -6.5,
+                  -6.64
+                ],
+                "degrees": 21.8
+              },
+              {
+                "at": [
+                  62.2,
+                  6.5,
+                  -7.38
+                ],
+                "degrees": 20.3
+              },
+              {
+                "at": [
+                  62.2,
+                  -6.5,
+                  6.22
+                ],
+                "degrees": 18.6
+              },
+              {
+                "at": [
+                  66.75,
+                  5.52,
+                  5.85
+                ],
+                "degrees": 18.1
+              },
+              {
+                "at": [
+                  114.18,
+                  -1.95,
+                  5.85
+                ],
+                "degrees": 15.9
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.42221736214521743,
+        "mass": 65.1773360650132,
+        "massReduction": 0.4799418283056387,
+        "safetyFactor": 22.742623676964715,
+        "voxelSafetyFactor": 21.842274129359378,
+        "bucklingFactor": 109.72700076310919,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 22.742623676964715,
+          "margin": 1.0842509736808998,
+          "voxelSafetyFactor": 21.842274129359378,
+          "tetOverVoxel": 1.0412205039765126,
+          "elementSize": 1.5,
+          "contactBand": 3.0,
+          "nodes": 53992,
+          "elements": 252661,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 46.078675270080566,
+          "cases": [
+            {
+              "name": "payload",
+              "peakStress": 1.9117522009390227,
+              "peakAt": [
+                22.5,
+                17.64986891303989,
+                -7.5
+              ],
+              "deflection": 0.3967395315952025,
+              "maxDisplacement": 0.45764930807929444
+            },
+            {
+              "name": "side",
+              "peakStress": 1.753171561885347,
+              "peakAt": [
+                30.084595771468596,
+                11.915404228531404,
+                -10.584595771468596
+              ],
+              "deflection": 0.4611478450441792,
+              "maxDisplacement": 0.5578388550769595
+            }
+          ]
+        },
+        "minMember": 1.536853909825756,
+        "analysis": {
+          "pitch": 1.0245692732171707,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.001979605686301527,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 195,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 464.302588621751,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.04578277857321853,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 645026357458.1471,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.041447517488584794,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1659632310945.6584,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 645026357458.1471,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6.5e+11 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 2.040740488161515,
+                "safetyFactor": 19.174625587921252
+              },
+              "y": {
+                "interlayerStress": 1.405804876042429,
+                "safetyFactor": 27.834897608811318
+              },
+              "z": {
+                "interlayerStress": 0.7515861378838152,
+                "safetyFactor": 52.0638058769755
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 21.84 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 19.17x the loads, along z 52.06x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1164.1353750000003,
+            "undercutInKeepOuts": 1164.1353750000003,
+            "undercutForced": 1164.1353750000003,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 72.58591839953823,
+            "undercutFacetArea": 46.89256637865017,
+            "interfaceUnderDraftedArea": 6137.441030686279,
+            "wallArea": 11187.196514298783,
+            "p1Draft": 2.021352147267715,
+            "p5Draft": 2.6341134044280765,
+            "underDraftedShare": 0.006488302793891516
+          }
+        },
+        "warnings": [],
+        "margin": 1.0842509736808998,
+        "passes": true,
+        "start": "warm from 0.447",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 46,
+          "converged": true,
+          "seconds": 51.34702110290527,
+          "compliance": 39841.53936636393,
+          "caseCompliance": [
+            28308.83654068435,
+            11532.70282567958
+          ],
+          "achievedVolumeFraction": 0.4326958258015944
+        },
+        "reconstruction": {
+          "isoTriangles": 140152,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 85576,
+          "volume": 64532.015905953675,
+          "watertight": true,
+          "surface": {
+            "unevenness": 5.35,
+            "rough": 0.1251,
+            "area": 4740.0,
+            "spots": [
+              {
+                "at": [
+                  62.2,
+                  -6.49,
+                  -6.5
+                ],
+                "degrees": 24.0
+              },
+              {
+                "at": [
+                  62.2,
+                  6.5,
+                  -7.34
+                ],
+                "degrees": 23.5
+              },
+              {
+                "at": [
+                  123.95,
+                  9.75,
+                  5.48
+                ],
+                "degrees": 22.3
+              },
+              {
+                "at": [
+                  62.2,
+                  -6.5,
+                  5.91
+                ],
+                "degrees": 18.6
+              },
+              {
+                "at": [
+                  116.15,
+                  -1.32,
+                  -3.9
+                ],
+                "degrees": 18.4
+              }
+            ]
+          }
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.40109153098861994,
+        "mass": 63.487413949404925,
+        "massReduction": 0.4934259296637007,
+        "safetyFactor": 21.691186048216263,
+        "voxelSafetyFactor": 20.8454882651953,
+        "bucklingFactor": 104.19481693581639,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 21.691186048216263,
+          "margin": 1.0427009942622674,
+          "voxelSafetyFactor": 20.8454882651953,
+          "tetOverVoxel": 1.040569823659779,
+          "elementSize": 1.5,
+          "contactBand": 3.0,
+          "nodes": 52942,
+          "elements": 246325,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 37.047463178634644,
+          "cases": [
+            {
+              "name": "payload",
+              "peakStress": 2.004420633012854,
+              "peakAt": [
+                24.0,
+                17.656070872491185,
+                -7.5
+              ],
+              "deflection": 0.4176581454682791,
+              "maxDisplacement": 0.4795170058009872
+            },
+            {
+              "name": "side",
+              "peakStress": 1.7590994296752411,
+              "peakAt": [
+                30.085543349245437,
+                11.914456650754564,
+                -10.585543349245436
+              ],
+              "deflection": 0.4795238546346265,
+              "maxDisplacement": 0.5798975880439656
+            }
+          ]
+        },
+        "minMember": 1.523454881530283,
+        "analysis": {
+          "pitch": 1.0156365876868554,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.001979605686301527,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "shoulder-boss",
+              "volume": 10177.758,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "wrist-boss",
+              "volume": 7840.623,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "features": [
+            {
+              "id": "shoulder-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "wrist-bearing",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 120,
+              "reach": 3.0,
+              "halfWidth": 11.0
+            },
+            {
+              "id": "cable-channel",
+              "ok": true,
+              "worst": 0.0,
+              "kind": "into",
+              "limit": 0.05,
+              "share": 0.0,
+              "into": 0.0,
+              "beyond": 0.0,
+              "sections": 194,
+              "reach": 3.0,
+              "halfWidth": 5.0
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 391.8837148694083,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "shoulder-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "shoulder-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "wrist-bearing",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 22.0,
+            "drawn": 22.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 22.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.488,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 22.0,
+            "measured": 21.996,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              21.508,
+              22.484
+            ],
+            "clearanceAsBuilt": [
+              -0.492,
+              0.484
+            ],
+            "verdict": "holds",
+            "instruction": "wrist-bearing: prints to fit as drawn (22.00 mm in the file)"
+          },
+          {
+            "id": "cable-channel",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 10.0,
+            "drawn": 10.0,
+            "window": [
+              null,
+              null
+            ],
+            "target": 10.0,
+            "process": "cast",
+            "bias": 0.0,
+            "tolerance": 0.44,
+            "orientation": "unknown",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 10.0,
+            "measured": 10.9422,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              10.502,
+              11.382
+            ],
+            "clearanceAsBuilt": [
+              0.502,
+              1.382
+            ],
+            "verdict": "holds",
+            "instruction": "cable-channel: prints to fit as drawn (10.00 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "payload",
+              "utilization": 0.04797201136658677,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 413868658361.4309,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "side",
+              "utilization": 0.04116217339742235,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1772205275994.3396,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.174,
+            "fatigueSlope": 9.5,
+            "creepRatio": 1.57,
+            "creepExponent": 0.22,
+            "rupturePerDecade": 0.1,
+            "source": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+            "quality": "measured",
+            "creepStressExponent": 0.48,
+            "note": "PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz (it was 0.30, and published bars broke below that); a slow load in one direction lasts longer"
+          },
+          "undeclared": [
+            "payload",
+            "side"
+          ],
+          "heldHours": null,
+          "cycles": 413868658361.4309,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.3872809098474076,
+              "staticSafetyFactor": 2.582105067853744,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.30392255532953855,
+              "staticSafetyFactor": 3.2903118984233184,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.23850625550954901,
+              "staticSafetyFactor": 4.192762147322225,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.18717016200231174,
+              "staticSafetyFactor": 5.342731925335669,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "payload, side: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 4.1e+11 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 2.159411349410799,
+                "safetyFactor": 18.12088039330049
+              },
+              "y": {
+                "interlayerStress": 1.5252339750170212,
+                "safetyFactor": 25.655365290543056
+              },
+              "z": {
+                "interlayerStress": 0.8482582105998687,
+                "safetyFactor": 46.13033424685221
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 20.85 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 18.12x the loads, along z 46.13x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "manufacturing": {
+          "access": {
+            "kind": "casting",
+            "directions": [
+              "+z",
+              "-z"
+            ],
+            "draw": "+z",
+            "sides": 2,
+            "draft": 1.5,
+            "undercutVolume": 1119.6461250000002,
+            "undercutInKeepOuts": 1119.6461250000002,
+            "undercutForced": 1119.6461250000002,
+            "undercutGrown": 0.0
+          },
+          "draft": {
+            "required": 1.5,
+            "parting": -3.552713678800501e-15,
+            "underDraftedArea": 77.07877918499408,
+            "undercutFacetArea": 44.449026272688066,
+            "interfaceUnderDraftedArea": 6096.11996863547,
+            "wallArea": 11225.860395446145,
+            "p1Draft": 1.9929774232276547,
+            "p5Draft": 2.632949369070019,
+            "underDraftedShare": 0.006866180093978513
+          }
+        },
+        "warnings": [],
+        "margin": 1.0427009942622674,
+        "passes": true,
+        "start": "warm from 0.422",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 46,
+          "converged": true,
+          "seconds": 44.732624769210815,
+          "compliance": 42330.797211650235,
+          "caseCompliance": [
+            30268.66669665525,
+            12062.13051499498
+          ],
+          "achievedVolumeFraction": 0.41021189950446885
+        },
+        "reconstruction": {
+          "isoTriangles": 139420,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "parting": -3.552713678800501e-15,
+          "triangles": 86314,
+          "volume": 62858.82569248012,
+          "watertight": true,
+          "surface": {
+            "unevenness": 5.35,
+            "rough": 0.1217,
+            "area": 4821.5,
+            "spots": [
+              {
+                "at": [
+                  68.05,
+                  6.49,
+                  -7.15
+                ],
+                "degrees": 24.4
+              },
+              {
+                "at": [
+                  62.2,
+                  -6.48,
+                  -6.5
+                ],
+                "degrees": 22.0
+              },
+              {
+                "at": [
+                  123.3,
+                  9.75,
+                  5.37
+                ],
+                "degrees": 21.8
+              },
+              {
+                "at": [
+                  123.95,
+                  9.75,
+                  -5.48
+                ],
+                "degrees": 21.7
+              },
+              {
+                "at": [
+                  68.05,
+                  -6.49,
+                  7.15
+                ],
+                "degrees": 19.6
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "memory": {
+      "peakGB": 3.57
+    },
+    "vsBaseline": {
+      "massAtTarget": -0.0196457129055142
+    }
+  }
+]
