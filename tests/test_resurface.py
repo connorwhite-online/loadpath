@@ -3056,6 +3056,33 @@ def test_panel_staggered_deviation_keeps_group_order_and_excludes_all_fit_sites(
     assert not report["pass"] and report["p99"] == np.percentile(expected[-9:], 99)
 
 
+def test_panel_staggered_deviation_preserves_xyz_rounding_and_first_peak():
+    from unittest.mock import Mock
+    from loadpath import panel
+
+    chart = object.__new__(panel._PanelMap)
+    chart.frame, _ = panel._layout("+y", (-1, 1, -1, 1), [])
+    x = y = np.array([-1., 0., 1.])
+    heights = np.zeros((3, 3))
+    heights[::2, ::2] = np.nan
+    points = (np.column_stack((panel._grid(x, y), np.zeros(9))) @ chart.frame).reshape(3, 3, 3)
+    chart.evaluate_grid = Mock(return_value=(points, None))
+
+    # Both small squares survive when added together first in XYZ order.
+    # Summing in chart order (ZXY) would round each away and pass.
+    points[1, 1] += [2.**-26, 2.**-26, 1.5]
+    points[1, 0, 2] += 1.5
+    report, _ = chart.staggered_deviation(x, y, heights, 1.5)
+    assert not report["pass"] and report["overTolerance"] == 1
+    assert report["p99"] == np.nextafter(1.5, np.inf)
+
+    # The centre wins an exact tie even though the midpoint comes first in the lattice.
+    points[1, 1, :2] = 0
+    report, _ = chart.staggered_deviation(x, y, heights, 1.5)
+    assert report["pass"] and report["maxAt"] == [0., 0., 0.]
+    assert report["stepPoint"] == [0., 0., 1.5]
+
+
 def test_panel_midpoints_locate_trim_missed_by_centres():
     from pathlib import Path
     from tempfile import TemporaryDirectory

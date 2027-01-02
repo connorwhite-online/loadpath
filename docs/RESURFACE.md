@@ -1955,6 +1955,37 @@ one GLB decode, export and checks took 1.125 → 1.088 s, excluding
 rendering. The batch change was inconclusive (−4.0%, interval −11.4%
 to +2.3%).
 
+### Measuring the three withheld groups
+
+The six panel views only reorder and sign the XYZ axes. Use that
+mapping to subtract each coordinate directly from the reopened grid
+and reuse one scalar buffer for the squares. Add in world XYZ order
+to preserve rounding at the tolerance. Keep the three p99 checks and
+recover the first worst pair in group order for the report.
+
+Against `2a487bea`, the joined polish command gave identical distances
+on all 35,040 withheld rays. All five STEP data sections and nine images
+matched byte for byte. The four clean windows retained A+ across 16
+joins and the wiper control failed distance. Reopened points and normals
+also matched at 768² cell centres and 200,000 fresh rays per window
+(PCG64 seed 25001 in benchmark order).
+
+Warm medians on one logical CPU with one BLAS thread include STEP point
+evaluation and exclude source ray tracing. The 769² stress case uses
+the same windshield with a denser check lattice. Peak allocations use
+`tracemalloc` after preparing inputs. The 95% bootstrap intervals
+resample adjacent pairs of opposite order together.
+
+| Staggered deviation | Pairs | Before → after | Median paired change (95% interval) | Peak traced allocation |
+|---|---:|---:|---:|---:|
+| Five 97² lattices | 200 | 6.76 → 4.63 ms | −29.2% (−32.9% to −23.8%) | 1.19 → 0.375 MB |
+| One 769² windshield lattice | 48 | 55.08 → 25.94 ms | −49.3% (−54.5% to −45.8%) | 74.46 → 22.47 MB |
+
+Validation accounts for only a few milliseconds of the full batch.
+With one decode, five fits, STEP export and checks, the 24 warm pairs
+took 1.044 → 1.083 s excluding rendering. The paired change was
+inconclusive (+1.6%, interval −7.2% to +9.6%).
+
 ## From a concept silhouette
 
 ```sh

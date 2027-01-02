@@ -14,6 +14,8 @@ Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
 Checked rectangular grid writes against indexed evaluation on repeated
 and shuffled seam hits and the full Carrera zebra grids.
+Checked staggered distances against explicit XYZ differences in all
+six axis views and on the reopened Carrera windows.
 Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
 Checked skipping discarded GLB normals against the ordinary scene loader
@@ -431,7 +433,10 @@ class _PanelMap:
     def deviation(self, xy, heights, tolerance):
         """Return a summary and per-ray distances including lateral drift after STEP import."""
         points = self.evaluate(xy, normals=False)[0]
-        return self._deviation(np.column_stack((xy, heights)), points, tolerance)
+        source = np.column_stack((xy, heights)) @ self.frame
+        error = np.linalg.norm(points - source, axis=1)
+        worst = int(np.argmax(error))
+        return self._deviation(error, tolerance, source[worst], points[worst])
 
     def staggered_deviation(self, x, y, heights, tolerance):
         """Check the three withheld groups in their original row-major order."""
@@ -440,30 +445,42 @@ class _PanelMap:
         # its own p99 check, even if the pooled distances would pass.
         sites = {"centres": np.s_[1::2, 1::2], "uMidpoints": np.s_[1::2, ::2],
                  "vMidpoints": np.s_[::2, 1::2]}
-        count = heights.size - heights[::2, ::2].size
-        samples = np.empty((count, 3))
-        points = np.empty_like(samples)
+        error = np.empty(heights.size - heights[::2, ::2].size)
+        scratch = np.empty(max(heights[ij].size for ij in sites.values()))
+        # _layout is a signed permutation. Sum squares in world XYZ order
+        # as in np.linalg.norm, since even one ulp can change a pass.
+        axes = np.abs(self.frame).argmax(axis=0)
         groups = {}
         start = 0
         for name, (i, j) in sites.items():
             h = heights[i, j]
             section = slice(start, start + h.size)
-            block = samples[section].reshape(*h.shape, 3)
-            block[..., 0], block[..., 1], block[..., 2] = x[i, None], y[j], h
-            points[section].reshape(block.shape)[:] = grid[i, j]
+            total = error[section].reshape(h.shape)
+            coords = x[i, None], y[j], h
+            for k, axis in enumerate(axes):
+                d = total if k == 0 else scratch[:h.size].reshape(h.shape)
+                difference = np.subtract if self.frame[axis, k] > 0 else np.add
+                difference(grid[i, j, k], coords[axis], out=d)
+                np.square(d, out=d)
+                if k:
+                    total += d
             groups[name] = section
             start = section.stop
-        return self._deviation(samples, points, tolerance, groups)
+        np.sqrt(error, out=error)
 
-    def _deviation(self, samples, points, tolerance, groups=None):
-        source = samples @ self.frame
-        error = np.linalg.norm(points - source, axis=1)
+        # Recover only the first worst pair, preserving ties between groups.
         worst = int(np.argmax(error))
-        report = {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))),
-                  "p99": float(np.percentile(error, 99)), "max": float(error[worst]),
-                  "overTolerance": int(np.count_nonzero(error > tolerance)),
-                  "maxAt": source[worst].tolist(), "stepPoint": points[worst].tolist()}
-        if groups is not None:
+        name = next(key for key, group in groups.items() if worst < group.stop)
+        i, j = sites[name]
+        u, v = divmod(worst - groups[name].start, len(y[j]))
+        sample = np.array([x[i][u], y[j][v], heights[i, j][u, v]], float) @ self.frame
+        return self._deviation(error, tolerance, sample, grid[i, j][u, v], groups)
+
+    @staticmethod
+    def _deviation(error, tolerance, max_at, step_point, groups=None):
+        if groups is None:
+            p99 = float(np.percentile(error, 99))
+        else:
             # Keep the centre check independent. Pooling all samples can
             # hide a local failure in the tail of one sampling pattern.
             checks = {}
@@ -471,9 +488,14 @@ class _PanelMap:
                 section = error[group]
                 p99 = float(np.percentile(section, 99))
                 checks[name] = {"samples": len(section), "p99": p99, "pass": p99 <= tolerance}
+            p99 = max(c["p99"] for c in checks.values())
+        report = {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))),
+                  "p99": p99, "max": float(error.max()),
+                  "overTolerance": int(np.count_nonzero(error > tolerance)),
+                  "maxAt": max_at.tolist(), "stepPoint": step_point.tolist()}
+        if groups is not None:
             report["groups"] = checks
-            report["p99"] = max(c["p99"] for c in checks.values())
-        report["pass"] = report["p99"] <= tolerance
+        report["pass"] = p99 <= tolerance
         return report, error
 
     def evaluate_grid(self, x, y, *, normals=True):
