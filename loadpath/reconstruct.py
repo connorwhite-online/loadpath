@@ -1239,14 +1239,17 @@ def _cover(du, sd, preserve, design, keep_out, sdfs, step, r, inset, clearance):
 HELD = 0.5           # density beside a drawn shape from which its edge cells stay as full as analysed: the surface's level
 
 
-def _filter_shed(domain: Domain, min_member):
-    """The density the optimizer's filter leaves round the drawn cells when nothing grows beside them, on the level
-    `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge."""
+def _filter_shed(domain: Domain, min_member, preserve):
+    """The density the optimizer's filter leaves round the cells of the drawn shapes (`preserve`) when nothing grows beside them, on
+    the level `simp.boundary_field` gives the surface; its largest, with the filter cut short at the design space's edge. The cells
+    the domain pins under a load are grown material, not drawn: counted here, a shelf's top was taken for a boss's spill and came out
+    dished 1.6 mm."""
     from .simp import GridFilter, filter_radius
 
     r = filter_radius(domain, min_member)
     h = GridFilter(domain, r)
-    f = (h @ domain.preserve.astype(float)) / h.sum()
+    drawn = domain.preserve & (_min_sdf(preserve, domain.mesh.elem_centers()) < 0.5 * domain.pitch)
+    f = (h @ drawn.astype(float)) / h.sum()
     return domain.full_grid(np.clip(0.5 + r / domain.pitch * (f - 0.5), 0.0, 1.0))
 
 
@@ -1255,7 +1258,7 @@ def _without_shed(grid, domain: Domain, preserve, min_member):
     where the design space ends at it. That is not material that grew. Meshed, it stood 1 mm proud of an arm link's
     shoulder boss and was cut flat by the design box. A cell keeps its density within a cell of more than the shapes
     account for; elsewhere it takes the shape's own level where that is less."""
-    shed = _filter_shed(domain, min_member)
+    shed = _filter_shed(domain, min_member, preserve)
     idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
     sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
     out = (sd >= 0.25 * domain.pitch) & (shed > 0)
