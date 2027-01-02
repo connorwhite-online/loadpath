@@ -137,6 +137,8 @@ catch a phantom ridge or a lump before anyone looks:
   packed still angles against separate full-frame arrays on the Carrera.
   Checked compiled perspective reflections against NumPy rays and
   angles for grid, rotated and Hammersley samples on the Carrera.
+  Checked shared-direction orthographic reflections separately against
+  NumPy on the Carrera, grazing angles and zero-length normals.
   Compared ZebraView.from_mesh stills and crossing light sweeps with
   separate zebra_image calls on the Carrera and its six source windows.
   Checked grid and rotated mesh samples against selected rays from dense
@@ -3170,34 +3172,39 @@ def _reflection_angles(n, m, camera, axis, *, offsets=None):
     return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis), offsets=offsets)
 
 
-@lru_cache(maxsize=1)
-def _mesh_ray_kernel():
-    """Reflect packed normals at visible perspective samples, in mask order."""
+@lru_cache(maxsize=2)
+def _mesh_ray_kernel(*, orthographic=False):
+    """Check the packed and broadcast dot products independently for each lens."""
     from .raster import Camera, _sample_xy_jit, njit
 
     @njit(cache=True, boundscheck=True, error_model="numpy")
     def reflect(n, mask, forward, right, up, focal, offsets):
-        h, w = mask.shape
+        # Orthographic samples share one direction. Walk the packed
+        # buffer as a single row, without scanning the coverage mask.
+        h, w = (1, len(n)) if focal is None else mask.shape
         k = 0
         for j in range(h):
             for i in range(w):
-                if not mask[j, i]:
-                    continue
-                if offsets.size:
-                    sx, sy = _sample_xy_jit(i, j, offsets)
+                if focal is None:
+                    a, b, c = forward
                 else:
-                    sx, sy = _sample_xy_jit(i, j, None)
-                u = (sx - w / 2) / focal
-                v = (h / 2 - sy) / focal
-                a = forward[0] + u*right[0] + v*up[0]
-                b = forward[1] + u*right[1] + v*up[1]
-                c = forward[2] + u*right[2] + v*up[2]
+                    if not mask[j, i]:
+                        continue
+                    if offsets.size:
+                        sx, sy = _sample_xy_jit(i, j, offsets)
+                    else:
+                        sx, sy = _sample_xy_jit(i, j, None)
+                    u = (sx - w / 2) / focal
+                    v = (h / 2 - sy) / focal
+                    a = forward[0] + u*right[0] + v*up[0]
+                    b = forward[1] + u*right[1] + v*up[1]
+                    c = forward[2] + u*right[2] + v*up[2]
                 x, y, z = n[k, 0], n[k, 1], n[k, 2]
                 length = max(np.sqrt(x*x + y*y + z*z), 1e-12)
                 x /= length
                 y /= length
                 z /= length
-                # Packed einsum reduces X and Z first and adds to +0.
+                # The checked einsum reduces X and Z first and adds to +0.
                 scale = 2. * (x*a + z*c + y*b + 0.)
                 n[k, 0] = a - scale*x
                 n[k, 1] = b - scale*y
@@ -3210,7 +3217,8 @@ def _mesh_ray_kernel():
         return None
     # A different einsum reduction can move a grazing stripe. Check the
     # compiled arithmetic against NumPy before using it on this build.
-    cam = Camera(position=(1., 2., 3.), look_at=(0., 0., 0.), width=13, height=9)
+    cam = Camera(position=(1., 2., 3.), look_at=(0., 0., 0.), width=13, height=9,
+                 ortho=4. if orthographic else None)
     mask = np.ones((cam.height, cam.width), bool)
     n = np.arange(3*mask.size, dtype=float).reshape(-1, 3) - mask.size
     offsets = _zebra_offsets(cam, 2, "rotated")
@@ -3232,16 +3240,20 @@ def _mesh_reflections(n, m, camera, axes=None, *, offsets=None, overwrite=False)
         return rays if axes is None else _stripe_angles(rays, axes)
 
     # Only the native projection guarantees a matching mask and sensor.
-    # Read it once instead of retaining an index per visible ray.
-    if camera.perspective and overwrite and type(camera) is Camera and n.shape[1:] == (3,):
-        kernel = _mesh_ray_kernel()
+    # Read the mask once for perspective rays and skip it for parallel rays.
+    if overwrite and type(camera) is Camera and n.shape[1:] == (3,):
+        kernel = _mesh_ray_kernel() if camera.perspective else _mesh_ray_kernel(orthographic=True)
         if kernel is not None:
-            kernel(n, m, camera.forward, camera.right, camera.up, camera.focal,
-                   np.empty(0) if offsets is None else offsets)
+            args = (m, camera.forward, camera.right, camera.up, camera.focal,
+                    np.empty(0) if offsets is None else offsets)
+            if camera.perspective or axes is None:
+                kernel(n, *args)
             if axes is None:
                 return n
             out = n.reshape(-1)[:len(n)]
             for block in _probe_blocks(len(n), step):
+                if not camera.perspective:
+                    kernel(n[block], *args)
                 # Finish both projections before overwriting any rays.
                 out[block] = _stripe_angles(n[block], axes)
             return out

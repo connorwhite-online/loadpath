@@ -2368,6 +2368,37 @@ def test_mesh_zebra_streams_perspective_rays_only_with_matching_rounding():
         assert actual.tobytes() == angles.tobytes()
 
 
+def test_mesh_zebra_checks_orthographic_rounding_and_skips_the_mask():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Broadcasting a single direction can select a different einsum
+    # reduction from the packed perspective dot products.
+    def xyz(expr, n, d):
+        assert d.shape == (3,)
+        x, y, z = (n*d).T
+        return x + y + z
+
+    with patch.object(np, "einsum", xyz):
+        assert Q._mesh_ray_kernel.__wrapped__(orthographic=True) is None
+
+    cam = Camera(direction=(1., -2., 3.), width=13, height=9)
+    normals = np.random.default_rng(17).normal(size=(49, 3))
+    normals[:3] = [[-0., 0., 0.], [0., 1e-13, 0.], [2., 1., 0.]]
+    expected = Q._reflected_rays(normals, None, cam, normalize=True)
+    axes = Q._stripe_axes(cam, cam.right + .25*cam.up)
+    angles = np.arctan2(expected @ axes[0], expected @ axes[1])
+    kernel = Q._mesh_ray_kernel(orthographic=True)
+    # Parallel rays need only the packed normals, including a short tail.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 12*4*normals.itemsize), \
+            patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as reference:
+        rays = Q._mesh_reflections(normals.copy(), None, cam, overwrite=True)
+        actual = Q._mesh_reflections(normals.copy(), None, cam, axes, overwrite=True)
+        assert reference.called == (kernel is None)
+    assert rays.tobytes() == expected.tobytes()
+    assert actual.tobytes() == angles.tobytes()
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.

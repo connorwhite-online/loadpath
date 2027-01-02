@@ -9883,6 +9883,23 @@ warm pairs on one CPU). All 50 visibility passes matched in depth
 and triangle ownership. All 704 sweep frames and 26,061,384 mesh
 angles matched exactly.
 
+Orthographic mesh zebras share one incident direction across all
+visible samples. For large private buffers, the compiled loop walks
+the packed normals directly and replaces each with its reflection.
+Stills project one block at a time. A broadcast dot product can sum
+the components in a different order from a perspective dot product,
+so each lens checks its own rays against NumPy before using the loop.
+A mismatch keeps the NumPy path to avoid shifting grazing stripes.
+
+At 1920 × 1080 with four rotated samples per pixel, reflecting the
+2,378,703 visible samples of the orthographic Carrera took 38.60 →
+16.94 ms. Peak traced temporary allocations for this step fell from
+2.62 MB to about 1 KB. Including stripe projection took 52.10 →
+32.82 ms (medians of 16 alternating warm pairs on one CPU). Complete
+stills took 348 → 309 ms over 12 warm pairs. The first compilation
+and check added 184 ms with the compiler runtime warm. All 704 sweep
+frames and 26,061,384 mesh angles matched byte for byte.
+
 For a nearly vertical strip, projecting camera up by subtraction
 can lose the small component that determines a grazing reflection.
 Scans now form the perpendicular directly from sine and cosine for all
