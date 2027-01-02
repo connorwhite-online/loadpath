@@ -194,3 +194,12 @@ def test_the_audit_gives_a_drawn_half_back_by_function():
     P = lo + (np.argwhere(full) + 0.5) * 0.17
     at = audit.classify(study, report, P, 0.17)[0]
     assert (at == audit.FUNCTIONS.index("filler")).mean() < 0.01
+
+
+def test_the_summary_says_what_a_wall_no_load_needs_costs():
+    from loadpath.enclosure import _headline
+
+    out = {"parts": {"cover": {"ok": True, "designReport": {"thinner": {"says": "no load needs the 1.2 mm wall"}}}, "base": {"ok": True}},
+           "retention": {"ok": True}, "interior": {"ok": True, "summary": "9 of 9"}}
+    ok, said = _headline(out)
+    assert ok and said.endswith("; cover: no load needs the 1.2 mm wall")

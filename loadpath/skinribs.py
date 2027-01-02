@@ -1795,6 +1795,7 @@ def making(study, wall: float | None = None) -> dict:
     if access is not None and access.kind == "casting":
         k = RESIN_NAMES.get(study.material.name, study.material.name)
         lo, hi = RESIN_WALLS.get("nylon" if k.startswith("pa") else k, (skin, 2 * skin))
+        thin = lo
         w = max(skin, lo)
         a, sign = access.draw
         out.update(process="moulding", wall=w, wallMax=hi, width=LIMITS["moulding"]["rib"][2] * w,
@@ -1811,19 +1812,20 @@ def making(study, wall: float | None = None) -> dict:
         kind = study.process.kind if hasattr(study.process, "kind") else str(study.process)
         try:
             thin = float(limits(kind, study.material.name)["minWall"])
-        except (KeyError, ValueError):
-            thin = 0.8
+        except (KeyError, TypeError, ValueError):
+            thin = None
         # ribs stand two walls apart (interiorstandard.SOURCES "ribs"); a slot open along its length lets loose
         # powder or resin go at that, and a pocket only through a mouth as wide as an exit has to be
         from .processcheck import RULES as CARDS
         from .processcheck import rules_for
         room = float(rules_for(study.process, study.material).get("escapeHole") or 0.0) if kind in CARDS else 0.0
-        out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin), exit=room)
+        out.update(process=kind, wall=max(skin, thin or 0.8, least), width=max(least, thin or 0.8), exit=room)
         out["apart"] = 2.0 * out["wall"]
     # what the least wall comes from: with nothing but that against it, a load decides nothing
     floor = max(out["wall"] - 1e-9, 0.0)
-    out["wallFrom"] = "the brief's skin" if skin >= floor else "the brief's minMember" if least >= floor and "minMember" in raw \
-        else f"the thinnest wall {out['process']} makes"
+    out["wallFrom"] = f"the thinnest wall {out['process']} makes" if thin and thin >= floor else "the brief's skin" if skin >= floor \
+        else "the brief's minMember" if least >= floor and "minMember" in raw else "0.8 mm: no least wall is known for the process"
+    out["thin"] = float(thin or out["wall"])                # the least the process makes, whatever the brief asks for
     out["wallMax"] = max(out["wallMax"] or 2.0 * out["wall"], out["wall"])
     return out
 
@@ -1958,7 +1960,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         it.prepare(it.crossed(it.layout(pitch=pitch), every))
         axes = mirrored(it)
     factor = np.full(len(it.names), first)
-    best, known, last, sound = None, {}, None, False
+    best, known, last, sound, slim = None, {}, None, False, None
     log, most = [], max(rounds, 5)
     for k in range(most):
         if design == "baseline":
@@ -1974,6 +1976,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             if same == last:
                 break                                       # the same solid again reads the same
             last = same
+            slim = thinner(it, make, r, factor, lambda e, k=k: say(dict(e, round=k)))
         else:
             if it.model is None:
                 it.prepare(it.planes)
@@ -2016,7 +2019,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         if best is None or (ok, -mass if ok else reach) > (best["ok"], -best["mass"] if best["ok"] else best["reach"]):
             best = {"ok": ok, "reach": reach, "moved": float(tets["moved"]), "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
                     "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, tets["use"]), "gap": r["gap"], "pitch": r.get("pitch", pitch),
-                    "height": r.get("height")}
+                    "height": r.get("height"), "thinner": thinner_said(slim, make, mass, tets["use"], r["stress"], tets["moved"]) if ok else None}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
         if k + 1 >= rounds and (best["ok"] or (len(log) > 1 and reach <= log[-2]["reach"])):
@@ -2032,6 +2035,45 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         damped = step if k == 0 else np.sqrt(step * factor)
         factor = np.where(tets["use"] > 1.0, np.maximum(damped, 1.02 * step), damped)
     return best | {"make": make, "rounds": log, "seconds": round(time.time() - t0, 1), "interior": it}
+
+
+def thinner(it: Interior, make: dict, r: dict, factor, on_progress=None) -> dict | None:
+    """The same part at the thinnest wall the process makes, where the brief asks for a thicker one that holds with no rib: the lightest
+    that holds by the wall model, drawn and weighed while it is laid out ({wall, height, mass: g, stress: per case}); None where
+    none holds, or a mount would hang by less than that wall. The brief's wall is built whatever this says."""
+    wall = r["ribs"].wall
+    if r.get("height") or r.get("short") or wall > 1.001 * make["wall"] or make["thin"] > 0.95 * wall:
+        return None
+    t = baseline(it, factor=factor, walls=(make["thin"] / it.wall0,), apart=make["apart"] + it.width, on_progress=on_progress)
+    if t.get("short"):
+        return None
+    # drawn, not taken from the model: its cells are half a wall, and it weighed 0.4 mm of a tray's wall 1.4 times over
+    was, it.holding = it.holding, t["holding"]
+    try:
+        mesh = solid(it, t["ribs"], fillet=make["fillet"], pitch=0.3 * it.width)[0]
+    except ValueError:                                      # no solid of it: nothing to say, and the part asked for is built all the same
+        return None
+    finally:
+        it.holding = was
+    return None if hanging(it.study, mesh, make["thin"]) else {
+        "wall": make["thin"], "height": t["height"], "mass": float(mesh.volume) * it.material.density * 1e-3, "stress": t["stress"]}
+
+
+def thinner_said(slim: dict | None, make: dict, mass: float, use, stress, moved: float = 0.0) -> dict | None:
+    """`thinner`'s answer corrected by what the tetrahedra read of the solid that was built, in one line; None where that says
+    it would not hold, or where it is not 1% lighter. `moved`: how far a part that may not shift did, over how far it may: a
+    wall bends by the cube of its thickness, which the wall model does not read."""
+    if slim is None or slim["mass"] > 0.99 * mass:
+        return None
+    worst = float(np.max(np.asarray(slim["stress"]) * np.asarray(use) / np.maximum(stress, 1e-6)))
+    worst = max(worst, moved * (make["wall"] / slim["wall"]) ** 3)
+    if worst > 1.0:
+        return None
+    ribs = f" with ribs {slim['height']:.1f} mm high" if slim["height"] else ""
+    return {"wall": slim["wall"], "ribHeight": slim["height"], "mass": slim["mass"], "used": worst,
+            "says": f"no load needs the {make['wall']:g} mm wall, {make['wallFrom']} sets it: at {slim['wall']:g} mm, the thinnest "
+                    f"{make['process']} makes,{ribs} this part would weigh {slim['mass']:.2f} g, {mass - slim['mass']:.2f} g less, its worst "
+                    f"load at {100 * worst:.0f}% of its limit (drawn, and read by the wall model only; its lip and snaps stay as they are)"}
 
 
 FILES = {"baseline": "conventional", "sized": "structure"}
@@ -2061,7 +2103,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": no load made the wall thicker than `wallFrom` has it, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
+     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": no load made the wall thicker than `wallFrom` has it, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds",
+     "thinner" (only where the brief's wall is thicker than any load needs): {"wall", "ribHeight", "mass", "used", "says"}}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
     them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
@@ -2094,7 +2137,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
            # the most of the room between wall and component any case takes up; past 1 they touch
            "roomUsed": float(max(r["gap"])), "cases": r["cases"], "rounds": r["rounds"],
            # what sets each zone's thickness (`reasons`); "used": the share of its limit its worst case takes there
-           "wallFrom": r["make"]["wallFrom"], "sets": r["sets"], "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
+           "wallFrom": r["make"]["wallFrom"], **({"thinner": r["thinner"]} if r.get("thinner") else {}), "sets": r["sets"], "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
     with open(stem + ".json", "w") as fh:
         json.dump(out, fh, indent=1, default=float)
     return out

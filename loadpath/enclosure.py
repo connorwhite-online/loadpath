@@ -2897,7 +2897,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         if vr.get("keepOutIntrusion", 0.0) > 1.0:
             ok = False
     if rep is not None:
-        out["designReport"] = {k: rep[k] for k in ("passes", "best", "summary") if k in rep}
+        out["designReport"] = {k: rep[k] for k in ("passes", "best", "summary", "thinner") if k in rep}
         if "passes" in rep and any(rep.get(k) for k in ("feel", "presses", "cooling")):
             # a switch, feel or cooling design: its own targets on the
             # delivered part (press forces, feel windows, temperatures)
@@ -3116,6 +3116,8 @@ def _headline(out: dict) -> tuple[bool, str]:
     said = "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
     if out.get("surface", {}).get("ok") is False:
         said = said.replace("passes, ", "NOT FINISHED, its surface has faults; it passes, ", 1)
+    # a wall the brief made thicker than any load does (skinribs.thinner): built as asked, and what that costs is said
+    s = list(s) + [f"{k}: {q['says']}" for k, v in out["parts"].items() if (q := (v.get("designReport") or {}).get("thinner"))]
     return not bad, said + "".join(f"; {x}" for x in s)
 
 

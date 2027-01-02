@@ -780,6 +780,35 @@ def test_each_zone_says_what_sets_its_thickness(tray):
         assert max(q["used"] for q in rows) == pytest.approx(r["stress"][0], abs=2e-3)
 
 
+def test_a_brief_s_wall_no_load_needs_is_weighed_at_the_least_the_process_makes():
+    """The brief's 1.2 mm is built; that 0.8 would hold, and what it would weigh, is said, and only where it holds."""
+    from loadpath.skinribs import thinner, thinner_said
+
+    st = study_from_dict(_tray(8.0))
+    m = making(st)
+    assert (m["wall"], m["thin"], m["wallFrom"]) == (1.2, 0.8, "the brief's skin")
+    it = Interior(st, 1.2, 1.2, cell=2.4, apart=m["apart"])
+    one = np.ones(1)
+    r = baseline(it, pitches=(8.0,), walls=(1.0,), apart=m["apart"] + m["width"])
+    assert not r["height"] and r["stress"][0] < 1.0
+    t = thinner(it, m, r, one)
+    # what the box's five sides weigh less, and nothing of the pad and its feet
+    sides = lambda w: (60 * 36 * 14 - (60 - 2 * w) * (36 - 2 * w) * (14 - w)) * st.material.density * 1e-3      # noqa: E731
+    asked = solid(it, r["ribs"], fillet=m["fillet"], pitch=0.36)[0].volume * st.material.density * 1e-3
+    assert asked - t["mass"] == pytest.approx(sides(1.2) - sides(0.8), rel=0.1)
+    said = thinner_said(t, m, 6.0, r["stress"], r["stress"])
+    assert said["mass"] == t["mass"] and "at 0.8 mm, the thinnest sls makes" in said["says"]
+    assert said["used"] == pytest.approx(t["stress"][0])
+    # the solid read much worse than the model: the thin one is no longer known to hold, and nothing is said
+    assert thinner_said(t, m, 6.0, 1.1 * np.array(r["stress"]) / np.array(t["stress"]), r["stress"]) is None
+    # nor where a socket already moved a third as far as it may: 1.2 mm bends 3.4 times less than 0.8
+    assert thinner_said(t, m, 6.0, r["stress"], r["stress"], moved=0.29) and not thinner_said(t, m, 6.0, r["stress"], r["stress"], moved=0.3)
+    # a wall at the process's least already, a wall with ribs, and one a load made thicker have nothing to say
+    assert thinner(it, m | {"thin": 1.2}, r, one) is None
+    assert thinner(it, m, r | {"height": 1.0}, one) is None
+    assert thinner(it, m, r | {"ribs": Ribs(1.7, 1.2, [], [])}, one) is None
+
+
 def test_no_rib_hangs_across_an_open_top(tray):
     """A rib stands off the skin that is there, not off the skin the opening took away."""
     mesh = solid(tray, Ribs(1.2, 1.2, tray.planes, [3.0] * len(tray.planes)), pitch=0.36)[0]
