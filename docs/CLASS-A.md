@@ -7689,6 +7689,25 @@ All 96 face readings at minima 12, 33, 65 and 129 matched, including
 76 failures at the same locations. All tensor and normal components
 matched NumPy at 547,224 comb sites and 4,096 extra UV sites per face.
 
+For each comb direction, keep NumPy's tangent-normal dot product
+(the reduction order depends on strides). Reuse that temporary for
+normal curvature. Project one tangent at a time and sum all nine
+terms of the quadratic form in order. A single direction shared by
+many sites still uses NumPy.
+
+Against `929acd4a`, replaying both directions on those six STEP windows
+at 130 stations per axis took 119.53 → 24.93 CPU ms with 1.083 → 0.137 MB
+peak traced allocation (48 warm pairs, field already interpolated).
+Detailed mesh-reference inspection took 1,108 → 988 ms wall time
+(12.8% median paired saving, 95% bootstrap interval 9.3–15.5%, same
+method as above). At 67 stations it took 483 → 438 ms. Each grid
+had 72 warm pairs on one logical CPU. The first direction on one
+67 × 67 saddle took 0.79 → 542.35 ms with an empty JIT cache and
+0.72 → 3.02 ms with a primed disk cache after field construction
+(five fresh processes each). Both directions matched NumPy bit for
+bit at all 547,224 comb sites. The same 76 of 96 face readings failed
+at the same locations.
+
 The original dense-grid comparison against `adf2e788` used the four
 reopened shells and first-hit meshes above. For interpolation alone, record
 the closest points and triangle indices from each reference call, then

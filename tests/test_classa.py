@@ -6062,6 +6062,29 @@ def test_mesh_form_corner_walk_matches_numpy_on_strided_sites():
     np.testing.assert_array_equal(directions, normals)
 
 
+def test_mesh_form_directional_curvature_matches_numpy():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(91)
+    vertices = rng.normal(size=(12, 3))
+    mesh = C.MeshForm(vertices, np.arange(12).reshape(-1, 3), rng.normal(size=vertices.shape))
+    ids = rng.integers(len(mesh.F), size=37)
+    points = vertices[mesh.F[ids]].mean(1)
+    field = mesh._field(points, ids)
+    normals = mesh._interpolate(points, ids)[1]
+    tangents = rng.normal(size=(len(ids), 6))[:, ::-2]
+    tangents[0], tangents[1] = 0., normals[1]  # zero and nearly vanished projections
+    compiled = hasattr(C._mesh_curvatures, "py_func")
+    with patch.object(C, "_mesh_curvatures", wraps=C._mesh_curvatures) as kernel:
+        actual = field(tangents)
+        with np.errstate(invalid="raise"):
+            expected = field(tangents)
+            broadcast = field(tangents[2])
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(field(tangents[2]), broadcast)
+        assert kernel.call_count == int(compiled)
+
+
 def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
     from unittest.mock import patch
     from loadpath import closestjit
@@ -7642,6 +7665,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_corner_walk_matches_numpy_on_strided_sites,
+         test_mesh_form_directional_curvature_matches_numpy,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_mesh_form_reuses_only_the_selected_offset_planes, test_mesh_form_fallback_searches_past_nearby_centroids,
          test_mesh_form_prefers_a_plane_only_at_equal_distance,

@@ -8469,6 +8469,27 @@ def _mesh_field_rows(V, F, N, operators, closest, t, thin, collapsed):
     return S, n
 
 
+@njit(cache=True, error_model="numpy", boundscheck=True)
+def _mesh_curvatures(T, S, n, dots):
+    """Replace the normal components with curvature, one tangent at a time."""
+    for i in range(len(T)):
+        d = dots[i]
+        x = T[i, 0] - d*n[i, 0]
+        y = T[i, 1] - d*n[i, 1]
+        z = T[i, 2] - d*n[i, 2]
+        p = (x, y, z)
+        # Keep all nine terms in einsum order, even for a symmetric operator.
+        value = 0.
+        for j in range(3):
+            for k in range(3):
+                value += p[j]*S[i, j, k]*p[k]
+        length2 = _dot3(p, p)
+        dots[i] = value / max(length2, 1e-300)
+        if not (np.isfinite(length2) and np.isfinite(dots[i])):
+            return False
+    return True
+
+
 def _add_at_corners(total, faces, values):
     """Accumulate each component with a one-dimensional indexed add.
 
@@ -8491,7 +8512,7 @@ class MeshForm:
     the triangle selected by `_nearest` at its closest point. Checked
     on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
     section, over R), collinear segments and thin facets with known
-    closest-point weights. Corner interpolation was checked against
+    closest-point weights. Interpolation and directional curvature match
     NumPy on small and dense Carrera grids (tests/test_classa.py and
     docs/CLASS-A.md)."""
 
@@ -8627,6 +8648,12 @@ class MeshForm:
 
         def along(tangents):
             T = np.asarray(tangents, float).reshape(-1, 3)
+            # Leave singleton broadcasting and floating-point traps to NumPy.
+            # Its dot reduction order can depend on the tangent strides.
+            if len(T) == len(n) and hasattr(_mesh_curvatures, "py_func") and _jit_errors_ok():
+                dots = np.einsum("ij,ij->i", T, n)
+                if _mesh_curvatures(T, S, n, dots):
+                    return dots
             Tt = T - np.einsum("ij,ij->i", T, n)[:, None] * n
             return np.einsum("ti,tij,tj->t", Tt, S, Tt) / np.maximum((Tt * Tt).sum(1), 1e-300)
 
