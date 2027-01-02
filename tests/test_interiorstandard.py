@@ -489,3 +489,16 @@ def test_a_blunt_crease_under_a_chamfer_is_not_a_bend():
          "components": [{"id": "block", "shape": tm(box((8, 8, 8), (-4, 16, 5)))}]}
     r = std.smooth(_Reading(p, None))["rows"][0]
     assert r["verdict"] == "pass" and r["value"] < 3, r
+
+
+@pytest.mark.parametrize("peg, verdict", [(1.2, "fail"), (3.0, "pass")])
+def test_a_snap_arm_is_named_and_does_not_excuse_the_thin_peg_beside_it(monkeypatch, peg, verdict):
+    # a puck's cover: the four thin pieces its warning counted were its snap arms, and a peg that thin would only have warned too
+    low = box((60, 40, 10), (0, 0, 0)) - box((56, 36, 8), (2, 2, 2)) + box((peg, peg, 7.8), (30, 20, 1.9)) + box((5, 1.2, 7.8), (10, 10, 1.9))
+    p = product(low, [BLOCK])
+    p["parts"].append({"id": "lid", "shape": tm(box((60, 40, 2), (0, 0, 10))), "process": "sls", "material": "pa12", "held": {"by": "snap"}})
+    monkeypatch.setattr(std, "snap_arms", lambda r: [np.array([12.5, 10.0, 9.5])])
+    got = {q["subject"]: q for q in std.posts(_Reading(p, None))["rows"]}
+    assert got["shell"]["verdict"] == verdict
+    arm = got["shell: snap arms"]
+    assert arm["verdict"] == "warn" and arm["why"].startswith("1 snap arm") and "N on the tip" in arm["why"]
