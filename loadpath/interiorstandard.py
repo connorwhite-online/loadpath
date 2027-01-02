@@ -669,6 +669,11 @@ def _service(r, base: str) -> dict:
         # (keeping the lid that is glued on and taking its tray off undoes the same glue)
         return "glue" in (_held(printed[x]), _held(printed[base])) if x in printed else _declared(r, x) == "glue"
 
+    def stuck_(x):
+        # its own split says that its hooks have square backs: a pull bends none of them, and nothing else gets at them
+        x = bare.get(x, x)
+        return x in printed and any(isinstance(h := printed[q].d.get("held"), dict) and h.get("stuck") for q in (x, base))
+
     def comes(x, left, slide=False):
         o = [y for y in left if y != x] + [base]
         return bool(_way_out(r, x, o) or _snap_way(r, x, o) or (slide and _slid_way(r, x, o)))
@@ -695,14 +700,21 @@ def _service(r, base: str) -> dict:
     for g in cells:
         by = _declared(r, g)
         g_ = full[said[g][0]] if g in said else g      # it comes off with the part it is stuck to
-        ways = [reach(g_, lambda x: not glued(x)), reach(g_, lambda x: True)]
+        # as it is meant to come apart; by breaking its snaps; by undoing glue as well (each asked only where the last found none: a search is slow)
+        ways = [None if stuck_(g_) else reach(g_, lambda x: not glued(x) and not stuck_(x))]
+        ways.append(reach(g_, lambda x: not glued(x)) if ways[0] is None and any(stuck_(x) for x in bodies) else ways[0])
+        ways.append(reach(g_, lambda x: True) if ways[1] is None else ways[1])
         opened = [] if g_ == g else [g_]
-        stuck = [bare.get(x, x) for x in (ways[1] or []) + opened if glued(x)]
+        stuck = [bare.get(x, x) for x in (ways[2] or []) + opened if glued(x)]
         if ways[0] is not None and not any(glued(x) for x in opened):
             need = [bare.get(x, x) for x in ways[0] + opened]
             rows.append(_row(g, len(need), "warn" if by == "glue" else "pass", (
                 f"after {', '.join(need)}" if need else "straight out") + ("; it is glued in itself" if by == "glue" else ""),
                 unit="parts", limit={"max": "no glued part"}, fix="hold it with a strap or a pull-tab tape"))
+        elif ways[1] is not None and not any(glued(x) for x in opened):
+            rows.append(_row(g, None, "fail", "only by breaking the snaps between the halves: their backs are square and nothing reaches them to bend them aside",
+                             unit="parts", limit={"max": "no glued part"},
+                             fix="slope the backs of the hooks (split.snaps.returnAngle), or close it with a screw"))
         else:
             rows.append(_row(g, None, "fail", f"only by undoing glue ({', '.join(stuck)}), which takes heat or solvent"
                              if stuck else "no way out found with straight pulls, snaps and slides", unit="parts",

@@ -1248,12 +1248,14 @@ def _snap_geometry(S: dict, wall: dict | None = None):
     """The hook, ledge and rooms of one snap in local coordinates. `wall`:
     where the inner wall is (U) over each part's depth, when it curves in
     below the cut: the hook moves in by `shift` and the ledge and root
-    reach out to the wall."""
+    reach out to the wall. A `returnAngle` under 90 slopes the barb's back and the ledge's face under it alike, so they bear flat
+    on each other and the play between them stays."""
     t, b, y, c, L = S["thickness"], S["width"], S["undercut"], S["clearance"], S["length"]
+    back = _lets_go(S)
     w = wall or {}
     sh = float(w.get("shift", 0.0))
     a = math.radians(S["leadAngle"])
-    hb = y / math.tan(a) + 0.4             # barb: lead-in, then a 0.4 mm land
+    hb = y / math.tan(a) + 0.4 + back * y  # barb: lead-in, then a 0.4 mm land, then its back where that slopes
     hl = S["ledge"]
     root = S["root"]
     m = S["room"]
@@ -1267,7 +1269,7 @@ def _snap_geometry(S: dict, wall: dict | None = None):
          "beam": ((y + c + sh, y + c + t + sh), (-b / 2, b / 2), (-0.5 * root, L + 0.3)),
          "barb": ((c + sh, y + c + t + sh), (-b / 2, b / 2), (L, L + hb)),
          "ledge": ((w.get("ledge", 0.0) - an, y + sh), side,
-                   (L - hl - S["play"], L - S["play"])),
+                   (L - hl - S["play"], L - S["play"] + back * (y + c + sh - min(w.get("ledge", 0.0), y + sh)))),
          # the other half keeps clear: above the ledge, beside it (where the
          # barb passes, bent in), and the barb's landing under it
          "roomAbove": ((w.get("above", 0.0) + 0.05, reach), side, (-0.2, L - hl - S["play"])),
@@ -1279,7 +1281,17 @@ def _snap_geometry(S: dict, wall: dict | None = None):
     T = (B - A) / np.linalg.norm(B - A)
     N = np.array([T[1], -T[0]])            # (U, S), pointing at the wall and down: off the barb
     g["lead"] = (A, N)
+    if back:
+        N = np.array([-back, -1.0]) / math.hypot(back, 1.0)        # off the barb's back: at the wall and up
+        g["back"] = (np.array([y + c + sh, L]), N)
+        g["under"] = (np.array([y + c + sh, L - S["play"]]), -N)
     return g
+
+
+def _lets_go(S: dict) -> float:
+    """What a hook's back rises for each mm across it, 0 where it is square (holds until something breaks)."""
+    a = float(S.get("returnAngle", 90.0))
+    return 0.0 if a >= 89.0 else 1.0 / math.tan(math.radians(a))
 
 
 def _seam_load(mounting, where, ext, t, study, C) -> dict | None:
@@ -1368,7 +1380,8 @@ def _snap_holds(S: dict, g0: dict, study: dict, pkind, across: bool = False) -> 
     barb: the beam in tension with the pull's lever (from the middle of the
     catch to the beam's middle), and the barb sheared off its root. `across`:
     the beam stands along the build direction, so that pull opens its layers.
-    Less the finished part's stress allowance, which its check takes too."""
+    Less the finished part's stress allowance, which its check takes too. A hook whose back slopes holds no more than what slides it off:
+    `slides`, at the least its plastic rubs and the least it catches."""
     from .joints import _material, _strengths
     from .verify import STRESS_ALLOWANCE
     mat = study.get("material", "pa12")
@@ -1379,7 +1392,28 @@ def _snap_holds(S: dict, g0: dict, study: dict, pkind, across: bool = False) -> 
     shear = st["inPlane"] / STRESS_ALLOWANCE / math.sqrt(3.0) * b * g0["hb"] / 1.5
     goal = float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     by, F = min((("the beam bent by the catch", pull), ("the barb's root in shear", shear)), key=lambda q: q[1])
-    return {"strength": F, "by": by, "each": F / goal, "target": goal}
+    out = {"breaks": F, "breaksBy": by}
+    if _lets_go(S):
+        out["slides"] = _slides_off(S, S["least"], mat)[0]
+        if out["slides"] is not None and out["slides"] < F:
+            by, F = "its sloped back sliding off the ledge", out["slides"]
+    return {**out, "strength": F, "by": by, "each": F / goal, "target": goal}
+
+
+def _cell_inside(mounting) -> bool:
+    """Whether a battery is shut in between the halves."""
+    from .mounts import CELLS
+    return any(it.get("kind") in CELLS and not it.get("external") for k in ("items", "others") for it in (mounting or {}).get(k) or [])
+
+
+def _slides_off(S: dict, catch: float, mat) -> tuple:
+    """(N at the least, N at the most its plastic rubs on itself) along the beam to slide a hook with a sloped back off its ledge, bent
+    by `catch` mm: the handbook's W = P (mu + tan a) / (1 - mu tan a). None: friction locks it."""
+    from .closing import ANY, rubbing
+    d = {"material": mat[0] if isinstance(mat, list) else mat}
+    mus = (rubbing(d, d) or ANY)[:2]
+    got = [snap_cantilever(S["length"], S["thickness"], S["width"], catch, S["E"], return_deg=S["returnAngle"], mu=m)["pull"] for m in mus]
+    return tuple(None if q is None else q * S.get("pushFactor", 1.0) for q in got)
 
 
 def _wall_profile(ext, f, t, S_levels, reach=4.0, step=0.05):
@@ -1424,14 +1458,12 @@ def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: floa
     width, out to the lip's own end: a room narrower than the gap in the lip
     left chips of the lip's fillet at its corners."""
     g = _snap_geometry(S, wall)
-    A, N = g["lead"]
-    nw = N[0] * f.u - N[1] * f.n           # (U, S) -> world (S runs along -n)
-    big = 40.0
-    ca = f.p(A[0], 0.0, A[1]) - 0.5 * big * nw
-    tw = np.cross(nw, f.w)
-    cut = {"type": "box", "center": _r(ca), "size": [big, big, big], "axes": [_r(nw, 6), _r(f.w, 6)]}
-    _ = tw
-    barb = {"type": "intersect", "shapes": [f.box(*g["barb"]), cut]}
+
+    def behind(A, N):
+        """All that lies behind the plane through A, its normal N."""
+        nw, big = N[0] * f.u - N[1] * f.n, 40.0                     # (U, S) -> world (S runs along -n)
+        return {"type": "box", "center": _r(f.p(A[0], 0.0, A[1]) - 0.5 * big * nw), "size": [big, big, big], "axes": [_r(nw, 6), _r(f.w, 6)]}
+    barb = {"type": "intersect", "shapes": [f.box(*g["barb"]), behind(*g["lead"])] + ([behind(*g["back"])] if "back" in g else [])}
     hook = {"type": "union", "shapes": [f.box(*g["root"]), f.box(*g["beam"]), barb]}
     if S.get("round"):
         # a fillet where its stretched face meets the rim
@@ -1442,7 +1474,11 @@ def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: floa
     if ext is not None:
         hook["shapes"] += _foot(f, g["root"], ext, t, clear)
     rooms = {"type": "union", "shapes": [f.box(*g[k]) for k in ("roomAbove", "roomBeside", "roomBelow")]}
-    return {"hook": hook, "ledge": f.box(*g["ledge"]), "room": rooms, "geom": g}
+    ledge = f.box(*g["ledge"])
+    if "under" in g:
+        ledge = {"type": "intersect", "shapes": [ledge, behind(*g["under"])]}
+        rooms = {"type": "subtract", "shapes": [rooms, ledge]}
+    return {"hook": hook, "ledge": ledge, "room": rooms, "geom": g}
 
 
 def _spread(feasible: np.ndarray, s: np.ndarray, total: float, k: int, taken: list, keep: float):
@@ -2899,8 +2935,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         if cut is None:
             raise ValueError("no cut (flat, tilted, stepped or curved) separates the halves with every component able to go in: "
                              + "; ".join(sorted({str(r.get('why')) for r in rows})[:6]))
-    def _joints(cut):
-        """Place the screws and snaps for a cut; returns what the rest needs."""
+    def _joints(cut, square=False):
+        """Place the screws and snaps for a cut; returns what the rest needs. square: hooks that hold a cell in keep square backs all
+        the same, where sloped ones did not hold the seam."""
         warnings = []
         wanted = 0
         r_ring = r_sleeve = 0.0
@@ -3102,7 +3139,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             defl_worst = (y - c_target) + (catch["nominal"] - catch["worst"])
             tb = float(sv.get("thickness", max(min_member, 1.2)))
             b = float(sv.get("width", 6.0))
-            lead = float(sv.get("leadAngle", 30.0))
+            lead, back = float(sv.get("leadAngle", 30.0)), float(sv.get("returnAngle", 90.0))
             # the corner at its root, on the side that stretches, is round: what is left of its notch counts in the strain
             # (snaproot.py). No rounder than the hook stands off the other half's wall, which comes up beside it
             round_ = lambda t_: min(float(sv.get("rootRadius", ROOT * t_)), y)
@@ -3110,7 +3147,18 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             L = float(sv.get("length", max(L_req, 4.0)))
             S = {"target": c_target, "least": max(catch["rss"], 0.0), "thickness": tb, "width": b, "undercut": y, "clearance": c_fit, "length": L, "leadAngle": lead, "round": round_(tb),
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
-                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
+                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5)),
+                 "returnAngle": back, "E": E, "pushFactor": float(allow.get("pushFactor") or 1.0)}
+            own_back = "returnAngle" not in sv and sv.get("form", "auto") in ("auto", "hook") and not square and not screws \
+                and _cell_inside(mounting) and _seam_load(mounting, where, ext, t, study, C) is not None
+            if own_back:
+                # the cell wears out before the case: the steepest back that slides off before the hook breaks, if the seam holds on it
+                for a_ in range(60, 29, -5):
+                    S_ = {**S, "returnAngle": float(a_)}
+                    most_ = _slides_off(S_, defl, study.get("material", "pa12"))[1]
+                    if most_ is not None and most_ <= _snap_holds(S_, _snap_geometry(S_), study, pkind, across)["breaks"]:
+                        S, back = S_, float(a_)
+                        break
             g0 = _snap_geometry(S)
             holes_ = _wall_holes(skin, ext, base_dir)
 
@@ -3144,7 +3192,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     shift = max(0.0, rng(0.0, L + g0["hb"], np.max))
                     if shift > max_shift:
                         continue
-                    wall = {"shift": shift, "root": rng(-S["root"], 0.0, np.min), "ledge": rng(L - hl, L, np.min),
+                    low = L + _lets_go(S) * (y + c_fit)              # (a sloped ledge reaches further down at the wall)
+                    wall = {"shift": shift, "root": rng(-S["root"], 0.0, np.min), "ledge": rng(L - hl, low, np.min),
                             "above": rng(0.0, L - hl, np.max), "below": rng(L, depth_need, np.max)}
                     g = _snap_geometry(S, wall)
                     barb = f.box_points(*g["barb"], k=3)
@@ -3161,7 +3210,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                         # starts in the skin at one end comes out of the
                         # exterior at the other: start it where it stays
                         # inside, standing on the wall over half its height
-                        wall = {**wall, "root": rng(-S["root"], 0.0, np.max), "ledge": rng(L - hl, L, np.max)}
+                        wall = {**wall, "root": rng(-S["root"], 0.0, np.max), "ledge": rng(L - hl, low, np.max)}
                         g = _snap_geometry(S, wall)
                         if not all(anchored(g, nm, 0.5) for nm in ("ledge", "root")):
                             continue
@@ -3258,7 +3307,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 warnings.append("no room for a snap along the inner wall at this cut (depth, a curving wall, or "
                                 "components in the way)")
                 pick = []
-            calc = snap_cantilever(L, tb, b, defl, E, lead, float(sv.get("returnAngle", 90.0)))
+            calc = snap_cantilever(L, tb, b, defl, E, lead, back)
             notch = rise(S["round"] / tb)
             calc = {**calc, "strain": calc["strain"] * notch}
             worst_strain = 1.5 * tb * defl_worst / L ** 2 * notch
@@ -3281,7 +3330,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             snap_summary = {"count": len(pick), "hookOn": best_side, "length": round(L, 2), "thickness": tb, "width": b, "undercut": y,
                             "deflection": round(defl, 3), "deflectionWorst": round(defl_worst, 3),
                             "strainWorst": round(worst_strain, 5), "rootRadius": round(S["round"], 3), "rootRise": round(notch, 3),
-                            "catch": catch, "leadAngle": lead, "returnAngle": float(sv.get("returnAngle", 90.0)),
+                            "catch": catch, "leadAngle": lead, "returnAngle": back,
                             "barbHeight": round(g0["hb"], 2), "strain": round(calc["strain"], 5),
                             "allowable": round(allow["strain"], 5), "allowableBasis": allow["basis"],
                             "acrossLayers": across, "ok": calc["strain"] <= allow["strain"] * 1.0001,
@@ -3290,6 +3339,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                             "pull": None if calc["pull"] is None else round(calc["pull"], 2),
                             "holds": "until the ledge or hook breaks (square return)" if calc["pull"] is None
                             else f"{calc['pull']:.1f} N each"}
+            if _lets_go(S) and snap_summary["count"]:
+                # what opening it takes, at the most it rubs and the most it catches, and whether the hook is still whole then
+                most, breaks = _slides_off(S, defl, study.get("material", "pa12"))[1], _snap_holds(S, g0, study, pkind, across)["breaks"]
+                snap_summary["opening"] = {"least": round(_slides_off(S, S["least"], study.get("material", "pa12"))[0] or breaks, 1),
+                                           "most": None if most is None else round(most, 1), "breaksAt": round(breaks, 1),
+                                           "ok": bool(most is not None and most <= breaks)}
+                if not snap_summary["opening"]["ok"]:
+                    warnings.append(f"hooks with a {back:g} degree back may break before they let go: one breaks at {breaks:.0f} N, and sliding it "
+                                    + ("off is locked by friction" if most is None else f"off takes up to {most:.0f} N")
+                                    + " at the most its plastic may rub. A lower split.snaps.returnAngle opens more easily and holds less")
             if across:
                 warnings.append("the snap beams run along the FDM build direction: they bend across layers. Print the "
                                 "halves on their sides, or use SLS/MJF, for full strength")
@@ -3311,12 +3370,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 pts += [q["at"] for q in screws]
                 holds += [(q.get("holds") or h2)["strength"] for q in screws]
             seam_row = _seam_row(seam, pts, holds, n, o, study)
+            if snap_summary and own_back and back < 89.0 and not (snaps and seam_row["ok"] and snap_summary["opening"]["ok"]):
+                return _joints(cut, square=True)
             if screws_v and not pts:
                 seam_row["why"] = (f"nothing holds the halves together: no {size} screw from {sc['from']} found room (a column "
                                    f"{2 * r_ring:.1f} mm wide and {head_h + 3.0 + tl + t + 0.5:.0f} mm tall along the wall, or a hole through a board), "
                                    "and no snap did: a smaller size, or a cut where the wall runs deeper")
             if snaps:
-                seam_row["snapBreaksAt"], seam_row["snapBreaksBy"] = round(h1["strength"], 1), h1["by"]
+                seam_row["snapBreaksAt"], seam_row["snapBreaksBy"] = round(h1["breaks"], 1), h1["breaksBy"]
+                if "slides" in h1:
+                    seam_row["snapSlidesAt"] = None if h1["slides"] is None else round(h1["slides"], 1)
             if screws:
                 seam_row["screwPullsOutAt"] = round(min((q.get("holds") or h2)["strength"] for q in screws), 1)
             form = (dict(snaps_v) if isinstance(snaps_v, dict) else {}).get("form", "auto") if snap_summary else None
@@ -3349,6 +3412,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     warnings.append("no lip snap fits round this seam (split.snaps.form \"lip\"): hooks are drawn instead")
                 if got and (form in ("lip", "wall") or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):
                     B, seam_row = got["bar"], got["row"]
+                    if float(sv.get("returnAngle", 90.0)) < 89.0:
+                        warnings.append(f"split.snaps.returnAngle {back:g}: only hooks and the ring are drawn with a sloped back. These snaps are in the "
+                                        "lip, square, and stay shut until one breaks; close it with screws (split.screws.from) if it has to open")
                     if got["support"]:
                         warnings.append(f"lip snaps: print the {got['on']} with support in the {B['under']:.1f} mm slit under each bar "
                                         "(it is open on both sides), or use SLS or MJF")
@@ -3977,6 +4043,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     transferred.append(lc.get("name"))
         if joint_loads:
             lcs.append({"name": "snap-pull", "loads": joint_loads})
+            most = ((snap_summary or {}).get("opening") or {}).get("most")
+            if most and snap_summary["opening"]["ok"]:
+                # the same hooks slid off by hand: once in a while, at the most it takes, so whole is enough
+                lcs.append({"name": "snap-open", "safetyFactor": 1.0,
+                            "loads": [{**copy.deepcopy(q), "force": _r(np.asarray(q["force"], float) * most / pull, 6)} for q in joint_loads]})
         if close_loads:
             lcs.append({"name": "snap-shut", "loads": close_loads})
         if pads[side]:

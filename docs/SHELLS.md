@@ -201,8 +201,15 @@ Every joint sits inside the skin.
   and its landing: a pocket cut as drawn, with square corners, one width
   with its ledge, out to where the lip ends. `split.json` gives each snap's
   strain, the push it takes to close, and what holds it: a square return
-  holds until something breaks, and `returnAngle` below 90 degrees lets
-  it part at `pull`.
+  holds until something breaks. `returnAngle` below 90 degrees slopes the
+  barb's back and the ledge under it alike, and the halves come apart:
+  `opening` gives the least and the most it takes a hook, from the smallest
+  catch and the least the plastic rubs to the largest and the most, beside
+  what breaks it. The seam is judged at the least. With a battery shut in
+  and no angle given, hooks get the steepest back from 60 to 30 degrees that
+  slides off before they break, where one that much taller finds room and
+  the seam holds on it; else they stay square, and `assembly.service` says
+  the product does not open again. Snaps in the lip or the wall are square.
 - **Lip snaps.** Where the parts leave no depth for a hook, or hooks do
   not hold the halves in a drop, a stretch of the lip is cut free over a
   slit instead. It bends inward along the wall, over a tooth on the other
@@ -279,7 +286,9 @@ every joint face, so each joint is sized against a stack-up, and
 Each half gets the study's supports and loads that act on it. A load case
 that acts only on the cover reaches the base as `<case>-through-seam`, the
 same force on the base's rim. Each half also gets a `snap-pull` case that
-pulls every barb against its ledge.
+pulls every barb against its ledge, and with sloped hooks a `snap-open`
+case that slides them off by hand, at the most `opening` says, which both
+have to come through whole (safety factor 1).
 
 ## Checks on the parts as built
 

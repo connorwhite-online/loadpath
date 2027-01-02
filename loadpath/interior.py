@@ -530,8 +530,13 @@ def _joint(out_dir) -> dict | None:
         # scales to the strain the material allows, in the plane and across the layers
         g = sn.get("gives") or {}
         most = min(a / e for a, e in ((sn.get("allowable"), sn["strain"]), ((g or sn).get("allowableAcross"), (g or sn).get("strainAcross"))) if a and e)
-        return {"by": "snap", "gives": round(sn["deflection"] * most, 2)}
-    return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}}
+        return {"by": "snap", "gives": round(sn["deflection"] * most, 2), **({"stuck": True} if _stuck(sn) else {})}
+    return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}, **({"stuck": True} if _stuck(sn) else {})}
+
+
+def _stuck(sn) -> bool:
+    """Whether a split's own snaps hold until one breaks: square backs, or sloped ones that friction may lock."""
+    return float(sn.get("returnAngle") or 0.0) >= 89.0 or (sn.get("opening") or {}).get("ok") is False
 
 
 def _lip(out_dir) -> dict:

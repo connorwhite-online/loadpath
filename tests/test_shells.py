@@ -517,6 +517,27 @@ def test_a_searched_cut_holds_in_a_drop_where_one_does():
     assert rep["split"]["cut"]["kind"] == "plane" and abs(rep["split"]["cut"]["seam"] - 200.0) < 1.0, rep["split"]["cut"]
 
 
+def test_a_case_with_a_battery_opens_again_where_it_is_deep_enough(tmp_path):
+    """Every hook had a square back, and the cell outlived its case only by breaking it (#300)."""
+    from loadpath.enclosure import run_enclosure
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}
+    brief = {"name": "case", "exterior": box([-30, -20, 0], [30, 20, 20]), "skin": 1.5, "material": "pa12", "process": "mjf",
+             "components": [{"id": "cell", "kind": "pouch-cell", "shape": box([-20, -12, 2], [20, 12, 6]), "mass": 0.02, "place": "given"}],
+             "split": {"normal": "z", "at": 16}, "loads": {"drop": {"g": 300, "faces": ["-z", "+z"]}}}
+    (tmp_path / "brief.json").write_text(json.dumps(brief))
+    rep = run_enclosure(str(tmp_path / "brief.json"), str(tmp_path / "o"))["report"]
+    sn, seam = rep["split"]["snaps"], rep["split"]["seam"]
+    assert sn["returnAngle"] < 60 and sn["opening"]["most"] < sn["opening"]["breaksAt"] and rep["assembly"]["service"]["opens"], sn
+    # both halves are sized to be whole after it: at the most it takes, beside the drop's pull at the goal
+    for h in ("base", "cover"):
+        st = json.loads((tmp_path / "o" / f"case-{h}.study.json").read_text())
+        pull, open_ = (next(c for c in st["loadCases"] if c["name"] == n) for n in ("snap-pull", "snap-open"))
+        assert [max(map(abs, c["loads"][0]["force"])) for c in (pull, open_)] == pytest.approx([seam["most"], sn["opening"]["most"]], abs=0.1)
+        assert open_["safetyFactor"] == 1.0 and "safetyFactor" not in pull
+    # and the drop is held at the least that slides one off, not at what breaks it
+    assert seam["ok"] and seam["snapSlidesAt"] == sn["opening"]["least"] < 0.5 * seam["snapBreaksAt"], seam
+
+
 def test_a_tilted_cut_wins_only_where_no_level_one_does_as_well():
     from loadpath.shells import _no_better_tilted, _rank
     row = lambda kind, score, held=True: {"kind": kind, "score": score, "captureOk": held}
@@ -951,6 +972,39 @@ def test_a_hook_standing_across_the_layers_holds_by_their_bond():
     arm = 0.5 * (0.89 - 0.45) + 0.45 + 0.6
     by_hand = material_from_spec("petg").strength / STRESS_ALLOWANCE / (1.0 / 7.2 + 6.0 * arm / (6.0 * 1.44))
     assert abs(along["strength"] / by_hand - 1.0) < 1e-6 and across["strength"] < 0.8 * along["strength"]
+
+
+def test_a_hook_asked_to_let_go_has_a_sloped_back():
+    """`returnAngle` was worked into the pull and never drawn: 28.7 N a hook was said of a square one (#300)."""
+    from loadpath.closing import catches
+    from loadpath.shapes import shape_from_spec
+    from loadpath.shells import _Frame, _slides_off, _snap_geometry, _snap_holds, _snap_shapes
+    S = {"target": 0.25, "least": 0.35, "thickness": 1.2, "width": 6.0, "undercut": 0.9, "clearance": 0.25, "length": 6.8, "leadAngle": 30.0,
+         "round": 0.72, "ledge": 1.5, "root": 2.0, "anchor": 0.9, "play": 0.05, "room": 0.5, "E": 1700.0}
+    f = _Frame(np.zeros(3), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), np.array([0, 0, 1.0]))
+    study = {"material": "pa12", "goal": {"safetyFactor": 1.5}}
+    for a in (90.0, 60.0, 45.0, 30.0):
+        q = {**S, "returnAngle": a}
+        hook, ledge, room = (shape_from_spec(_snap_shapes(f, q)[k]).to_manifold() for k in ("hook", "ledge", "room"))
+        # shut: clear of the ledge by the play, which the slope sees at its own angle; it catches as deep at any
+        assert (hook ^ ledge).volume() < 1e-6 and (room ^ ledge).volume() < 1e-6
+        assert hook.min_gap(ledge, 1.0) == pytest.approx(0.05 * math.sin(math.radians(a)), abs=1e-3)
+        c = catches(hook, ledge, "+z")
+        assert [round(x["undercut"], 2) for x in c] == [0.65]
+        if a == 90.0:
+            holds = _snap_holds(q, _snap_geometry(q), study, "sls")
+            assert holds["strength"] == holds["breaks"] and "slides" not in holds
+        # pulled up by z: the ledge slides the hook aside as its slope says, until it is past the 0.65 mm it catches; square, it must go all at once
+        for z in (0.15, 0.3):
+            aside = min((z - 0.05) * math.tan(math.radians(a)), 0.65)
+            into = [(hook.translate((aside + e, 0.0, z)) ^ ledge).volume() for e in (-0.03, 0.01)]
+            assert into[0] > 0.01 and into[1] < 1e-6, (a, z, into)
+    # the seam counts the least of it: rubbing least and caught least, here under a third of what breaks the hook
+    holds = _snap_holds({**S, "returnAngle": 45.0}, _snap_geometry({**S, "returnAngle": 45.0}), study, "sls")
+    assert holds["strength"] == holds["slides"] < 0.33 * holds["breaks"] and "sliding" in holds["by"]
+    k, mu = 1700.0 * 6.0 * 1.2 ** 3 / (4.0 * 6.8 ** 3), 0.45                                         # by hand: 14.0 N/mm, PA12 on itself
+    assert holds["slides"] == pytest.approx(k * 0.35 * (mu + 1.0) / (1.0 - mu), rel=1e-6)
+    assert _slides_off({**S, "returnAngle": 60.0}, 0.65, "pa12")[1] is None                          # PA12 on itself may lock there
 
 
 def test_a_lip_cut_where_it_curves_keeps_its_end_and_foot():

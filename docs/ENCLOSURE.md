@@ -280,7 +280,8 @@ With a `split`, the ribs are drawn after the cut and its joints are chosen
 breaks to let them through. `assembly.steps` then fills each half in order
 and closes them, and `assembly.service` says whether the product opens
 again: snap hooks with square backs hold until they break, so one that must
-open needs sloped backs or screws.
+open needs sloped backs (drawn by themselves over a battery where there is
+depth for them, SHELLS.md) or screws.
 
 **4. It writes the loads.** Say where the product is used, `use: {"place":
 "table"}` (or `wall`, `hand`, `pocket`, `worn`), and they follow from its

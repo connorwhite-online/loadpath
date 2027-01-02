@@ -104,12 +104,12 @@ def test_a_cell_nobody_wired_still_gets_its_leads():
     assert r["subject"] == "lipo leads" and "assumed" in r and r["verdict"] == "pass"
 
 
-@pytest.mark.parametrize("held, verdict", [("snap", "pass"), ("glue", "fail")])
-def test_a_cell_behind_a_glued_lid_cannot_be_changed(held, verdict):
+@pytest.mark.parametrize("held, verdict, why", [("snap", "pass", "lid"), ("glue", "fail", "lid"), ({"by": "snap", "stuck": True}, "fail", "breaking")])
+def test_a_cell_behind_a_lid_that_stays_shut_cannot_be_changed(held, verdict, why):
     p = tray(held=held)
     p["components"][0]["kind"] = "pouch-cell"
     r = std.service(_Reading(p, None))["rows"][0]
-    assert r["verdict"] == verdict and "lid" in r["why"]
+    assert r["verdict"] == verdict and why in r["why"]
 
 
 def _pushed(gap, wall=1.0, press=None):

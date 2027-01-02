@@ -2111,13 +2111,17 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
     out += [{"component": c, "text": f"Fit {c} from outside."} for c in asm["order"] if comps.get(c, {}).get("external")]
     asm["steps"] = [{"n": i + 1, **{k: v for k, v in st.items() if k != "n"}} for i, st in enumerate(out)]
     # a hook with a square return holds until it breaks: that is its strength in a drop, and the price of it
-    once = n_snap > 0 and snaps.get("pull") is None
+    op = snaps.get("opening") or {}
+    once = n_snap > 0 and (snaps.get("pull") is None or op.get("ok") is False)
     asm["service"] = {
         "opens": bool((n_snap or screws) and not once),
-        "how": ("the hooks have square backs: the halves stay shut until a hook breaks. For a product that is opened again, "
-                "slope them (split.snaps.returnAngle 45 to 60) or close it with screws (split.screws.from)") if once
+        "how": (("the hooks may break before they let go" if op else "the hooks have square backs: the halves stay shut until a hook breaks")
+                + ". For a product that is opened again, " + ("" if snaps.get("form") in ("lip", "wall") else
+                                                             "slope them (split.snaps.returnAngle 30 to 45, which takes a deeper half) or ")
+                + "close it with screws (split.screws.from)") if once
         else "undo the screws and lift the cover off" if screws
         else f"prise the cover up at one edge, at the seam ({snaps.get('pull')} N on a usual pair)" if ring
+        else f"pull the halves apart, one end first ({op['least']:g} to {op['most']:g} N a hook)" if op
         else f"pull the halves apart ({snaps.get('pull')} N a hook)" if n_snap else "nothing holds the halves",
         "takeOutFirst": {c: fitted[half][i + 1:][::-1] for half in fitted for i, c in enumerate(fitted[half])}}
 
