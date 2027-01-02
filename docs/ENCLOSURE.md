@@ -525,10 +525,11 @@ nothing about how they are held. The run took 16 minutes on four cores
   one does not open again; slope them or use screws where it must.
 
 Each half is also written as a STEP solid beside its STL (`halfstep.py`; not by `--quick`). Its flat walls,
-ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at, no point farther
-than 0.03 mm from the STL. The fillets, what the optimizer grew and an
-outside that curves freely are still facets. `checks.json` says how many under
-`parts.<half>.step`, or why no file was written.
+ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at. Rounded corners are
+spheres, a turned outside is one surface, and a straight rib's top and feet are one smooth face at the profile the rib was drawn at.
+No corner of the STL is farther than 0.03 mm from it; between corners a curved face stands over the STL's own facets by as much as
+they cut inside the curve (`ownFacets`, at most 0.1 mm at a rib's top). Where ribs cross or end on a mount, what the optimizer grew,
+and an outside that curves freely are still facets. `checks.json` says how many under `parts.<half>.step`, or why no file was written.
 
 `checks.json` reads the delivered halves, not the optimizer's grid:
 
