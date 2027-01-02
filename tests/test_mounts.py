@@ -527,6 +527,36 @@ def test_a_weak_stop_is_made_broad_before_its_edge_gets_another():
     assert len(ribs) == 8 and max(f["t"] for f in ribs) > 1.2 and all(c["pass"] for f in ribs for c in f["checks"])
 
 
+def test_a_stop_gets_no_thicker_than_a_sintered_wall_but_as_long_as_its_edge():
+    job = type("J", (), {"process": "sls", "t": 1.0})()
+    edge = {"kind": "edge", "L": 24.0}
+    assert mounts._broadest(job, {"w": 2.0, "ed": edge}) == 24.0                          # a stop 2 mm deep: a wall along the board
+    assert mounts._broadest(job, {"w": 6.0, "ed": edge}) == mounts.THICK == 3.0           # a rib 6 mm deep: no thicker than 3
+    assert mounts._broadest(job, {"w": 2.0, "ed": {"kind": "round", "L": 60.0}}) == 3.0   # a straight stop meets a ring in one place
+    f = {"p": None, "n": None, "w": 2.9, "t": 8.0, "seat": False, "low": False}
+    assert mounts._resized(job, None, None, f, 3.3, 8.0) is None
+    job.process = "moulding"
+    assert mounts._broadest(job, {"w": 2.0, "ed": edge}) == 3.0
+
+
+def test_a_stop_past_the_seam_steps_back_exactly_where_the_seam_ends_it():
+    """Looked for 0.1 mm apart its back stood 0.04 mm under the parting face, and a crumb 0.1 mm high was left over it."""
+    keep = lambda p: np.minimum(p[:, 2] - 0.72, p[:, 0] - 1.33)              # past the cut and under the other half's wall
+    shell = type("S", (), {"keep": staticmethod(keep)})()
+    job = type("J", (), {"skin": 1.2, "space": type("E", (), {"ext": None})()})()
+    view = type("V", (), {"shell": shell, "job": job, "s0": -9.0, "solid": None, "world": staticmethod(lambda q: q),
+                          "read": staticmethod(lambda vol, q: np.full(len(q), 5.0 if vol == "parts" else -5.0))})()
+    view.solid = "parts"                                                     # (no wall, and no part, near it)
+    r = np.array([0.0, 0.3, 0.55, 0.8, 1.05, 1.3, 1.55, 1.8])
+    xy = np.column_stack([r, np.zeros(8)])
+    rs, at, hi = mounts._stepped_back(view, xy, np.full(8, 1.08), np.array([0.0, 1.2]), "parts", r > 0.1, r)
+    assert len(rs) == len(at) == len(hi) == 10 and np.allclose(at[:, 0], rs)
+    assert np.allclose(hi[rs < 1.32], 1.08) and np.allclose(hi[rs > 1.34], 0.72, atol=1e-5)
+    step = np.nonzero(np.diff(hi) < -0.01)[0]
+    assert len(step) == 1 and rs[step[0]] == rs[step[0] + 1] == pytest.approx(1.33, abs=1e-5)
+    assert (keep(np.column_stack([at, hi])) <= 1e-5).all()                   # nothing left for the cut to shave off
+
+
 def test_a_press_runs_to_the_wall_under_one_top():
     """Over the other half's stop the wall could hold a press only lower down: a notch in its end. Beside that stop it is one line."""
     _ext, r = _posted([mounts.Part("board", _box([-15.6, -15.6, 0], [15.6, 15.6, 1.6]), mass=0.01, kind="board")])
