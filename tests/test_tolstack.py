@@ -100,6 +100,11 @@ def test_tolerances_come_from_the_named_source():
     assert one(standard="IT7")["tol"] == pytest.approx(0.0105, abs=2e-4)        # ISO 286-1: IT7 is 21 um at 18-30 mm
     assert one(process="milled")["source"].startswith("ISO 2768-1 class m")
     assert one(process="fdm", material="pla")["tol"] == 0.3
+    from loadpath.interiorfits import wall_accuracy
+    from loadpath.mechfit import _accuracy
+    for by in ("sls", "mjf"):                                                   # a soft part's face is out by one figure wherever it is asked (#285)
+        q = one(process=by, material="tpu88a")
+        assert q["tol"] == wall_accuracy("tpu88a", by)[0] == _accuracy({"material": "tpu88a", "process": by}) and "Sculpteo" in q["source"]
     h = one(process="fdm", feature="hole", orientation="across")
     assert h["bias"] == HOLES["fdm"]["biasAcross"] and h["tol"] == pytest.approx(0.10 + 0.002 * 25)
     h = one(process={"type": "sls", "holeBias": -0.07, "holeTolerance": 0.04}, feature="hole")
