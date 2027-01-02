@@ -18,6 +18,7 @@ from loadpath.skinribs import (
     making,
     mirrored,
     size,
+    _corner,
     solid,
     tallest_rib,
 )
@@ -145,6 +146,22 @@ def test_two_walls_closer_than_a_rib_is_wide_are_one():
     import manifold3d as mf
     share = lambda x, w: (m ^ mf.Manifold.cube((w, 8, 3)).translate((x, -4, 3.5))).volume() / (w * 24)   # noqa: E731
     assert share(-8.8, 0.6) > 0.95 and share(9.2, 2.0) < 0.05
+
+
+def test_a_rib_flush_with_a_boss_runs_on_into_it():
+    """Two faces in one plane have no corner to fillet: blended all the same, a rib as tall as the boss it meets stood 0.15 mm
+    proud of both in a lump (a case's corner bosses, the inner face of a puck's lip)."""
+    d = _tray(keepOut=[])
+    d["preserve"] = [{"id": "boss", "shape": {"type": "box", "min": [-5, -5, 0.2], "max": [5, 5, 8]}}]
+    d["loadCases"][0]["loads"][0]["region"] = "boss"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([(0, 0.0), (1, 3.0)])
+    for H in (6.8, 0.0):                            # the rib's own height, and the web's that follows the boss
+        V = solid(it, Ribs(1.2, 1.2, it.planes, [H, H]), pitch=0.36)[0].vertices
+        assert V[np.abs(V[:, :2]).max(1) < 7, 2].max() < 8.09
+    # one that meets a wall square keeps its fillet
+    assert _corner(np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))[0] == pytest.approx(1.0)
+    assert _corner(np.array([[0, 0, 1.0]]), np.array([[0, 0, 1.0]]))[0] == pytest.approx(0.0)
 
 
 def test_a_slot_at_the_parting_face_is_filled_up_to_it():
