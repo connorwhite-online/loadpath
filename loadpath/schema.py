@@ -683,7 +683,7 @@ _FASTENER = {
                    "<id>-seat, <id>-face or <id>-thread (and <id>-tap).",
     "properties": {
         "id": {"type": "string"},
-        "size": {"enum": ["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]},
+        "size": {"enum": ["M1.4", "M1.6", "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]},
         "seat": {**_VEC3, "description": "Centre of the face the head (or the mating part) bears on."},
         "direction": {**_SIGNED_AXIS, "description": "From the seat into the part, the way the screw goes."},
         "grip": {"type": "number", "minimum": 0, "description": "mm from the seat to the far end (0 for a thread or insert starting right at the seat)."},
@@ -1787,7 +1787,7 @@ _SPLIT_PROPS = {
     "screws": {"anyOf": [{"const": False}, {"type": "object", "properties": {
         "from": {"type": "string", "pattern": "^[+-]?[xyz]$",
                  "description": "the base's far face the screws go in through: the designer allows the holes"},
-        "size": {"enum": ["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]},
+        "size": {"enum": ["M1.4", "M1.6", "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10"]},
         "count": {"anyOf": [{"type": "integer", "minimum": 1}, {"const": "auto"}]},
         "insert": {**_POS, "description": "heat-set insert OD (mm); else a tapped hole"},
         "threadLength": _POS, "headHeight": _POS,

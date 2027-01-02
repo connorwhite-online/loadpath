@@ -1270,6 +1270,119 @@ def _thread_holds(sc, tl, nominal, study, pkind) -> dict:
     return {"strength": math.pi * d * tl * min(st["inPlane"], st["across"]) / math.sqrt(3.0)}
 
 
+def _screw_sizes(sc: dict) -> dict:
+    """What a closing screw takes (`split.screws`), mm: its boss's ring and
+    sleeve (radii), its thread, head and the head's pocket."""
+    from .fasteners import METRIC
+    size = sc.get("size", "M2")
+    if size not in METRIC:
+        raise ValueError(f"split.screws.size must be one of {sorted(METRIC)}")
+    hole, head = METRIC[size]
+    nominal = hole / 1.1
+    insert = sc.get("insert")
+    return {"size": size, "hole": hole, "head": head, "nominal": nominal, "insert": insert,
+            "ring": 0.5 * head + max(1.0, 0.15 * nominal),
+            "hole_c": 0.5 * float(insert) if insert else 0.42 * nominal,
+            "sleeve": (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal),
+            "thread": float(sc.get("threadLength", 2.5 * nominal if not insert else max(4.0, 1.5 * float(insert)))),
+            "headHeight": float(sc.get("headHeight", nominal)),
+            # room for the head and a print's shrinkage (4.8 mm for M2; DIN 974-1 bores about 4.4), not the seat's width:
+            # at 5.8 a watch's screw holes left 0.5 mm of wall, torn, to the groove its strap sits in
+            "pocket": 0.5 * head + 0.5}
+
+
+def _screw_site(ext, f, ins: float, t: float, Z: dict, comps, margin: float):
+    """A screw `ins` mm in from the wall at frame `f`, its head in the far
+    face below: (point on the cut, mm down, mm up, ins), or None where its
+    column leaves the exterior or meets a part."""
+    n, tl, head_h = f.n, Z["thread"], Z["headHeight"]
+    ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    cpt = f.p(ins, 0.0, 0.0)
+    down = _ray_exit(ext, cpt, -n, 200.0)
+    if down is None or down < head_h + 3.0:
+        return None
+    up = _ray_exit(ext, cpt, n, 200.0)
+    if up is None or up < tl + t + 0.5:
+        return None
+    ring = np.outer(np.cos(ang), f.u) + np.outer(np.sin(ang), f.w)
+    levels = np.linspace(-tl, down - head_h - 0.3, 12)      # along -n from the cut (S), to the seat
+    bore = np.vstack([cpt + (0.5 * Z["hole"] + 0.8) * ring - lv * n for lv in levels])
+    if (ext.sdf(bore) > -0.6).any():
+        return None
+    # the head's counterbore is walled round for the lower half of
+    # the head at least; a round side may fall away above that
+    pocket = np.vstack([cpt + (Z["pocket"] + 0.8) * ring - lv * n
+                        for lv in np.linspace(down - head_h - 0.3, down - 0.5 * head_h - 0.3, 3)])
+    if (ext.sdf(pocket) > -0.2).any():
+        return None
+    col = np.vstack([cpt + r * ring - lv * n for r in (0.0, 0.5 * Z["ring"], Z["ring"]) for lv in levels])
+    if not _comp_clear(comps, col, margin):
+        return None
+    return cpt, down, up, ins
+
+
+def screw_columns(study: dict, split: dict, comps: list, base_dir: str) -> dict | None:
+    """Whether the parts as laid out leave room for the screws a split asks
+    for, and where two would stand if the parts made way. {"room": bool,
+    "posts": [(id, shape)], "at": the cut they go with}: of every place the exterior itself has for a
+    screw, at the flat cuts a search looks at, the two furthest apart, as
+    solid columns from face to face. None where there is nothing to say (no
+    screws asked, or no flat cut given).
+
+    Parts are laid out before the cut is known, each where it lies best,
+    and a board left in the middle of a pod had 2 mm at both ends where a
+    screw takes 6 (#207). A designer turns the board."""
+    sc = split.get("screws")
+    if not isinstance(sc, dict) or not sc.get("from") or split.get("normal") in (None, "auto"):
+        return None
+    ext, _ = _exterior(study, base_dir)
+    skin = study["skin"]
+    t = float(skin["thickness"] if isinstance(skin, dict) else skin)
+    comps = _components_from(study, comps, base_dir)
+    Z, margin = _screw_sizes(sc), float(split.get("margin", 0.5))
+    C0 = _cut_plane(split["normal"], 0.0)
+    _, _, (w0, w1) = C0.footprint(ext, 0.0)
+    levels = [float(split["at"])] if split.get("at") is not None else [
+        q if C0.axis is None else C0.axis[1] * q for q in np.linspace(w0 + 0.3 * (w1 - w0), w1 - 0.3 * (w1 - w0), 5)]
+    inset, empty = max(Z["ring"], Z["sleeve"]) + 0.2, []
+    for at in levels:
+        C = _cut_plane(split["normal"], round(float(at), 3))
+        o, u, w, _s, _total = _site_frames(ext, C, t)
+        free, used = [], []
+        for i in range(0, len(o), 2):
+            f = _Frame(o[i], u[i], w[i], C.n)
+            every = np.arange(inset, inset + float(sc.get("maxInset", 12.0)) + 1e-9, 1.0)
+            # (as `_joints` looks for one, among the parts; and with none there)
+            for among, out in ((comps, used), ([], free)):
+                got = next((g for ins in every if (g := _screw_site(ext, f, float(ins), t, Z, among, margin)) is not None), None)
+                if got is not None:
+                    out.append(got)
+        for pts, out in ((used, "room"), (free, "posts")):
+            P = np.array([q[0] for q in pts])
+            if len(P) < 2:
+                continue
+            D = np.linalg.norm(P[:, None] - P[None], axis=2)
+            i, j = np.unravel_index(int(D.argmax()), D.shape)
+            # (two beside each other leave a half that opens like a lid)
+            if D[i, j] < 0.5 * float(np.linalg.norm(np.ptp(o, axis=0))):
+                continue
+            if out == "room":
+                return {"room": True, "posts": []}
+            empty.append((float(D[i, j]), free[i], free[j], C, float(at)))
+    if not empty:
+        return {"room": False, "posts": []}
+    # (of the cuts that have them as far apart, the one nearest the middle)
+    most, mid = max(q[0] for q in empty), float(np.mean(levels))
+    _d, a, b, C, at = min((q for q in empty if q[0] > most - 1.0), key=lambda q: abs(q[4] - mid))
+    k = int(np.argmax(np.abs(C.n)))
+    posts = []
+    for q, g in enumerate((a, b)):
+        mid = g[0] + 0.5 * (g[2] - g[1]) * C.n
+        posts.append((f"screw-column-{q + 1}", {"type": "cylinder", "center": _r(mid, 3), "axis": "xyz"[k],
+                                                "length": round(g[1] + g[2], 3), "r": round(Z["ring"], 3)}))
+    return {"room": False, "at": at, "posts": posts if abs(C.n[k]) > 0.999 else []}
+
+
 def _snap_holds(S: dict, g0: dict, study: dict, pkind, across: bool = False) -> dict:
     """What one hook holds before it breaks, pulled along the beam by its
     barb: the beam in tension with the pull's lever (from the middle of the
@@ -2794,7 +2907,6 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         exterior_changes = []
         taken = []
         if screws_v:
-            from .fasteners import METRIC
             sc = dict(screws_v) if isinstance(screws_v, dict) else {}
             if not sc.get("from"):
                 raise ValueError("split.screws.from names the face the screws go in through (e.g. '-z'): a screw "
@@ -2802,49 +2914,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             if float(_vec_of(sc["from"]) @ -n) < 0.7:
                 raise ValueError(f"split.screws.from must be the base's far face, toward {C.name(-1)}, for a cut "
                                  f"lifting off toward {C.name()}")
-            size = sc.get("size", "M2")
-            if size not in METRIC:
-                raise ValueError(f"split.screws.size must be one of {sorted(METRIC)}")
-            hole, head = METRIC[size]
-            nominal = hole / 1.1
-            r_ring = 0.5 * head + max(1.0, 0.15 * nominal)
-            insert = sc.get("insert")
-            r_hole_c = 0.5 * float(insert) if insert else 0.42 * nominal
-            r_sleeve = (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal)
-            tl = float(sc.get("threadLength", 2.5 * nominal if not insert else max(4.0, 1.5 * float(insert))))
-            head_h = float(sc.get("headHeight", nominal))
+            Z = _screw_sizes(sc)
+            size, hole, head, nominal, insert, r_ring, r_hole_c, r_sleeve, tl, head_h, r_pocket = (
+                Z[k_] for k_ in ("size", "hole", "head", "nominal", "insert", "ring", "hole_c", "sleeve", "thread", "headHeight", "pocket"))
             inset = max(r_ring, r_sleeve) + 0.2
-            # room for the head and a print's shrinkage (4.8 mm for M2; DIN 974-1 bores about 4.4), not the seat's width:
-            # at 5.8 a watch's screw holes left 0.5 mm of wall, torn, to the groove its strap sits in
-            r_pocket = 0.5 * head + 0.5
             feas = np.zeros(len(o), bool)
             info = [None] * len(o)
-            ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
             max_in = float(sc.get("maxInset", 12.0))
 
             def screw_site(f, ins):
-                cpt = f.p(ins, 0.0, 0.0)
-                down = _ray_exit(ext, cpt, -n, 200.0)
-                if down is None or down < head_h + 3.0:
-                    return None
-                up = _ray_exit(ext, cpt, n, 200.0)
-                if up is None or up < tl + t + 0.5:
-                    return None
-                ring = np.outer(np.cos(ang), f.u) + np.outer(np.sin(ang), f.w)
-                levels = np.linspace(-tl, down - head_h - 0.3, 12)      # along -n from the cut (S), to the seat
-                bore = np.vstack([cpt + (0.5 * hole + 0.8) * ring - lv * n for lv in levels])
-                if (ext.sdf(bore) > -0.6).any():
-                    return None
-                # the head's counterbore is walled round for the lower half of
-                # the head at least; a round side may fall away above that
-                pocket = np.vstack([cpt + (r_pocket + 0.8) * ring - lv * n
-                                    for lv in np.linspace(down - head_h - 0.3, down - 0.5 * head_h - 0.3, 3)])
-                if (ext.sdf(pocket) > -0.2).any():
-                    return None
-                col = np.vstack([cpt + r * ring - lv * n for r in (0.0, 0.5 * r_ring, r_ring) for lv in levels])
-                if not _comp_clear(comps, col, margin):
-                    return None
-                return cpt, down, up, ins
+                return _screw_site(ext, f, ins, t, Z, comps, margin)
 
             for i, f in enumerate(frames):
                 if i % 2:

@@ -484,12 +484,14 @@ def _cup_milling(brief):
     return milling
 
 
-def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None, layout_only: bool = False) -> dict:
+def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None, layout_only: bool = False,
+              columns=()) -> dict:
     """Brief in; a study, a placement and a report out (files under
     out_dir: cad/<component>.stl in product coordinates, the study). See the
     module docstring and `loadpath schema enclosure`. layout_only: stop once
     the parts are laid out, and give `place`'s own answer with what it was
-    asked (evals/shrink.py reads the rules off the solids with it)."""
+    asked (evals/shrink.py reads the rules off the solids with it). columns: [(id, shape)] no part may stand in, kept for the screws
+    that close the halves (shells.screw_columns); the study's material may."""
     from .placement import _Rim, _root, place
     from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
     from .spec import _skin
@@ -572,6 +574,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             from .shapes import shape_from_spec
             parts_out.append((k.get("id") or f"keepOut-{i}",
                               shape_from_spec(_abs_paths(k["shape"], base_dir), None)))
+    if columns:
+        from .shapes import shape_from_spec
+        parts_out += [(cid, shape_from_spec(q, None)) for cid, q in columns]
 
     comps = []
     for i, c in enumerate(b.get("components") or []):
@@ -2476,6 +2481,60 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
             on_progress({"stage": "setup", "message": "libigl is not installed: exact distances to a mesh exterior take "
                                                       "many times as long (pip install libigl)"})
     r = enclosure(brief, base, out_dir, on_progress=on_progress)
+    way = _made_way(r, brief, base, out_dir, on_progress)
+    if way is not None:
+        try:
+            return _written(way, brief, out_dir, needed=True)
+        except ValueError as e:
+            why = str(e)
+        r = enclosure(brief, base, out_dir, on_progress=on_progress)
+        r["report"]["warnings"].append(f"laid out once more with room kept for the screws: {why}; kept as first laid out")
+    return _written(r, brief, out_dir)
+
+
+def _parts_of(study: dict, brief: dict) -> list:
+    cids = {c.get("id"): c for c in brief.get("components") or []}
+    return [{"id": k["id"], "shape": k["shape"],
+             **({"installedOn": cids[k["id"]]["installedOn"]} if cids[k["id"]].get("installedOn") else {}),
+             **({"connector": k["connector"]} if k.get("connector") else {})}
+            for k in study["keepOut"] if k["id"] in cids and not cids[k["id"]].get("external")]
+
+
+def _made_way(r: dict, brief: dict, base: str, out_dir: str, on_progress=None) -> dict | None:
+    """The brief laid out again, its parts clear of two columns for the screws that close it (shells.screw_columns), where the first
+    layout left a screw no room on either side. None where there was room, where the exterior itself has none, where a board's own
+    holes take the screws, or where the parts do not all go in beside the columns."""
+    split = brief.get("split")
+    if not isinstance(split, dict) or not isinstance(split.get("screws"), dict) or not split["screws"].get("from") or not r.get("mounting"):
+        return None
+    from .shells import _drilled, screw_columns
+    study = json.loads(json.dumps(r["study"]))
+    _localize(study, out_dir)
+    parts = _parts_of(study, r.get("brief", brief))
+    if _drilled(parts, r["mounting"], split["screws"]):
+        return None
+    got = screw_columns(study, split, parts, out_dir)
+    if not got or got["room"] or not got["posts"]:
+        return None
+    if on_progress:
+        on_progress({"stage": "placement", "message": "no room beside the parts for the screws that close it: laying them out again "
+                                                      "clear of two"}, None)
+    try:
+        again = enclosure(brief, base, out_dir, on_progress=on_progress, columns=got["posts"])
+    except ValueError:
+        again = None
+    was = len((r["report"].get("placement") or {}).get("blocked") or {})
+    if again is None or len((again["report"].get("placement") or {}).get("blocked") or {}) > was:
+        # (the files in out_dir are this layout's: the first is written again)
+        enclosure(brief, base, out_dir, on_progress=on_progress)
+        return None
+    again["report"]["madeWay"] = {"for": "the screws that close it", "cut": got["at"], "columns": [
+        {"id": cid, "at": q["center"], "diameter": round(2 * q["r"], 2)} for cid, q in got["posts"]]}
+    return again
+
+
+def _written(r: dict, brief: dict, out_dir: str, needed: bool = False) -> dict:
+    """The layout's study split, and all of it written. needed: a split that does not hold is a ValueError."""
     study = json.loads(json.dumps(r["study"]))
     _localize(study, out_dir)
     if not brief.get("supports") and not brief.get("split"):
@@ -2492,18 +2551,20 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
         except ImportError:
             r["report"]["warnings"].append("split: this loadpath has no shells.py; the study is written whole")
         else:
-            cids = {c.get("id"): c for c in r.get("brief", brief).get("components") or []}
-            parts = [{"id": k["id"], "shape": k["shape"],
-                      **({"installedOn": cids[k["id"]]["installedOn"]} if cids[k["id"]].get("installedOn") else {}),
-                      **({"connector": k["connector"]} if k.get("connector") else {})}
-                     for k in study["keepOut"] if k["id"] in cids and not cids[k["id"]].get("external")]
+            parts = _parts_of(study, r.get("brief", brief))
             # an order the brief gives is held to; the order parts are merely listed in is not one, and each cut finds its own
             split = brief["split"]
             if brief.get("assembly") and not split.get("assembly"):
                 split = {**split, "assembly": brief["assembly"]}
             if "milling" in study:
                 split = {**split, "search": "flat"}
+            if r["report"].get("madeWay"):
+                split = {**split, "at": r["report"]["madeWay"]["cut"]}         # (the cut the columns were found at)
             sr = _split_that_holds(apply_split, study, split, parts, out_dir, r["mounting"])
+            if needed:
+                cut, seam = sr["report"]["cut"], sr["report"].get("seam") or {}
+                if cut.get("ok") is False or seam.get("ok") is False:
+                    raise ValueError(str(cut.get("why") if cut.get("ok") is False else seam.get("why")))
             r["split"] = {}
             if r["mounting"]:
                 study = sr["whole"]                # with what holds the parts in it, as the halves have it

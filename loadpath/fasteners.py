@@ -57,12 +57,13 @@ import numpy as np
 
 __all__ = ["expand_fasteners", "METRIC", "GRADES"]
 
-# ISO metric: (medium clearance hole, ISO 4762 socket head diameter), mm.
+# ISO metric: (medium clearance hole, ISO 4762 socket head diameter), mm. M1.4 and M1.6: DIN 84 cheese heads (2.6 and 3.0,
+# fasten.it/norms/norm/din_84), the screws that close watches and bands.
 # The heads were a mix of pan, socket and washer sizes (M4 8.5 mm): a brief
 # with 8 mm M4 counterbores read 678 mm^3 of keep-out intrusion against the
 # default's 10.5 mm head keep-out (2026-11-01). Give `head` for a washer or a
 # pan head, `counterbore` for the pocket the head sits in.
-METRIC = {"M2": (2.4, 3.8), "M2.5": (2.9, 4.5), "M3": (3.4, 5.5), "M4": (4.5, 7.0),
+METRIC = {"M1.4": (1.6, 2.6), "M1.6": (1.8, 3.0), "M2": (2.4, 3.8), "M2.5": (2.9, 4.5), "M3": (3.4, 5.5), "M4": (4.5, 7.0),
           "M5": (5.5, 8.5), "M6": (6.6, 10.0), "M8": (9.0, 13.0), "M10": (11.0, 16.0)}
 # Property class: (tensile strength Rm, proof/yield Rp, MPa) of the steel screw (ISO 898-1; ISO 3506 for
 # stainless). The default is 4.8, what a hardware-store screw is when nobody says.
