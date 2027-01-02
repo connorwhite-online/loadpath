@@ -563,7 +563,14 @@ A ribbed half with a box-like outside is then built again as a CAD solid from it
 (`halfcad.py`). That file takes the other's place (`"from": "construction"`) when it is a valid solid, stays within the process's own
 accuracy of the STL (0.3 mm for sintered nylon; drawn faces within 0.03 mm), goes no deeper into any part's room, and has no more open,
 creased or uneven joins. Otherwise the file above stays, and `construction.why` says what was off. The desk hub's cover is built this way:
-its open and creased joins went from 3,074 to 2. Its base is not yet.
+its open and creased joins went from 3,074 to none, and so did its base's.
+
+How smooth the two files have to be (`python -m loadpath.evals.bodies`, gate 3): every surface loadpath makes meets its neighbours in position,
+tangent and curvature. A plain round that the designer drew on the exterior runs from arc to flat with a jump in curvature; it is kept as drawn,
+told under the table, and fails nothing (decided by the project's owner, 2027-01-02). Whether an edge is such a one is read from the exterior
+as it was given (`surfaceread.as_given`): the edge lies on it, and it bends there by the same amount on both sides. Nothing else is let
+through. The inner wall's corners, an exact offset of those rounds, are loadpath's and still fail.
+A gap or a break in tangent fails wherever it is, drawn or not.
 
 `checks.json` reads the delivered halves, not the optimizer's grid:
 
