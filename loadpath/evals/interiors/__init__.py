@@ -160,7 +160,8 @@ def board_body(parts: list, toward: list, gap: float = 0.2, detail: float = 0.0)
 def outer(shells: list, plugs: list, pitch: float = 0.3):
     """The housing's outside alone, solid: its printed parts and a plug in each opening united and sealed
     (`envelope.seal_mesh`), so none of the maker's interior reaches the brief. An opening wider than the seal's probe and
-    left unplugged would let it run round the inside, so a hollow result is refused. Clipped to the parts' convex hull: the seal moved this set's flat backs out by up to
+    left unplugged would let it run round the inside, so a hollow result is refused. The faces are the
+    parts' own; what the seal gives fills them from 0.5 mm inside. Clipped to the parts' convex hull: the seal moved this set's flat backs out by up to
     0.26 mm (2026-12-31), and no sealed skin can lie outside the hull."""
     import trimesh
 
@@ -173,6 +174,27 @@ def outer(shells: list, plugs: list, pitch: float = 0.3):
     r = trimesh.boolean.intersection([union([trimesh.Trimesh(v, f)]), hull], engine="manifold")
     if r.volume < 0.6 * hull.volume:
         raise ValueError(f"the outside came out hollow ({r.volume:.0f} of the hull's {hull.volume:.0f} mm^3): plug every opening")
+    return sound((_manifold(u) + _manifold(_within(r, 0.5))) ^ _manifold(hull))
+
+
+def _within(m, depth: float, pitch: float = 0.3):
+    """The solid `depth` mm inside `m`, on a grid: what fills a housing while its own faces stay the outside. The skin marched over them
+    cut teeth 0.3 mm deep into every sharp edge, and a watch's strap groove had them where the maker's runs clean."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    from ...shapes import MeshShape
+    lo, hi = m.bounds
+    ax = [np.arange(lo[i] - 2 * pitch, hi[i] + 3 * pitch, pitch) for i in range(3)]
+    far = np.full([len(a) for a in ax], 1.0)
+    sh = MeshShape(m)
+    for i, x in enumerate(ax[0]):                                        # (a layer at a time: a desktop computer has 25 million points)
+        q = np.stack(np.meshgrid([x], ax[1], ax[2], indexing="ij"), -1).reshape(-1, 3)
+        far[i] = np.asarray(sh.sdf(q)).reshape(far.shape[1:])
+    v, f, _, _ = marching_cubes(far, -depth, spacing=(pitch,) * 3)
+    r = trimesh.Trimesh(v + [a[0] for a in ax], f)
+    if r.volume < 0:
+        r.invert()
     return r
 
 

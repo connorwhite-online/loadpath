@@ -34,6 +34,17 @@ def test_the_outside_is_solid_and_a_hollow_one_is_refused():
         I.outer([shell], [], pitch=0.5)
 
 
+def test_the_outside_keeps_the_makers_own_edges():
+    """Traced on a grid, a watch's strap groove had teeth along an edge the maker drew clean."""
+    lo, hi = np.zeros(3), np.array([20.0, 16.0, 10.0])
+    bar = trimesh.creation.cylinder(1.5, 40, sections=64, transform=trimesh.transformations.rotation_matrix(0.5 * np.pi, [0, 1, 0]) @
+                                    trimesh.transformations.rotation_matrix(0.1, [0, 1, 0])).apply_translation([10, 0, 5])
+    want = I.box(lo, hi).difference(bar)
+    got = I.outer([want.difference(I.box(lo + 2.5, hi - 2.5))], [])
+    assert got.volume == pytest.approx(want.volume, rel=1e-3)
+    assert got.difference(want).volume < 0.1 and want.difference(got).volume < 0.1
+
+
 def test_a_cutaway_parts_the_cut_face_from_the_rest():
     from loadpath.evals.interiors.cutaway import half
     tray = I.box([0, 0, 0], [20, 16, 10]).difference(I.box([2, 2, 2], [18, 14, 11]))
