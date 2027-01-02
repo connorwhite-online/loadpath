@@ -84,9 +84,9 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Start from what you have** *(new)*. A scan, STEP, KiCad board or URDF becomes the design space.
 
-<p align="center"><img src="docs/images/wires/handheld.png" width="420"></p>
+<p align="center"><img src="docs/images/readme/wires-handheld.png" width="560"></p>
 
-**Cables and wires** *(new)*. Bend radius and strain checked along the route.
+**Cables and wires** *(new)*. Two leads routed inside a handheld shell, each bent no tighter than its allowed radius (4.6 mm against 4.2, 3.4 against 2.8) with the pull on its connector checked.
 
 <p align="center"><img src="docs/images/antenna-s11.svg" width="640"></p>
 
