@@ -50,6 +50,22 @@ def body(**over):
     return doc
 
 
+def test_a_post_past_the_part_is_not_its_face():
+    """A cover's post stands 6 mm down into its base: a squeeze of the cover holds and presses its wall, not the post."""
+    d = body()
+    post = {"id": "post", "shape": {"type": "box", "min": [-2, -2, -6], "max": [2, 2, 26]}}
+    d["preserve"] = [post]
+    d["keepOut"] = []
+    d["feel"]["targets"] = [{**d["feel"]["targets"][0], "hold": {"face": "-x"}, "press": {"face": "+x"}}]
+    st = study_from_dict(d)
+    dom = build_domain(st, 1.0)
+    assert dom.mesh.node_xyz[:, 2].min() < -5
+    t = feel.feel_from_study(st, dom)[0]
+    for nodes, side in ((t.ground, -1), (t.load, 1)):
+        x, z = dom.mesh.node_xyz[nodes][:, 0], dom.mesh.node_xyz[nodes][:, 2]
+        assert nodes.sum() > 100 and z.min() > -1.01 and (side * x).min() > 7, (z.min(), (side * x).min())
+
+
 def test_a_drop_onto_a_pad_asks_the_shell_only_to_stand_behind_it():
     d = body()
     drop = d["feel"]["targets"][1]

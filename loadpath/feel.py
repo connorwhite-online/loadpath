@@ -205,7 +205,10 @@ def _face_nodes(domain: Domain, axis: int, sign: int, within=None, exterior=None
     if exterior is not None:
         step = np.zeros(3)
         step[axis] = sign * 2.0 * mesh.pitch
-        cand &= exterior.sdf(xyz + step) > 0
+        # (a post that stands out past the space, a cover's into its base, is outside it whichever way one steps: taken for the
+        # face there, a pod's cover was held and pressed on its own posts and read 97 N/mm where its wall gives 20)
+        here, there = exterior.sdf(xyz), exterior.sdf(xyz + step)
+        cand &= (there > 0) & ((here <= 1e-9) | (there - here > 0.5 * mesh.pitch))
     idx = np.flatnonzero(cand)
     if not len(idx):
         raise ValueError("face: the shape it is limited to touches no node of the part")
