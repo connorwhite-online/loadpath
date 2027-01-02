@@ -119,6 +119,10 @@ SOURCES = {
             "from": "https://files.prusa3d.com/wp-content/uploads/repository/PrusaSlicer-settings-master/live/PrusaResearch/"
                     "1.4.0.ini", "read": "2026-12-31"},
     **STANDARD,
+    "vents": {"what": "air passes a vent when 2% of it or more is open and leads to the air the heat is made in; how much, from the "
+                      "difference in weight of the air inside and out. A part that makes heat is held to its own `maxTemp`",
+              "from": "loadpath.interiorvents: Linden, Lane-Serff & Smeed 1990; Brown & Solvason 1962; Sampson 1891 and Dagan, "
+                      "Weinbaum & Pfeffer 1982 for small holes; the 2% is a choice (the grid's own error)"},
     "geometry": {"what": "a part goes in or comes out only along a path it fits through", "from": "geometry"},
 }
 
@@ -449,7 +453,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
-                                           "tolerance", "growth", "joint", "watts", "role") if a in c},
+                                           "tolerance", "growth", "joint", "watts", "maxTemp", "role") if a in c},
                       **({"pads": pads} if pads else {}),
                       **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
@@ -464,7 +468,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
               **({"length": laid[i], "sources": {**(w.get("sources") or {}), "length": "as laid (wires.py)"}} if w.get("length") is None and (i := w.get("id") or f"wire-{n}") in laid else {})}
              for n, w in enumerate(brief.get("wires") or [])]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
-            "openings": ops, "assembly": brief.get("assembly"), "wires": wires, **_lip(out_dir),
+            "openings": ops, "assembly": brief.get("assembly"), "rest": brief.get("rest"), "wires": wires, **_lip(out_dir),
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
@@ -1568,8 +1572,9 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]
     if not fit_only:
+        from .interiorvents import vents
         say({"stage": "interior", "message": "walls"}, None)
-        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
+        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.sags(r), std.ribs(r), std.press(r, travel), std.posts(r), std.service(r), _space(r), vents(r),
                _making(r), _material(r)]
     if product.get("fits") or product.get("moves"):
         m = _mechanism(product, base_dir, ("linesUp", "moves"))
