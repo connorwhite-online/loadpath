@@ -180,6 +180,7 @@ class Shell:
     shut: list = field(default_factory=list)    # openings a part closes (a display's window): no wall behind them, no hole either
     ways: dict = field(default_factory=dict)    # the way out of parts that leave along neither `up` nor their own legs
     lip: object = None          # the joint's lip on this half, a manifold: it stands past the cut, so `solid` has none of it
+    lip_ends: object = None     # that lip with its ends square and its stubs gone, as it is delivered: what a holder may be joined to
 
     def loses(self, p) -> np.ndarray:
         """Points of a feature the seam takes off: past the cut and too near
@@ -1782,7 +1783,15 @@ def _joined(job, feats) -> None:
         mine = [f for f in still if f["shell"] == sid]
         theirs = [f["solid"] for f in feats if f.get("solid") is not None and f["shell"] != sid]
         turn = np.hstack([view.R, np.zeros((3, 1))])
-        lip = [{"solid": view.shell.lip}] if view.shell.lip is not None else []
+        lip = []
+        # (as delivered, and broken where a holder of the other half comes down through it: what ran on to an end of it that was
+        # squared off later stood as a hooked stub at a desk hub's post, 0.5 mm short of the lip)
+        if view.shell.lip is not None:
+            left = view.shell.lip if view.shell.lip_ends is None else view.shell.lip_ends
+            for q in {_half(f["shell"]) for f in still} - {_half(sid)}:
+                for _, room in clear_boxes({"features": still, "job": job}, q, reach):
+                    left = left - room
+            lip = [{"solid": left}] if not left.is_empty() else []
         for f, g in [*combinations(mine, 2), *((f, q) for f in mine for q in lip)]:
             gap = f["solid"].min_gap(g["solid"], reach)
             if not 1e-3 < gap < reach - 1e-3:
