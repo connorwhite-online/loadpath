@@ -482,6 +482,11 @@ _LOAD_CASE = {
                                                            "a rare crash or drop held to 1.25 beside service loads "
                                                            "at the goal's 2. The search counts the case's reading "
                                                            "times goal / this."},
+                   "falls": {"type": "object", "properties": {"parts": {"type": "number", "minimum": 0, "description": "kg"}, "shell": {**_POS, "description": "kg"},
+                                                              "other": {**_POS, "description": "kg of the other half, once it came out"}},
+                             "required": ["parts", "shell"], "additionalProperties": False,
+                             "description": "What lands (or is lifted) in this case, as its loads count it: the parts inside, and the shell at its bare "
+                                            "skin. A finished half is read with what it weighs itself (shells.landed_share)."},
                    "impact": {
                        "type": "object",
                        "description": "This case is a hit, not a force: its loads say where and which way (their "

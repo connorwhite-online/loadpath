@@ -166,6 +166,10 @@ class LoadCase:
     # an impact (ImpactCase): the loads give where and which way it hits,
     # their size comes from the energy, the crusher and the part's own give
     impact: object = None
+    # an enclosure's drop: what lands, as its loads count it (kg): the parts inside, the shell at its bare skin, and the other
+    # half where it came out already (None: not known).
+    # Whoever reads a finished solid puts that one's own weight in first (shells.as_landed)
+    falls: tuple | None = None
 
 
 @dataclass
@@ -2225,6 +2229,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
                 raise ValueError(f"loadCases[{ci}].safetyFactor is this case's own factor (> 0), in place of the "
                                  "goal's: a rare crash held to 1.25 beside service loads at 2")
             life["safety_factor"] = float(v)
+        if c.get("falls") is not None:
+            life["falls"] = tuple(None if (v := c["falls"].get(k)) is None else float(v) for k in ("parts", "shell", "other"))
         if c.get("impact") is not None:
             life["impact"] = _impact_case(c["impact"], ci, loads, bool(d.get("inertiaRelief")))
         cases.append(LoadCase(str(c.get("name") or f"case-{ci}"), loads, float(c.get("weight", 1.0)), **life))

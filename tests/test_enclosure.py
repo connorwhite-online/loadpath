@@ -299,6 +299,7 @@ def test_loads_follow_from_where_a_product_is_used():
     assert not [x for x in lint(b, "enclosure") if x["level"] == "error"], lint(b, "enclosure")
     r = enclosure(b, _DIR, tempfile.mkdtemp())
     assert [c["name"] for c in r["study"]["loadCases"]] == ["rest", "lift"] and not r["report"]["lint"]
+    assert all(c["falls"]["shell"] > 0 for c in r["study"]["loadCases"])          # both weigh the shell, so both go up with it
     assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
     floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
     assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g

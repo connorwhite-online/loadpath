@@ -1,0 +1,155 @@
+# ci-group: analysis
+"""What an enclosure's shell is counted at before it is drawn, and what lands once it is (#234)."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("manifold3d")
+from loadpath import shells
+from loadpath.enclosure import _shell_slices
+from loadpath.shapes import shape_from_spec
+
+BOX = {"type": "box", "min": [0, 0, 0], "max": [48, 31, 12]}
+
+
+def _skin(lo, hi, t):
+    """The volume of a box's skin, t thick, between the heights lo and hi."""
+    a, b, c = 48.0, 31.0, 12.0
+    inner = (a - 2 * t) * (b - 2 * t) * max(min(hi, c - t) - max(lo, t), 0.0)
+    return a * b * (hi - lo) - inner
+
+
+def test_a_thin_skin_on_a_coarse_grid_weighs_what_it_does():
+    """Counted in or out by a cell's middle, a 1.2 mm skin on a 2 mm grid came to 1.7 of itself on this box, and every
+    drop carried it."""
+    ext = shape_from_spec(BOX)
+    for t in (0.8, 1.2, 1.5):
+        got = _shell_slices(ext, t, "petg")
+        assert sum(q[0] for q in got) == pytest.approx(1.27e-6 * _skin(0.0, 12.0, t), rel=0.05)
+    com = sum(q[0] * q[1] for q in got) / sum(q[0] for q in got)
+    assert np.allclose(com, [24, 15.5, 6], atol=0.05)
+
+
+def test_the_seam_does_not_carry_its_own_parting_face():
+    """The cover's skin and not its whole surface: the flat it is parted on is no wall (#207)."""
+    ext, C = shape_from_spec(BOX), shells._cut_plane("z", 6.0)
+    study = {"material": "petg", "goal": {"safetyFactor": 1.5}, "loadCases": [
+        {"name": "drop-z", "loads": [{"region": "mount-board", "mass": 0.008, "gravity": "-z", "dynamic": 348.0}]}]}
+    items = {"items": [{"id": "board", "mass": 0.008, "com": [24, 15.5, 5]}]}
+    got = shells._seam_load(items, {"board": "base"}, ext, 1.2, study, C)
+    assert got["half"] == "cover"
+    assert got["kg"] == pytest.approx(1.27e-6 * _skin(6.0, 12.0, 1.2), rel=0.05)
+    assert got["at"][2] > 8.0                                   # at the cover's own middle, not the product's
+
+
+def test_the_joints_are_read_again_on_the_half_that_came_out():
+    from loadpath.enclosure import _seam_as_built
+    seam = {"half": "cover", "force": 25.9, "g": 348.0, "parts": 0.002, "joints": 4, "target": 1.5, "safetyFactor": 1.8}
+    light, heavy = ({"cover": {"massKg": kg}} for kg in (0.0055, 0.0100))
+    assert _seam_as_built(seam, light) == {"force": 25.9, "sizedFor": 25.9, "safetyFactor": 1.8, "target": 1.5, "ok": True}
+    got = _seam_as_built(seam, heavy)
+    assert got["force"] == pytest.approx(41.0, abs=0.1) and got["safetyFactor"] == pytest.approx(1.14, abs=0.01) and not got["ok"]
+    # sized for a plug's pull instead, the joints still hold the half in a drop, and the lip it leans on with them
+    assert _seam_as_built({**seam, "force": 50.0}, heavy)["force"] == 50.0
+    assert _seam_as_built({**seam, "force": 30.0}, heavy, {"ok": True, "safetyFactor": 1.6})["safetyFactor"] == pytest.approx(1.6 * 30 / 40.97, abs=0.01)
+    assert _seam_as_built(seam, light, {"ok": False, "safetyFactor": 0.4})["safetyFactor"] == 1.8       # short as planned: said there
+    assert _seam_as_built({k: v for k, v in seam.items() if k != "parts"}, heavy) is None
+
+
+def _tub(**case):
+    """An open tub of a 1.2 mm skin, its floor pushed; `case` goes on the drop."""
+    ends = lambda z, f: {"shape": {"type": "box", "min": [18, 12, z - 0.7], "max": [30, 19, z + 0.7]}, "force": f}          # noqa: E731
+    ext = {"type": "box", "min": [0, 0, 0], "max": [48, 31, 24]}
+    half = {"type": "intersect", "shapes": [ext, {"type": "box", "min": [-9, -9, -9], "max": [99, 99, 12]}]}
+    rim = {"shape": {"type": "box", "min": [-1, -1, 9], "max": [49, 32, 13]}}
+    return {"name": "tub", "material": "pa12", "process": "sls", "minMember": 1.2, "designSpace": half, "skin": {"thickness": 1.2, "of": ext},
+            "resolution": {"pitch": 1.2}, "goal": {"safetyFactor": 1.5}, "supports": [rim],
+            "loadCases": [{"name": "drop-z", "loads": [ends(0.6, [0, 0, -40])], **case}, {"name": "push", "loads": [ends(0.6, [0, 0, -40])]}]}
+
+
+def _tub_mesh(floor=1.2):
+    from loadpath.shapes import trimesh_from_manifold
+    box = lambda lo, hi: shape_from_spec({"type": "box", "min": lo, "max": hi}).to_manifold()                                # noqa: E731
+    return trimesh_from_manifold(box([0, 0, 0], [48, 31, 12]) - box([1.2, 1.2, floor], [46.8, 29.8, 13]))
+
+
+def test_every_reader_of_a_finished_half_drops_the_shell_that_came_out(monkeypatch):
+    """The loads count the shell at its bare skin. A half that came out heavier puts that much more into the case that drops
+    it, by the shell's share of what lands, and nothing into the others; verify, the tetrahedra and what another solver is
+    handed (fe_export) all read it so."""
+    from loadpath import verify
+    from loadpath.crosscheck import crosscheck
+    from loadpath.fe_export import fe_model
+    from loadpath.spec import study_from_dict
+    falls = {"falls": {"parts": 0.006, "shell": 0.006}}
+    plain, falling = study_from_dict(_tub()), study_from_dict(_tub(**falls))
+    skin, thick = _tub_mesh(), _tub_mesh(2.4)
+    g = plain.material.density * 1e-3
+    assert shells.landed_share(falling, skin.volume * g)["drop-z"] == pytest.approx(1.0, abs=0.02)
+    more = shells.landed_share(falling, thick.volume * g)
+    assert list(more) == ["drop-z"] and more["drop-z"] == pytest.approx(0.5 + 0.5 * thick.volume / skin.volume, rel=0.02)
+    a, b = ({c["name"]: c["safetyFactor"] for c in crosscheck(st, thick, size=1.5)["cases"]} for st in (plain, falling))
+    assert b["drop-z"] == pytest.approx(a["drop-z"] / more["drop-z"], rel=0.01) and b["push"] == pytest.approx(a["push"], rel=0.01)
+    handed = {n: np.abs(f).sum() for n, f, _on in fe_model(falling, thick, size=1.5)["loads"]}
+    assert handed["drop-z"] == pytest.approx(40.0 * more["drop-z"], rel=0.01) and handed["push"] == pytest.approx(40.0, rel=0.01)
+    monkeypatch.setattr(verify, "_verify_part", lambda st, mesh, *a, **k: st)
+    got = {c.name: c for c in verify.verify_part(falling, thick).load_cases}
+    assert got["drop-z"].loads[0].force[2] == pytest.approx(-40.0 * more["drop-z"]) and got["push"].loads[0].force[2] == -40.0
+    # landed once: what is handed on does not land again
+    assert shells.as_landed(verify.verify_part(falling, thick), thick).load_cases[0].loads[0].force[2] == got["drop-z"].loads[0].force[2]
+
+
+def test_a_half_lands_with_what_the_other_one_came_out_at(tmp_path):
+    """A bare cover was read with a bare base under it; the base came out with ribs, and the cover's drop says so."""
+    import json
+
+    from loadpath.enclosure import _drops_as_built
+    raw = _tub(falls={"parts": 0.004, "shell": 0.008})
+    (tmp_path / "cover.json").write_text(json.dumps(raw))
+    (tmp_path / "base.json").write_text(json.dumps(dict(raw, loadCases=raw["loadCases"][1:])))
+    halves = {h: str(tmp_path / f"{h}.json") for h in ("base", "cover")}
+    kg = 1e-6 * _tub_mesh().volume * 1.01
+
+    def read(base, sf, **drop):
+        parts = {"base": {"ok": True, "massKg": base, "verify": {"safetyFactor": 9.0}},
+                 "cover": {"ok": True, "massKg": kg, "verify": {"safetyFactor": 1.6, "reading": "tetrahedra", "cases": [
+                     {"name": "push", "safetyFactor": 1.6}, {"name": "drop-z", "safetyFactor": sf, **drop}]}}}
+        _drops_as_built(halves, parts)
+        assert parts["base"]["verify"]["safetyFactor"] == 9.0
+        return parts["cover"]["ok"], parts["cover"]["verify"]["safetyFactor"]
+    assert read(kg, 1.7) == (True, 1.6)                          # as light as it was taken to be, or the push still decides
+    ok, sf = read(0.008, 1.7)
+    assert not ok and sf == pytest.approx(1.7 * (0.004 + 0.008 * 1.0) / (0.004 + 0.008 + kg), rel=0.05)
+    # between the layers, and how far it moves, as well as the stress
+    assert read(0.008, 9.0, interlayerSafetyFactor=1.7) == (ok, sf)
+    assert read(0.008, 9.0) == (True, 1.6)
+    assert read(0.008, 9.0, clearances=[{"name": "port", "travel": 0.28, "maxTravel": 0.3}]) == (False, 1.6)
+
+
+def test_the_second_half_is_designed_for_the_first_as_it_came_out_and_the_first_again_if_it_must(tmp_path):
+    """Sized alone, a near-DAP cover of 2.98 g held its drop at 1.55 of 1.5, and at 1.39 with the base it closes on."""
+    import json
+
+    from loadpath.enclosure import _in_turn
+    from loadpath.spec import study_from_dict
+    raw = _tub(falls={"parts": 0.004, "shell": 0.008})
+    halves = {h: str(tmp_path / f"{h}.json") for h in ("base", "cover")}
+    for p in halves.values():
+        open(p, "w").write(json.dumps(raw))
+    bare = 1e-6 * _tub_mesh().volume * 1.01
+
+    def design(base, cover):
+        """What each half was told of the other, in turn; a half told holds whatever it is told."""
+        parts, told = {}, []
+        for half, path in _in_turn(halves, parts):
+            st = study_from_dict(json.load(open(path)))
+            kg, other = {"base": base, "cover": cover}[half], st.load_cases[0].falls[2]
+            lands = shells.landed_share(st, 1e3 * kg)["drop-z"] * 0.012
+            assert other is None or lands == pytest.approx(max(0.004 + kg + other, 0.012))
+            told.append((half, other))
+            parts[half] = {"ok": True, "massKg": kg, "verify": {"safetyFactor": 1.52, "reading": "tetrahedra",
+                                                                "cases": [{"name": "drop-z", "safetyFactor": 1.52}]}}
+        assert all(q["ok"] and q["verify"]["safetyFactor"] == 1.52 for q in parts.values())
+        return told
+    assert design(0.008, bare) == [("base", None), ("cover", 0.008)]
+    assert design(bare, 0.008) == [("base", None), ("cover", round(bare, 6)), ("base", 0.008)]

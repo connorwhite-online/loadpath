@@ -920,7 +920,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
     use, use_why, pull = loads.get("use"), [], 0.0
     if use:
         from .useloads import loads_of_use
-        kg = sum(v["mass"] for v in mounts.values()) + sum(q[0] for q in _shell_slices(exterior, t_skin, b.get("material", "pa12")))
+        held = sum(v["mass"] for v in mounts.values())
+        kg = held + sum(q[0] for q in _shell_slices(exterior, t_skin, b.get("material", "pa12")))
         ports = [int(np.argmax(np.abs(d))) for d in (_plug_out(cn, byid, ops, op_place) for cn in _listify(loads.get("connector"))) if d is not None]
         loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))), ports)
     falls = [("rest", {"g": 1.0, "faces": [_axis_name(_axis_vec(rest))]})] if use else []
@@ -975,7 +976,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             # the floor holds the shell back on that face
             ls.append({"shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
             ls += _drop_spin(pts, -total * d, at_floor, 9.81 * ge * d)
-            cases.append({"name": nm or f"drop{f}", "loads": ls})
+            shell_kg = sum(q[0] for q in shell_slices)
+            cases.append({"name": nm or f"drop{f}", "loads": ls,
+                          **({"falls": {"parts": round(sum(v["mass"] for v in massed.values()), 6), "shell": round(shell_kg, 6)}}
+                             if shell_kg > 0 else {})})
     for i, sq in enumerate(_listify(loads.get("squeeze"))):
         a = str(sq.get("axis", "x")).lstrip("+-")
         d = _axis_vec("+" + a)
@@ -985,7 +989,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         p1, p2 = _surface_point(exterior, c0, d), _surface_point(exterior, c0, -d)
         cases.append({"name": sq.get("name", f"squeeze-{a}" + (f"-{i}" if i else "")), "loads": [
             {"shape": {"type": "sphere", "center": _r(p1), "r": r}, "force": _r(-F * d, 3)},
-            {"shape": {"type": "sphere", "center": _r(p2), "r": r}, "force": _r(F * d, 3)}]})
+            {"shape": {"type": "sphere", "center": _r(p2), "r": r}, "force": _r(F * d, 3)}],
+            # a grip against the product's own weight (useloads.py) goes up with the shell, as a landing does
+            **({"falls": {"parts": round(held, 6), "shell": round(kg - held, 6)}} if use and sq.get("name") == "lift" and kg > held else {})})
     for i, pz in enumerate(_listify(loads.get("press"))):
         f = pz.get("face", "+z")
         n = _axis_vec(f)
@@ -1917,7 +1923,7 @@ def _drop_spin(pts, floor_force, at_floor, accel) -> list:
     return out
 
 
-def _shell_slices(exterior, t_skin: float, material, n: int = 8, h: float = 2.0) -> list:
+def _shell_slices(exterior, t_skin: float, material, n: int = 8) -> list:
     """The skin's mass as n slices across the exterior's longest axis:
     (mass kg, centre, box). A drop's floor stops the shell as well as the
     parts inside it, and the shell's mass is most of what resists the
@@ -1931,24 +1937,22 @@ def _shell_slices(exterior, t_skin: float, material, n: int = 8, h: float = 2.0)
         rho = material_from_spec(material).density * 1e-6   # kg/mm^3
     except (ValueError, TypeError, KeyError):
         return []
+    from .shells import skin_cells
     lo, hi = (np.asarray(v, float) for v in exterior.bounds())
-    h = max(h, float(np.max(hi - lo)) / 120.0)
-    ax = [np.arange(lo[i] + 0.5 * h, hi[i], h) for i in range(3)]
-    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-    sd = exterior.sdf(P)
-    P = P[(sd <= 0) & (sd > -t_skin)]
+    P, V = skin_cells(exterior, t_skin)
     if not len(P):
         return []
     k = int(np.argmax(hi - lo))
     edges = np.linspace(lo[k], hi[k], n + 1)
     out = []
     for a, c in zip(edges[:-1], edges[1:]):
-        Q = P[(P[:, k] >= a) & (P[:, k] < c)]
-        if not len(Q):
+        # (a cell whose middle lies just outside counts with the end it is at)
+        on = (P[:, k] >= (a if a > lo[k] else -np.inf)) & (P[:, k] < (c if c < hi[k] else np.inf))
+        if not on.any():
             continue
         blo, bhi = lo - 1.0, hi + 1.0
         blo[k], bhi[k] = a, c
-        out.append((float(len(Q) * h ** 3 * rho), Q.mean(axis=0),
+        out.append((float(V[on].sum() * rho), V[on] @ P[on] / V[on].sum(),
                     {"type": "box", "min": _r(blo), "max": _r(bhi)}))
     return out
 
@@ -2768,6 +2772,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         on_progress({"stage": "check", "message": "exterior against the delivered surface"}, None)
     ex = exterior_check(mesh, ext, ops, region=region)
     out = {"part": part, "exterior": ex, "volumeCm3": round(float(abs(mesh.volume)) / 1000.0, 3),
+           "massKg": round(float(abs(mesh.volume)) * study.material.density * 1e-6, 6),
            "watertight": bool(mesh.is_watertight)}
     ok = ex["untouched"] and mesh.is_watertight
     # every part's body against the delivered mesh, whatever the design was
@@ -2806,7 +2811,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
                                             "cutCells", "analysisPitch") if k in vr}
         smin, read = vr.get("safetyFactor"), vr.get("cases")
         if tets:
-            out["verify"].update(safetyFactor=rep["safetyFactor"], reading="tetrahedra", buckling="not read")
+            out["verify"].update(safetyFactor=rep["safetyFactor"], cases=rep.get("cases"), reading="tetrahedra", buckling="not read")
             smin, read = rep["safetyFactor"], rep.get("cases")
         elif smin is not None:
             # a part `run` read on tetrahedra is judged on them here too: they average the stress over the material's
@@ -3002,6 +3007,9 @@ def _headline(out: dict) -> tuple[bool, str]:
         if not q["ok"]:
             bad.append(f"{q['name']} on the closed product: " + (q.get("why") or f"{q['apart']:.3g} N/mm where the joint slides, "
                        f"{q['joined']:.3g} where it does not, of {q['window']} asked"))
+    if not (q := out.get("seam", {"ok": True}))["ok"]:
+        bad.append(f"the halves part in a drop: the shell came out heavier than its joints and lip were sized for, {q['force']:.0f} N where "
+                   f"they were sized for {q['sizedFor']:.0f} (safety {q['safetyFactor']:.2f} of {q['target']:g})")
     i = out["interior"]
     if not i["ok"]:
         bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
@@ -3039,6 +3047,85 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
     return why
 
 
+def _seam_as_built(seam: dict | None, parts: dict, lip: dict | None = None) -> dict | None:
+    """The joints, and the lip where it is read, against the half that came out: they were sized for its bare skin and what it
+    holds (shells._seam_load), before it had ribs and mounts. None where a drop does not pull them, or nothing was delivered."""
+    kg = (parts.get((seam or {}).get("half")) or {}).get("massKg")
+    if not kg or "parts" not in seam or not seam.get("joints"):
+        return None
+    force = (kg + seam["parts"]) * 9.81 * seam["g"]
+    # (a lip that fell short of its own load is the plan's own finding, and its warning)
+    sf = min(seam["safetyFactor"], lip["safetyFactor"] if (lip or {}).get("ok") else float("inf")) * seam["force"] / max(force, seam["force"])
+    return {"force": round(max(force, seam["force"]), 1), "sizedFor": seam["force"], "safetyFactor": round(sf, 2), "target": seam["target"],
+            "ok": bool(sf >= seam["target"])}
+
+
+def _drops_as_built(halves: dict, parts: dict):
+    """Each half's drops with both halves as they came out. A half is read before the other is there, which is then taken to
+    have grown over its bare skin by the share this one did (shells.landed_share): a bare cover on a ribbed base lands with
+    more than that. The part is linear, so a case's safety factor goes down as its load goes up, and what it moves goes up;
+    where either does, the half's own reading and `ok` are put right in place (again from its own, if it is called again)."""
+    from .shells import landed_share
+    from .spec import study_from_dict
+    kg = sum((q.get("massKg") or 0.0) for q in parts.values())
+    if len(halves) < 2 or not all(q.get("massKg") for q in parts.values()):
+        return
+    for half, sp in halves.items():
+        v = parts[half].get("verify") or {}
+        raw = json.load(open(sp))
+        falls = {c["name"]: c["falls"] for c in raw.get("loadCases") or [] if c.get("falls")}
+        goal = (raw.get("goal") or {}).get("safetyFactor")
+        if not falls or v.get("safetyFactor") is None or goal is None:
+            continue
+        v["safetyFactor"] = (v.pop("landed", None) or {"alone": v["safetyFactor"]})["alone"]
+        said = (parts[half].get("summary") or "").split("; with both halves as they came out")[0]
+        had = landed_share(study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(sp))), 1000.0 * parts[half]["massKg"])
+        more = {n: (q["parts"] + kg) / (q["parts"] + q["shell"]) / had[n] for n, q in falls.items()}
+        # each drop's own reading, in the layers and between them, where the half was judged on its cases as they stand here;
+        # a part the search made is judged on tetrahedra and its cases were read on cells: its one reading stands for each
+        rows = {c["name"]: c for c in v.get("cases") or []}
+        own = v.get("reading") == "tetrahedra" and "gridSafetyFactor" not in v
+        read = {n: own and worst_case([rows.get(n)]) or {"name": n, "safetyFactor": v["safetyFactor"]} for n in more}
+        sf, at = min((read[n]["safetyFactor"] / f, n) for n, f in more.items())
+        if sf < v["safetyFactor"]:
+            v["landed"] = {"case": at, "share": round(more[at], 4), "alone": v["safetyFactor"]}
+            v["worst"] = {**read[at], "safetyFactor": sf}
+            v["safetyFactor"] = round(float(sf), 4)
+            parts[half]["summary"] = f"{said}; with both halves as they came out {sf:.2f} in {at}"
+            parts[half]["ok"] = bool(parts[half].get("ok") and sf >= 0.98 * goal)
+        for n, f in more.items():
+            for q in rows.get(n, {}).get("clearances") or []:
+                if q.get("travel") is not None and q["travel"] <= q["maxTravel"] < f * q["travel"]:
+                    parts[half]["summary"] = f"{said}; with both halves as they came out {q['name']} moves {f * q['travel']:.2f} mm of {q['maxTravel']:g} in {n}"
+                    parts[half]["ok"] = False
+
+
+def _in_turn(halves: dict, parts: dict):
+    """The halves to design, one after another: (half, its study's path). Each one's study is told what the other came out at
+    where that is known, so its drops weigh the product there will be. The first is designed before there is a second; one
+    that held alone and does not with the second as it came out is designed once more."""
+    def told(half):
+        kg = round(sum(q.get("massKg") or 0.0 for h, q in parts.items() if h != half), 6)
+        raw = json.load(open(halves[half]))
+        falls = [c["falls"] for c in raw.get("loadCases") or [] if c.get("falls")]
+        if any(q.get("other") != (kg or None) for q in falls):
+            for q in falls:
+                q.pop("other", None)
+                q.update({"other": kg} if kg else {})
+            with open(halves[half], "w") as fh:
+                json.dump(raw, fh, indent=1)
+        return half, halves[half]
+    for half in halves:
+        yield told(half)
+    held = [h for h in halves if parts[h].get("ok")]
+    _drops_as_built(halves, parts)
+    short = [h for h in held if not parts[h]["ok"]]
+    for half in short:
+        yield told(half)
+    if short:
+        _drops_as_built(halves, parts)
+
+
 def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_limit: float | None = None,
                      quick: bool = False, nonlinear: bool | None = None, on_progress=None) -> dict:
     """Design what run_enclosure wrote and check it as delivered. `r` is
@@ -3068,7 +3155,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
             json.dump(_jsonable(out), fh, indent=1, default=float)
         return out
     parts = {}
-    for half, sp in halves.items():
+    for half, sp in _in_turn(halves, parts):
         raw = json.load(open(sp))
         design = os.path.join(out_dir, "design" if half == "whole" else f"design-{half}")
         t0 = time.time()
@@ -3130,6 +3217,11 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         except Exception as exc:                      # noqa: BLE001 - a check that cannot run has not passed
             out["closedFeel"] = [{"name": "grip", "ok": False, "why": f"not read: {type(exc).__name__}: {exc}"}]
         out["ok"] = bool(out["ok"] and all(q["ok"] for q in out.get("closedFeel") or []))
+    cut = (r.get("report") or {}).get("split") or {}
+    seam = _seam_as_built(cut.get("seam"), parts, cut.get("lip"))
+    if seam is not None:
+        out["seam"] = seam
+        out["ok"] = bool(out["ok"] and seam["ok"])
     # every component held once the product is closed (retention.py): always
     # run, on the delivered parts together, and part of `ok`
     try:

@@ -2025,7 +2025,9 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
 def _checked(study, mesh, asked, size, pts, tets, contact_band, backend, mesher, t0) -> dict:
     """crosscheck on its mesh (`t0`: when it began to make it)."""
     timings = {"mesh": time.time() - t0}
+    from .shells import as_landed
     mat = study.material
+    study = as_landed(study, mesh)
     # the voxel verify's elasticity and bond check (verify.py), so both read
     # a layered part the same way
     el = study.elastic(mat)

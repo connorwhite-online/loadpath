@@ -5934,6 +5934,10 @@
           ],
           "description": "Assembly path: the side the component (or a tool) comes in from, like '-z', or a vector. The keep-out is swept out of the design space that way, so nothing generated blocks putting the part together (a board slid in from below, a driver reaching a screw). A path's legs are slides {toward, length} and turns {turn, about, at}: a part that only goes in at a tilt (motion.py)."
         },
+        "springs": {
+          "$ref": "#/$defs/shape",
+          "description": "What is drawn to bend aside as the part goes in and come back over it (a clip's tooth, a latch's catch, a lip): it stands in the way in on purpose, so the way in (insertFrom) does not cut it. `loadpath enclosure` writes it for the clips it draws."
+        },
         "finish": {
           "enum": [
             "auto",
@@ -6280,6 +6284,32 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "This case's own safety factor in place of the goal's: a rare crash or drop held to 1.25 beside service loads at the goal's 2. The search counts the case's reading times goal / this."
+        },
+        "falls": {
+          "type": "object",
+          "properties": {
+            "parts": {
+              "type": "number",
+              "minimum": 0,
+              "description": "kg"
+            },
+            "shell": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "kg"
+            },
+            "other": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "kg of the other half, once it came out"
+            }
+          },
+          "required": [
+            "parts",
+            "shell"
+          ],
+          "additionalProperties": false,
+          "description": "What lands (or is lifted) in this case, as its loads count it: the parts inside, and the shell at its bare skin. A finished half is read with what it weighs itself (shells.landed_share)."
         },
         "impact": {
           "type": "object",

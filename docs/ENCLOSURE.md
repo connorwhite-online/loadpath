@@ -291,7 +291,9 @@ is hard and flat (`distribution: "flat"`): the ribs of step 6 solve for
 where it pushes, which is where the shell is stiff behind the face. `g` is
 the design deceleration you choose (a few hundred for a hard-floor drop of
 a small rigid product; `loadpath feel` designs drop cushioning when the
-interior should soften the fall). `squeeze` presses two patches of the
+interior should soften the fall). The shell lands too. Before there is one it counts at its bare
+skin; each half is then read with what it came out at, ribs, mounts and lip, and so are the
+joints and lip that hold it (`seam` in checks.json). `squeeze` presses two patches of the
 exterior together across an axis; `press` pushes a patch with the far face
 held. Load cases, a `switch` block (a push pad; see SWITCH.md, the
 plunger and its seat read off the placed parts) and a `feel` block pass

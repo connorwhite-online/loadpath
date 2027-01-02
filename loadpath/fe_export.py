@@ -33,7 +33,9 @@ def fe_model(study: Study, mesh, size: float | None = None, mesher: str | None =
     size."""
     from .crosscheck import (_boundary_faces, _capture_tolerance, _load_vectors, _p2_mesh, _supports_on, _tet_mesh,
                              element_size, fit_size)
+    from .shells import as_landed
 
+    study = as_landed(study, mesh)
     asked = size or element_size(study)
     size = asked if size else fit_size(float(mesh.volume), asked)
     pts, tets = _tet_mesh(mesh, size, mesher=mesher)
