@@ -270,7 +270,13 @@ def ridged(by, depth):
 @pytest.fixture
 def as_said(monkeypatch):
     """The way out past a snap that closing.py could not read: by the beam the part could be, or what `held` says."""
-    monkeypatch.setattr("loadpath.closing.closing_rows", lambda r: [])
+    from loadpath import closing
+
+    def unread(r):
+        """No snap found; the solids are left on `r` as the real one leaves them, for madeclearance."""
+        r._solids, r._catches = {b.id: closing._solid(b.mesh) for b in r.parts}, {}
+        return []
+    monkeypatch.setattr(closing, "closing_rows", unread)
 
 
 def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not(as_said):
