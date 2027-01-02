@@ -59,6 +59,18 @@ def test_a_dimpled_flat_becomes_one_plane():
     assert m.is_watertight and np.linalg.norm(v - before, axis=1).max() < 0.7
 
 
+def test_a_tongue_of_a_flat_is_let_go():
+    """A disc with a strip three and a half cells wide running out of it, in a surface that falls away beside both."""
+    x, y = np.meshgrid(np.linspace(-20, 20, 81), np.linspace(-20, 20, 81), indexing="ij")
+    off = np.minimum(np.hypot(x, y) - 8.0, np.where(x > 0, np.abs(y) - 1.75, 99.0)).clip(0.0)
+    v = np.stack([x, y, -0.3 * off], -1).reshape(-1, 3)
+    i = (np.arange(80)[:, None] * 81 + np.arange(80)).ravel()
+    f = np.concatenate([np.stack([i, i + 81, i + 82], 1), np.stack([i, i + 82, i + 1], 1)])
+    free = (np.abs(v[:, :2]).max(1) < 18).astype(float)
+    flat, _ = fairform.flats(v, f, free, 1.0, 1.0 / 3)
+    assert flat[np.hypot(v[:, 0], v[:, 1]) < 3].all() and not flat[(v[:, 0] > 11) & (np.abs(v[:, 1]) < 1)].any()
+
+
 def test_a_wide_curve_is_not_flattened():
     s = trimesh.creation.icosphere(subdivisions=5, radius=15.0)
     v, f = np.asarray(s.vertices), np.asarray(s.faces)

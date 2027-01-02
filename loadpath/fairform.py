@@ -348,7 +348,10 @@ def flats(V, F, free, pitch, band):
             out[q] = False
             rim = np.unique(E[out[E].any(1) & ~out[E].all(1)])
             if len(rim):
-                q = q[cKDTree(V[rim]).query(V[q])[0] > pitch]
+                # A tongue of it with no middle left goes too: a row of vertices held to the plane dents what eases round it.
+                off = cKDTree(V[rim]).query(V[q])[0]
+                core, q = q[off > 2.0 * pitch], q[off > pitch]
+                q = q[cKDTree(V[core]).query(V[q])[0] < 1.5 * pitch] if len(core) else core
             # Dimples tilt a flat this way and that; a wide curve tilts it
             # outward all round, and a plane there would be a facet.
             if len(q) > 3 and m[q].sum() > 0.25 * span ** 2:
