@@ -1449,7 +1449,7 @@ def write_board(board, out_dir, name="board"):
 
 _COMPONENT_KEYS = ("rotate", "against", "alignTo", "under", "near", "margin", "place", "mount", "role",
                    "external", "insertFrom", "fixed", "clearance", "tilt", "pathTolerance", "ports", "maxTemp",
-                   "installedOn")
+                   "installedOn", "through", "mouth", "kind", "tolerance", "held", "antenna", "rf")      # what the brief says of a board is not lost to its file
 
 
 def _kicad_opts(spec):

@@ -214,6 +214,14 @@ def test_enclosure_components():
     assert any("powr" in x["message"] or "powr" in x["path"] for x in lint(bad, "enclosure"))
 
 
+def test_what_a_brief_says_of_a_board_outlives_its_file():
+    said = {"held": "glue", "tolerance": 0.3, "rf": True, "antenna": True, "kind": "module", "mouth": [1, 2, 3], "through": ["lid"]}
+    with tempfile.TemporaryDirectory() as d:
+        got = kicad.enclosure_components({"id": "b", "kicad": BOARD, **said}, None, d)
+    board = next(c for c in got["components"] if c["id"] == "b") if isinstance(got, dict) else next(c for c in got[0] if c["id"] == "b")
+    assert {k: board.get(k) for k in said} == said
+
+
 def test_stack_board():
     from loadpath.stack import expand_boards
     sb = kicad.stack_board({"id": "s", "kicad": BOARD, "watts": 0.5})
