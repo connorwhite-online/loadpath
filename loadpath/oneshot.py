@@ -799,9 +799,9 @@ def score(out, brief, clock=None, base="."):
                        + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
     cad = [os.path.join(prod, "cad", c["id"] + ".stl") for c in brief["components"]]
     lines = missing([shown] + [trimesh.load(p, force="mesh") for p in cad if os.path.exists(p)], os.path.join(base, brief["picture"]), cam,
-                    out=os.path.join(out, "missing-lines.png"))
+                    out=os.path.join(out, "missing-lines.png"), grilles={m["id"]: m["corners"] for m in brief.get("marks", []) if m.get("holes")})
     rows["detail"] = {"ok": lines["ok"], "value": f"{lines['missingMm']:.0f} mm of the picture's lines are not on the result, longest {lines['longestMm']:.0f}"
-                      if "missingMm" in lines else lines["error"]}
+                      + "".join(f"; a hole in {k} is not the picture's" for k in lines["wrongHoles"]) if "missingMm" in lines else lines["error"]}
     q = classa.check(read_step(os.path.join(out, "exterior.step")))
     rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
     ports = ext.get("openings", [])

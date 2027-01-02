@@ -86,6 +86,34 @@ def test_slots_are_read_back_from_the_picture(shot):
     assert np.allclose([h["size"] for h in got], [2, 8], atol=0.7) and all(h["round"] == 1 for h in got)
 
 
+def test_a_mark_through_the_last_slot_still_reads_it_whole_and_a_stub_fails(shot):
+    """A hand-drawn mark cut the rim of a room sensor's end slots; they were read as stubs and nothing failed (2027-01-02)."""
+    import trimesh
+    from PIL import Image
+
+    box, slotted, path, camera, at = shot
+    fit, im = _Fit(box, camera), Image.open(path).convert("RGB")
+    spec, W = _spec(camera), np.array([1200, 900]) / 2
+    eye, f = np.array(spec["position"]), np.array(spec["lookAt"]) - np.array(spec["position"])
+    f = f / np.linalg.norm(f)
+    r = np.cross(f, spec["up"]) / np.linalg.norm(np.cross(f, spec["up"]))
+    t = np.tan(np.radians(spec["fov"] / 2)) / 600
+    y = box.bounds[0][1]
+    slots = [h for h in holes(fit, im) if h["face"] == "-y"]
+    z = slots[0]["centre"][2]
+    P = np.array([[min(at) - 0.6, y, z - 5], [max(at) + 2, y, z - 5], [max(at) + 2, y, z + 5], [min(at) - 0.6, y, z + 5]]) - eye
+    corners = np.column_stack([P @ r, -P @ np.cross(r, f)]) / (P @ f)[:, None] / t + W
+    from skimage.draw import polygon2mask
+    got = [h for h in holes(fit, im, within=polygon2mask((900, 1200), corners[:, ::-1])) if h["face"] == "-y"]
+    assert len(got) == len(at) and np.ptp([h["size"] for h in got], 0).max() < 0.2
+
+    mark = {"vent": corners.tolist()}
+    assert missing(slotted, path, spec, grilles=mark)["ok"]
+    plug = trimesh.creation.box((2.2, 1, 6), trimesh.transformations.translation_matrix([min(at), y + 0.5, z - 1]))
+    res = missing([slotted, plug], path, spec, grilles=mark)
+    assert res["share"] < 0.1 and not res["ok"] and res["wrongHoles"]["vent"] > 3
+
+
 def test_a_joint_lines_groove_has_the_width_the_picture_shows(tmp_path):
     import trimesh
     from PIL import Image
