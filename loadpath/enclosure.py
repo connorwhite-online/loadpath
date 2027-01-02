@@ -755,7 +755,17 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         judge = both_judges(judge, aj)
     aware = pl_opts.get("assemblyAware", True) and not split
 
-    def lay_out(turning, seats="worst"):
+    # the screws that close the case go in through the boards' own holes: the parts placed after a board keep off their way
+    sc = split.get("screws") if isinstance(split, dict) else None
+    ways = {}
+    if isinstance(sc, dict) and sc.get("from"):
+        from .mounts import part_kind
+        from .placement import component_mesh
+        from .shells import screw_ways
+        ways = {c["id"]: w for c in comps if part_kind(c) == "board" and not c.get("external")
+                for w in [screw_ways(component_mesh(c, base_dir), sc, exterior, t_skin)] if w}
+
+    def lay_out(turning, seats="worst", ways=ways):
         def reach(*a):
             return access(*a, turning=turning)
         reach.straight = straight
@@ -764,7 +774,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
                      margin=pl_opts.get("margin"), on_progress=on_progress,
                      material=b.get("material", "pa12"), process=b.get("process"), seats=seats,
-                     access=reach if aware else None)
+                     access=reach if aware else None, screws=(ways, float(split.get("margin", 0.5))) if ways else None)
 
     # straight ways in first: a layout every part slides into is the one
     # to have. Only when some part has no place it can slide into are
@@ -776,6 +786,16 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
         again = lay_out(False, "rss")
         if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
             pr, seats = again, "rss"
+    unscrewed = None
+    if ways and (pr["best"] is None or pr["blocked"]):
+        # no room beside the screws: a layout without some of them before one without a part
+        for how in ("worst", "rss"):
+            again = lay_out(False, how, None)
+            if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
+                unscrewed = ", ".join(pr["blocked"]) or "every part"
+                pr, seats = again, how
+            if pr["best"] is not None and not pr["blocked"]:
+                break
     retry = any(not failure.get("orientationConflict") for failure in pr["blocked"].values())
     if aware and (pr["best"] is None or retry) and any(tilt_of(c["id"]) for c in comps):
         if on_progress:
@@ -874,6 +894,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None,
             break
     lay, mounts, paths, blocked, mwarn, sk, skin_shape = chosen
     warnings = open_warn + list(mwarn)
+    if unscrewed:
+        warnings.append(f"split.screws: with every screw's way through {', '.join(ways)} kept free there was no place for {unscrewed}, so "
+                        "a part may stand under a hole, which then takes no screw: move the holes, or make the exterior bigger")
     for k in blocked:
         warnings.append(f"{k}: no clear way in, in up to four straight legs"
                         + (f" or turning up to {tilt_of(k)['max']:g}°" if tilt_of(k) else "")

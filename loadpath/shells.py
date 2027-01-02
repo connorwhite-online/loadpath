@@ -4290,29 +4290,22 @@ def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread
     from .fasteners import GRADES, METRIC
     from .joints import _material, _strengths
     from .motion import legs_from_spec
-    hole, head = METRIC[sc.get("size", "M2")]
+    head = METRIC[sc.get("size", "M2")][1]
     nominal = float(sc.get("size", "M2")[1:])
     insert = sc.get("insert")
-    head_h = float(sc.get("headHeight", nominal))
-    r_ring = 0.5 * head + max(1.0, 0.15 * nominal)
-    r_sleeve = (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal)
-    r_pocket = 0.5 * head + 0.5
+    r_ring, r_sleeve = _post_radii(sc)
     mat = study.get("material", "pa12")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     tau = min(st["inPlane"], st["across"]) / math.sqrt(3.0)
     leg = (paths.get(cid) or {}).get("insertFrom")
     front = _out_the_front(legs_from_spec(leg) if leg is not None else None, n) and where.get(cid) == "cover"
-    ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
-    a1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
-    a1 /= np.linalg.norm(a1)
-    ring = np.outer(np.cos(ang), a1) + np.outer(np.sin(ang), np.cross(n, a1))
+    ring = _ring(n)
     host = next(c["shape"] for c in comps if c["id"] == cid)
     rest = [c for c in comps if c["id"] != cid]
     out, why = [], []
 
     def column(c, r, a, b):
-        lv = np.linspace(a, b, max(3, int((b - a) / 0.4) + 1))
-        return np.vstack([c + q * r * ring + z * n for q in (0.5, 1.0) for z in lv])
+        return _column(c, r, a, b, n, ring)
     for h, use in found:
         lo, hi = h["faceLow"], h["faceHigh"]
         face = h["at"] + lo * n
@@ -4320,21 +4313,11 @@ def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread
             why.append("a nut on the board holds the base to the board only, and the board has no way in from the cover's front")
             continue
         end = lo - (gap if use == "nut" else 0.0)
-        down = _ray_exit(ext, face, -n, 200.0)
-        if down is None:
-            why.append("outside the exterior")
+        bottom, seat, no = _head_under(ext, h["at"], lo, end, n, t, sc)
+        if no:
+            why.append(no)
             continue
-        bottom = face - down * n
-        seat = bottom + (head_h + 0.3) * n
-        grip = end - float(seat @ n)
-        if grip < t:
-            why.append(f"no room for the head under it ({down:.1f} mm to the outside)")
-            continue
-        b0, s0 = float(bottom @ n), float(seat @ n)
-        if (ext.sdf(h["at"] + (0.5 * hole + 0.8) * ring + s0 * n) > -0.2).any() \
-                or (ext.sdf(column(h["at"], r_pocket + 0.8, b0 + 0.5 * head_h + 0.3, s0)) > -0.2).any():
-            why.append("its head would break out of the exterior")
-            continue
+        grip, s0 = end - float(seat @ n), float(seat @ n)
         if not _comp_clear(rest, column(h["at"], r_ring, s0, end), margin) \
                 or (host.sdf(column(h["at"], r_ring, s0, end - 0.2)) < 0.1).any():
             why.append("a part is under it")
@@ -4361,6 +4344,103 @@ def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread
         g["holds"]["strength"] = min(g["holds"].values())
         out.append(g)
     return out, "; ".join(sorted(set(why)))
+
+
+def _ring(n):
+    """16 points round n, a unit from it."""
+    ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    a1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+    a1 /= np.linalg.norm(a1)
+    return np.outer(np.cos(ang), a1) + np.outer(np.sin(ang), np.cross(n, a1))
+
+
+def _column(c, r, a, b, n, ring):
+    """Points on and half way out to the side of the cylinder of radius r along n at c, from level a to b."""
+    lv = np.linspace(a, b, max(3, int((b - a) / 0.4) + 1))
+    return np.vstack([c + q * r * ring + z * n for q in (0.5, 1.0) for z in lv])
+
+
+def _head_under(ext, at, lo, end, n, t, sc):
+    """Where a screw's head sits under a board's hole at `at` whose low face is at level `lo`: (the outside under it, the
+    head's seat, None), or (None, None, why not)."""
+    from .fasteners import METRIC
+    hole, head = METRIC[sc.get("size", "M2")]
+    head_h, ring = float(sc.get("headHeight", float(sc.get("size", "M2")[1:]))), _ring(n)
+    face = at + lo * n
+    down = _ray_exit(ext, face, -n, 200.0)
+    if down is None:
+        return None, None, "outside the exterior"
+    bottom = face - down * n
+    seat = bottom + (head_h + 0.3) * n
+    b0, s0 = float(bottom @ n), float(seat @ n)
+    if end - s0 < t:
+        return None, None, f"no room for the head under it ({down:.1f} mm to the outside)"
+    if (ext.sdf(at + (0.5 * hole + 0.8) * ring + s0 * n) > -0.2).any() \
+            or (ext.sdf(_column(at, 0.5 * head + 1.3, b0 + 0.5 * head_h + 0.3, s0, n, ring)) > -0.2).any():
+        return None, None, "its head would break out of the exterior"
+    return bottom, seat, None
+
+
+def _post_radii(sc) -> tuple[float, float]:
+    """(round the screw under a board, round its thread over it), mm."""
+    from .fasteners import METRIC
+    nominal, insert = float(sc.get("size", "M2")[1:]), sc.get("insert")
+    return (0.5 * METRIC[sc.get("size", "M2")][1] + max(1.0, 0.15 * nominal),
+            (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal))
+
+
+def screw_ways(mesh, sc, ext, t):
+    """What the screws that close a case (split.screws) need round a board's own holes, before the other parts have a place:
+    a function of the board's place (R, T: a point x of its mesh is at R x + T) giving, for each hole a screw can use there,
+    [(from, to, radius), ...]: the post from the outside up to the board, and for a hole it goes through the post over it that
+    its thread bites. None where the board has no such hole. The halves' clearance, not known yet, is left out: the post is
+    read up to the board's face."""
+    from .boardscrews import round_holes, uses
+    from .fasteners import METRIC
+    size = sc.get("size", "M2")
+    if size not in METRIC:
+        return None
+    n, nominal, known = -_vec_of(sc["from"]), float(size[1:]), {}
+    r_ring, r_sleeve = _post_radii(sc)
+    thread = float(sc.get("threadLength", max(4.0, 1.5 * float(sc["insert"])) if sc.get("insert") else 2.5 * nominal))
+
+    def holes(R):
+        m = np.round(R.T @ n, 6)
+        if tuple(m) not in known:
+            known[tuple(m)] = [(h, u) for h in round_holes(mesh, m) for u in [uses(h, nominal, METRIC[size][1])] if u]
+        return known[tuple(m)], m
+
+    def ways(R, T):
+        out = []
+        found, m = holes(np.asarray(R, float))
+        for h, use in found:
+            at = R @ (h["at"] - (h["at"] @ m) * m) + T
+            up = float(T @ n)
+            at, lo, hi = at - (at @ n) * n, h["faceLow"] + up, h["faceHigh"] + up
+            bottom, _seat, no = _head_under(ext, at, lo, lo, n, t, sc)
+            if no:
+                continue
+            posts = [(bottom, at + lo * n, r_ring)]
+            if use == "through":
+                over = _ray_exit(ext, at + hi * n, n, 200.0)
+                long = min(thread, (over or 0.0) - t - 0.5)
+                if long < nominal:
+                    continue
+                posts.append((at + hi * n, at + (hi + long) * n, r_sleeve))
+            out.append(posts)
+        return out
+    return ways if any(holes(R)[0] for R in _quarter_turns()) else None
+
+
+def _quarter_turns() -> list:
+    """A turn that brings each axis, each way, to +z."""
+    out = []
+    for k in range(3):
+        for s in (1.0, -1.0):
+            z = s * np.eye(3)[k]
+            x = np.eye(3)[(k + 1) % 3]
+            out.append(np.array([x, np.cross(z, x), z]))
+    return out
 
 
 def _seam_on_boards(study, mounting, screws, seam, n) -> None:

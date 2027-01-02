@@ -292,7 +292,7 @@ def _together(poses, d, groups, held, solids, cavity, grown, limit, late, spare=
         if j == "skin":
             return cavity(grown(x[0]).back(p)) - need
         if isinstance(j, str):
-            return by[j].room_sdf(turn[j], where(j, x), p) - max(need, by[j].margin + spare)
+            return by[j].held_sdf(turn[j], where(j, x), p) - max(need, by[j].margin + spare)
         return j[1].sdf(grown(x[0]).back(p)) - need
 
     def read(x):

@@ -615,3 +615,30 @@ def test_a_part_against_a_side_is_not_left_short_of_its_clearance_there():
     """Pushed up on distances read between a grid's nodes the cell came to 1.76 mm off the roof, and the way down was shut to it."""
     lay = _cell_beside_motor(15.5, 0.7)
     assert lay["cell"]["roomToSkin"] >= 1.79 and lay["motor"]["roomToSkin"] >= 0.49, lay["cell"]["roomToSkin"]
+
+
+def test_a_part_keeps_out_of_the_way_of_a_boards_screws():
+    """Two nuts under a board, screws from below: the cell under it goes between their posts, not over one, whether the board
+    is placed or stands where it was drawn."""
+    from loadpath.shells import screw_ways
+    plate = _box((50, 20, 2), (0, 0, 7))
+    for x in (-5.0, 21.0):
+        plate -= m3d.Manifold.cylinder(4.0, 0.9, 0.9, 32).translate((x, 0.0, 5.0))
+    ext, board = _solid(_box((60, 28, 18), (0, 0, 5))), trimesh_from_manifold(plate)
+    parts = [{"id": "board", "shape": MeshShape(board), "rotate": "none", "margin": 0.2, "against": "+z"},
+             {"id": "cell", "size": [18.0, 16.0, 4.0], "rotate": "none", "against": "-z", "margin": 0.2}]
+    ways = screw_ways(board, {"from": "-z", "size": "M2"}, ext, 1.0)
+    def gap(c):
+        """mm from the cell to the nearest screw's post."""
+        M, (lo, hi) = np.asarray(c["board"]["matrix"]), np.asarray(c["cell"]["bounds"])
+        posts = [q for h in ways(M[:3, :3], M[:3, 3]) for q in h]
+        assert len(posts) == 2
+        return min(np.linalg.norm(np.maximum(np.maximum(lo - a, a - hi), 0.0)[:2]) - r for a, _b, r in posts)
+    for place in ("auto", "given"):
+        parts[0]["place"] = place
+        found = [placement.place(ext, parts, skin=1.0, pitch=0.6, screws=s)["best"]["components"]
+                 for s in (None, ({"board": ways}, 0.5))]
+        if place == "given":
+            for c in found:
+                c["board"] = {"matrix": np.eye(4)}
+        assert gap(found[0]) < 0.45 and gap(found[1]) > 0.479, place

@@ -283,6 +283,7 @@ class _Group:
         self.rim = None                        # a _Rim when it needs the room of an opening's bead
         self.swell = None                      # (kit axis, mm, the way it is held) or None
         self.volume = float(sum(abs(meshes[m].volume) for m in members))
+        self.posts = None                      # the room its screws need beside it, (R, t) -> [(from, to, radius)], or None
         self._shapes = None
         self._same = {}
 
@@ -367,6 +368,11 @@ class _Group:
         """sdf, with the room kept for it."""
         return np.minimum.reduce([self.sdf(R, t + s, p) for s in self.kept(R)])
 
+    def held_sdf(self, R, t, p):
+        """room_sdf, and the room its screws need: what every other part keeps off."""
+        d = self.room_sdf(R, t, p)
+        return d if self.posts is None else np.minimum(d, _posts_sdf(self.posts(R, t), p))
+
     def member_verts(self, m):
         return np.asarray(self.meshes[m].vertices) - self.pivot
 
@@ -374,7 +380,7 @@ class _Group:
 def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed=None, rules: dict | None = None,
           base_dir=None, pitch: float | None = None, beam: int = 3, margin: float | None = None,
           on_progress=None, access=None, judge=None, material=None, process=None, seats="worst",
-          tries: int = 6) -> dict:
+          tries: int = 6, screws=None) -> dict:
     """Place components inside an exterior. See the module docstring.
 
     exterior: a Shape (closed). components: [{id, shape | size, mass?,
@@ -399,7 +405,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     part keeps, or None: from `material`, `process` and each part's size,
     for `seats` that fit at the "worst" sizes or by "rss" (interiorfits.side_gap).
     tries: how many more times the parts are put in, in other orders and each
-    against what is in already, when the first time leaves some out.
+    against what is in already, when the first time leaves some out. screws:
+    {board id: what its screws need beside it at a place (shells.screw_ways)},
+    and the mm a part keeps off that: no other part is put there.
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
     groups, layout cost, clearance per component, blocked, found (which of
@@ -407,6 +415,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     matrix maps a component's own (kit) coordinates into the product's."""
     from .interiorfits import side_gap
     from .interiorlayout import Costs, _runs, swelling
+    from .shapes import Cylinder
 
     t0 = time.time()
     rules = rules or {}
@@ -534,6 +543,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             given_shapes[m] = sh
             occ0 = np.minimum(occ0, sh.sdf(P))
     occ0 = occ0.reshape(G.n)
+    for cid, ways in (screws[0] if screws else {}).items():
+        pad = max(screws[1] - min((x.margin for x in groups if x.id != cid), default=0.0), 0.0)
+        if cid in given:
+            own = [given_shapes[m] for m in members(cid)]
+            for a, b, r in _free_posts(ways(np.eye(3), np.zeros(3)), lambda q, own=own: np.min([sh.sdf(q) for sh in own], axis=0),
+                                       [sh for m, sh in given_shapes.items() if m not in members(cid)], pad):
+                fixed.append((f"way of a screw through {cid}", Cylinder(a, b, r)))
+                occ0 = np.minimum(occ0, fixed[-1][1].sdf(P).reshape(G.n))
+        for g in groups:
+            if g.id == cid:
+                g.posts = _posts_of(g, ways, list(given_shapes.values()), pad)
     cav_centre = P[cav < 0].mean(axis=0) if (cav < 0).any() else 0.5 * (np.asarray(lo) + np.asarray(hi))
 
     # most constrained first: line rules, then against, then by volume
@@ -847,7 +867,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         return bool((on & goes[tuple(np.moveaxis(at, 2, 0))]).any(axis=1).all())
 
     def stamp(occ, g, R, t):
-        return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
+        return np.minimum(occ, g.held_sdf(R, t, P).reshape(G.n))
 
     def beside(g, s):
         """The room left in state s for g: what its margin is read against, a part that asks for more standing that much nearer."""
@@ -1071,6 +1091,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 def admit(s, cost, R, t, lr, occ=None, poses=None):
                     """The state with g at (R, t), or None when it cannot be assembled into."""
                     way = None
+                    if g.posts is not None and not _posts_clear(g, R, t, s["poses"], gb_all):
+                        return None                         # what is in already stands where a screw goes
                     if access is not None:
                         others = {k: (lambda p, gg=gb_all[k], RR=RT[0], tt=RT[1]: gg.sdf(RR, tt, p), _pbounds(gb_all[k], *RT))
                                   for k, RT in s["poses"].items()}
@@ -1527,6 +1549,10 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
             full = np.vstack([full + sh for sh in g.kept(R)])
 
+            def screwed(was, t, g=g, R=R, k=k):
+                """Whether the part's own screws still go in from t, as many as from where it was."""
+                return g.posts is None or len(g.posts(R, t)) >= len(g.posts(R, was)) and _posts_clear(g, R, t, poses, gb)
+
             # a part that rests on a slant gives up some clearance with every slide along an axis: there, none is let go
             slant = _askew(R)[0] > 0.05
 
@@ -1534,8 +1560,10 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
                 """As much of the move as keeps every point its clearance."""
                 need = min(need - (0.0 if slant else 0.02), float(room(full + t).min()) - (1e-6 if slant else 1e-3))
                 while np.linalg.norm(move) > 0.02 and (float(room(full + t + move).min()) < need
-                                                       or (way is not None and not way(t + move))):
+                                                       or (way is not None and not way(t + move)) or not screwed(t, t + move)):
                     move = 0.8 * move
+                if np.linalg.norm(move) <= 0.02 and not screwed(t, t + move):
+                    return 0.0 * move
                 if way is not None and np.linalg.norm(move) <= 0.02 or slant and float(room(full + t + move).min()) < need:
                     return 0.0 * move
                 return move
@@ -2183,7 +2211,58 @@ def _off(o, g, RT):
     """The room group g has off group o placed by RT, less what o asks for over g's own margin: each keeps its clearance,
     whichever went in first (a cell that asked for 1.8 mm had a motor put 0.97 mm from it, which asked for 0.5)."""
     more = max(o.margin - g.margin, 0.0)
-    return lambda p: o.room_sdf(*RT, p) - more
+    return lambda p: o.held_sdf(*RT, p) - more
+
+
+def _posts_sdf(posts, p):
+    """Distance from points to the nearest of some capped cylinders, [(from, to, radius)]; inf for none."""
+    p, out = np.asarray(p, float), np.full(len(p), np.inf)
+    for a, b, r in posts:
+        ax = b - a
+        long = np.linalg.norm(ax)
+        ax = ax / long
+        z = (p - a) @ ax
+        side, end = np.linalg.norm((p - a) - z[:, None] * ax, axis=1) - r, np.abs(z - 0.5 * long) - 0.5 * long
+        out = np.minimum(out, np.hypot(np.maximum(side, 0.0), np.maximum(end, 0.0)) + np.minimum(np.maximum(side, end), 0.0))
+    return out
+
+
+def _free_posts(holes, own, given, pad: float) -> list:
+    """Of each hole's posts (shells.screw_ways) those where no given part and nothing of its own board (`own`, a distance)
+    stands in the way, for one that does leaves the hole without its screw whatever goes in later. pad: mm a screw's post
+    keeps to a part over what the parts keep to each other."""
+    out = []
+    for hole in holes:
+        free = True
+        for a, b, r in hole:
+            n = (b - a) / np.linalg.norm(b - a)
+            x = np.cross(n, np.eye(3)[int(np.argmin(np.abs(n)))])
+            x, y = x / np.linalg.norm(x), np.cross(n, x / np.linalg.norm(x))
+            q = np.vstack([a + s * (b - a) + 0.5 * k * r * (np.cos(w) * x + np.sin(w) * y)
+                           for s in np.linspace(0.05, 0.95, 20) for k in (1, 2) for w in np.arange(16) * np.pi / 8])
+            free &= bool((own(q) > 0.05).all()) and all(bool((sh.sdf(q) > pad).all()) for sh in given)
+        if free:
+            out += [(a, b, r + pad) for a, b, r in hole]
+    return out
+
+
+def _posts_clear(g, R, t, poses, gb) -> bool:
+    """Whether every other part keeps its clearance off what g's screws need with g at (R, t)."""
+    posts = g.posts(R, t)
+    return not posts or all(_posts_sdf(posts, _group_points(gb[k], RT[0]) + RT[1]).min() >= gb[k].margin - 0.021
+                            for k, RT in poses.items() if k != g.id)
+
+
+def _posts_of(g, ways, given, pad: float):
+    """g's `posts`: what its screws need where it stands."""
+    known = {}
+
+    def posts(R, t):
+        key = (*np.round(np.asarray(R), 6).ravel(), *np.round(t, 3))
+        if key not in known:
+            known[key] = _free_posts(ways(R, t - R @ g.pivot), lambda q: g.sdf(R, t, q), given, pad)
+        return known[key]
+    return posts
 
 
 def _group_points(g, R):
@@ -2315,7 +2394,7 @@ def _ease_all(poses, gb, ways, lines, G, exterior, skin, op_shapes, fixed, given
                            g.margin - lr["fit"] if o else 0.0, g.through, g.rim, g.margin + 0.02) - g.margin
 
     def off_part(k, j, p):
-        return gb[j].room_sdf(poses[j][0], at[j], p) - max(gb[k].margin, gb[j].margin)
+        return gb[j].held_sdf(poses[j][0], at[j], p) - max(gb[k].margin, gb[j].margin)
 
     def read(keep=None):
         """{(part, against): (room past the clearance, points)}, of the points that can matter."""
