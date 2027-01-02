@@ -78,6 +78,9 @@ class Domain:
     warp: object = None
     # A thin skin's cells as cut cells (switch._SkinCells), or None.
     skin: object = None
+    # Cells pinned only for a load on a drawn wall thinner than the grid resolves ("skin"): a lining this grid puts behind
+    # it, drawn by nobody. A solve that gives the wall its own cells lets them go (switch._thin_skin).
+    wall_lining: np.ndarray | None = None
     # indices of the stiffness-only inertial cases (vibration masses shaken
     # along x, y, z; see _inertial_cases): in the compliance objective, not
     # in stress, deflection or buckling limits
@@ -2078,89 +2081,110 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         touch[near[np.nan_to_num(lv, nan=0.0) >= 0.5]] = True
         return touch
 
-    drawn_held = np.zeros(mesh.n_nodes, bool)
-    drawn_held[mesh.enode[pres_el].ravel()] = True
-    for ri, nodes in enumerate(bc.regions):
-        touch = nodes[mesh.enode].any(axis=1)
-        if not touch.any():
-            continue
-        if DRAWN_BEARS and not (nodes & ~drawn_held).any():
-            # All of it is on drawn material (a pin in its boss, a force on a
-            # pad): those cells are pinned already and carry it. Pinning every
-            # cell that touches the nodes ran a strap on past the boss, and a
-            # collar a cell wide round every loaded pad: round the handlebar
-            # mount's it hung down the light's sides as a lip
-            continue
-        ext = np.ptp(mesh.elem_ijk[touch], axis=0) + 1
-        thin = int(np.argmin(ext))
-        face = ext[thin] <= 2 and np.sort(ext)[1] * pitch > 4.0 * radius
-        # A loaded face is pinned however much of the part it is: a deck
-        # under a spread load. Capped like the rest, the 3D bridge benchmark
-        # (a load over its whole top, 6% of the cells) left deck nodes on
-        # void and its compliance went up a million-fold.
-        if touch.sum() > _ANCHOR_MAX_FRACTION * mesh.n_elem and not (face and ri >= len(study.supports)):
-            if ri < len(study.supports) or forced is None:
-                continue
-            # A loaded region that is neither small nor a flat face: a shaft
-            # bearing on a saddle, a tool in a clip's jaws, which on a small
-            # part line more than that share of its cells (surface grows as
-            # the square of a part's size, cells as the cube). A force acts
-            # on material or not at all: left to the optimizer, the nodes
-            # that carry it sat on void once the projection sharpened (the
-            # eroded design's edge ends short of every boundary), the
-            # compliance it reads went up a hundredfold between its first
-            # and last stage, and what it handed on was a design of that
-            # reading: ragged walls and spikes reaching for loaded nodes (a
-            # rod holder at 40,000 cells, 2026-11-21). So the cells under
-            # the nodes that carry force in some case are pinned, to the
-            # minimum member's thickness as a loaded face is. Only those: a
-            # bearing presses on the half of the bore it pushes, and the
-            # other half is the optimizer's.
-            # (a node already on pinned material, a drawn solid's own, has
-            # what it needs: nothing is added round a preserved region)
-            held = np.zeros(mesh.n_nodes, bool)
-            held[mesh.enode[pres_el].ravel()] = True
-            touch = (nodes & forced & ~held)[mesh.enode].any(axis=1)
+    def pinned(pres_el, carried=None):
+        """`pres_el` and the cells the loads act on. carried: nodes that need nothing more behind them."""
+        drawn_held = np.zeros(mesh.n_nodes, bool)
+        drawn_held[mesh.enode[pres_el].ravel()] = True
+        for ri, nodes in enumerate(bc.regions):
+            if carried is not None:
+                nodes = nodes & ~carried
+            touch = nodes[mesh.enode].any(axis=1)
             if not touch.any():
                 continue
-            thick = max(float(study.min_member or 0.0), pitch)
-            shape = _region_shape_of(study, ri)
-            if shape is not None:
-                touch = strap(touch, shape, thick)
-            else:
-                layers = int(np.ceil(thick / pitch))
-                if layers > 1:
+            if DRAWN_BEARS and not (nodes & ~drawn_held).any():
+                # All of it is on drawn material (a pin in its boss, a force on a
+                # pad): those cells are pinned already and carry it. Pinning every
+                # cell that touches the nodes ran a strap on past the boss, and a
+                # collar a cell wide round every loaded pad: round the handlebar
+                # mount's it hung down the light's sides as a lip
+                continue
+            ext = np.ptp(mesh.elem_ijk[touch], axis=0) + 1
+            thin = int(np.argmin(ext))
+            face = ext[thin] <= 2 and np.sort(ext)[1] * pitch > 4.0 * radius
+            # A loaded face is pinned however much of the part it is: a deck
+            # under a spread load. Capped like the rest, the 3D bridge benchmark
+            # (a load over its whole top, 6% of the cells) left deck nodes on
+            # void and its compliance went up a million-fold.
+            if touch.sum() > _ANCHOR_MAX_FRACTION * mesh.n_elem and not (face and ri >= len(study.supports)):
+                if ri < len(study.supports) or forced is None:
+                    continue
+                # A loaded region that is neither small nor a flat face: a shaft
+                # bearing on a saddle, a tool in a clip's jaws, which on a small
+                # part line more than that share of its cells (surface grows as
+                # the square of a part's size, cells as the cube). A force acts
+                # on material or not at all: left to the optimizer, the nodes
+                # that carry it sat on void once the projection sharpened (the
+                # eroded design's edge ends short of every boundary), the
+                # compliance it reads went up a hundredfold between its first
+                # and last stage, and what it handed on was a design of that
+                # reading: ragged walls and spikes reaching for loaded nodes (a
+                # rod holder at 40,000 cells, 2026-11-21). So the cells under
+                # the nodes that carry force in some case are pinned, to the
+                # minimum member's thickness as a loaded face is. Only those: a
+                # bearing presses on the half of the bore it pushes, and the
+                # other half is the optimizer's.
+                # (a node already on pinned material, a drawn solid's own, has
+                # what it needs: nothing is added round a preserved region)
+                held = np.zeros(mesh.n_nodes, bool)
+                held[mesh.enode[pres_el].ravel()] = True
+                touch = (nodes & forced & ~held)[mesh.enode].any(axis=1)
+                if not touch.any():
+                    continue
+                thick = max(float(study.min_member or 0.0), pitch)
+                shape = _region_shape_of(study, ri)
+                if shape is not None:
+                    touch = strap(touch, shape, thick)
+                else:
+                    layers = int(np.ceil(thick / pitch))
+                    if layers > 1:
+                        g = np.zeros(dims, bool)
+                        g[tuple(mesh.elem_ijk[touch].T)] = True
+                        g = ndimage.binary_dilation(g, structure=ndimage.generate_binary_structure(3, 1),
+                                                    iterations=layers - 1) & active_grid
+                        touch = g[tuple(mesh.elem_ijk.T)]
+                pres_el = pres_el | touch
+                continue
+            if face:
+                if ri < len(study.supports):
+                    continue
+                layers = int(np.ceil(float(study.min_member or 0.0) / pitch))
+                if layers > ext[thin]:
                     g = np.zeros(dims, bool)
                     g[tuple(mesh.elem_ijk[touch].T)] = True
-                    g = ndimage.binary_dilation(g, structure=ndimage.generate_binary_structure(3, 1),
-                                                iterations=layers - 1) & active_grid
+                    step = np.zeros((3, 3, 3), bool)
+                    step[1, 1, 1] = True
+                    step[tuple(np.where(np.arange(3) == thin, [0, 0, 0], 1))] = True
+                    step[tuple(np.where(np.arange(3) == thin, [2, 2, 2], 1))] = True
+                    g = ndimage.binary_dilation(g, structure=step, iterations=layers - int(ext[thin])) & active_grid
                     touch = g[tuple(mesh.elem_ijk.T)]
+            elif ri >= len(study.supports) and float(study.min_member or 0.0) > pitch:
+                # A small loaded region lining a keep-out (a bore on its pin):
+                # one cell of pinned wall is thinner than anything the mesh
+                # keeps, so the analysis had a ring round the pin and the part
+                # did not (a fork's axle bores came out open under the axle).
+                # A wall that carries the load is a member: pinned to the
+                # minimum member's thickness, as the larger regions above are.
+                shape = _region_shape_of(study, ri)
+                if shape is not None:
+                    touch = strap(touch, shape, float(study.min_member))
             pres_el = pres_el | touch
-            continue
-        if face:
-            if ri < len(study.supports):
-                continue
-            layers = int(np.ceil(float(study.min_member or 0.0) / pitch))
-            if layers > ext[thin]:
-                g = np.zeros(dims, bool)
-                g[tuple(mesh.elem_ijk[touch].T)] = True
-                step = np.zeros((3, 3, 3), bool)
-                step[1, 1, 1] = True
-                step[tuple(np.where(np.arange(3) == thin, [0, 0, 0], 1))] = True
-                step[tuple(np.where(np.arange(3) == thin, [2, 2, 2], 1))] = True
-                g = ndimage.binary_dilation(g, structure=step, iterations=layers - int(ext[thin])) & active_grid
-                touch = g[tuple(mesh.elem_ijk.T)]
-        elif ri >= len(study.supports) and float(study.min_member or 0.0) > pitch:
-            # A small loaded region lining a keep-out (a bore on its pin):
-            # one cell of pinned wall is thinner than anything the mesh
-            # keeps, so the analysis had a ring round the pin and the part
-            # did not (a fork's axle bores came out open under the axle).
-            # A wall that carries the load is a member: pinned to the
-            # minimum member's thickness, as the larger regions above are.
-            shape = _region_shape_of(study, ri)
-            if shape is not None:
-                touch = strap(touch, shape, float(study.min_member))
-        pres_el = pres_el | touch
+        return pres_el
+
+    lining = None
+    walls = [sh for rid, sh in ((r.id, r.shape) for r in study.preserve) if rid == "skin"] \
+        if any(rid == "skin" and t < 2.0 * pitch for rid, t in study.shells) else []
+    if walls:
+        # A wall thinner than two cells keeps few whole cells or none, so a load on it (the whole skin under its own
+        # weight) pins a cell or more behind all of it, and the next load case another.
+        from .cutcell import MIN_FILL
+        on_wall = np.zeros(mesh.n_nodes, bool)
+        on_wall[mesh.enode[_fraction(walls, mesh.elem_centers(), pitch) >= MIN_FILL].ravel()] = True
+        hint = level_hint.copy()
+        bare = pinned(pres_el, on_wall)
+        level_hint[:] = hint
+    pres_el = pinned(pres_el)
+    if walls:
+        lining = pres_el & ~bare
 
     found = _found_symmetry(study, mesh, dims, pres_el, bc, loads, weights, spreads)
     mirror = {}
@@ -2194,7 +2218,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
                   bodies=carried_bodies(study, mesh, _rbm(mesh.node_xyz)) if bc.raw_loads else [],
                   thermal=study_heat(study, mesh, study.elastic(design=True), fixed,
                                      near=_near_cells(mesh, support_nodes | load_nodes)),
-                  warp=_warp_term(study, mesh), joints=joints, level_hint=hint,
+                  warp=_warp_term(study, mesh), joints=joints, level_hint=hint, wall_lining=lining,
                   pin_springs=getattr(bc, "pin_springs", None))
     aero = getattr(study, "aero", None)
     if aero is not None and aero.in_optimizer:

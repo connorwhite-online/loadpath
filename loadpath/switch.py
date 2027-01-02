@@ -1024,6 +1024,10 @@ def _thin_skin(study, domain: Domain):
     skin = (phi > 1e-3) & ~hard
     floor[skin] = np.clip(phi[skin], 0.0, 1.0)
     pres = domain.preserve & ~skin
+    if domain.wall_lining is not None:
+        # the wall has its own cells here and carries what acts on it: nothing is pinned behind it. Pinned, a worn pod's
+        # 1 mm cover was solid two cells deep and read 244 N/mm in the hand where wall and mounts alone read 27.
+        pres &= ~domain.wall_lining | hard
     cells = None
     if skin_model() == "cut":
         from .cutcell import MIN_FILL, SubcellRule
