@@ -28,10 +28,10 @@ BY_HAND = {
     "neardap": ([c("board"), c("usbc", "board")], []),
     "pi3case": ([c("pi")], []),
     "remote": ([c("board"), c("led", "board"), c("batteries"), c("door", external=True)], ["batteries"]),
-    "band-pod": ([c("board"), c("cell", kind="pouch-cell"), c("motor"), c("back", external=True)], ["cell", "motor"]),
+    "band-pod": ([c("board"), c("cell", kind="pouch-cell"), c("motor")], ["cell", "motor"]),
     "speaker": ([c("driver", watts=0.5), c("cell"), c("amp", watts=1.0), c("usbc", "amp"), c("cover", external=True)], ["driver", "cell"]),
     "tool-grip": ([c("motor"), c("cell"), c("trigger"), c("board")], ["motor", "cell", "trigger"]),
-    "smart-button": ([c("back", role="seat", external=True), c("switch", "back", role="switch"), c("board", "back"), c("cell")], ["switch", "cell"]),
+    "smart-button": ([c("board"), c("switch", "board", role="switch"), c("cell")], ["cell"]),
     "desk-hub": ([c("board", watts=0.4), c("connector", "board")], []),
     "hub-door": ([c("board", watts=0.4), c("connector", "board"), c("foot", external=True)], []),
 }
@@ -48,7 +48,7 @@ def test_the_connections_each_product_lacks_against_the_hand_written_list():
         asked += [(name, i) for i in ask]
         missed += [(name, i) for i in want if i not in got and i not in ask]
         invented += [(name, i) for i in got if i not in want]
-    assert len(found) == 16 and not [q for q in invented if q != ("speaker", "amp")]
+    assert len(found) == 15 and not [q for q in invented if q != ("speaker", "amp")]
     # "driver" is a driver board in the parts-list reader's words, so the amp is joined to it and not it to the amp: the same lead
     assert missed == [("speaker", "driver")]
     assert sorted(asked) == [("omi", "light"), ("tinywatch", "button-left"), ("tinywatch", "button-low"), ("tinywatch", "button-right"),

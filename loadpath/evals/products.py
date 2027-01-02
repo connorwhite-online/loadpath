@@ -8,9 +8,9 @@ of thing a designer hands over:
   an IR window in its nose and a battery door underneath; the board is
   longer than any opening, so the shell splits into a top and a bottom
   (shells.py). Buttons pressed hard, drops on every face, a squeeze.
-- **band-pod**: the pod of a fitness band, one piece of SLS TPU 88A with a
-  window underneath that the rigid sensor back closes. Soft to pinch, and
-  the battery cushioned in a drop (feel.py).
+- **band-pod**: the pod of a fitness band in SLS TPU 88A, a base and a cover
+  that loadpath splits it into and closes. Soft to pinch, and the battery
+  cushioned in a drop (feel.py; each half its own, splittargets.py).
 - **speaker**: a portable speaker in PETG (FDM), from a generated mesh
   (unit scale, Y-up, holes, a doubled shell, debris: the exterior intake
   wraps it). Everything goes in through the grille opening on top; the amp
@@ -19,9 +19,10 @@ of thing a designer hands over:
   handle, from a generated mesh, in PA12 (MJF). The motor's shaft out
   through the nose, the cell in the handle, a trigger switch under the
   finger; a clamshell split down the middle.
-- **smart-button**: a smart-home button, one piece of SLS TPU 88A over a
-  rigid back. A tactile switch under the middle of the dome; the dome
-  clicks at a set force anywhere on it (switch.py through handoff).
+- **smart-button**: a smart-home button in SLS TPU 88A, a base and a dome
+  that loadpath splits it into and closes. A tactile switch on the board
+  under the middle of the dome; the dome clicks at a set force anywhere on
+  it (switch.py through handoff), and the base's seat takes the press.
 - **desk-hub**: a desk USB hub in rigid PA12 (SLS), a base and a cover that
   loadpath splits it into and closes, its USB-C out through the end wall.
 - **hub-door**: the same hub in one piece with a service door drawn by hand
@@ -227,38 +228,34 @@ def remote(out):
 
 
 def band_pod(out):
-    """A fitness-band pod, 42 x 30 x 15 mm, SLS TPU 88A in one piece."""
-    L, W, H = 42.0, 30.0, 15.0
-    ext = _rounded_box((L, W, H), 6.0)
-    win = _box((-15.0, -10.0, -H / 2 - 2.0), (15.0, 10.0, -H / 2 + 1.0))
-    back = _box((-14.8, -9.8, -H / 2), (14.8, 9.8, -H / 2 + 1.0))
-    f = {"exterior": _stl(ext - win, out, "exterior.stl"), "window": _stl(win, out, "sensor-window.stl"),
-         "back": _stl(back, out, "sensor-back.stl")}
+    """A fitness-band pod, 42 x 30 x 15 mm, SLS TPU 88A: a base and a cover that loadpath splits it into and closes."""
     return {
         "name": "band-pod",
-        "description": "The pod of a fitness band, one piece of SLS TPU 88A; a window underneath that the "
-                       "rigid sensor back closes. Parts: a 26 x 18 mm board, a 22 x 16 x 4 mm cell, a coin "
-                       "vibration motor. Soft to pinch (10 N gives 0.2-0.8 mm), and the cell cushioned in a "
-                       "1.2 m fall onto its face.",
-        "exterior": f["exterior"], "skin": 1.0,
-        "openings": [{"id": "sensor-window", "shape": f["window"], "inward": "+z"}],
+        "description": "The pod of a fitness band in SLS TPU 88A: a base and a cover that close on what loadpath draws for "
+                       "them. Parts: a 26 x 18 mm board, a 22 x 16 x 4 mm cell, a coin vibration motor taped down, two M1.4 "
+                       "screws from underneath. Soft to pinch (10 N gives 0.2-0.8 mm), and the cell cushioned in a 1.2 m fall onto its face.",
+        "exterior": _stl(_rounded_box((42.0, 30.0, 15.0), 6.0), out, "exterior.stl"), "skin": 1.0,
         "components": [
             {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
              "ports": [_port("batt", [-11.0, 4.0, 1.5], "-x"), _port("motor", [-11.0, -4.0, 1.5], "-x")]},
             # 1.8 mm of room round the cell: the travel its cushioning
-            # needs; held from the side (its top lands first, and it comes
-            # in from below)
+            # needs. What holds it is loadpath's to draw
             {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
-             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell",
+             "margin": 1.8, "kind": "pouch-cell",
              "ports": [_port("tabs", [-11.0, 4.0, 0.0], "-x")]},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
-             "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
-            {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
-        # long enough to solder the board with it 12 mm out of the window
+             "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")],
+             # coin motors come with tape on one face (vybronics.com/product/vg1040001d, as partlib.py has them)
+             "held": "tape"}],
+        # long enough to solder the board with it 12 mm out of its half
         "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28, 0.8), 0.1, "a small cell's leads, 0.8 mm over each", length=26),
                   _lead("motor-leads", "motor.leads", "board.motor", _pair(32, 0.6), 0.08, "a coin motor's leads, 0.6 mm over each", length=28)],
-        "assembly": ["cell", "motor", "board", "back"],
+        # screws from the skin side, as Garmin closes a band's pod (vivofit 3's owner's manual: "remove the four screws on the back
+        # of the device"; 1.1 mm ones in the Forerunner 10, iFixit guide 89106)
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M1.4"}},
         "rest": "-z",
+        # what holds the halves together has the same fall to take
+        "loads": {"use": {"place": "worn", "drop": 1.2}},
         "feel": {
             "targets": [
                 {"kind": "squeeze", "name": "pinch", "direction": "-y", "force": 10, "travel": [0.2, 0.8],
@@ -390,40 +387,33 @@ def tool_grip(out):
 
 
 def smart_button(out):
-    """A smart-home button, 56 mm across and 17 mm tall, SLS TPU 88A in one
-    piece over a rigid back."""
+    """A smart-home button, 56 mm across and 17 mm tall, SLS TPU 88A: a base and a dome that loadpath splits it into and
+    closes. The switch is soldered to the board, so what holds the board in the base takes the press."""
     import manifold3d as m3d
     R, H = 28.0, 17.0
     dome = m3d.Manifold.batch_hull([
         m3d.Manifold.cylinder(6.0, R, R, 96),
         m3d.Manifold.cylinder(H - 6.0, R - 2.0, R - 8.0, 96).translate((0, 0, 6.0))])
-    win = m3d.Manifold.cylinder(3.0, 22.0, 22.0, 96).translate((0, 0, -2.0))
-    back = m3d.Manifold.cylinder(2.0, 21.8, 21.8, 96)
-    f = {"exterior": _stl(dome - win, out, "exterior.stl"), "window": _stl(win, out, "back-opening.stl"),
-         "back": _stl(back, out, "back.stl")}
-    # the switch sits on the back plate (a 6 x 6 mm tactile switch, 3.5 mm
-    # tall with its stem), the coin cell beside it
-    sw = _box((-3.0, -3.0, 2.0), (3.0, 3.0, 5.5)) + _cyl((0, 0, 5.5), "+z", 1.5, 1.7)
-    f["switch"] = _stl(sw, out, "switch.stl")
-    board = _box((-12.0, -12.0, 2.0), (12.0, 12.0, 3.2))
-    f["board"] = _stl(board, out, "board.stl")
+    # a 6 x 6 mm tactile switch on top of the board, 3.5 mm tall under its stem
+    sw = _box((-3.0, -3.0, 3.2), (3.0, 3.0, 6.7)) + _cyl((0, 0, 6.7), "+z", 1.5, 1.7)
+    f = {"exterior": _stl(dome, out, "exterior.stl"), "switch": _stl(sw, out, "switch.stl"),
+         "board": _stl(_box((-12.0, -12.0, 2.0), (12.0, 12.0, 3.2)), out, "board.stl")}
     return {
         "name": "smart-button",
-        "description": "A smart-home button, one piece of SLS TPU 88A over a rigid back plate. Parts: a 6 x 6 mm "
-                       "tactile switch on the back plate under the middle of the dome, a 24 mm board, a CR2032 "
-                       "cell. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
+        "description": "A smart-home button in SLS TPU 88A: a base and a dome that close on what loadpath draws for them. "
+                       "Parts: a 24 mm board with a 6 x 6 mm tactile switch soldered to it under the middle of the dome, a "
+                       "CR2032 cell, two M2 screws from underneath. The dome clicks at 150-400 gf at the middle and anywhere within 9 mm of it.",
         "exterior": f["exterior"], "skin": 1.0,
-        "openings": [{"id": "back-opening", "shape": f["window"], "inward": "+z"}],
         "components": [
-            {"id": "back", "shape": f["back"], "place": "given", "role": "seat", "external": True,
-             "mount": False},
-            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back",
+            {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003},
+            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "board",
              "joint": {"by": "solder", "to": "board"}},
-            {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back"},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 10.0},
              "mass": 0.003, "against": "-z", "rotate": "none", "joint": "spring"}],        # a clip on the board, not drawn
-        "assembly": ["cell", "back"],
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},
         "rest": "-z",
+        # picked up and pressed in the hand, so it is dropped from one (1 m, useloads.py)
+        "loads": {"use": {"place": "hand"}},
         "switch": {"unit": "gf", "trigger": 160, "travel": 0.25, "gap": 0.4,
                    "presses": [{"at": [0, 0], "min": 150, "max": 400},
                                {"at": [9, 0], "min": 150, "max": 400}, {"at": [-9, 0], "min": 150, "max": 400},

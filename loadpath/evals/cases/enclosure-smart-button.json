@@ -1,6 +1,6 @@
 {
  "name": "enclosure-smart-button",
- "description": "A smart-home button, one piece of SLS TPU 88A over a rigid back: a tactile switch under the middle of the dome and a coin cell placed beside it; the dome clicks at 150-400 gf at the middle and 9 mm out (switch).",
+ "description": "A smart-home button in SLS TPU 88A, a base and a dome that loadpath splits it into and closes with what its planner picks: a tactile switch on the board under the middle of the dome, a coin cell beside it; the dome clicks at 150-400 gf at the middle and 9 mm out (switch), and the base takes the press. Dropped 1 m from the hand.",
  "enclosure": {
   "product": "smart-button"
  },
